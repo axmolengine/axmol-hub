@@ -1053,69 +1053,6 @@
     <Style Selector="StackPanel.speed-badge.ultrafast TextBlock">
       <Setter Property="Foreground" Value="{DynamicResource Hub.DangerText}" />
     </Style>
-    <!-- Theme-adaptive color-coded speed slider inside ModelSettingsPopup (Light & Dark via HubTokens). -->
-    <Style Selector="Slider.speed-slider.flex /template/ RepeatButton#PART_DecreaseButton">
-      <Setter Property="Background" Value="{DynamicResource Hub.Success}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.flex /template/ Thumb">
-      <Setter Property="Background" Value="{DynamicResource Hub.Success}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.flex:pointerover /template/ RepeatButton#PART_DecreaseButton">
-      <Setter Property="Background" Value="{DynamicResource Hub.Success}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.flex:pointerover /template/ Thumb">
-      <Setter Property="Background" Value="{DynamicResource Hub.Success}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.default /template/ RepeatButton#PART_DecreaseButton">
-      <Setter Property="Background" Value="{DynamicResource Hub.Accent}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.default /template/ Thumb">
-      <Setter Property="Background" Value="{DynamicResource Hub.Accent}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.fast /template/ RepeatButton#PART_DecreaseButton">
-      <Setter Property="Background" Value="{DynamicResource Hub.WarningText}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.fast /template/ Thumb">
-      <Setter Property="Background" Value="{DynamicResource Hub.WarningText}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.fast:pointerover /template/ RepeatButton#PART_DecreaseButton">
-      <Setter Property="Background" Value="{DynamicResource Hub.WarningText}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.fast:pointerover /template/ Thumb">
-      <Setter Property="Background" Value="{DynamicResource Hub.WarningText}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.ultrafast /template/ RepeatButton#PART_DecreaseButton">
-      <Setter Property="Background" Value="{DynamicResource Hub.DangerText}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.ultrafast /template/ Thumb">
-      <Setter Property="Background" Value="{DynamicResource Hub.DangerText}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.ultrafast:pointerover /template/ RepeatButton#PART_DecreaseButton">
-      <Setter Property="Background" Value="{DynamicResource Hub.DangerText}" />
-    </Style>
-    <Style Selector="Slider.speed-slider.ultrafast:pointerover /template/ Thumb">
-      <Setter Property="Background" Value="{DynamicResource Hub.DangerText}" />
-    </Style>
-    <!-- Clickable tick captions under both reasoning and speed sliders. -->
-    <Style Selector="Button.model-level-caption-btn">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Padding" Value="2,2" />
-      <Setter Property="MinHeight" Value="0" />
-      <Setter Property="MinWidth" Value="0" />
-      <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
-      <Setter Property="FontSize" Value="12" />
-    </Style>
-    <Style Selector="Button.model-level-caption-btn:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="Button.model-level-caption-btn:pointerover">
-      <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
-    </Style>
-    <Style Selector="Button.model-level-caption-btn:pressed /template/ ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
     <Style Selector="Border.speed-cost-pill">
       <Setter Property="CornerRadius" Value="999" />
       <Setter Property="Padding" Value="7,2" />
@@ -1217,28 +1154,194 @@
       <Setter Property="Background" Value="{DynamicResource Hub.PopupSurface}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="CornerRadius" Value="14" />
       <Setter Property="Padding" Value="16" />
-      <Setter Property="Width" Value="340" />
+      <Setter Property="Width" Value="348" />
       <Setter Property="BoxShadow" Value="{DynamicResource Hub.Shadow.Popover}" />
     </Style>
+    <Style Selector="Border.model-settings-divider">
+      <Setter Property="Height" Value="1" />
+      <Setter Property="Background" Value="{DynamicResource Hub.BorderSubtle}" />
+    </Style>
     <Style Selector="TextBlock.model-settings-title">
-      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontSize" Value="14" />
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
     </Style>
-    <Style Selector="TextBlock.model-level-caption">
-      <Setter Property="FontSize" Value="10" />
-      <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
+    <Style Selector="TextBlock.model-settings-section-label">
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
     </Style>
+    <Style Selector="TextBlock.model-settings-value">
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.Accent}" />
+    </Style>
+    <Style Selector="Border.model-segmented-track">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceChrome}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderSubtle}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Padding" Value="3" />
+      <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <Style Selector="Border.model-segmented-track.disabled">
+      <Setter Property="Opacity" Value="0.48" />
+    </Style>
+    <!-- Segmented tier button: dedicated template avoids the base Button's outer margin and horizontal StackPanel wrapper. -->
+    <Style Selector="Button.model-segment-btn">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="4,4" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="Normal" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusAdorner" Value="{x:Null}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="Frame"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter Name="PART_ContentPresenter"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.model-segment-btn:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <Style Selector="Button.model-segment-btn:pressed /template/ Border#Frame">
+      <Setter Property="Opacity" Value="0.82" />
+    </Style>
+    <Style Selector="Button.model-segment-btn.active">
+      <Setter Property="Background" Value="{DynamicResource Hub.Accent}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.AccentBorder}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextOnAccent}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.model-segment-btn.active:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.AccentSoft}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.AccentSoftBorder}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextOnAccent}" />
+    </Style>
+    <!-- Speed override segments use elevated surface + semantic ink/border to keep AA contrast in both Light and Dark themes. -->
+    <Style Selector="Button.model-segment-btn.active.flex">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Success}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.SuccessText}" />
+    </Style>
+    <Style Selector="Button.model-segment-btn.active.flex:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Success}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.SuccessText}" />
+    </Style>
+    <Style Selector="Button.model-segment-btn.active.fast">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.WarningText}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.WarningText}" />
+    </Style>
+    <Style Selector="Button.model-segment-btn.active.fast:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.WarningText}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.WarningText}" />
+    </Style>
+    <Style Selector="Button.model-segment-btn.active.ultrafast">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.DangerBorder}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.DangerText}" />
+    </Style>
+    <Style Selector="Button.model-segment-btn.active.ultrafast:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.DangerBorder}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.DangerText}" />
+    </Style>
+    <Style Selector="Button.model-settings-reset">
+      <Setter Property="Width" Value="20" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="MinWidth" Value="20" />
+      <Setter Property="MinHeight" Value="20" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusAdorner" Value="{x:Null}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="Frame"
+                  Background="{TemplateBinding Background}"
+                  CornerRadius="{TemplateBinding CornerRadius}">
+            <ContentPresenter Name="PART_ContentPresenter"
+                              Content="{TemplateBinding Content}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.model-settings-reset:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <!-- Dedicated full-width template so the internal *,Auto Grid stretches and pins the right chevron to the far edge. -->
     <Style Selector="Button.model-menu-button">
-      <Setter Property="MinHeight" Value="{DynamicResource Hub.Control.Height}" />
-      <Setter Property="Padding" Value="10,0" />
-      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="Padding" Value="12,0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusAdorner" Value="{x:Null}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="Frame"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter Name="PART_ContentPresenter"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalAlignment="Stretch"
+                              HorizontalContentAlignment="Stretch"
+                              VerticalAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.model-menu-button:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderHover}" />
+    </Style>
+    <Style Selector="Button.model-menu-button:pressed /template/ Border#Frame">
+      <Setter Property="Opacity" Value="0.82" />
     </Style>
     <Style Selector="Border.context-popover">
       <Setter Property="Background" Value="{DynamicResource Hub.PopupSurface}" />
@@ -1725,38 +1828,72 @@
         <StackPanel Spacing="12">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Text="{DynamicResource ChatAutoReasoning}" Classes="model-settings-title" VerticalAlignment="Center" />
-            <ToggleSwitch x:Name="AutoReasoningSwitch" Grid.Column="1" />
+            <ToggleSwitch x:Name="AutoReasoningSwitch" Grid.Column="1"
+                          OnContent="" OffContent="" MinWidth="0" Padding="0" VerticalAlignment="Center" />
           </Grid>
-          <StackPanel Spacing="2">
-            <TextBlock x:Name="ReasoningLevelLabel" Classes="context-popover-detail" />
-            <Slider x:Name="ReasoningLevelSlider" Minimum="0" Maximum="2" TickFrequency="1"
-                    IsSnapToTickEnabled="True" Margin="0,-6,0,-6" />
-            <Grid x:Name="ReasoningEffortLabels" />
-          </StackPanel>
-          <StackPanel x:Name="SpeedSettingsPanel" Spacing="2" IsVisible="False">
-            <Border Height="1" Background="{DynamicResource Hub.BorderSubtle}" Margin="0,0,0,10" />
+          <Border Classes="model-settings-divider" />
+          <StackPanel Spacing="8">
             <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Path x:Name="ReasoningTitleIcon" Width="12" Height="12" Stretch="Uniform"
+                      Data="{StaticResource Hub.Icon.Notice}"
+                      Fill="{DynamicResource Hub.Accent}" VerticalAlignment="Center" />
+                <TextBlock Text="{DynamicResource ChatReasoningTitle}" Classes="model-settings-section-label"
+                           VerticalAlignment="Center" />
+              </StackPanel>
+              <TextBlock x:Name="ReasoningLevelLabel" Grid.Column="1" Classes="model-settings-value"
+                         VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock x:Name="ReasoningUnavailableLabel" Classes="context-popover-detail" IsVisible="False" />
+            <Border x:Name="ReasoningSegmentedHost" Classes="model-segmented-track">
+              <Grid x:Name="ReasoningEffortLabels" ColumnSpacing="2" />
+            </Border>
+          </StackPanel>
+          <StackPanel x:Name="SpeedSettingsPanel" Spacing="8" IsVisible="False">
+            <Border Classes="model-settings-divider" Margin="0,0,0,4" />
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                 <Path x:Name="SpeedTierTitleIcon" Width="12" Height="12" Stretch="Uniform"
                       Data="{StaticResource Hub.Icon.Speed}"
-                      Fill="Transparent" StrokeThickness="1.2" StrokeLineCap="Round" StrokeJoin="Round"
+                      Fill="Transparent" StrokeThickness="1.4" StrokeLineCap="Round" StrokeJoin="Round"
                       VerticalAlignment="Center" />
-                <TextBlock x:Name="SpeedTierLevelLabel" Classes="context-popover-detail" VerticalAlignment="Center" />
-              </StackPanel>
-              <Border x:Name="SpeedTierCostPill" Grid.Column="1" Classes="speed-cost-pill"
-                      VerticalAlignment="Center" IsVisible="False">
-                <TextBlock x:Name="SpeedTierCostBadge" FontSize="11" FontWeight="SemiBold"
+                <TextBlock Text="{DynamicResource ChatSpeedTitle}" Classes="model-settings-section-label"
                            VerticalAlignment="Center" />
-              </Border>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <TextBlock x:Name="SpeedTierLevelLabel" Classes="model-settings-value" VerticalAlignment="Center" />
+                <Border x:Name="SpeedTierCostPill" Classes="speed-cost-pill"
+                        VerticalAlignment="Center" IsVisible="False">
+                  <TextBlock x:Name="SpeedTierCostBadge" FontSize="11" FontWeight="SemiBold"
+                             VerticalAlignment="Center" />
+                </Border>
+                <Button x:Name="SpeedResetButton" Classes="model-settings-reset" IsVisible="False"
+                        ToolTip.Tip="{DynamicResource SpeedTierResetTip}">
+                  <TextBlock Text="×" FontSize="14" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                </Button>
+              </StackPanel>
             </Grid>
-            <Slider x:Name="SpeedTierSlider" Classes="speed-slider" Minimum="0" Maximum="3" TickFrequency="1"
-                    IsSnapToTickEnabled="True" Margin="0,-6,0,-6" />
-            <Grid x:Name="SpeedTierLabels" />
+            <Border x:Name="SpeedSegmentedHost" Classes="model-segmented-track">
+              <Grid x:Name="SpeedTierLabels" ColumnSpacing="2" />
+            </Border>
           </StackPanel>
-          <Button x:Name="OpenModelMenuButton" Classes="model-menu-button" HorizontalContentAlignment="Stretch">
+          <Button x:Name="OpenModelMenuButton" Classes="model-menu-button">
             <Grid ColumnDefinitions="*,Auto">
-              <TextBlock x:Name="ModelSettingsSelectedModel" TextTrimming="CharacterEllipsis" />
-              <TextBlock Grid.Column="1" Text="›" Margin="10,0,0,0" />
+              <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="5" VerticalAlignment="Center">
+                <TextBlock x:Name="ModelSettingsSelectedProvider" Grid.Column="0"
+                           FontSize="12.5" Foreground="{DynamicResource Hub.TextSecondary}"
+                           VerticalAlignment="Center" />
+                <TextBlock x:Name="ModelSettingsSelectedSeparator" Grid.Column="1" Text="·"
+                           FontSize="12.5" Foreground="{DynamicResource Hub.TextTertiary}"
+                           VerticalAlignment="Center" />
+                <TextBlock x:Name="ModelSettingsSelectedModel" Grid.Column="2"
+                           FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Hub.TextPrimary}"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              </Grid>
+              <Path Grid.Column="1" Width="9" Height="9" Stretch="Uniform"
+                    Data="{StaticResource Hub.Icon.ChevronRight}"
+                    Fill="{DynamicResource Hub.TextTertiary}"
+                    Margin="10,0,0,0" VerticalAlignment="Center" />
             </Grid>
           </Button>
           <!-- What the answers here are billed against, in the one place a person already opens to tune the

@@ -118,13 +118,13 @@ internal sealed class ShellModelSwitchChecks
             var switched = backToSource && tierAccepted && switchToTarget;
             Relayout(shell, panel);
             var stored = shell.Chat.StoredCopyForCheck(sessionId)?.ReasoningEffort;
-            var sliderControl = panel.FindControl<Slider>("ReasoningLevelSlider")!;
-            var slider = ToolTip.GetTip(sliderControl)?.ToString();
+            var segmentedControl = panel.FindControl<Border>("ReasoningSegmentedHost")!;
+            var slider = ToolTip.GetTip(segmentedControl)?.ToString();
             var expectedSlider = expected;
             var expectedChip = panel.ReasoningChipLabelForCheck(expected);
             var selectedRight = panel.SelectedReasoningForCheck == expected;
             var storedRight = stored == expected;
-            var sliderRight = sliderControl.IsVisible && slider == expectedSlider;
+            var sliderRight = segmentedControl.IsVisible && slider == expectedSlider;
             var chipRight = panel.ReasoningChipTextForCheck == expectedChip;
             consistent &= switched && selectedRight && storedRight && sliderRight && chipRight;
             observations.Add($"{picked} → 选 {panel.SelectedReasoningForCheck}/{expected} "

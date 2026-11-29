@@ -734,10 +734,12 @@ public static class HubTexts
         ["ChatReasoningMax"] = ("推理：最大", "Reasoning: Max"),
         ["ChatReasoningUltra"] = ("推理：极致", "Reasoning: Ultra"),
         ["ChatAutoReasoning"] = ("自动推理", "Auto reasoning"),
+        ["ChatReasoningTitle"] = ("推理", "Reasoning"),
         ["ChatEffortLow"] = ("低", "Low"),
         ["ChatEffortMedium"] = ("中", "Medium"),
         ["ChatEffortHigh"] = ("高", "High"),
         ["ChatEffortXHigh"] = ("超高", "Extra high"),
+        ["ChatEffortXHighShort"] = ("超高", "XHigh"),
         ["ChatEffortMax"] = ("最大", "Max"),
         ["ChatEffortUltra"] = ("极致", "Ultra"),
         ["ChatReasoningLevelFormat"] = ("推理：{0}", "Reasoning: {0}"),
@@ -1918,7 +1920,10 @@ public static class HubTexts
 
         // Speed tier selector, slash commands, high-cost badges, settings, and fallback toasts.
         ["SpeedTierMenuTitle"] = ("速度档", "Speed tier"),
+        ["ChatSpeedTitle"] = ("速度", "Speed"),
         ["ChatSpeedLevelFormat"] = ("速度：{0}", "Speed: {0}"),
+        ["SpeedTierResetTip"] = ("恢复默认速度", "Reset to Default speed"),
+        ["SpeedTierClickAgainResetHint"] = ("再次点击可恢复默认速度。", "Click again to reset to Default speed."),
         ["SpeedTierDefault"] = ("默认", "Default"),
         ["SpeedTierFlex"] = ("省钱", "Flex"),
         ["SpeedTierFast"] = ("快速", "Fast"),

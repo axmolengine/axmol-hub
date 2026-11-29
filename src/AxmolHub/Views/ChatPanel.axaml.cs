@@ -384,21 +384,9 @@ public partial class ChatPanel : UserControl
             RefreshModelPicker();
             UpdateModelSettingsPopup();
         };
-        ReasoningLevelSlider.ValueChanged += (_, _) =>
+        SpeedResetButton.Click += (_, _) =>
         {
-            if (_updatingReasoningControls || AutoReasoningSwitch.IsChecked == true) return;
-            var level = (int)Math.Round(ReasoningLevelSlider.Value);
-            _chat.SelectReasoningLevel(level);
-            UpdateModelSettingsPopup();
-            RefreshModelPicker();
-        };
-        SpeedTierSlider.ValueChanged += (_, _) =>
-        {
-            if (_updatingSpeedControls) return;
-            var supported = _chat.SupportedSpeedTiers;
-            if (supported.Count <= 1) return;
-            var index = Math.Clamp((int)Math.Round(SpeedTierSlider.Value), 0, supported.Count - 1);
-            _chat.SelectSpeedTier(supported[index]);
+            _chat.SelectSpeedTier(ChatSpeedTiers.Default);
             RefreshModelPicker();
         };
         OpenModelMenuButton.Click += (_, _) =>
@@ -817,6 +805,11 @@ public partial class ChatPanel : UserControl
             _ => "ChatEffortHigh",
         });
 
+    private static string ReasoningSegmentLabel(string effort)
+        => effort.Equals(ChatReasoningEfforts.XHigh, StringComparison.OrdinalIgnoreCase)
+            ? HubStrings.Get("ChatEffortXHighShort")
+            : ReasoningEffortLabel(effort);
+
     private void UpdateModelSettingsPopup()
     {
         var selected = _chat.SelectedChatModel;
@@ -827,76 +820,86 @@ public partial class ChatPanel : UserControl
             ? Array.Empty<string>()
             : ModelCatalog.SelectableReasoningEfforts(selected.Provider, selected.ModelName).ToArray();
         var routingAuto = _chat.ActiveRouting == ChatRouting.Auto;
+        var activeReasoningLevel = supportsReasoning && efforts.Length > 0
+            ? Math.Clamp(_chat.ActiveReasoningLevel, 0, efforts.Length - 1)
+            : -1;
         _updatingReasoningControls = true;
         try
         {
             AutoReasoningSwitch.IsEnabled = supportsReasoning;
             AutoReasoningSwitch.IsChecked = routingAuto;
-            ReasoningLevelSlider.IsEnabled = supportsReasoning && !routingAuto;
-            ReasoningLevelSlider.IsVisible = supportsReasoning;
-            ReasoningEffortLabels.IsVisible = supportsReasoning;
-            ReasoningLevelSlider.Minimum = 0;
-            ReasoningLevelSlider.Maximum = Math.Max(0, efforts.Length - 1);
-            ReasoningLevelSlider.TickFrequency = 1;
-            ReasoningLevelSlider.Value = supportsReasoning
-                ? Math.Clamp(_chat.ActiveReasoningLevel, 0, efforts.Length - 1)
-                : 0;
+            ReasoningSegmentedHost.IsVisible = supportsReasoning;
+            ReasoningSegmentedHost.IsEnabled = supportsReasoning && !routingAuto;
+            ReasoningSegmentedHost.Classes.Set("disabled", routingAuto);
+            ReasoningUnavailableLabel.IsVisible = !supportsReasoning;
+            ReasoningUnavailableLabel.Text = supportsReasoning ? "" : HubStrings.Get("ChatReasoningUnavailable");
+
             ReasoningEffortLabels.Children.Clear();
             ReasoningEffortLabels.ColumnDefinitions.Clear();
-            var activeReasoningLevel = supportsReasoning
-                ? Math.Clamp(_chat.ActiveReasoningLevel, 0, efforts.Length - 1)
-                : -1;
             for (var index = 0; index < efforts.Length; index++)
             {
-                // Edge columns are 1* and interior columns 2* so tick centers land on exact i/(N-1) slider fractions.
-                var weight = efforts.Length > 2 && index > 0 && index < efforts.Length - 1 ? 2 : 1;
-                ReasoningEffortLabels.ColumnDefinitions.Add(new ColumnDefinition(weight, GridUnitType.Star));
+                ReasoningEffortLabels.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
                 var targetLevel = index;
-                var caption = new Button
+                var effort = efforts[index];
+                var segment = new Button
                 {
-                    Content = ReasoningEffortLabel(efforts[index]),
-                    HorizontalAlignment = index == 0 ? HorizontalAlignment.Left
-                        : index == efforts.Length - 1 ? HorizontalAlignment.Right : HorizontalAlignment.Center,
-                    Classes = { "model-level-caption-btn" },
+                    Content = ReasoningSegmentLabel(effort),
+                    Classes = { "model-segment-btn" },
                     IsEnabled = supportsReasoning && !routingAuto,
                 };
-                if (index == activeReasoningLevel && !routingAuto)
-                {
-                    caption.FontWeight = FontWeight.SemiBold;
-                    caption.Bind(Button.ForegroundProperty, new DynamicResourceExtension("Hub.Accent"));
-                }
-                caption.Click += (_, _) =>
+                segment.Classes.Set("active", index == activeReasoningLevel && !routingAuto);
+                ToolTip.SetTip(segment, ReasoningEffortLabel(effort));
+                segment.Click += (_, _) =>
                 {
                     if (AutoReasoningSwitch.IsChecked == true) return;
                     _chat.SelectReasoningLevel(targetLevel);
                     UpdateModelSettingsPopup();
                     RefreshModelPicker();
                 };
-                Grid.SetColumn(caption, index);
-                ReasoningEffortLabels.Children.Add(caption);
+                Grid.SetColumn(segment, index);
+                ReasoningEffortLabels.Children.Add(segment);
             }
         }
         finally
         {
             _updatingReasoningControls = false;
         }
-        if (!supportsReasoning)
+
+        ReasoningTitleIcon.Bind(Avalonia.Controls.Shapes.Path.FillProperty,
+            new DynamicResourceExtension(supportsReasoning && !routingAuto ? "Hub.Accent" : "Hub.TextTertiary"));
+        if (!supportsReasoning || activeReasoningLevel < 0)
         {
-            ReasoningLevelLabel.Text = HubStrings.Get("ChatReasoningUnavailable");
-            ToolTip.SetTip(ReasoningLevelSlider, null);
+            ReasoningLevelLabel.IsVisible = false;
+            ReasoningLevelLabel.Text = "";
+            ToolTip.SetTip(ReasoningSegmentedHost, null);
         }
         else
         {
-            var level = (int)Math.Round(ReasoningLevelSlider.Value);
-            var actual = efforts[level];
-            ReasoningLevelLabel.Text = HubStrings.Get("ChatReasoningLevelFormat").Replace("{0}",
-                ReasoningEffortLabel(actual));
-            ToolTip.SetTip(ReasoningLevelSlider, actual);
+            var actual = efforts[activeReasoningLevel];
+            ReasoningLevelLabel.IsVisible = true;
+            ReasoningLevelLabel.Text = routingAuto
+                ? HubStrings.Get("ChatRoutingAutoChip")
+                : ReasoningEffortLabel(actual);
+            ReasoningLevelLabel.Bind(TextBlock.ForegroundProperty,
+                new DynamicResourceExtension(routingAuto ? "Hub.TextSecondary" : "Hub.Accent"));
+            ToolTip.SetTip(ReasoningSegmentedHost, actual);
         }
+
         UpdateSpeedSettingsSection(hasModel);
-        ModelSettingsSelectedModel.Text = selected is null
-            ? HubStrings.Get("NoAvailableChatModels")
-            : selected.Provider.Name + " · " + selected.ModelName;
+        if (selected is null)
+        {
+            ModelSettingsSelectedProvider.IsVisible = false;
+            ModelSettingsSelectedSeparator.IsVisible = false;
+            ModelSettingsSelectedProvider.Text = "";
+            ModelSettingsSelectedModel.Text = HubStrings.Get("NoAvailableChatModels");
+        }
+        else
+        {
+            ModelSettingsSelectedProvider.IsVisible = true;
+            ModelSettingsSelectedSeparator.IsVisible = true;
+            ModelSettingsSelectedProvider.Text = selected.Provider.Name;
+            ModelSettingsSelectedModel.Text = selected.ModelName;
+        }
         OpenModelMenuButton.IsEnabled = hasModel || _chat.AvailableChatModels.Count > 0;
         // Only a plan-backed model has something to say here, and it says exactly one true thing: whose quota pays
         // for the answers. The wording is the sentence the first sign-in dialog already uses, so the two surfaces
@@ -1708,83 +1711,54 @@ public partial class ChatPanel : UserControl
         _ => "ToolApprovalAskHint",
     };
 
-    private bool _updatingSpeedControls;
-
     private void UpdateSpeedSettingsSection(bool hasModel)
     {
         var supported = hasModel ? _chat.SupportedSpeedTiers : Array.Empty<string>();
-        var supportsSpeed = supported.Count > 1;
+        var overrideTiers = supported.Where(tier => tier != ChatSpeedTiers.Default).ToArray();
+        var supportsSpeed = overrideTiers.Length > 0;
         SpeedSettingsPanel.IsVisible = supportsSpeed;
         if (!supportsSpeed)
         {
-            ToolTip.SetTip(SpeedTierSlider, null);
+            ToolTip.SetTip(SpeedSegmentedHost, null);
             return;
         }
 
         var active = _chat.ActiveSpeedTier;
-        var activeIndex = 0;
-        for (var i = 0; i < supported.Count; i++)
-        {
-            if (supported[i] == active)
-            {
-                activeIndex = i;
-                break;
-            }
-        }
+        var isDefault = active == ChatSpeedTiers.Default;
 
-        _updatingSpeedControls = true;
-        try
+        SpeedTierLabels.Children.Clear();
+        SpeedTierLabels.ColumnDefinitions.Clear();
+        for (var index = 0; index < overrideTiers.Length; index++)
         {
-            SpeedTierSlider.Minimum = 0;
-            SpeedTierSlider.Maximum = supported.Count - 1;
-            SpeedTierSlider.TickFrequency = 1;
-            SpeedTierSlider.Value = activeIndex;
-            SpeedTierSlider.Classes.Set("flex", active == ChatSpeedTiers.Flex);
-            SpeedTierSlider.Classes.Set("default", active == ChatSpeedTiers.Default);
-            SpeedTierSlider.Classes.Set("fast", active == ChatSpeedTiers.Fast);
-            SpeedTierSlider.Classes.Set("ultrafast", active == ChatSpeedTiers.Ultrafast);
-
-            SpeedTierLabels.Children.Clear();
-            SpeedTierLabels.ColumnDefinitions.Clear();
-            for (var index = 0; index < supported.Count; index++)
+            var tier = overrideTiers[index];
+            var isSelected = tier == active;
+            SpeedTierLabels.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
+            var segment = new Button
             {
-                var tier = supported[index];
-                // Edge columns are 1* and interior columns 2* so tick centers land on exact i/(N-1) slider fractions.
-                var weight = supported.Count > 2 && index > 0 && index < supported.Count - 1 ? 2 : 1;
-                SpeedTierLabels.ColumnDefinitions.Add(new ColumnDefinition(weight, GridUnitType.Star));
-                var caption = new Button
-                {
-                    Content = HubStrings.Get(SpeedTierLabelKey(tier)),
-                    HorizontalAlignment = index == 0 ? HorizontalAlignment.Left
-                        : index == supported.Count - 1 ? HorizontalAlignment.Right : HorizontalAlignment.Center,
-                    Classes = { "model-level-caption-btn" },
-                };
-                ToolTip.SetTip(caption, HubStrings.Get(SpeedTierHintKey(tier)));
-                if (tier == active)
-                {
-                    caption.FontWeight = FontWeight.SemiBold;
-                    caption.Bind(Button.ForegroundProperty,
-                        new DynamicResourceExtension(SpeedTierAccentResource(tier)));
-                }
-                caption.Click += (_, _) =>
-                {
-                    _chat.SelectSpeedTier(tier);
-                    RefreshModelPicker();
-                };
-                Grid.SetColumn(caption, index);
-                SpeedTierLabels.Children.Add(caption);
-            }
-        }
-        finally
-        {
-            _updatingSpeedControls = false;
+                Content = HubStrings.Get(SpeedTierLabelKey(tier)),
+                Classes = { "model-segment-btn" },
+            };
+            segment.Classes.Set("active", isSelected);
+            segment.Classes.Set("flex", tier == ChatSpeedTiers.Flex);
+            segment.Classes.Set("fast", tier == ChatSpeedTiers.Fast);
+            segment.Classes.Set("ultrafast", tier == ChatSpeedTiers.Ultrafast);
+            var hint = HubStrings.Get(SpeedTierHintKey(tier));
+            ToolTip.SetTip(segment, isSelected
+                ? hint + " " + HubStrings.Get("SpeedTierClickAgainResetHint")
+                : hint);
+            segment.Click += (_, _) =>
+            {
+                // Clicking the already active override tier toggles back to Default.
+                _chat.SelectSpeedTier(isSelected ? ChatSpeedTiers.Default : tier);
+                RefreshModelPicker();
+            };
+            Grid.SetColumn(segment, index);
+            SpeedTierLabels.Children.Add(segment);
         }
 
         SpeedTierTitleIcon.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty,
-            new DynamicResourceExtension(SpeedTierAccentResource(active)));
-        SpeedTierLevelLabel.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-            HubStrings.Get("ChatSpeedLevelFormat"), HubStrings.Get(SpeedTierLabelKey(active)));
-        ToolTip.SetTip(SpeedTierSlider, HubStrings.Get(SpeedTierHintKey(active)));
+            new DynamicResourceExtension(isDefault ? "Hub.TextSecondary" : SpeedTierAccentResource(active)));
+        ToolTip.SetTip(SpeedSegmentedHost, HubStrings.Get(SpeedTierHintKey(active)));
 
         var badgeKey = SpeedTierCostBadgeKey(active);
         SpeedTierCostPill.IsVisible = badgeKey is not null;
@@ -1796,6 +1770,17 @@ public partial class ChatPanel : UserControl
             SpeedTierCostBadge.Bind(TextBlock.ForegroundProperty,
                 new DynamicResourceExtension(SpeedTierAccentResource(active)));
         }
+
+        // Show Default in muted ink when no override is active, Flex in green when Flex is active,
+        // and defer to the cost pill for Fast/Ultrafast to avoid repeating the selected tier name.
+        SpeedTierLevelLabel.IsVisible = isDefault || badgeKey is null;
+        if (SpeedTierLevelLabel.IsVisible)
+        {
+            SpeedTierLevelLabel.Text = HubStrings.Get(SpeedTierLabelKey(active));
+            SpeedTierLevelLabel.Bind(TextBlock.ForegroundProperty,
+                new DynamicResourceExtension(isDefault ? "Hub.TextTertiary" : SpeedTierAccentResource(active)));
+        }
+        SpeedResetButton.IsVisible = !isDefault;
     }
 
     private static string SpeedTierAccentResource(string tier) => ChatSpeedTiers.Normalize(tier) switch
