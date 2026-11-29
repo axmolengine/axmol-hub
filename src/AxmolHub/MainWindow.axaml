@@ -1047,16 +1047,6 @@
                     VerticalAlignment="Top" ClipToBounds="True"
                     Margin="5,0,0,0" IsVisible="False" />
 
-    <!-- The pane's left border, continued up through the bar: the same one-pixel line at the same x, so the column
-         reads as a column from the window's top edge down instead of starting at the bar's bottom edge. The
-         five-pixel margin is the same grip the slot's margin stands for, which is what lands this on the pane's own
-         border pixel; it is a sibling *after* the slot so the hairline paints over the strip's plate rather than
-         under it. Its visibility is the `show` the column and its grip already share — no new state. -->
-    <Border x:Name="InspectorEdgeDivider" Grid.Row="0" Grid.Column="2"
-            HorizontalAlignment="Left" Width="1" Margin="5,0,0,0"
-            Background="{Binding #Inspector.BorderBrush}"
-            IsHitTestVisible="False" IsVisible="False" />
-
     <!-- ==================== Sidebar ==================== -->
     <Grid Grid.Row="1" Grid.Column="0" ColumnDefinitions="*,5">
       <Border x:Name="Sidebar" Grid.Column="0" Classes="pane-resize-divider"
@@ -1399,10 +1389,16 @@
       </Border>
       <Border x:Name="Inspector" Grid.Column="1" Width="360" ClipToBounds="True"
               Classes="pane-resize-divider" Classes.resize-hover="{Binding #InspectorResizeGrip.IsPointerOver}"
-              Background="{DynamicResource Hub.SurfaceChrome}" BorderThickness="1,0,0,0">
+              Background="{DynamicResource Hub.SurfaceChrome}" Padding="1,0,0,0">
         <ContentControl x:Name="InspectorHost" />
       </Border>
     </Grid>
+
+    <!-- Draw the edge once over both rows so fractional display scaling cannot round the two halves differently. -->
+    <Border x:Name="InspectorEdgeDivider" Grid.Row="0" Grid.RowSpan="2" Grid.Column="2"
+            HorizontalAlignment="Left" Width="1" Margin="5,0,0,0"
+            Background="{Binding #Inspector.BorderBrush}"
+            IsHitTestVisible="False" IsVisible="False" />
 
   </Grid>
 
