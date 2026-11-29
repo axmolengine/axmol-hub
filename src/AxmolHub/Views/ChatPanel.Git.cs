@@ -19,7 +19,8 @@ public partial class ChatPanel
         {
             WorkspaceGitAction.AuthorizeGitHub when item.State == TaskQueue.Phase.Done && request.ExpectedSourceOid is not null => WorkspaceGitAction.Push,
             WorkspaceGitAction.Push or WorkspaceGitAction.CommitPush when autoAuthorize && OperatingSystem.IsLinux()
-                && request.PushTarget?.GitHubUrl is not null && failure is { FailureKey: "push-auth", PushSourceOid: not null }
+                && request.PushTarget?.GitHubUrl is not null
+                && failure is { FailureKey: "push-auth" or "push-workflow-scope", PushSourceOid: not null }
                 => WorkspaceGitAction.AuthorizeGitHub,
             _ => (WorkspaceGitAction?)null,
         };

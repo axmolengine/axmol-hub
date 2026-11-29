@@ -71,9 +71,17 @@ public static partial class GitRepository
         return state.PushTarget == expectedTarget ? new(true, null, null) : new(false, "push-target-changed", null);
     }
 
-    private static string PushFailure(GitPushTarget target, string output)
+    internal static string PushFailure(GitPushTarget target, string output)
     {
         bool Has(params string[] markers) => markers.Any(marker => output.Contains(marker, StringComparison.OrdinalIgnoreCase));
+        // This classification can open a browser. Match the reason on Git's rejected-ref status line,
+        // not a suggestion printed by a hook or a fragment of a different diagnostic.
+        var lines = output.Split('\n', StringSplitOptions.TrimEntries);
+        if (lines.Any(line => line.StartsWith("! [remote rejected] ", StringComparison.Ordinal)
+            && line.Contains(" to create or update workflow ", StringComparison.OrdinalIgnoreCase)
+            && (line.EndsWith(" without `workflow` scope)", StringComparison.OrdinalIgnoreCase)
+                || line.EndsWith(" without `workflows` permission)", StringComparison.OrdinalIgnoreCase))))
+            return "push-workflow-scope";
         if (Has("GH006:", "GH013:", "protected branch", "repository rule violations")) return "push-protected";
         if (target.Destination?.HasSsh == true && Has("permission denied", "host key verification failed")) return "push-ssh-auth";
         if (Has("could not resolve host", "could not resolve hostname", "could not resolve proxy", "failed to connect",
@@ -84,7 +92,7 @@ public static partial class GitRepository
         if (Has("non-fast-forward", "(fetch first)")) return "push-non-fast-forward";
         if (Has("[remote rejected]", "[rejected]", "pre-receive hook declined")) return "push-failed";
         // Only Git's own credential diagnostics should open a browser, not arbitrary hook or remote output.
-        foreach (var line in output.Split('\n', StringSplitOptions.TrimEntries))
+        foreach (var line in lines)
         {
             if (line.StartsWith("fatal: Authentication failed", StringComparison.OrdinalIgnoreCase)
                 || line.StartsWith("fatal: could not read Username for 'https://", StringComparison.OrdinalIgnoreCase)

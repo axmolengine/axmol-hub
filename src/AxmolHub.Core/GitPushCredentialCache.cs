@@ -17,16 +17,18 @@ internal sealed class GitPushCredentialCache(string git) : IAsyncDisposable
     internal static bool IsToken(string? value) => value is { Length: > 0 and <= 1024 }
         && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
-    internal async Task<bool> StoreAsync(string url, string token, CancellationToken cancellation)
+    // Return null on success, or a diagnostic code. Never return the credential protocol or Git's stderr.
+    internal async Task<string?> TryStoreAsync(string url, string token, CancellationToken cancellation)
     {
-        if (!IsToken(token) || url.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0) return false;
+        if (!IsToken(token) || url.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0) return "invalid-input";
         try
         {
             var result = await RunAsync("store", cancellation, $"url={url}\nusername=x-access-token\npassword={token}\n\n", [token])
                 .ConfigureAwait(false);
-            return result.ExitCode == 0 && File.Exists(Socket);
+            if (result.ExitCode != 0) return $"cache-exit-{result.ExitCode}";
+            return File.Exists(Socket) ? null : "cache-socket-missing";
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return ex.GetType().Name; }
     }
 
     private Task<ProcessResult> RunAsync(string action, CancellationToken cancellation, string? input = null,

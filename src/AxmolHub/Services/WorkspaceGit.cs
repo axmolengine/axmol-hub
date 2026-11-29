@@ -37,7 +37,18 @@ internal static class WorkspaceGit
             token.ThrowIfCancellationRequested();
             if (action == WorkspaceGitAction.AuthorizeGitHub)
             {
-                Check(await gitHubSignIn.AuthorizeAsync(request, gitHubProgress, token));
+                runner.Write("Git push: stage=authorization result=started");
+                try
+                {
+                    var authorization = await gitHubSignIn.AuthorizeAsync(request, gitHubProgress, token);
+                    runner.Write($"Git push: stage=authorization result={authorization.FailureKey ?? "ok"}");
+                    Check(authorization);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    runner.Write("Git push: stage=authorization result=cancelled");
+                    throw;
+                }
                 return;
             }
             item.SealCancellation();
@@ -78,7 +89,11 @@ internal static class WorkspaceGit
                 if (OperatingSystem.IsLinux() && request.PushTarget?.GitHubUrl is not null)
                 {
                     try { credential = gitHubSignIn.Read(); }
-                    catch (Exception) { Check(new(false, "git-auth-storage", null), committed); }
+                    catch (Exception ex)
+                    {
+                        runner.Write($"Git push: stage=credential-read result=git-auth-storage reason={ex.GetType().Name}");
+                        Check(new(false, "git-auth-storage", null), committed);
+                    }
                 }
                 var result = await GitRepository.PushAsync(request.Workspace, request.Root, runner, secrets, token,
                     request.Branch, request.PushTarget, credential, request.ExpectedSourceOid);
@@ -119,7 +134,8 @@ internal static class WorkspaceGit
             "nothing-staged" => "CommitSummaryNothingStaged", "stage-failed" => "CommitSummaryStageFailed",
             "upstream-unavailable" => "PushSummaryUpstreamUnavailable", "push-failed" => "PushSummaryFailed",
             "push-auth" => "GitPushAuthFailed", "push-ssh-auth" => "GitPushSshFailed", "push-network" => "GitPushNetworkFailed",
-            "push-protected" => "GitPushProtected", "push-access" => "GitPushAccessDenied", "push-timeout" => "GitPushTimedOut",
+            "push-workflow-scope" => "GitPushWorkflowScope", "push-protected" => "GitPushProtected",
+            "push-access" => "GitPushAccessDenied", "push-timeout" => "GitPushTimedOut",
             "push-source-changed" => "GitPushSourceChanged", "push-tracking-failed" => "GitPushTrackingFailed",
             "push-non-fast-forward" => "GitPushNonFastForward", "push-target-changed" => "GitPushTargetChanged",
             "git-auth-unsupported" => "GitAuthUnsupported", "git-auth-not-configured" => "GitAuthNotConfigured",

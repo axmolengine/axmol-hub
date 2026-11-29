@@ -665,24 +665,33 @@ public static partial class GitRepository
         CancellationToken cancellation = default, string? expectedBranch = null, GitPushTarget? expectedTarget = null,
         string? gitHubToken = null, string? expectedSourceOid = null)
     {
+        var stage = "preflight";
+        GitCommitResult Fail(string key, string? detail = null, int? exit = null, string? reason = null)
+        {
+            // Detail can contain Git output. Only Hub-defined keys, stages and codes belong in the log.
+            runner.Write($"Git push: stage={stage} result={key}" + (exit is null ? "" : $" exit={exit}")
+                + (reason is null ? "" : $" reason={reason}"));
+            return new(false, key, detail);
+        }
+
         var git = CommandShells.Resolve("git");
-        if (git is null) return new(false, "git-missing", null);
+        if (git is null) return Fail("git-missing");
         try
         {
             var state = await ReadAsync(workspaceRoot, runner, sensitiveValues, cancellation, includeDiffs: false, includePushTarget: true).ConfigureAwait(false);
             if (TargetFailure(state, expectedRoot, expectedBranch) is { } failure)
-                return new(false, failure, state.Detail);
-            if (expectedTarget is not null && state.PushTarget != expectedTarget) return new(false, "push-target-changed", null);
-            if (state.PushTarget is not { } target) return new(false, "upstream-unavailable", null);
-            if (!state.CanPush && expectedSourceOid is null) return new(false, "nothing-to-push", null);
+                return Fail(failure, state.Detail);
+            if (expectedTarget is not null && state.PushTarget != expectedTarget) return Fail("push-target-changed");
+            if (state.PushTarget is not { } target) return Fail("upstream-unavailable");
+            if (!state.CanPush && expectedSourceOid is null) return Fail("nothing-to-push");
             var root = state.Root!;
             // Read the exact checked-out ref instead of trusting a display name (including detached HEAD).
             var branch = await runner.RunAsync(git, ["symbolic-ref", "--quiet", "HEAD"], root,
                 timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
             var branchRef = branch.Output.Trim();
             if (branch.ExitCode != 0 || !branchRef.StartsWith("refs/heads/", StringComparison.Ordinal))
-                return new(false, "branch-unavailable", FirstText(branch.Error, branch.Output));
-            if (branchRef != "refs/heads/" + state.Branch) return new(false, "workspace-changed", null);
+                return Fail("branch-unavailable", FirstText(branch.Error, branch.Output), branch.ExitCode);
+            if (branchRef != "refs/heads/" + state.Branch) return Fail("workspace-changed");
             string? sourceOid = null;
             if (expectedSourceOid is not null || (OperatingSystem.IsLinux() && target.GitHubUrl is not null))
             {
@@ -690,57 +699,66 @@ public static partial class GitRepository
                     timeout: ReadIdleTimeout, cancellation: cancellation).ConfigureAwait(false);
                 sourceOid = source.Output.Trim();
                 if (source.ExitCode != 0 || sourceOid.Length is not (40 or 64) || !sourceOid.All(char.IsAsciiHexDigit))
-                    return new(false, "branch-unavailable", null);
-                if (expectedSourceOid is not null && sourceOid != expectedSourceOid) return new(false, "push-source-changed", null);
+                    return Fail("branch-unavailable", exit: source.ExitCode);
+                if (expectedSourceOid is not null && sourceOid != expectedSourceOid) return Fail("push-source-changed");
             }
-            if (!state.CanPush) return new(false, "nothing-to-push", null);
+            if (!state.CanPush) return Fail("nothing-to-push");
             // One explicit, non-forced branch refspec ignores push.default and remote push refspecs. Disable
             // mirror/follow-tags as well: repository configuration must not widen this action to other refs.
             var args = new List<string> { "--no-pager", "-c", "remote." + target.Remote + ".mirror=false" };
             var environment = PushEnvironment(OperatingSystem.IsLinux() && target.GitHubUrl is not null);
             var credentialUrl = OperatingSystem.IsLinux() && expectedTarget == target && gitHubToken is not null ? target.GitHubUrl : null;
+            stage = "credentials";
+            runner.Write($"Git push: stage={stage} attempt={(expectedSourceOid is null ? "initial" : "retry")}"
+                + $" target={(target.GitHubUrl is not null ? "github-https" : "other")} credential={(credentialUrl is null ? "git-default" : "hub-cache")}");
             await using var cache = credentialUrl is null ? null : new GitPushCredentialCache(git);
             if (cache is not null && credentialUrl is { } githubUrl)
             {
                 var protocols = Environment.GetEnvironmentVariable("GIT_ALLOW_PROTOCOL");
                 if (protocols is not null && !protocols.Split(':').Contains("https", StringComparer.Ordinal))
-                    return new(false, "push-failed", null);
+                    return Fail("push-failed", reason: "https-disallowed");
                 environment["GIT_ALLOW_PROTOCOL"] = "https";
                 // Clear other helpers so Git never forwards Hub's credential to their store or erase handlers.
                 args.AddRange(cache.GitOptions(githubUrl));
                 args.AddRange(["-c", "http.followRedirects=false", "-c", $"http.{githubUrl}.followRedirects=false",
                     "-c", $"http.{githubUrl}.sslVerify=true", "-c", $"http.{githubUrl}.extraHeader="]);
-                if (!await cache.StoreAsync(githubUrl, gitHubToken!, cancellation).ConfigureAwait(false))
-                    return new(false, "git-auth-bridge", null);
+                if (await cache.TryStoreAsync(githubUrl, gitHubToken!, cancellation).ConfigureAwait(false) is { } cacheFailure)
+                    return Fail("git-auth-bridge", reason: cacheFailure);
             }
             args.AddRange(["push", "--no-force", "--no-follow-tags", "--recurse-submodules=no"]);
             if (target.SetUpstream && sourceOid is null) args.Add("--set-upstream");
             // Use the exact object on both attempts, even if another process moves the branch during push.
             args.AddRange(["--", target.Remote, (sourceOid ?? branchRef) + ":refs/heads/" + target.Branch]);
+            stage = "target-recheck";
             if (expectedTarget is not null && target.Destination is { } destination
                 && await ReadPushDestinationAsync(git, root, target.Remote, cancellation).ConfigureAwait(false) != destination)
-                return new(false, "push-target-changed", null);
+                return Fail("push-target-changed");
             // Push output can quote a configured URL with embedded credentials, or echo arbitrary remote text.
             // Read it privately for classification; only product-authored diagnostics leave this path.
+            stage = "transport";
+            runner.Write($"Git push: stage={stage} result=started");
             var push = await new ProcessRunner(_ => { }).RunAsync(git, args, root,
                 timeout: PushIdleTimeout, overrides: environment, cancellation: cancellation,
                 sensitiveValues: cache is null ? null : [gitHubToken!],
                 // Git checks presence, not truth: even GIT_SSL_NO_VERIFY=false disables peer verification.
                 unsetEnvironment: ["GIT_CURL_VERBOSE", "GIT_SSL_NO_VERIFY"]).ConfigureAwait(false);
-            if (push.ExitCode != 0) return new(false, PushFailure(target, push.Error + "\n" + push.Output), null) { PushSourceOid = sourceOid };
+            if (push.ExitCode != 0)
+                return Fail(PushFailure(target, push.Error + "\n" + push.Output), exit: push.ExitCode) with { PushSourceOid = sourceOid };
+            runner.Write($"Git push: stage={stage} result=ok exit=0");
             if (target.SetUpstream && sourceOid is not null)
             {
+                stage = "set-upstream";
                 // Git cannot infer a tracking branch from an object ID on the left side of the refspec.
                 var track = await runner.RunAsync(git, ["branch", "--set-upstream-to=" + target.Display, "--", state.Branch!], root,
                     timeout: ReadIdleTimeout, cancellation: cancellation).ConfigureAwait(false);
-                if (track.ExitCode != 0) return new(false, "push-tracking-failed", null);
+                if (track.ExitCode != 0) return Fail("push-tracking-failed", exit: track.ExitCode);
             }
             return new(true, null, null);
         }
-        catch (IdleTimeoutException) { return new(false, "push-timeout", null); }
+        catch (IdleTimeoutException) { return Fail("push-timeout"); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return new(false, "push-failed", null);
+            return Fail("push-failed", reason: ex.GetType().Name);
         }
     }
 

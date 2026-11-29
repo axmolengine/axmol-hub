@@ -141,6 +141,10 @@ internal static class AiCommitSummaryChecks
                     if (rewritten is null || rewritten.GitHubUrl != "https://github.com/owner/repo.git"
                         || multiple is null || multiple.GitHubUrl is not null)
                         throw new Exception("Git did not resolve the rewritten push URL, or allowed browser sign-in for multiple destinations.");
+                    const string workflowRefusal = "! [remote rejected] main -> main (refusing to allow an OAuth App to create or update workflow `.github/workflows/build.yml` without `workflow` scope)";
+                    if (GitRepository.PushFailure(rewritten, workflowRefusal) != "push-workflow-scope"
+                        || GitRepository.PushFailure(rewritten, "remote: " + workflowRefusal) == "push-workflow-scope")
+                        throw new Exception("Only the rejected-ref status should trigger workflow reauthorization.");
                     if (OperatingSystem.IsLinux())
                         await CheckGitHubCredentialCacheAsync(git, repo, rewritten.GitHubUrl);
                     await RunGit("config", "--unset-all", "remote.origin.pushurl");
@@ -208,7 +212,12 @@ internal static class AiCommitSummaryChecks
                     var divergent = await ReadHead(repo, "HEAD");
                     await RunGit("-c", "remote.origin.mirror=false", "push", "--force", "--no-follow-tags", "origin", "divergent:published");
                     await RunGit("checkout", "main");
-                    var rejected = await GitRepository.PushAsync(repo, repositoryRoot, runner);
+                    var pushLog = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                    var rejected = await GitRepository.PushAsync(repo, repositoryRoot, new ProcessRunner(pushLog.Enqueue));
+                    // Git's private rejection names the remote path; the public log must only describe the outcome.
+                    if (!pushLog.Any(line => line.StartsWith("Git push: stage=transport result=push-non-fast-forward exit=", StringComparison.Ordinal))
+                        || pushLog.Any(line => line.Contains(Path.GetFileName(remote), StringComparison.Ordinal)))
+                        throw new Exception("The push log omitted the rejection category or disclosed the remote destination.");
                     if (rejected.Success || rejected.FailureKey != "push-non-fast-forward"
                         || await ReadHead(remote, "refs/heads/published") != divergent
                         || await ReadHead(repo, "HEAD") != partialHead)
@@ -275,7 +284,8 @@ internal static class AiCommitSummaryChecks
             environment: environment, timeout: TimeSpan.FromSeconds(10), standardInput: $"url={requested}\n\n");
         await using (cache)
         {
-            if (await cache.StoreAsync(url, token + "\npassword=invalid", default) || !await cache.StoreAsync(url, token, default))
+            if (await cache.TryStoreAsync(url, token + "\npassword=invalid", default) != "invalid-input"
+                || await cache.TryStoreAsync(url, token, default) is not null)
                 throw new Exception("Could not seed the private Git credential cache safely.");
             var matching = await Read(url + "/");
             if (matching.ExitCode != 0 || !matching.Output.Split('\n').Contains("password=" + token))

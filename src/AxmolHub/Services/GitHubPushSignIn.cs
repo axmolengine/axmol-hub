@@ -6,7 +6,7 @@ namespace AxmolHub;
 internal sealed class GitHubPushSignIn(ISecretStore? secrets)
 {
     private const string DevicePage = "https://github.com/login/device";
-    private const string Scope = "repo";
+    private static readonly string[] RequiredScopes = ["repo", "workflow"];
     private const string SecretId = "git-github-com";
 
     internal string? Read()
@@ -34,7 +34,7 @@ internal sealed class GitHubPushSignIn(ISecretStore? secrets)
             {
                 Flow = ProviderOAuthFlows.DeviceCode,
                 ClientId = clientId,
-                Scope = Scope,
+                Scope = string.Join(' ', RequiredScopes),
                 DeviceAuthorizationUrl = DevicePage + "/code",
                 TokenUrl = "https://github.com/login/oauth/access_token",
             };
@@ -46,8 +46,9 @@ internal sealed class GitHubPushSignIn(ISecretStore? secrets)
             // Use the known GitHub device page for both the automatic launch and the clickable fallback.
             var result = await new DeviceCodeOAuthFlow(http, _ => UrlLauncher.TryOpen(DevicePage))
                 .SignInAsync(oauth, progress is null ? null : new DeviceProgress(progress), deadline.Token).ConfigureAwait(false);
-            if (!GitPushCredentialCache.IsToken(result.Key) || result.Scope?.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries)
-                .Contains(Scope, StringComparer.Ordinal) != true) return new(false, "git-auth-scope", null);
+            var granted = result.Scope?.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
+            if (!GitPushCredentialCache.IsToken(result.Key) || granted is null || RequiredScopes.Except(granted, StringComparer.Ordinal).Any())
+                return new(false, "git-auth-scope", null);
             validation = await GitRepository.ValidateGitHubPushTargetAsync(request.Workspace, request.Root, request.Branch,
                 target, deadline.Token).ConfigureAwait(false);
             if (!validation.Success) return validation;

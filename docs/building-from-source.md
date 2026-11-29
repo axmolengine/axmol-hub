@@ -91,7 +91,11 @@ dotnet run --project src/AxmolHub -- --data-root ./data --preferences ./artifact
 
 发布包使用 GitHub Actions Secret `GH_OAUTH_CLIENT_ID` 注入输出清单中 `github-copilot.oauth.clientId`，不修改源码清单，也不需要 Client Secret 或 Git Credential Manager。若要从源码验证真实登录，在本地设置同名环境变量，构建后对输出目录运行 `pwsh installer/Set-ProviderAppIds.ps1 -PublishDir src/AxmolHub/bin/Release/net8.0`。未注入时 Git 仍可用已有凭据推送，但 Hub 无法发起 GitHub OAuth 登录。推送不要求在 Hub 中添加或登录 Copilot 模型提供商。
 
-推送授权独立请求 `repo` 权限；Copilot 的登录请求仍是 `read:user`。`repo` 涵盖账号有权访问的公开和私有仓库。Hub 为 `github.com` 的 HTTPS 推送保存一份加密凭据，多个仓库共用，不读取或覆盖 Copilot 令牌。授权成功后，Hub 重新校验仓库、分支、目标和首次推送的提交，仅当分支仍指向同一提交时自动重试一次推送，不会再次提交。只有首次推送明确报告凭据错误时才会打开授权浏览器；重试失败直接报告原因。如选错账号，可在「设置 → 权限 → GitHub 推送」中选择「退出 GitHub 推送登录」，再重新推送。该操作不会清除 Copilot 凭据。凭据通过 Git 自带的临时内存缓存传递，不写 `pushurl` 或全局凭据配置。
+GitHub 推送登录一次请求 `repo` 和 `workflow`，用于推送账号有权写入的仓库及其 `.github/workflows/` 文件。Copilot 仍只请求 `read:user`，凭据单独保存。Hub 为 `github.com` 的 HTTPS 推送保存一份加密凭据，多个仓库共用；凭据通过 Git 的临时内存缓存传递，不写 `pushurl` 或全局凭据配置。
+
+旧登录不必先退出。首次推送遇到 HTTPS 凭据错误，或 GitHub 因缺少 `workflow` 权限拒绝更新工作流时，Hub 会打开浏览器申请授权。确认两项权限均已授予后，Hub 重新校验仓库、分支、目标和提交，只重试原推送一次，不会再次提交。网络故障、分支保护和普通写入权限不足不会触发登录。如需切换账号，可在「设置 → 权限 → GitHub 推送」中退出推送登录，不影响 Copilot 或系统 Git 凭据。
+
+如果授权后仍无法推送，可在普通日志窗口查看 `Git push:` 行（无需 `--wire-log`）。`credential=hub-cache` 表示本次选择了 Hub 保存的凭据，`credential=git-default` 表示交给 Git 自己处理。`stage=transport` 行给出推送退出码和错误类别，不打印远端 URL、凭据或远端原文。`push-workflow-scope` 表示 GitHub 因当前凭据没有工作流写入权限而拒绝了该推送。
 
 ### macOS 开发构建：钥串提示与本地签名
 
