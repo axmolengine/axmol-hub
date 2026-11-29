@@ -19,7 +19,7 @@ public sealed partial class ModelCatalogWindow : Window
     private readonly Func<string, bool> _enableModel;
     private readonly Func<Task<ModelFetchResult>> _refresh;
     private readonly TextBox _search = new() { PlaceholderText = HubStrings.Get("Search") };
-    private readonly ListBox _list = new() { Margin = new Thickness(0, 10, 0, 0) };
+    private readonly ListBox _list = new() { Classes = { "model-catalog-list" }, Margin = new Thickness(0, 10, 0, 0) };
     private readonly TextBlock _empty = new()
     {
         Classes = { "muted" },

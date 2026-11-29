@@ -392,6 +392,20 @@
     <Setter Property="IsHitTestVisible" Value="False" />
   </Style>
 
+  <!-- Use the same palette for picker lists as for the project and engine grids. Keep Fluent's
+       template and scrolling behavior; the model catalog already paints its own card rows. -->
+  <Style Selector="ListBox">
+    <Setter Property="Background" Value="{DynamicResource Hub.GridSurface}" />
+  </Style>
+  <Style Selector="ListBox:not(.model-catalog-list) ListBoxItem">
+    <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Hub.RowHover}" />
+    </Style>
+    <Style Selector="^:pressed /template/ ContentPresenter#PART_ContentPresenter, ^:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Hub.RowSelected}" />
+    </Style>
+  </Style>
+
   <!-- ==================== DataGrid family ====================
        The WPF version wrote one style each for DataGrid / DataGridColumnHeader / DataGridCell / DataGridRow
        in App.xaml. Here we only override properties and state colors, **without replacing DataGrid's own template**:
