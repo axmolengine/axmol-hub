@@ -1,5 +1,7 @@
 # Build, CMake, and Cross-Platform Axmol CLI
 
+**Default build workflow:** Run `axmol -v` as the only CLI availability check, and confirm the reported version (and revision when pinned) matches the project's locked engine. Then run `axmol -p <target>` from the game project using that engine. For supported host/target combinations, Axmol's `1k/1kiss.ps1` finds or provisions managed build dependencies as needed, including Android JDK/SDK/NDK and Wasm emsdk. Do not preflight `pwsh`, `emcc`, `cmake`, or `ninja` on PATH or treat their absence as a build blocker. `axmol -v` only checks that the CLI runs; it does not validate the target or system prerequisites such as Xcode. If the CLI or build fails, diagnose the specific component named in the error.
+
 Use the project's actual engine checkout and locked target, never another installed version. Confirm the engine version from `<core>/axmolver.h.in` (`core/` in v2, `axmol/` in v3) and verify which tree `CMakeLists.txt` + `cmake/modules/AXGameEngineSetup.cmake` select: standard templates prefer an embedded `axmol/` directory when present, otherwise the invoking engine/environment (`AX_ROOT`).
 
 Keep checks narrow: read the game's `CMakeLists.txt`, `cmake/modules/AXGameEngineSetup.cmake`, `cmake/modules/AXGameSourceSetup.cmake`, and targeted sections of `cmake/Modules/AXBuildHelpers.cmake` or `CMakeOptions.md`. Use `axmol_api_query` only if build errors implicate engine APIs.
@@ -10,7 +12,7 @@ Keep checks narrow: read the game's `CMakeLists.txt`, `cmake/modules/AXGameEngin
    - The `axmol` CLI (`tools/cmdline/axmol.ps1`) is implemented in PowerShell. Do not invoke `axmol` workflows via Python.
    - Common commands (verified against `1k/1kiss.ps1` and `tools/cmdline/`):
      - `axmol new <Name> -l <cpp|lua> -p <pkg>` (optional `-d <parentDir>`)
-     - `axmol build -p <osx|win32|winuwp|linux|android|ios|tvos|wasm|wasm64> [-a <arm64|x64|armv7>] [-sdk simulator] [-O0|-O1|-O2|-O3] [-c|-configOnly] [-forceConfig] [-xc '-DFOO=ON,-DBAR=OFF'] [-d <projectDir>]`
+     - `axmol -p <osx|win32|winuwp|linux|android|ios|tvos|wasm|wasm64> [-a <arm64|x64|armv7>] [-sdk simulator] [-O0|-O1|-O2|-O3] [-c|-configOnly] [-forceConfig] [-xc '-DFOO=ON,-DBAR=OFF'] [-d <projectDir>]`
      - `axmol run -p <platform> [-a <arch>] [-O0|-O1|-O2|-O3] [-d <projectDir>]`
      - v3 Lua bindings regeneration (from engine root): `./tools/cmdline/axmol genbindings`
    - **Critical flag traps**:
@@ -19,8 +21,8 @@ Keep checks narrow: read the game's `CMakeLists.txt`, `cmake/modules/AXGameEngin
      - `-xc` takes **one** single comma-separated string argument (e.g. `-xc '-DAX_ENABLE_VR=ON,-DAX_PREBUILT_DIR=build'`); never pass multiple space-separated tokens after `-xc`.
 
 2. **When `-forceConfig` is mandatory**
-   - Adding new C++ source files (when globbed by `AXGameSourceSetup.cmake`) or new custom shaders under `app_shaders_dir` (`Source/shaders` in v2, `Source/Shaders` in v3) requires re-running CMake configure (`-forceConfig` in `axmol build`, or explicit `cmake -S . -B <build>`).
-   - Incremental `axmol build` without reconfigure skips newly added shaders, producing missing `Resources/axslc/custom/...` runtime failures even though C++ compilation succeeds.
+   - Adding new C++ source files (when globbed by `AXGameSourceSetup.cmake`) or new custom shaders under `app_shaders_dir` (`Source/shaders` in v2, `Source/Shaders` in v3) requires re-running CMake configure (`-forceConfig` in `axmol`, or explicit `cmake -S . -B <build>`).
+   - Incremental `axmol` without reconfigure skips newly added shaders, producing missing `Resources/axslc/custom/...` runtime failures even though C++ compilation succeeds.
 
 3. **Shader build & packaging rules**
    - Trace `app_shaders_dir` in `<engine>/cmake/Modules/AXBuildHelpers.cmake` to confirm directory case (`shaders` vs `Shaders`), shader extension (`.fsh`/`.vsh` in v2 GLSL vs `_fs.hlsl`/`_vs.hlsl` in v3 HLSL), and output resource key (`custom/<name>`).
@@ -36,4 +38,4 @@ Keep checks narrow: read the game's `CMakeLists.txt`, `cmake/modules/AXGameEngin
    - **macOS re-signing**: Modifying or rebuilding resources inside an `.app` bundle can invalidate ad-hoc signatures; check codesign output if launch fails after resource changes.
    - **Embedded vs external engine**: Never edit files inside a protected engine installation when fixing a game project; confine game fixes to the game's `CMakeLists.txt`, `cmake/modules/`, `Source/`, or `Content/`.
 
-**Verify:** cite exact `file:line` from the project's `CMakeLists.txt` and matched engine's `cmake/Modules/AXBuildHelpers.cmake` / `CMakeOptions.md`. When execution is allowed, run the exact `axmol build` command (with `-forceConfig` if files/shaders were added) and confirm both exit code and packaged outputs; report unverified steps explicitly.
+**Verify:** cite exact `file:line` from the project's `CMakeLists.txt` and matched engine's `cmake/Modules/AXBuildHelpers.cmake` / `CMakeOptions.md`. When execution is allowed, run the exact `axmol` command (with `-forceConfig` if files/shaders were added) and confirm both exit code and packaged outputs; report unverified steps explicitly.

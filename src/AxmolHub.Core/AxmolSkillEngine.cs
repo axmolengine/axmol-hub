@@ -236,10 +236,13 @@ public static class AxmolProjectDigest
             or AxmolEngineStatus.InvalidMetadata)
             return "";
 
+        const string header = "\n\n# Axmol workspace context\n"
+            + "- Cross-platform game code: Axmol is a cross-platform game engine. Keep gameplay, scenes, input, rendering, and asset loading in shared C++/Lua using the project's Axmol APIs. A build target alone does not justify platform-specific code in shared gameplay. For a genuinely platform-specific need, check existing engine and project support first, then isolate any necessary glue in the platform entry point or an adapter. Verify gameplay through real input and rendered output, not a test-only platform bridge.\n"
+            + "- Game builds: read `axmol-build-cmake` via `axmol_skill_read` first. Use `axmol -v` as the only CLI availability check; confirm the project's engine before running `axmol -p <target>` and let 1kiss provision managed dependencies instead of probing individual tools on PATH.\n";
+
         if (!resolution.IsMatched)
         {
-            return "\n\n# Axmol workspace context\n"
-                + resolution.Message + "\n"
+            return header + resolution.Message + "\n"
                 + $"Built-in Axmol workflows (call axmol_skill_read with exact ID): {AxmolSkillCatalog.DigestList()}.";
         }
 
@@ -259,7 +262,7 @@ public static class AxmolProjectDigest
         var target = resolution.Target is not null ? $", target {resolution.Target}" : "";
         var warning = resolution.Warning is not null ? $"\n- Note: {resolution.Warning}" : "";
 
-        return "\n\n# Axmol workspace context\n"
+        return header
             + $"- Source ({kindLabel}): {resolution.EngineRoot}\n"
             + $"- Engine: Axmol {resolution.Version}{rev} — {series}; project: {resolution.ProjectType}{target}.{warning}\n"
             + "- Project assets: Axmol v2/v3 game projects store source resources/assets in Content/ (not Resources/; Resources/ only appears in packaged build outputs).\n"

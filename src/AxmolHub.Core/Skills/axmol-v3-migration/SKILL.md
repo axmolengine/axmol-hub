@@ -36,4 +36,4 @@ Keep lookups narrow and index-first. Call `axmol_api_query` first to locate exac
 3. Read only the exact `file:line` windows returned by `axmol_api_query` (and `extensions/scripting/lua-bindings/MIGRATION.md` when migrating Lua). When writing or migrating v3 shaders, `fs_read` both `<engine>/docs/hlsl-spec.md` and `<engine>/docs/hlsl-faq.md` before editing shader code.
 4. Cite exact target-version `file:line` evidence and produce the minimal, idiomatic patch for the target version.
 
-**Verify:** build the target project with the matching engine's `axmol build` (adding `-forceConfig` if files or shaders were added) and run/test the changed path; clearly separate built, runtime-verified, and not-run steps.
+**Verify:** build the target project with the matching engine's `axmol` (adding `-forceConfig` if files or shaders were added) and run/test the changed path; clearly separate built, runtime-verified, and not-run steps.
