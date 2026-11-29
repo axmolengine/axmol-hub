@@ -23,9 +23,7 @@ internal sealed partial class ChatExecutionCoordinator
 
     private readonly string _dataRoot;
     internal string? AuthRoot { get; set; }
-    internal WorkspaceGuards Guards => GuardsForWorkspace(null);
-    internal WorkspaceGuards GuardsForWorkspace(string? workspaceRoot)
-        => WorkspacePaths.GuardsForWorkspace(_dataRoot, EnginesProvider?.Invoke() ?? [], AuthRoot, workspaceRoot);
+    internal WorkspaceGuards Guards => WorkspacePaths.GuardsForWorkspace(_dataRoot, EnginesProvider?.Invoke() ?? [], AuthRoot);
     private readonly HashSet<string> _compressingConversations = new(StringComparer.Ordinal);
     internal Func<HubReadOnlySnapshot?>? HubSnapshotProvider { get; set; }
     internal Func<IReadOnlyList<EngineEntry>>? EnginesProvider { get; set; }
@@ -346,7 +344,7 @@ internal sealed partial class ChatExecutionCoordinator
         if (normalizedMode == ChatModes.Ask || conversation?.WorkspaceRoot is not { Length: > 0 } root)
             return "";
         var engines = EnginesProvider?.Invoke().ToArray() ?? [];
-        var guards = WorkspacePaths.GuardsForWorkspace(_dataRoot, engines, AuthRoot, root);
+        var guards = WorkspacePaths.GuardsForWorkspace(_dataRoot, engines, AuthRoot);
         var scope = new WorkspaceToolScope(root, guards, _dataRoot, conversation.Id, [], null)
         {
             Sandbox = SandboxOf(conversation, root, guards),
@@ -378,7 +376,7 @@ internal sealed partial class ChatExecutionCoordinator
         var session = Sessions.Registry.Peek(conversationId) ?? Sessions.Registry.Load(conversationId);
         var root = session?.WorkspaceRoot;
         var engines = EnginesProvider?.Invoke().ToArray() ?? [];
-        var guards = WorkspacePaths.GuardsForWorkspace(_dataRoot, engines, AuthRoot, root);
+        var guards = WorkspacePaths.GuardsForWorkspace(_dataRoot, engines, AuthRoot);
         var snapshot = HubSnapshotProvider?.Invoke();
         var screenBridge = ScreenCaptureBridgeProvider is { } screenProvider
             ? screenProvider()
@@ -513,7 +511,7 @@ internal sealed partial class ChatExecutionCoordinator
     }
 
     internal WorkspaceToolScope WorkspaceOnlyScope(string? root)
-        => new(root, GuardsForWorkspace(root), _dataRoot,
+        => new(root, Guards, _dataRoot,
             "", Providers.SensitiveValues(), LogProvider?.Invoke());
 
     private string UpdatePlanTaskStatus(string conversationId, int taskNumber, string status)
@@ -702,7 +700,7 @@ internal sealed partial class ChatExecutionCoordinator
     internal string? DiffForChange(ChangedFile file, string conversationId, out UndoCopyState state, bool wholeFile = false)
     {
         var session = Sessions.Registry.Peek(conversationId) ?? Sessions.Registry.Load(conversationId);
-        var guards = GuardsForWorkspace(session?.WorkspaceRoot);
+        var guards = Guards;
         return ChatChanges.DiffFor(
             file,
             conversationId,

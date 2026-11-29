@@ -888,7 +888,7 @@ public static class HubTexts
         ["ChatWorkspaceMenuClear"] = ("清除工作目录", "Clear the workspace"),
         ["ChatWorkspaceCleared"] = ("已清除工作目录，文件与命令工具将拒答。", "Workspace cleared. The file and command tools will now refuse."),
         ["ChatWorkspaceRejected"] = ("这个目录不能用作工作目录：", "That directory cannot be used as a workspace: "),
-        ["ChatWorkspaceProtected"] = ("这是 Hub 的数据目录、引擎安装目录或 .git，不能作为助手的工作目录。要在会话里读它，用「授权一个目录…」——那是只读的。", "That is Hub's data directory, an engine installation or a .git directory, so it cannot be the assistant's workspace. To read one in a session, use “Grant a folder…” — that grant is read-only."),
+        ["ChatWorkspaceProtected"] = ("这是 Hub 的数据目录、Hub 安装的引擎目录或 .git，不能作为助手的工作目录。要在会话里读它，用「授权一个目录…」——那是只读的。", "That is Hub's data directory, a Hub-managed engine installation or a .git directory, so it cannot be the assistant's workspace. To read one in a session, use “Grant a folder…” — that grant is read-only."),
         // The directories beyond the workspace that this session was granted on a card. Their own words, because a
         // grant is a permission the user gave and must be able to take back — and the count is on the line so the
         // chip's tooltip answers "how much did I open" without being read to the end.
@@ -917,7 +917,7 @@ public static class HubTexts
         ["ChatWorkspaceGrantDoneFormat"] = ("已授权「{0}」，助手现在可以读写它。", "“{0}” is granted: the assistant can read and write there now."),
         // The same answer, narrower, for the three kinds of protected location: the grant is a reading one, and the
         // notice says so at the moment the person makes it rather than at the first refused write.
-        ["ChatWorkspaceGrantReadOnlyFormat"] = ("已授权「{0}」（只读）：这是 Hub 的数据目录、引擎安装目录或 .git，助手可以读它，但不能写。", "“{0}” is granted read-only: that is Hub's data directory, an engine installation or a .git, so the assistant can read it and never write it."),
+        ["ChatWorkspaceGrantReadOnlyFormat"] = ("已授权「{0}」（只读）：这是 Hub 的数据目录、Hub 安装的引擎目录或 .git，助手可以读它，但不能写。", "“{0}” is granted read-only: that is Hub's data directory, a Hub-managed engine installation or a .git, so the assistant can read it and never write it."),
         ["ChatWorkspaceGrantSameFormat"] = ("「{0}」就是本会话的工作目录，不需要授权。", "“{0}” is this session's workspace already, so it needs no grant."),
         ["ChatWorkspaceGrantInsideFormat"] = ("「{0}」在工作目录里面，相对路径已经能到它。", "“{0}” is inside the workspace, so a relative path already reaches it."),
         ["ChatWorkspaceGrantAlreadyFormat"] = ("「{0}」已经授权给本会话了。", "“{0}” is already granted to this session."),

@@ -35,7 +35,7 @@ public sealed partial class ChatWorkspace : IDisposable
         // The store owns the guards: they decide which half a grant is written into as well as how a recovered
         // batch is graded, and the two answers disagreeing is what put a read-only grant back into the writable
         // half on the next save.
-        _sessions.Registry.Store.GuardsProvider = _execution.GuardsForWorkspace;
+        _sessions.Registry.Store.GuardsProvider = () => _execution.Guards;
         _providers.LoadProviders();
     }
     internal Func<HubReadOnlySnapshot?>? HubSnapshotProvider { get => _execution.HubSnapshotProvider; set => _execution.HubSnapshotProvider = value; }

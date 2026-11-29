@@ -1550,7 +1550,7 @@ public partial class ChatPanel : UserControl
                 AppendNotice(Notice("ChatWorkspaceGrantDoneFormat", picked), danger: false);
                 return;
             case GrantVerdict.GrantedReadOnly:
-                AppendNotice(Notice("ChatWorkspaceGrantReadOnlyFormat", picked), danger: true);
+                AppendNotice(Notice("ChatWorkspaceGrantReadOnlyFormat", picked), danger: false);
                 return;
             // The four that answer "you already have it": said plainly and without the danger colour, because
             // nothing went wrong — the folder the person named is simply reachable by another spelling.

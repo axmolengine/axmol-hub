@@ -39,7 +39,7 @@ internal static class AcpChecks
         var dataRoot = Path.Combine(acpRoot, "data");
         Directory.CreateDirectory(workspaceDir);
         Directory.CreateDirectory(dataRoot);
-        var guards = WorkspacePaths.GuardsForWorkspace(dataRoot, [], Path.Combine(dataRoot, "auth"), workspaceDir);
+        var guards = WorkspacePaths.GuardsForWorkspace(dataRoot, [], Path.Combine(dataRoot, "auth"));
         var sandbox = WorkspaceSandbox.For(workspaceDir);
 
         var editInWorkspace = new AcpPermissionRequest(

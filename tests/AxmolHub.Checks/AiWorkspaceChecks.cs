@@ -10,42 +10,60 @@ internal static class AiWorkspaceChecks
         Directory.Delete(directory, recursive: true);
     }
 
-    // The exception must survive a save/reopen without turning the same engine into a writable grant elsewhere.
     private static void CheckLocalEngineWorkspace(string workspace, string hubData)
     {
-        var local = Path.Combine(workspace, "local-engine");
+        var local = Path.Combine(Path.GetDirectoryName(workspace)!, "local-engine");
         var source = Path.Combine(local, "core", "axmol.h");
         Directory.CreateDirectory(Path.GetDirectoryName(source)!);
         File.WriteAllText(source, "// Local source\n");
         var installed = Path.Combine(workspace, "engine-2.11.5");
         EngineEntry[] engines = [new("3.0.0", local), new("2.11.5", installed, "official-lts")];
-        WorkspaceGuards Guards(string? primary) => WorkspacePaths.GuardsForWorkspace(hubData, engines, workspaceRoot: primary);
+        var guards = WorkspacePaths.GuardsForWorkspace(hubData, engines);
 
-        var store = new ConversationStore(hubData) { GuardsProvider = Guards };
+        var store = new ConversationStore(hubData) { GuardsProvider = () => guards };
         var localSession = new Conversation { Id = "local-engine", WorkspaceRoot = local };
         store.Save(localSession);
         var reopened = store.Load(localSession.Id)?.WorkspaceRoot;
-        if (reopened != local || !WorkspacePaths.ResolveRead(reopened, "core/axmol.h", Guards(reopened)).IsAllowed
-            || !WorkspacePaths.ResolveWrite(reopened, "core/axmol.h", Guards(reopened)).IsAllowed
-            || WorkspacePaths.VerifyCommandRoot(reopened, Guards(reopened)) != WorkspacePathVerdict.Allowed
-            || !WorkspacePaths.IsProtected(Path.Combine(local, ".git", "config"), Guards(reopened)))
+        if (reopened != local || !WorkspacePaths.ResolveRead(reopened, "core/axmol.h", guards).IsAllowed
+            || !WorkspacePaths.ResolveWrite(reopened, "core/axmol.h", guards).IsAllowed
+            || WorkspacePaths.VerifyCommandRoot(reopened, guards) != WorkspacePathVerdict.Allowed
+            || !WorkspacePaths.IsProtected(Path.Combine(local, ".git", "config"), guards))
             throw new Exception("A local engine did not reopen as a normal workspace with .git still protected.");
 
-        var other = new WorkspaceSandbox(workspace, [], [local]);
-        if (WorkspacePaths.ResolveWrite(workspace, source, Guards(workspace)).Verdict != WorkspacePathVerdict.ProtectedRoot
-            || WorkspacePaths.ResolveWrite(other, source, Guards(workspace)).Verdict != WorkspacePathVerdict.ReadOnlyRoot
-            || WorkspacePaths.VerifyCommandRoot(other, local, Guards(workspace)) != WorkspacePathVerdict.ReadOnlyRoot
-            || !WorkspacePaths.IsProtected(Path.GetDirectoryName(source)!, Guards(Path.GetDirectoryName(source)))
-            || WorkspacePaths.VerifyCommandRoot(installed, Guards(installed)) != WorkspacePathVerdict.ProtectedRoot)
-            throw new Exception("A parent, subdirectory, grant or Hub install incorrectly inherited the local workspace exception.");
-        Console.WriteLine("PASS: only a local engine selected as the primary workspace is writable, including after reload.");
+        var ungranted = WorkspaceSandbox.For(workspace);
+        var (verdict, full, _) = WorkspacePaths.ClassifyGrant(ungranted, guards, local);
+        if (verdict != GrantVerdict.Granted
+            || WorkspacePaths.ResolveRead(ungranted, source, guards).Verdict != WorkspacePathVerdict.OutsideRoots
+            || WorkspacePaths.ResolveWrite(ungranted, source, guards).Verdict != WorkspacePathVerdict.OutsideRoots
+            || WorkspacePaths.ClassifyGrant(ungranted, guards, installed).Verdict != GrantVerdict.GrantedReadOnly
+            || WorkspacePaths.VerifyCommandRoot(installed, guards) != WorkspacePathVerdict.ProtectedRoot)
+            throw new Exception("Local imports did not follow normal authorization or Hub-managed installs lost protection.");
 
-        // Revoking the external engine must close both the skill lookup and a search from its readable parent.
+        var grantSession = new Conversation { Id = "engine-grant", WorkspaceRoot = workspace, GrantedRoots = [full] };
+        store.Save(grantSession);
+        var saved = store.Load(grantSession.Id)!;
+        var other = new WorkspaceSandbox(saved.WorkspaceRoot, saved.GrantedRoots, saved.ReadOnlyRoots);
+        if (!WorkspacePaths.ResolveWrite(other, source, guards).IsAllowed
+            || WorkspacePaths.VerifyCommandRoot(other, local, guards) != WorkspacePathVerdict.Allowed)
+            throw new Exception("A local engine's writable grant did not survive reopening the session.");
+
+        grantSession.GrantedRoots = [];
+        grantSession.ReadOnlyRoots = [local];
+        store.Save(grantSession);
+        saved = store.Load(grantSession.Id)!;
+        var oldGrant = new WorkspaceSandbox(saved.WorkspaceRoot, saved.GrantedRoots, saved.ReadOnlyRoots);
+        if (!WorkspacePaths.ResolveRead(oldGrant, source, guards).IsAllowed
+            || WorkspacePaths.ResolveWrite(oldGrant, source, guards).Verdict != WorkspacePathVerdict.ReadOnlyRoot
+            || WorkspacePaths.VerifyCommandRoot(oldGrant, local, guards) != WorkspacePathVerdict.ReadOnlyRoot)
+            throw new Exception("An existing read-only grant for a local engine was lost or upgraded on reload.");
+        Console.WriteLine("PASS: local engines use ordinary workspace and grant rules, including after reload.");
+
+        // Without a grant, the external engine must stay out of skill lookup and workspace search.
         File.WriteAllText(Path.Combine(workspace, "CMakeLists.txt"), "# game\n");
         StateStore.LockProject(new ProjectEntry { Path = workspace, Version = engines[0].Version, Channel = engines[0].Channel });
         File.WriteAllText(Path.Combine(local, "core", "axmolver.h.in"), "#define AX_VERSION_MAJOR 3\n#define AX_VERSION_MINOR 0\n#define AX_VERSION_PATCH 0\n");
         File.WriteAllText(Path.Combine(local, "CMakeLists.txt"), "# PRIVATE_SENTINEL\n");
-        var scope = new WorkspaceToolScope(workspace, Guards(workspace), hubData, "skills", [], null) { Engines = engines };
+        var scope = new WorkspaceToolScope(workspace, guards, hubData, "skills", [], null) { Engines = engines };
         const string skill = "axmol-sprite-shader";
         var revoked = new WorkspaceTools(scope);
         var granted = new WorkspaceTools(scope with { Sandbox = other });
@@ -104,9 +122,10 @@ internal static class AiWorkspaceChecks
         if (!refreshedQuery.Contains("freshly indexed") || !refreshedQuery.Contains("core/2d/Sprite.h:5"))
             throw new Exception("Editing a local engine header did not invalidate the cached Axmol API index.");
 
-        var partial = new WorkspaceTools(scope with { Sandbox = new(workspace, [], [Path.Combine(local, "core")]) });
-        if (!partial.SearchText("Local source", "axmol.h").Contains(":1: // Local source")
-            || partial.SearchText("PRIVATE_SENTINEL", "CMakeLists.txt").Contains(":1: # PRIVATE_SENTINEL"))
+        var core = Path.Combine(local, "core");
+        var partial = new WorkspaceTools(scope with { Sandbox = new(workspace, [core], []) });
+        if (!partial.SearchText("Local source", "axmol.h", path: core).Contains(":1: // Local source")
+            || partial.SearchText("PRIVATE_SENTINEL", "CMakeLists.txt", path: local).Contains(":1: # PRIVATE_SENTINEL"))
             throw new Exception("A narrow engine grant must be searchable without opening its siblings.");
         // Engine-root checkout with narrow grant must not index unauthorized sibling extensions.
         var narrowCheckout = new WorkspaceTools(scope with

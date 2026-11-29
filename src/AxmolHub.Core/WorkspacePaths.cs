@@ -628,16 +628,11 @@ public static class WorkspacePaths
         }
     }
 
-    /// <summary>A local import is writable as primary workspace only, not through another workspace or grant.
-    /// Omit just the matching registration; the data, auth, Git and other engine guards still apply.</summary>
+    /// <summary>Protect Hub-managed installations. Local imports are ordinary source directories, subject
+    /// to the same workspace and grant boundaries as any other directory.</summary>
     public static WorkspaceGuards GuardsForWorkspace(string? dataRoot, IEnumerable<EngineEntry> engines,
-        string? authRoot = null, string? workspaceRoot = null)
-    {
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return new(dataRoot, [.. engines
-            .Where(engine => !engine.IsLocalImport || !SameRoot(engine.Path, workspaceRoot, comparison))
-            .Select(engine => engine.Path)], authRoot);
-    }
+        string? authRoot = null)
+        => new(dataRoot, [.. engines.Where(engine => !engine.IsLocalImport).Select(engine => engine.Path)], authRoot);
 
     public static bool IsProtected(string fullPath, WorkspaceGuards guards)
         => ProtectedLocationOf(fullPath, guards) is not null;
@@ -980,7 +975,7 @@ public static class WorkspacePaths
             + "call fs_request_access with that file's absolute path. If it named neither, work inside the workspace. Do "
             + "not retry another spelling of this path.",
         WorkspacePathVerdict.ProtectedRoot =>
-            $"Refused: '{detail}' is inside a protected location (the Hub data directory, an engine installation "
+            $"Refused: '{detail}' is inside a protected location (the Hub data directory, a Hub-managed engine installation "
             + "or a .git directory) and this session holds no grant for it. Reading one of those is worth asking "
             + "for: fs_request_access with its absolute path opens the whole place read-only, and fs_request_access with "
             + "one file's absolute path opens just that file read-only — one card, this session. Writing there stays "
