@@ -386,7 +386,11 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
                     var raw = started.Remove(info.CallId, out var begun)
                         ? await begun.ConfigureAwait(false)
                         : await context.Function.InvokeAsync(context.Arguments, token).ConfigureAwait(false);
-                    token.ThrowIfCancellationRequested();
+                    // An interrupted repeat_click returns the number of pairs already sent. Keep that
+                    // result in the transcript on Stop, but never resume the cancelled tool/model loop.
+                    var recordOnStop = token.IsCancellationRequested && info.Name == ToolNames.ComputerUse
+                        && raw is string report && report.StartsWith(GoalProgress.ComputerRepeatClickInterrupted, StringComparison.Ordinal);
+                    if (!recordOnStop) token.ThrowIfCancellationRequested();
                     // Capped once, here, so the transcript records exactly what the model was shown. Two
                     // renderings of one result is how a replayed conversation diverges from the run that
                     // produced it — and an uncapped result can push the whole window out on its own.
@@ -398,6 +402,7 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
                     if (failed) failedCallIds.Add(info.CallId);
                     if (onToolCompleted is not null)
                         await onToolCompleted(info, text, failed).ConfigureAwait(false);
+                    if (recordOnStop) token.ThrowIfCancellationRequested();
                     return text;
                 }
                 catch (OperationCanceledException)

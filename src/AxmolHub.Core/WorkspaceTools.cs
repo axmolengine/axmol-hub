@@ -979,8 +979,11 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         return null;
     }
 
-    private string CaptureScreenCore(string target, bool fullscreen = false, int process_id = 0)
+    private string CaptureScreenCore(string target, bool fullscreen = false, int process_id = 0,
+        (CapturableWindow Window, ComputerPointerAnchor Point)? move = null, Func<bool>? stillAuthorized = null)
     {
+        const string changed = "Refused: Computer Use permission changed. No image was attached.";
+        if (stillAuthorized?.Invoke() == false) return changed;
         if (fullscreen)
             return "Refused: Computer Use only captures a named application window. Name the app and use computer_use with action=screenshot; do not capture the whole display.";
         if (string.IsNullOrWhiteSpace(target))
@@ -1051,10 +1054,16 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
             return "Refused: this session has no attachment storage to write the frame into. Ask the user for a "
                    + "screenshot; do not retry the capture.";
 
+        if (stillAuthorized?.Invoke() == false) return changed;
         var image = store.SaveImage(context.ConversationId, frame.Png);
         context.RecordFrames?.Invoke([image]);
-        var observation = context.ComputerObservation?.Invoke().Record(window!, frame);
+        var point = move is { } moved && ComputerUseTarget.FromWindow(moved.Window)?.Matches(window) == true
+            && moved.Window.Left == window!.Left && moved.Window.Top == window.Top
+            && moved.Window.Width == window.Width && moved.Window.Height == window.Height ? moved.Point : (ComputerPointerAnchor?)null;
+        var observation = context.ComputerObservation?.Invoke().Record(window!, frame, point);
         return $"frame_id={observation ?? "unavailable"}; image={frame.Width}×{frame.Height}; "
+               + (point is not null && observation is not null
+                   ? "repeat_click can use this move frame without x/y if the cursor stays at the move point. " : "")
                + $"input area: full image; image pixels map to window {window!.Width}×{window.Height}. "
                + $"Use frame_id for one input only, then observe again. Captured {what} with {backend.Label} — {frame.Width}×{frame.Height}, {image.Bytes} bytes, stored as "
                + $"{image.File}. The picture is attached to this result as an image: say what is on it, and do not "
@@ -1064,35 +1073,40 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
     [Description("Observe or operate a named window. One application-session permission covers its existing and newly created windows, never other apps. "
                  + "Ordinary host-verified actions run continuously; sensitive or unclassified actions require confirmation. "
                  + "Coordinates use latest screenshot pixels. Each input consumes frame_id; inspect the returned image before continuing. "
+                 + "On Windows, repeat_click needs explicit continuous interaction consent and the latest frame returned by move. "
+                 + "It never moves the cursor. Do not substitute shell scripts or window messages for repeat_click. "
                  + "No desktop-wide control. Never replay partially delivered input.")]
     internal string ComputerUse(
         [Description("The visible application/window title to locate. Authorization follows its owning application, not the title.")] string application,
-        [Description("screenshot, click, double_click, move, drag, type, press_key, or scroll. Extended mouse and modifier actions support Windows, macOS and Linux X11.")] string action,
-        [Description("Image-pixel x for pointer actions; -1 with y=-1 uses window center for scroll.")] int x = -1,
-        [Description("Image-pixel y for pointer actions.")] int y = -1,
+        [Description("screenshot, click, double_click, repeat_click (Windows only), move, drag, type, press_key, or scroll.")] string action,
+        [Description("Image-pixel x for pointer actions. Omit for repeat_click. -1 with y=-1 uses window center for scroll.")] int x = -1,
+        [Description("Image-pixel y for pointer actions. Omit for repeat_click.")] int y = -1,
         [Description("Text to type, up to 1000 characters.")] string? text = null,
         [Description("Key name for press_key, such as Enter, Tab, Escape, or an A-Z/0-9 key.")] string? key = null,
         [Description("Vertical scroll amount; positive scrolls up, negative down, from -10 to 10.")] int scroll = 0,
         [Description("Narrow the target to this process id when titles are ambiguous.")] int process_id = 0,
-        [Description("frame_id from the latest screenshot; required for every input.")] string? frame_id = null,
+        [Description("frame_id from the latest screenshot; required for every input. For repeat_click use the frame returned by move.")] string? frame_id = null,
         [Description("Drag end x in screenshot pixels.")] int end_x = -1,
         [Description("Drag end y in screenshot pixels.")] int end_y = -1,
-        [Description("Drag duration, 100 to 3000 milliseconds.")] int duration_ms = 400,
+        [Description("Drag duration, 100 to 3000 ms (default 400). For repeat_click required: greater than interval_ms and at most 180000 ms.")] int? duration_ms = null,
         [Description("press_key modifiers: control, alt, shift; command is macOS-only and is not substituted on Windows. All keys are released within this call.")] string[]? modifiers = null,
         [Description("Horizontal scroll steps, -10 to 10; positive scrolls left.")] int horizontal_scroll = 0,
+        [Description("Required for repeat_click: minimum delay between clicks, at least 50 ms and less than duration_ms.")] int interval_ms = 0,
         CancellationToken cancellationToken = default)
     {
-        if (WaitForComputerControl(cancellationToken) is { } waitRefusal) return waitRefusal;
         var app = ComputerUseGrants.NormalizeTitle(application);
         if (app.Length is 0 or > 256)
             return "Refused: Computer Use needs one application window title, no more than 256 characters. Do not retry without a title.";
         var normalizedAction = (action ?? "").Trim().ToLowerInvariant();
+        var repeat = normalizedAction == "repeat_click";
         var request = new ComputerActionRequest(normalizedAction, x, y, text, key, scroll, cancellationToken)
         {
-            EndX = end_x, EndY = end_y, DurationMs = duration_ms,
+            EndX = end_x, EndY = end_y, DurationMs = duration_ms ?? (repeat ? 0 : 400), IntervalMs = interval_ms,
             Modifiers = modifiers ?? [], HorizontalScroll = horizontal_scroll,
         };
         if (ComputerInput.Validate(request) is { } invalid) return invalid;
+        if (repeat && context.ComputerUse?.SupportsRepeatClick != true) return ComputerInput.RepeatClickUnsupported;
+        if (!repeat && WaitForComputerControl(cancellationToken) is { } waitRefusal) return waitRefusal;
 
         cancellationToken.ThrowIfCancellationRequested();
         using var lease = ComputerDesktop.TryEnter();
@@ -1102,6 +1116,11 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         if (!backend.Available) return backend.Refusal!;
         if (context.Screen is not { } host)
             return $"Refused: Computer Use cannot enumerate or capture application windows on this {backend.Label} build. Ask the user to operate the app manually.";
+
+        var controlVersion = context.ComputerControlVersion?.Invoke() ?? 0;
+        var repeatDecision = repeat ? context.ComputerInputDecision?.Invoke() : null;
+        if (repeat && repeatDecision is not { Risk: ComputerRisk.Allow, Capability: ComputerCapabilities.Interact })
+            return $"Refused: {repeatDecision?.Reason ?? ComputerInput.RepeatClickPermissionRequired} No clicks were sent.";
 
         CapturableWindow target;
         try
@@ -1117,13 +1136,12 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
 
         if (context.ComputerUse is not { } operations)
             return $"Refused: this {backend.Label} build can capture windows but has no input-control backend. Ask the user to perform this action.";
-        var decision = context.ComputerInputDecision?.Invoke();
+        var decision = repeatDecision ?? context.ComputerInputDecision?.Invoke();
         if (decision?.Risk != ComputerRisk.Allow)
             return "Refused: " + (decision?.Reason ?? "This host has no live input authorization evaluator.")
                 + " No input was sent. Observe again before requesting another action.";
         if (context.ComputerObservation?.Invoke() is not { } observations)
             return "Refused: this host cannot bind input to a screenshot.";
-        var controlVersion = context.ComputerControlVersion?.Invoke() ?? 0;
         bool StillAuthorized() => (context.ComputerControlVersion?.Invoke() ?? 0) == controlVersion
             && context.ApprovedComputerTarget?.Invoke()?.Matches(target) == true;
         // Verify before activation: Hub's approval card deactivates the target and activation changes its chrome.
@@ -1157,13 +1175,29 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         cancellationToken.ThrowIfCancellationRequested();
         ComputerDesktop.Invalidate();
         var deliveryStarted = !operations.ReportsInputDelivery;
+        ComputerPointerAnchor? moved = null;
+        var clickPairs = 0;
         var refusal = operations.Operate(target, mapped with
         {
             VerifyObservation = VerifyObservation, StillAuthorized = StillAuthorized, PermissionVersion = controlVersion,
             ExplicitlyApproved = context.ComputerSensitiveInputApproved?.Invoke() == true,
             InputDeliveryStarted = () => deliveryStarted = true,
             InputVerification = decision.Verification, GenericInteraction = decision.GenericInteraction,
+            Capabilities = decision.Capability,
+            MoveCompleted = (mouseX, mouseY) => moved = new(mouseX, mouseY),
+            RepeatClicksSent = count => clickPairs = count,
         });
+        if (repeat)
+        {
+            if (refusal is not null) context.RecordComputerFailure?.Invoke();
+            var repeatSummary = (refusal is null ? "Input delivered (repeat_click);" : GoalProgress.ComputerRepeatClickInterrupted)
+                + $" sent {clickPairs} complete mouse down/up pair(s). Application outcome is unverified. "
+                + (refusal is null ? "Stopped at the requested duration. Inspect the returned frame before deciding success." : refusal
+                    + (deliveryStarted ? " [partial-input] Do not replay automatically." : " [not-sent] No mouse input was sent."));
+            return !cancellationToken.IsCancellationRequested && StillAuthorized()
+                ? repeatSummary + "\n" + CaptureScreenCore(app, process_id: process_id, stillAuthorized: StillAuthorized)
+                : repeatSummary;
+        }
         if (refusal is not null)
         {
             context.RecordComputerFailure?.Invoke();
@@ -1175,7 +1209,9 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         // Input delivery is not evidence that the intended application operation succeeded.
         cancellationToken.ThrowIfCancellationRequested();
         var processing = operations.WaitForProcessing?.Invoke(target, StillAuthorized, cancellationToken);
-        var observed = CaptureScreenCore(app, process_id: process_id);
+        var observed = moved is { } point
+            ? CaptureScreenCore(app, process_id: process_id, move: (target, point), stillAuthorized: StillAuthorized)
+            : CaptureScreenCore(app, process_id: process_id);
         var verificationLabel = decision.GenericInteraction
             ? " Generic window-scoped delivery; semantic target and application result were not verified." : "";
         return $"Input delivered ({normalizedAction}); application outcome is unverified.{verificationLabel} Inspect the new frame before deciding success."

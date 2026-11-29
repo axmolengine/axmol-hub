@@ -1,20 +1,22 @@
 namespace AxmolHub.Core;
 
+internal readonly record struct ComputerPointerAnchor(int X, int Y);
+
 /// <summary>Ephemeral observation, never restored from a transcript after restart.</summary>
 internal sealed class ComputerUseObservation
 {
     private readonly object _gate = new();
     private Observation? _latest;
     private sealed record Observation(string Id, ComputerUseTarget Target, int Left, int Top,
-        int Width, int Height, int PixelWidth, int PixelHeight, long Generation, long RecordedAt);
+        int Width, int Height, int PixelWidth, int PixelHeight, long Generation, long RecordedAt, ComputerPointerAnchor? MovePoint);
 
-    internal string Record(CapturableWindow window, CapturedFrame frame)
+    internal string Record(CapturableWindow window, CapturedFrame frame, ComputerPointerAnchor? movePoint = null)
     {
         lock (_gate)
         {
             var id = Guid.NewGuid().ToString("N");
             _latest = new Observation(id, ComputerUseTarget.FromWindow(window)!, window.Left, window.Top,
-                window.Width, window.Height, frame.Width, frame.Height, ComputerDesktop.Generation, Environment.TickCount64);
+                window.Width, window.Height, frame.Width, frame.Height, ComputerDesktop.Generation, Environment.TickCount64, movePoint);
             return id;
         }
     }
@@ -42,6 +44,12 @@ internal sealed class ComputerUseObservation
             };
             if (refusal is not null) return null;
             var p = _latest!;
+            if (request.Action == "repeat_click")
+            {
+                if (p.MovePoint is { } point) return request with { RepeatPoint = point };
+                refusal = "repeat_click needs the latest frame returned by a successful move in this window.";
+                return null;
+            }
             bool Inside(int x, int y) => x >= 0 && y >= 0 && x < p.PixelWidth && y < p.PixelHeight;
             var pointer = request.Action is "click" or "double_click" or "move" or "drag" or "scroll";
             var x = request.X; var y = request.Y;

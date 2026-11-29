@@ -1350,7 +1350,9 @@ public partial class ChatPanel
         };
         var interactionHint = new TextBlock
         {
-            Text = HubStrings.Get(portal ? "PortalInteractionHint" : "ComputerUseInteractionHint"), Classes = { "muted" },
+            Text = HubStrings.Get(portal ? "PortalInteractionHint" : "ComputerUseInteractionHint")
+                + (!portal && OperatingSystem.IsWindows() ? "\n" + HubStrings.Get("ComputerUseRepeatClickHint") : ""),
+            Classes = { "muted" },
             TextWrapping = TextWrapping.Wrap,
         };
         if (turn.ApprovalComputerTask && (portal || !input && (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() && !LinuxWaylandRemoteDesktop.IsWayland)))

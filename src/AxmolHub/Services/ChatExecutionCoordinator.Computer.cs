@@ -73,7 +73,7 @@ internal sealed partial class ChatExecutionCoordinator
             System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
             {
                 request.Action, request.X, request.Y, request.Text, request.Key, request.Scroll,
-                request.EndX, request.EndY, request.DurationMs, request.Modifiers, request.HorizontalScroll,
+                request.EndX, request.EndY, request.DurationMs, request.IntervalMs, request.Modifiers, request.HorizontalScroll,
             }))));
     }
 
@@ -161,6 +161,14 @@ internal sealed partial class ChatExecutionCoordinator
             var request = ComputerInput.Parse(json);
             if (request is null) return new(ComputerRisk.Deny, "Invalid action JSON or parameter types.");
             if (ComputerInput.Validate(request) is { } invalid) return new(ComputerRisk.Deny, invalid);
+            var control = ComputerControlFor(id);
+            var capabilities = control?.Capabilities ?? ComputerCapabilities.None;
+            if (request.Action == "repeat_click")
+            {
+                if (!bridge.SupportsRepeatClick) return new(ComputerRisk.Deny, ComputerInput.RepeatClickUnsupported);
+                if ((capabilities & ComputerCapabilities.Interact) == 0)
+                    return new(ComputerRisk.Deny, ComputerInput.RepeatClickPermissionRequired);
+            }
             using var doc = JsonDocument.Parse(json!);
             var frame = doc.RootElement.TryGetProperty("frame_id", out var value) ? value.GetString() : null;
             if (!_computerObservations.TryGetValue(id, out var observation))
@@ -169,8 +177,6 @@ internal sealed partial class ChatExecutionCoordinator
             if (mapped is null) return new(ComputerRisk.Deny, "[observation-invalid] " + refusal);
             if (bridge.Preflight?.Invoke(window, mapped) is { } preflight)
                 return new(ComputerRisk.Deny, preflight);
-            var control = ComputerControlFor(id);
-            var capabilities = control?.Capabilities ?? ComputerCapabilities.None;
             var decision = bridge.AssessRisk?.Invoke(window, mapped with
                 { PermissionVersion = control?.Version ?? 0, Capabilities = capabilities })
                 ?? ComputerRiskDecision.Unknown;

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AxmolHub.Core;
@@ -10,7 +11,7 @@ namespace AxmolHub;
 internal static partial class WindowsComputerUse
 {
     internal static ComputerUseBridge InputBridge() => new(Operate)
-    { AssessRisk = AssessRisk, ReportsInputDelivery = true, Preflight = Preflight, WaitForProcessing = WaitForProcessing };
+    { AssessRisk = AssessRisk, ReportsInputDelivery = true, SupportsRepeatClick = true, Preflight = Preflight, WaitForProcessing = WaitForProcessing };
 
     private static string? Preflight(CapturableWindow window, ComputerActionRequest request)
     {
@@ -21,6 +22,7 @@ internal static partial class WindowsComputerUse
         if (ComputerUseTarget.FromWindow(window) is not { } target || !WindowMatches(window, target))
             return "Refused [target-changed]: window closed, moved, resized or changed owner. Observe again.";
         var foreground = GetForegroundWindow();
+        if (request.Action == "repeat_click") return CheckRepeatPoint(window, request, foreground);
         if (foreground != window.Handle && !CanHandOff(foreground, target))
             return "Refused [user-takeover]: another application has the foreground. Select Hub or the target and observe again.";
         if (request.Action is "click" or "double_click" or "move" or "drag" or "scroll")
@@ -65,8 +67,9 @@ internal static partial class WindowsComputerUse
 
     private static string? Operate(CapturableWindow window, ComputerActionRequest request)
     {
-        request.Cancellation.ThrowIfCancellationRequested();
         if (!OperatingSystem.IsWindows()) return "Refused: Windows input is unavailable on this host.";
+        if (request.Action == "repeat_click") return RepeatClick(window, request);
+        request.Cancellation.ThrowIfCancellationRequested();
         if (Preflight(window, request) is { } preflight) return preflight;
         var target = ComputerUseTarget.FromWindow(window)!;
         // Approval deactivates the app, so verify before handing focus back and changing its chrome.
@@ -102,6 +105,70 @@ internal static partial class WindowsComputerUse
         // SendInput does not reset the keyboard state. Never borrow a person's held shortcut or mouse button.
         if (AnyKeyHeld()) return "Refused: a keyboard key or mouse button is already held. Release it and observe again.";
         return Deliver(window, request, Authorized);
+    }
+
+    private static string? CheckRepeatPoint(CapturableWindow window, ComputerActionRequest request, nint foreground)
+    {
+        if (foreground != window.Handle) return "Stopped: the observed window is no longer foreground.";
+        if (request.RepeatPoint is not { } point || point.X < window.Left || point.Y < window.Top
+            || point.X >= (long)window.Left + window.Width || point.Y >= (long)window.Top + window.Height)
+            return "Stopped: the observed move point is missing or outside the window.";
+        var screenPoint = new Point { X = point.X, Y = point.Y };
+        if (!PointerAt(screenPoint)) return "Stopped: the cursor moved away from the observed move point.";
+        if (!OwnsPoint(window, screenPoint)) return "Stopped: the cursor no longer hits the observed window.";
+        return null;
+    }
+
+    private static string? RepeatClick(CapturableWindow window, ComputerActionRequest request)
+    {
+        const string cancelled = "Stopped: repeat_click was cancelled.";
+        if (request.Cancellation.IsCancellationRequested) return cancelled;
+        if (request.Capabilities != ComputerCapabilities.Interact || request.InputVerification is null)
+            return "Refused: " + ComputerInput.RepeatClickPermissionRequired;
+        if (Preflight(window, request) is { } preflight) return preflight;
+        var target = ComputerUseTarget.FromWindow(window)!;
+        var point = request.RepeatPoint!.Value;
+        string? Check()
+        {
+            if (request.Cancellation.IsCancellationRequested) return cancelled;
+            if (request.StillAuthorized?.Invoke() != true) return "Stopped: continuous interaction was paused, revoked or changed.";
+            if (!WindowMatches(window, target)) return "Stopped: the observed window moved, resized, closed or changed owner.";
+            return CheckRepeatPoint(window, request, GetForegroundWindow());
+        }
+        try
+        {
+            if (request.VerifyObservation?.Invoke() != true) return "Stopped: the observed target or permission could not be verified.";
+        }
+        catch (OperationCanceledException) when (request.Cancellation.IsCancellationRequested) { return cancelled; }
+
+        // Start the duration immediately before the click loop, after the first risk check. Subsequent
+        // checks count against that duration. Never send a burst to catch up after a slow check or wait.
+        var clock = new Stopwatch();
+        var duration = TimeSpan.FromMilliseconds(request.DurationMs);
+        var interval = TimeSpan.FromMilliseconds(request.IntervalMs);
+        var count = 0;
+        while (clock.Elapsed < duration)
+        {
+            if (Check() is { } stopped) return stopped;
+            if (!RepeatHitAllowed(window, point, request.GenericInteraction))
+                return "Stopped: the current hit requires individual confirmation or could not be verified.";
+            if (AnyKeyHeld()) return "Stopped: a keyboard key or mouse button is held.";
+            if (Check() is { } changed) return changed;
+            if (!clock.IsRunning) clock.Start();
+            if (clock.Elapsed >= duration) break;
+            var clickedAt = clock.Elapsed;
+            if (!LeftClick(request)) return InputRefusal();
+            request.RepeatClicksSent?.Invoke(++count);
+            var next = clickedAt + interval;
+            var until = next < duration ? next : duration;
+            while (clock.Elapsed < until)
+            {
+                if (Check() is { } interrupted) return interrupted;
+                var remaining = Math.Min(15, (until - clock.Elapsed).TotalMilliseconds);
+                if (remaining > 0 && request.Cancellation.WaitHandle.WaitOne((int)Math.Ceiling(remaining))) return cancelled;
+            }
+        }
+        return Check();
     }
 
     private static bool ValidUnicode(string text)
@@ -166,13 +233,6 @@ internal static partial class WindowsComputerUse
     {
         bool Inside(int x, int y) => x >= 0 && y >= 0 && x < window.Width && y < window.Height;
         Point At(int x, int y) => new() { X = window.Left + x, Y = window.Top + y };
-        bool OwnsPoint(Point point)
-        {
-            var hit = WindowFromPoint(point);
-            GetWindowThreadProcessId(hit, out var pid);
-            return pid == window.ProcessId && GetAncestor(hit, 2) == window.Handle;
-        }
-        bool PointerAt(Point point) => GetCursorPos(out var current) && current.X == point.X && current.Y == point.Y;
         bool Wait(int ms)
         {
             if (r.Cancellation.WaitHandle.WaitOne(ms)) r.Cancellation.ThrowIfCancellationRequested();
@@ -180,13 +240,11 @@ internal static partial class WindowsComputerUse
         }
         bool Move(Point point)
         {
-            if (!authorized() || !OwnsPoint(point)) return false;
+            if (!authorized() || !OwnsPoint(window, point)) return false;
             if (!SetCursorPos(point.X, point.Y)) return false;
             r.InputDeliveryStarted?.Invoke();
-            return authorized() && PointerAt(point) && OwnsPoint(point);
+            return authorized() && PointerAt(point) && OwnsPoint(window, point);
         }
-        bool SendMouse(uint flags, int data = 0)
-            => Send([new Input { Type = 0, Data = new InputUnion { Mouse = new MouseInput { Flags = flags, MouseData = unchecked((uint)data) } } }], r);
         bool SendKey(ushort key, bool up)
             => Send([Keyboard(key, 0, (up ? KeyUp : 0) | (IsExtended(key) ? ExtendedKey : 0))], r);
 
@@ -195,24 +253,29 @@ internal static partial class WindowsComputerUse
             if (!Inside(r.X, r.Y) || r.Action == "drag" && !Inside(r.EndX, r.EndY))
                 return "Refused: pointer coordinates, including the drag endpoint, must stay inside the observed window.";
             var point = At(r.X, r.Y);
-            if (!authorized() || !OwnsPoint(point) || r.Action == "drag" && !OwnsPoint(At(r.EndX, r.EndY)))
+            if (!authorized() || !OwnsPoint(window, point) || r.Action == "drag" && !OwnsPoint(window, At(r.EndX, r.EndY)))
                 return "Refused: the target point is occluded or the window lost authorization or focus.";
             if (r.InputVerification is AutomationVerification { Capability: ComputerCapabilities.SelectText or ComputerCapabilities.Scroll } browsing)
             {
                 if (!GetCursorPos(out var originalPointer)) return "Refused: Windows could not read the pointer.";
-                return browsing.Browse(() => authorized() && PointerAt(originalPointer) && OwnsPoint(point)
-                    && (r.Action != "drag" || OwnsPoint(At(r.EndX, r.EndY))), r.InputDeliveryStarted);
+                return browsing.Browse(() => authorized() && PointerAt(originalPointer) && OwnsPoint(window, point)
+                    && (r.Action != "drag" || OwnsPoint(window, At(r.EndX, r.EndY))), r.InputDeliveryStarted);
             }
             if (!Move(point)) return Interrupted;
-            if (r.Action == "move") return null;
-            bool PointerReady() => authorized() && PointerAt(point) && OwnsPoint(point);
+            if (r.Action == "move")
+            {
+                // Move already verified that the system cursor reached this screen point.
+                r.MoveCompleted?.Invoke(point.X, point.Y);
+                return null;
+            }
+            bool PointerReady() => authorized() && PointerAt(point) && OwnsPoint(window, point);
             if (!PointerReady()) return Interrupted;
             if (r.Action == "scroll")
             {
-                if (r.Scroll != 0 && !SendMouse(0x0800, r.Scroll * 120)) return InputRefusal();
+                if (r.Scroll != 0 && !SendMouse(r, 0x0800, r.Scroll * 120)) return InputRefusal();
                 if (!PointerReady()) return Interrupted;
                 // Windows HWHEEL is positive right; the tool contract is positive left.
-                if (r.HorizontalScroll != 0 && !SendMouse(0x1000, -r.HorizontalScroll * 120)) return InputRefusal();
+                if (r.HorizontalScroll != 0 && !SendMouse(r, 0x1000, -r.HorizontalScroll * 120)) return InputRefusal();
                 return null;
             }
             if (r.Action == "drag")
@@ -226,7 +289,7 @@ internal static partial class WindowsComputerUse
                     else
                     {
                         attempted = true;
-                        if (!SendMouse(LeftDown)) result = InputRefusal();
+                        if (!SendMouse(r, LeftDown)) result = InputRefusal();
                         else
                         {
                             var steps = Math.Clamp(r.DurationMs / 20, 5, 150);
@@ -241,7 +304,7 @@ internal static partial class WindowsComputerUse
                         }
                     }
                 }
-                finally { if (attempted) released = SendMouse(LeftUp); }
+                finally { if (attempted) released = SendMouse(r, LeftUp); }
                 if (!released) return (result is null ? "" : result + " ") + InputRefusal();
                 return result;
             }
@@ -249,11 +312,7 @@ internal static partial class WindowsComputerUse
             for (var click = 0; click < count; click++)
             {
                 if (!PointerReady()) return Interrupted;
-                var down = false;
-                var up = false;
-                try { down = SendMouse(LeftDown); }
-                finally { up = SendMouse(LeftUp); }
-                if (!down || !up) return InputRefusal();
+                if (!LeftClick(r)) return InputRefusal();
                 if (click + 1 < count && (!Wait((int)Math.Min(50u, Math.Max(1u, GetDoubleClickTime() / 4))) || !PointerReady()))
                     return Interrupted;
             }
@@ -349,6 +408,27 @@ internal static partial class WindowsComputerUse
         // without reading or replacing the clipboard and without replaying the shortcut.
         if (virtualKey == 'C' && r.Modifiers.Contains("control") && !Wait(100)) return Interrupted;
         return null;
+    }
+
+    private static bool OwnsPoint(CapturableWindow window, Point point)
+    {
+        var hit = WindowFromPoint(point);
+        GetWindowThreadProcessId(hit, out var pid);
+        return pid == window.ProcessId && GetAncestor(hit, 2) == window.Handle;
+    }
+
+    private static bool PointerAt(Point point) => GetCursorPos(out var current) && current.X == point.X && current.Y == point.Y;
+
+    private static bool SendMouse(ComputerActionRequest request, uint flags, int data = 0)
+        => Send([new Input { Type = 0, Data = new InputUnion { Mouse = new MouseInput { Flags = flags, MouseData = unchecked((uint)data) } } }], request);
+
+    private static bool LeftClick(ComputerActionRequest request)
+    {
+        var down = false;
+        var up = false;
+        try { down = SendMouse(request, LeftDown); }
+        finally { if (down) up = SendMouse(request, LeftUp); }
+        return down && up;
     }
 
     private static bool AnyKeyHeld()

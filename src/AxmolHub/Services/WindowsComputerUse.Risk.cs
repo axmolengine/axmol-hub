@@ -20,6 +20,14 @@ internal static partial class WindowsComputerUse
     private static ComputerRiskDecision AssessRisk(CapturableWindow window, ComputerActionRequest request)
     {
         if (ComputerInput.Validate(request) is { } invalid) return new(ComputerRisk.Deny, invalid);
+        if (request.Action == "repeat_click")
+        {
+            if ((request.Capabilities & ComputerCapabilities.Interact) == 0)
+                return new(ComputerRisk.Deny, ComputerInput.RepeatClickPermissionRequired);
+            if (request.RepeatPoint is not { } point) return new(ComputerRisk.Deny, "repeat_click needs a verified move point.");
+            // Judge the actual fixed point exactly like a click, not a keyboard action or a model-provided point.
+            request = request with { Action = "click", X = point.X - window.Left, Y = point.Y - window.Top };
+        }
         if (request.Modifiers.Contains("command")) return new(ComputerRisk.Deny, "Command is not a Windows modifier.");
         if (request.Action == "press_key" && (request.Modifiers.Contains("alt")
             || request.Modifiers.Contains("control") && string.Equals(request.Key, "Enter", StringComparison.OrdinalIgnoreCase)))
@@ -88,6 +96,23 @@ internal static partial class WindowsComputerUse
                 Verification = new PointerVerification(),
             };
         }
+    }
+
+    private static bool RepeatHitAllowed(CapturableWindow window, ComputerPointerAnchor point, bool generic)
+    {
+        try
+        {
+            return Run(client =>
+            {
+                // As with ordinary generic interaction, incomplete metadata is not proof of safety.
+                // Any recognized sensitive/actionable hit still stops the batch, including after a click.
+                using var hit = client.FromPoint(point.X, point.Y);
+                _ = Context(client, hit, window, checkOnly: true);
+                return true;
+            });
+        }
+        catch (SensitiveTarget) { return false; }
+        catch (Exception ex) when (Unavailable(ex)) { return generic; }
     }
 
     private sealed class SensitiveTarget : InvalidOperationException;
@@ -280,7 +305,7 @@ internal static partial class WindowsComputerUse
         catch { first.Dispose(); throw; }
     }
 
-    private static string Context(Client client, Com element, CapturableWindow window)
+    private static string Context(Client client, Com element, CapturableWindow window, bool checkOnly = false)
     {
         using var root = client.FromHandle(window.Handle);
         var chain = new StringBuilder();
@@ -305,9 +330,12 @@ internal static partial class WindowsComputerUse
                 if (Sensitive(label)) throw new SensitiveTarget();
                 // A document title/chrome can change asynchronously after editing; its native identity and
                 // geometry are checked separately. Do not include the window's Name in semantic equality.
-                chain.Append(Identity(current)).Append('|').Append(role).Append('|');
-                if (!rootReached) chain.Append(Hash(label)).Append('|').Append(current.Bounds()).Append('|');
-                if (rootReached) return Hash(chain.ToString());
+                if (!checkOnly)
+                {
+                    chain.Append(Identity(current)).Append('|').Append(role).Append('|');
+                    if (!rootReached) chain.Append(Hash(label)).Append('|').Append(current.Bounds()).Append('|');
+                }
+                if (rootReached) return checkOnly ? "" : Hash(chain.ToString());
                 var parent = client.Parent(current);
                 if (ownsCurrent) current.Dispose();
                 current = parent; ownsCurrent = true;

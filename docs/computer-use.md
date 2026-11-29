@@ -50,6 +50,22 @@ fallback to unscoped capture or non-portal global input is permitted.
    the model must inspect it before deciding what happened. Failed or interrupted input can
    be partial: observe before retrying and do not replay text blindly.
 
+### Timed repeat clicks (Windows only)
+
+With explicit continuous interaction consent for the application, use `move` to place the
+cursor, then call `repeat_click` with that call's `frame_id`, `interval_ms` (at least 50),
+and `duration_ms` (greater than the interval, at most 180000). Omit `x/y`. A plain screenshot
+cannot arm a batch; a frame is spent by one input action. Hub uses the physical screen position
+verified by `move` and does not move the cursor or activate a window for `repeat_click`.
+
+There is no per-batch approval. Missing consent, a stale move frame or a recognized target
+requiring individual confirmation refuses the batch. Hub checks the authorized foreground
+window, geometry, cursor and hit before each native click. Cursor movement, focus loss,
+pause, revoke or cancellation stops further clicks; missed intervals are never replayed.
+The result counts complete mouse down/up pairs sent to Windows, not clicks accepted by the app.
+Inspect the fresh frame when permission still allows one. Do not substitute shell scripts or
+window messages, and do not automatically replay a stopped batch.
+
 A process-wide desktop lease spans observation, input and the post-input capture. Competing
 conversation calls fail instead of interleaving. The live Computer Use strip above the composer provides Pause/Resume, Stop and Revoke.
 Pause blocks further delivery and invalidates frames. A tool call started while paused waits for

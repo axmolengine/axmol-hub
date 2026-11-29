@@ -46,6 +46,10 @@ internal sealed record ComputerActionRequest(string Action, int X = -1, int Y = 
     internal int EndX { get; init; } = -1;
     internal int EndY { get; init; } = -1;
     internal int DurationMs { get; init; } = 400;
+    internal int IntervalMs { get; init; }
+    internal ComputerPointerAnchor? RepeatPoint { get; init; }
+    internal Action<int, int>? MoveCompleted { get; init; }
+    internal Action<int>? RepeatClicksSent { get; init; }
     internal string[] Modifiers { get; init; } = [];
     internal int HorizontalScroll { get; init; }
     internal Func<bool>? StillAuthorized { get; init; }
@@ -65,6 +69,7 @@ internal sealed record ComputerUseBridge(
     internal Func<CapturableWindow, ComputerActionRequest, ComputerRiskDecision>? AssessRisk { get; init; }
     // Backends without delivery reporting retain the conservative partial-delivery warning.
     internal bool ReportsInputDelivery { get; init; }
+    internal bool SupportsRepeatClick { get; init; }
     internal Func<CapturableWindow, ComputerActionRequest, string?>? Preflight { get; init; }
     internal Func<CapturableWindow, Func<bool>, CancellationToken, string?>? WaitForProcessing { get; init; }
 }

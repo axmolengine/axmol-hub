@@ -1934,6 +1934,7 @@ internal sealed partial class ChatExecutionCoordinator
                 var verbGrant = ChatTools.GrantedCommandVerb(member.Name, member.ArgumentsJson, TrustedCommands);
                 var computerUse = ComputerUseGrants.IsComputerUseTool(member.Name);
                 var computerInput = ComputerUseGrants.IsInput(member.Name, member.ArgumentsJson);
+                var repeatClick = computerInput && ComputerInput.ActionOf(member.ArgumentsJson) == "repeat_click";
                 var portal = computerUse && scope.Workspace.PortalComputer is not null;
                 var target = computerUse && !portal
                     ? ComputerUseGrants.ResolveTarget(scope.Workspace.Screen, member.Name, member.ArgumentsJson) : null;
@@ -1947,6 +1948,14 @@ internal sealed partial class ChatExecutionCoordinator
                 var inputRisk = computerInput && !portal && taskGrant && !control!.Paused
                     ? AssessComputerInput(run.ConversationId, target, member.ArgumentsJson, scope.Workspace.Screen, scope.Workspace.ComputerUse)
                     : ComputerRiskDecision.Unknown;
+                // A batch never becomes a one-shot exception to continuous interaction consent.
+                if (repeatClick && inputRisk.Risk == ComputerRisk.RequireConfirmation)
+                {
+                    inputRisk.Verification?.Dispose();
+                    inputRisk = new(ComputerRisk.Deny,
+                        taskGrant && !control!.Paused ? "The current target requires individual confirmation. repeat_click will not click it."
+                            : ComputerInput.RepeatClickPermissionRequired);
+                }
                 if (computerInput && !portal && taskGrant)
                     Audit(run.ConversationId, $"Computer Use risk: {inputRisk.Risk} · {inputRisk.Reason}");
                 if (computerInput && !portal && taskGrant && !control!.Paused)
@@ -1977,8 +1986,8 @@ internal sealed partial class ChatExecutionCoordinator
                 var fileEditGrant = member.Name == ToolNames.FsRequestAccess
                     && ToolPreviews.AccessKind(member.ArgumentsJson, scope.Workspace) == "file-edit";
                 var parks = computerUse
-                    ? portal && !portalGrant && portalControl?.Paused != true || target is not null && (!computerGrant || computerInput && !control!.Paused
-                        && inputRisk.Risk == ComputerRisk.RequireConfirmation)
+                    ? !repeatClick && (portal && !portalGrant && portalControl?.Paused != true || target is not null && (!computerGrant || computerInput && !control!.Paused
+                        && inputRisk.Risk == ComputerRisk.RequireConfirmation))
                     : !granted && !malformed
                       && (protectedGrant || fileEditGrant || ToolApprovalPolicy.RequiresApproval(mode, risk));
                 return new CallVerdict(member, risk, asks, malformed, granted, sessionGrant, verbGrant, parks,
