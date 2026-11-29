@@ -40,12 +40,12 @@ internal sealed partial class ShellDecisionsChecks
             view.SelectBrowserForCheck(second.TabId);
             second.NavigateForCheck(new Uri(url, "/second"));
             await WaitUntilAsync(() => !second.LoadingForCheck && second.PageTitle == "Second page" && second.Favicon is not null, maxTicks: 4000);
-            multiple &= !browser.NativeVisibleForCheck && second.NativeVisibleForCheck && browser.PageTitle == "First page"
+            multiple &= !browser.IsNativeVisible && second.IsNativeVisible && browser.PageTitle == "First page"
                 && browser.Favicon is not null && second.PageTitle == "Second page" && second.Favicon is not null
                 && !ReferenceEquals(web, second.WebViewForCheck);
             view.SelectBrowserForCheck(browser.TabId);
             view.OpenTool("plan");
-            var hidden = !browser.NativeVisibleForCheck;
+            var hidden = !browser.IsNativeVisible;
             view.SelectBrowserForCheck(browser.TabId);
             shell.UpdateLayout();
             shell.ClickInspectorExpandToggleForCheck();
@@ -58,21 +58,21 @@ internal sealed partial class ShellDecisionsChecks
                 && web.TryGetPlatformHandle()?.Handle == handle.Handle
                 && (await web.InvokeScript("window.hubLifetime"))?.Contains("retained", StringComparison.Ordinal) == true;
             shell.OpenSettings();
-            var covered = !browser.NativeVisibleForCheck;
+            var covered = !browser.IsNativeVisible;
             shell.CloseSettings();
             view.ShowFiles();
-            var drawer = !browser.NativeVisibleForCheck;
+            var drawer = !browser.IsNativeVisible;
             view.HideFiles();
             shell.ClickInspectorToggleForCheck();
-            hidden &= !browser.NativeVisibleForCheck;
+            hidden &= !browser.IsNativeVisible;
             shell.ClickInspectorToggleForCheck();
             shell.NavigateTo("Projects");
-            hidden &= !browser.NativeVisibleForCheck;
+            hidden &= !browser.IsNativeVisible;
             shell.NavigateTo("Assistant");
             var alternate = Path.Combine(root, "browser-other-workspace");
             Directory.CreateDirectory(alternate);
             view.SetContext(alternate, () => shell.Chat.EditorScopeFor("", alternate));
-            var isolated = view.BrowserForCheck is null && !browser.NativeVisibleForCheck && !second.NativeVisibleForCheck;
+            var isolated = view.BrowserForCheck is null && !browser.IsNativeVisible && !second.IsNativeVisible;
             view.SetContext(root, () => shell.Chat.EditorScopeFor("", root));
             isolated &= ReferenceEquals(browser, view.BrowserForCheck);
             browser.NavigateForCheck(new Uri("file:///not-authorized.html"));
@@ -108,9 +108,16 @@ internal sealed partial class ShellDecisionsChecks
             var pointerCheck = await bridge.Act(root, new BrowserActRequest(browser.TabId, "eval", null, null, null, false, 0, 0, 1000, "Boolean(document.querySelector('[data-axmol-hub-overlay=\"1\"]')) && window.__canvasClicked === true", TimeSpan.FromSeconds(10)), CancellationToken.None);
             var pressed = await bridge.Act(root, new BrowserActRequest(browser.TabId, "press_key", null, "input", null, false, 0, 0, 1000, null, TimeSpan.FromSeconds(10), Key: "Enter"), CancellationToken.None);
             var promiseHint = await bridge.Act(root, new BrowserActRequest(browser.TabId, "eval", null, null, null, false, 0, 0, 1000, "Promise.resolve(42)", TimeSpan.FromSeconds(10)), CancellationToken.None);
-            var shot = await bridge.Capture!(root, new BrowserScreenshotRequest(browser.TabId, TimeSpan.FromSeconds(10)), CancellationToken.None);
+            var captureRequest = new BrowserScreenshotRequest(browser.TabId, TimeSpan.FromSeconds(10));
+            view.SelectBrowserForCheck(second.TabId);
+            shell.OpenSettings();
+            var coveredShot = await bridge.Capture!(root, captureRequest, CancellationToken.None);
+            var captureRespectedOverlay = !coveredShot.Ok && coveredShot.Frame is null
+                && ReferenceEquals(second, view.BrowserForCheck) && !browser.IsNativeVisible;
+            shell.CloseSettings();
+            var shot = await bridge.Capture!(root, captureRequest, CancellationToken.None);
             var pointerRestored = await bridge.Act(root, new BrowserActRequest(browser.TabId, "eval", null, null, null, false, 0, 0, 1000, "document.querySelector('div[data-axmol-hub-overlay=\"1\"]').style.visibility === ''", TimeSpan.FromSeconds(10)), CancellationToken.None);
-            var screenshot = shot.Ok && shot.Frame is { Width: > 0, Height: > 0 } capturedFrame
+            var screenshot = captureRespectedOverlay && shot.Ok && shot.Frame is { Width: > 2, Height: > 2 } capturedFrame
                 && !capturedFrame.Stats.IsBlank() && ChatImageFormat.Identify(capturedFrame.Png) == ChatImageFormat.Png;
             var assistant = opened.Ok && opened.Title == "First page"
                 && snapshot.Ok && snapshot.Elements?.Contains("fixture", StringComparison.Ordinal) == true
@@ -127,7 +134,7 @@ internal sealed partial class ShellDecisionsChecks
             assistant &= closedByAssistant.Ok;
             Dispatcher.UIThread.RunJobs();
             var released = browser.DisposedForCheck && browser.WebViewForCheck is null && ReferenceEquals(second, view.BrowserForCheck)
-                && !second.DisposedForCheck && second.NativeVisibleForCheck;
+                && !second.DisposedForCheck && second.IsNativeVisible;
             view.CloseToolForCheck(second.TabId);
             // Closing during native controller initialization must not destroy its parent HWND early.
             view.OpenTool("browser");

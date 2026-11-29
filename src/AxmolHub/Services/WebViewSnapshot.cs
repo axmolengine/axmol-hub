@@ -24,6 +24,8 @@ internal readonly record struct WebViewWindowBounds(
 /// </summary>
 internal static class WebViewSnapshot
 {
+    internal const string ViewportNotReady = "The embedded browser viewport is not ready for a screenshot.";
+
     internal static async Task<(CapturedFrame? Frame, string? Error)> CaptureAsync(
         IPlatformHandle? handle,
         WebViewWindowBounds? windowBounds,
@@ -74,6 +76,10 @@ internal static class WebViewSnapshot
         var frame = DecodePng(png);
         if (frame is null)
             return (null, "The embedded browser screenshot could not be decoded as a PNG image.");
+
+        // WebKit can still return its initial 1x1 viewport at the device scale after GTK is laid out.
+        if (OperatingSystem.IsLinux() && frame is { Width: <= 2, Height: <= 2 })
+            return (null, ViewportNotReady);
 
         return (frame, null);
     }
@@ -612,6 +618,7 @@ internal static class WebViewSnapshot
     private static class LinuxSnapshot
     {
         private const string GLib = "libglib-2.0.so.0";
+        private const string Gtk = "libgtk-3.so.0";
         private const string WebKit = "libwebkit2gtk-4.1.so.0";
         private const string Cairo = "libcairo.so.2";
         private const int WebKitSnapshotRegionVisible = 0;
@@ -662,6 +669,14 @@ internal static class WebViewSnapshot
                 var handle = GCHandle.FromIntPtr(userData);
                 if (handle.Target is State state)
                 {
+                    if (gtk_widget_get_mapped(state.WebView) == 0
+                        || gtk_widget_get_allocated_width(state.WebView) <= 1
+                        || gtk_widget_get_allocated_height(state.WebView) <= 1)
+                    {
+                        state.Tcs.TrySetResult((null, ViewportNotReady));
+                        handle.Free();
+                        return 0;
+                    }
                     webkit_web_view_get_snapshot(state.WebView, WebKitSnapshotRegionVisible,
                         WebKitSnapshotOptionsNone, 0, ReadyCallback, userData);
                     return 0; // G_SOURCE_REMOVE; handle is freed in OnReady.
@@ -747,6 +762,13 @@ internal static class WebViewSnapshot
                 return CairoStatusWriteError;
             }
         }
+
+        [DllImport(Gtk)]
+        private static extern int gtk_widget_get_mapped(nint widget);
+        [DllImport(Gtk)]
+        private static extern int gtk_widget_get_allocated_width(nint widget);
+        [DllImport(Gtk)]
+        private static extern int gtk_widget_get_allocated_height(nint widget);
 
         [DllImport(GLib)]
         private static extern uint g_idle_add(GSourceFunc function, nint data);

@@ -828,12 +828,13 @@ internal sealed class WorkspaceView : Grid, IDisposable
         SyncBrowsers();
     }
 
+    private bool BrowserObscured => _browserObscured || _openMenus > 0 || (_drawer && _state?.TreeVisible == true);
+
     private void SyncBrowsers()
     {
         foreach (var state in _states.Values)
             foreach (var browser in state.Browsers)
-                browser.SetActive(ReferenceEquals(state, _state) && state.Selected == browser.TabId,
-                    _browserObscured || _openMenus > 0 || (_drawer && _state?.TreeVisible == true));
+                browser.SetActive(ReferenceEquals(state, _state) && state.Selected == browser.TabId, BrowserObscured);
     }
 
     private void TrackMenu(MenuFlyout menu)
@@ -1019,7 +1020,6 @@ internal sealed class WorkspaceView : Grid, IDisposable
     internal Task<BrowserScreenshotResult> CaptureBrowserForAssistantAsync(
         string? workspaceRoot,
         BrowserScreenshotRequest request,
-        Action ensureAttached,
         CancellationToken cancellationToken)
         => RunOnUiAsync(async () =>
         {
@@ -1029,13 +1029,13 @@ internal sealed class WorkspaceView : Grid, IDisposable
             var browser = ResolveBrowserForState(state, request.TabId, out var error);
             if (browser is null)
                 return new BrowserScreenshotResult(false, null, null, null, null, error);
-            if (ReferenceEquals(state, _state) && !browser.NativeVisibleForCheck)
-            {
-                ensureAttached();
-                SelectBrowser(state!, browser);
-                // Give the newly revealed native WebView surface a brief frame to composite before snapshotting.
-                await Task.Delay(80, cancellationToken);
-            }
+            if (!ReferenceEquals(state, _state))
+                return new BrowserScreenshotResult(false, browser.TabId, null, null, null,
+                    "The browser tab is not in the visible workspace. Open its workspace before taking a screenshot.");
+            if (BrowserObscured)
+                return new BrowserScreenshotResult(false, browser.TabId, null, null, null,
+                    "The embedded browser is covered. Close the overlay, menu, or file drawer before taking a screenshot.");
+            if (!browser.IsNativeVisible) SelectBrowser(state!, browser);
             return await browser.CaptureScreenshotAsync(request.Timeout, cancellationToken);
         });
 

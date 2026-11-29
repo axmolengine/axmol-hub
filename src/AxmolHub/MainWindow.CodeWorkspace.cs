@@ -123,7 +123,7 @@ public partial class MainWindow
             : Task.FromResult(new BrowserActResult(false, null, null, null, null,
                 "No embedded browser tab is open in this workspace. Call browser_open first.")),
         Capture: (workspaceRoot, request, ct) => _workspaceView is { } view
-            ? view.CaptureBrowserForAssistantAsync(workspaceRoot, request, ShowWorkspace, ct)
+            ? view.CaptureBrowserForAssistantAsync(workspaceRoot, request, ct)
             : Task.FromResult(new BrowserScreenshotResult(false, null, null, null, null,
                 "No embedded browser tab is open in this workspace. Call browser_open first.")));
 }

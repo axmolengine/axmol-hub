@@ -196,34 +196,64 @@ internal sealed partial class WorkspaceBrowserView
 
     internal async Task<BrowserScreenshotResult> CaptureScreenshotAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
-        if (_disposed)
-            return new BrowserScreenshotResult(false, TabId, null, null, null, "The browser tab was closed.");
-        if (_web is null)
-            return new BrowserScreenshotResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
-                "This browser tab has no loaded page yet. Call browser_open first.");
+        BrowserScreenshotResult Failed(string error) => new(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null, error);
+        const string hidden = "The embedded browser is no longer visible. Reveal the tab before taking a screenshot.";
 
-        await WaitReadyAsync(timeout, cancellationToken);
-        if (_disposed || _web is not { } web)
-            return new BrowserScreenshotResult(false, TabId, null, null, null, "The browser tab was closed.");
-        if (_message.IsVisible)
-            return new BrowserScreenshotResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
-                HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed"));
+        if (_disposed) return Failed("The browser tab was closed.");
+        if (_web is not { } web) return Failed("This browser tab has no loaded page yet. Call browser_open first.");
 
-        var windowBounds = TryGetWindowBounds(web);
-        var hidPointer = await SetVirtualPointerHiddenAsync(web, hidden: true);
+        var clock = Stopwatch.StartNew();
+        var hidPointer = false;
+        var pointerChecked = false;
         try
         {
-            if (hidPointer) await Task.Delay(35, cancellationToken);
-            var (frame, error) = await WebViewSnapshot.CaptureAsync(web.TryGetPlatformHandle(), windowBounds, timeout, cancellationToken, Log);
-            if (frame is null)
-                return new BrowserScreenshotResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
-                    error ?? "Could not capture the embedded browser screenshot.");
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_disposed) return Failed("The browser tab was closed.");
+                if (_message.IsVisible) return Failed(HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed"));
+                if (!_active || !ReferenceEquals(_web, web)) return Failed(hidden);
 
-            return new BrowserScreenshotResult(true, TabId, _currentUri?.AbsoluteUri, _pageTitle, frame, null);
+                var remaining = timeout - clock.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                    return Failed(Loading ? "Timed out waiting for the browser page to finish loading before taking a screenshot."
+                        : $"Timed out waiting for the browser viewport. {WebViewSnapshot.ViewportNotReady}");
+
+                if (!Loading && IsNativeVisible && web.Bounds is { Width: > 1, Height: > 1 }
+                    && web.TryGetPlatformHandle() is { Handle: not 0 } handle)
+                {
+                    if (!pointerChecked)
+                    {
+                        pointerChecked = true;
+                        hidPointer = await SetVirtualPointerHiddenAsync(web, hidden: true);
+                        if (hidPointer) await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(35, remaining.TotalMilliseconds)), cancellationToken);
+                        // Recheck visibility and the remaining budget after the page script completes.
+                        continue;
+                    }
+
+                    var navigation = _navigationVersion;
+                    var (frame, error) = await WebViewSnapshot.CaptureAsync(handle, TryGetWindowBounds(web), remaining, cancellationToken, Log);
+                    if (!Loading && navigation == _navigationVersion)
+                    {
+                        if (_disposed) return Failed("The browser tab was closed.");
+                        if (_message.IsVisible) return Failed(HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed"));
+                        if (!_active || !IsNativeVisible || !ReferenceEquals(_web, web)) return Failed(hidden);
+                        if (frame is not null)
+                            return new BrowserScreenshotResult(true, TabId, _currentUri?.AbsoluteUri, _pageTitle, frame, null);
+                        if (error != WebViewSnapshot.ViewportNotReady)
+                            return Failed(error ?? "Could not capture the embedded browser screenshot.");
+                    }
+                }
+
+                // Let navigation and native layout progress before checking screenshot readiness again.
+                remaining = timeout - clock.Elapsed;
+                if (remaining > TimeSpan.Zero)
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(25, remaining.TotalMilliseconds)), cancellationToken);
+            }
         }
         finally
         {
-            if (hidPointer) await SetVirtualPointerHiddenAsync(web, hidden: false);
+            if (hidPointer && !_disposed && ReferenceEquals(_web, web)) await SetVirtualPointerHiddenAsync(web, hidden: false);
         }
     }
 

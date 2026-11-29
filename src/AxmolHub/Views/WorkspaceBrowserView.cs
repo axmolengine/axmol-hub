@@ -127,7 +127,7 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
     internal NativeWebView? WebViewForCheck => _web;
     internal TextBox AddressForCheck => _address;
     internal bool LoadingForCheck => _loading || _initializing;
-    internal bool NativeVisibleForCheck => _web?.IsEffectivelyVisible == true;
+    internal bool IsNativeVisible => _web?.IsEffectivelyVisible == true;
     internal bool DisposedForCheck => _disposed;
     internal bool CanNavigateForCheck(Uri uri) => CanNavigate(uri);
     internal void NavigateForCheck(Uri uri) { SetAddressText(uri.AbsoluteUri); NavigateAddress(); }
