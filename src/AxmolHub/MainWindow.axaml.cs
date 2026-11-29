@@ -266,7 +266,7 @@ public partial class MainWindow : Window
             // Microsoft's contract is that no ITaskbarList3 call may precede the shell's TaskbarButtonCreated
             // message, which explorer posts asynchronously after the HWND appears. Honouring that literally needs
             // a Win32 window-proc hook Avalonia only offers through platform-specific APIs, so this takes the
-            // cheap route: one deferred retry. It is safe because SetApprovalBadge records the applied state only
+            // cheap route: one deferred retry. It is safe because SetApprovalBadgeAsync records the applied state only
             // on success, so repeating a state that already took is a no-op and a failed one is free to try again.
             // Without it, an approval restored at startup whose first attempt loses the race stays undotted until
             // some later transcript change raises Changed — which for an idle session may never come.
@@ -770,7 +770,7 @@ public partial class MainWindow : Window
             return;
         }
         if (_windowIsOpen && !App.Options.IsAutomation)
-            _attention.SetApprovalBadge(this, _attentionDiagnosticBadge == true
+            _ = _attention.SetApprovalBadgeAsync(this, _attentionDiagnosticBadge == true
                 ? 1
                 : _chat.PendingApprovalConversationCount());
     }
@@ -819,13 +819,13 @@ public partial class MainWindow : Window
         Activate();
     }
 
-    internal void RunSystemAttentionDiagnostic()
+    internal async Task RunSystemAttentionDiagnosticAsync()
     {
         if (!App.Options.TestSystemAttention || App.Options.IsAutomation) return;
 
         _attentionDiagnosticConversationId = Guid.NewGuid().ToString("N");
         _attentionDiagnosticBadge = true;
-        var badgeApplied = _attention.SetApprovalBadge(this, 1);
+        var badgeApplied = await _attention.SetApprovalBadgeAsync(this, 1);
         _attention.Report(badgeApplied
             ? "The diagnostic numeric taskbar badge was requested successfully."
             : "The diagnostic numeric taskbar badge request failed or is unsupported; see the preceding diagnostic.");

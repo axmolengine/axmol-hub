@@ -448,7 +448,7 @@ public partial class App : Application
         }
 
         if (Options.TestSystemAttention)
-            window.Opened += (_, _) => window.RunSystemAttentionDiagnostic();
+            window.Opened += (_, _) => _ = window.RunSystemAttentionDiagnosticAsync();
 
         // Silent startup update check. Fire-and-forget: it must never block the window from coming
         // up, and its only visible effect is the sidebar's update button (fed by UpdateService.Changed)

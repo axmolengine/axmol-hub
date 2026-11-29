@@ -13,6 +13,12 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (OperatingSystem.IsLinux() && args is [LinuxNotificationHelper.Option, ..])
+        {
+            Environment.ExitCode = LinuxNotificationHelper.RunAsync(args).GetAwaiter().GetResult();
+            return;
+        }
+
         // Velopack launches this process with --veloapp-* flags for install/update/uninstall
         // hook callbacks; we must handle and exit before any UI initialization, otherwise the
         // main window pops up during installation.

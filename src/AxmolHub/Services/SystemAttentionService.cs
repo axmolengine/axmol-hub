@@ -100,7 +100,10 @@ internal sealed class SystemAttentionService : IDisposable
             else if (OperatingSystem.IsMacOS())
                 MacUserNotifications.Show(title, body, conversationId);
             else if (OperatingSystem.IsLinux())
-                ShowLinuxNotification(title, body, conversationId);
+            {
+                _ = ShowLinuxNotificationAsync(title, body, conversationId, _shutdown.Token);
+                return;
+            }
             // The macOS channel reports its own outcome (queued, submitted, unavailable); a blanket "submitted"
             // here would contradict it in the one case where the process has no notification identity.
             if (!OperatingSystem.IsMacOS())
@@ -126,7 +129,10 @@ internal sealed class SystemAttentionService : IDisposable
     /// asked the shell again. The identifier is now pinned by <c>--verify-shell</c>.</summary>
     private bool _badgeUnsupported;
 
-    internal bool SetApprovalBadge(Window window, int pendingConversationCount)
+    private LinuxLauncherBadge? _linuxBadge;
+    private bool _linuxBadgeFailureReported;
+
+    internal async ValueTask<bool> SetApprovalBadgeAsync(Window window, int pendingConversationCount)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(pendingConversationCount);
         try
@@ -162,12 +168,19 @@ internal sealed class SystemAttentionService : IDisposable
                 MacUserNotifications.SetBadge(pendingConversationCount > 0
                     ? FormatBadgeCount(pendingConversationCount)
                     : null);
+            else if (OperatingSystem.IsLinux())
+                return await (_linuxBadge ??= new()).SetCountAsync(pendingConversationCount);
             else return false;
             return true;
         }
         catch (Exception ex)
         {
-            _badgeUnsupported = true;
+            if (OperatingSystem.IsLinux())
+            {
+                if (_linuxBadgeFailureReported) return false;
+                _linuxBadgeFailureReported = true;
+            }
+            else _badgeUnsupported = true;
             Report("Could not update the application approval badge: " + ex);
             return false;
         }
@@ -216,6 +229,7 @@ internal sealed class SystemAttentionService : IDisposable
     {
         _shutdown.Cancel();
         _shutdown.Dispose();
+        _linuxBadge?.Close();
     }
 
     private void ShowWindowsToast(string title, string body, string conversationId)
@@ -245,24 +259,48 @@ internal sealed class SystemAttentionService : IDisposable
                    + $"{WindowsToastInterop.Code(hr)}.");
     }
 
-    private void ShowLinuxNotification(string title, string body, string conversationId)
+    private async Task ShowLinuxNotificationAsync(
+        string title, string body, string conversationId, CancellationToken cancellationToken)
     {
-        var start = new ProcessStartInfo("notify-send")
+        try
         {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        };
-        foreach (var argument in BuildLinuxNotificationArguments(
-                     LinuxDesktopIdentity.Id, title, body, HubStrings.Get("NotificationActionOpen"), conversationId))
-            start.ArgumentList.Add(argument);
-        // Arm before the process is started: the helper may report its action key before the next line runs, and
-        // a body click may reach the window through the activation route instead.
-        RememberActivationTarget(conversationId, DateTimeOffset.UtcNow);
-        var process = Process.Start(start) ?? throw new IOException("Could not start notify-send.");
-        Report($"Started Linux notification helper for conversation {conversationId}.");
-        _ = ObserveLinuxNotificationAsync(process, conversationId, _shutdown.Token);
+            var attributeToApp = true;
+            try { attributeToApp = !await LinuxLauncherBadge.DockCountsNotificationsAsync(cancellationToken); }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                Report("Could not detect the Linux dock; keeping normal notification attribution: " + ex.Message);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var actionLabel = HubStrings.Get("NotificationActionOpen");
+            ProcessStartInfo start;
+            if (attributeToApp)
+            {
+                start = new ProcessStartInfo("notify-send");
+                foreach (var argument in BuildLinuxNotificationArguments(
+                             LinuxDesktopIdentity.Id, title, body, actionLabel, conversationId))
+                    start.ArgumentList.Add(argument);
+                // Only an attributed banner can raise the existing window by itself.
+                RememberActivationTarget(conversationId, DateTimeOffset.UtcNow);
+            }
+            else
+            {
+                start = LinuxNotificationHelper.StartInfo(title, BuildLinuxNotificationBody(body, actionLabel, conversationId),
+                    actionLabel);
+            }
+            start.UseShellExecute = false;
+            start.RedirectStandardOutput = true;
+            start.RedirectStandardError = true;
+            start.CreateNoWindow = true;
+            var process = Process.Start(start) ?? throw new IOException("Could not start the Linux notification helper.");
+            Report($"Started Linux notification helper for conversation {conversationId}.");
+            await ObserveLinuxNotificationAsync(process, conversationId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Report("Could not show system notification: " + ex);
+        }
     }
 
     /// <summary>
@@ -278,7 +316,8 @@ internal sealed class SystemAttentionService : IDisposable
     /// <c>ActionInvoked</c> hand back to the waiting helper — exact, but only while the helper lives;</item>
     /// <item>the <c>desktop-entry</c> hint is what lets the shell attribute the notification to Hub at all, so a
     /// body click on the running app raises this window; that route carries no identifier, which is why
-    /// <see cref="RememberActivationTarget"/> exists.</item>
+    /// <see cref="RememberActivationTarget"/> exists. On GNOME docks that count attributed notifications,
+    /// <see cref="LinuxNotificationHelper"/> sends the deep link and named action without the hint.</item>
     /// </list>
     ///
     /// <para>The action syntax is <c>[NAME=]Text</c>: the shipped argument used to be <c>default,Open</c>, which
@@ -288,20 +327,20 @@ internal sealed class SystemAttentionService : IDisposable
     /// </summary>
     internal static IReadOnlyList<string> BuildLinuxNotificationArguments(
         string desktopEntryId, string title, string body, string actionLabel, string conversationId)
-    {
-        var link = $"axmolhub://sessions/{Uri.EscapeDataString(conversationId)}";
-        return new[]
-        {
+        => [
             "--app-name=Axmol Hub",
-            // The icon theme entry was installed under the same identifier as the desktop entry, so one name
-            // serves the banner logo, the hint, and the window-class match.
             "--icon=" + desktopEntryId,
             "--hint=string:desktop-entry:" + desktopEntryId,
             $"--action={LinuxActivationActionKey}={actionLabel}",
             "--wait",
             title,
-            EscapeMarkupText(body) + "\n<a href=\"" + link + "\">" + EscapeMarkupText(actionLabel) + "</a>",
-        };
+            BuildLinuxNotificationBody(body, actionLabel, conversationId),
+        ];
+
+    private static string BuildLinuxNotificationBody(string body, string actionLabel, string conversationId)
+    {
+        var link = $"axmolhub://sessions/{Uri.EscapeDataString(conversationId)}";
+        return EscapeMarkupText(body) + "\n<a href=\"" + link + "\">" + EscapeMarkupText(actionLabel) + "</a>";
     }
 
     /// <summary>Undoes markup meaning in text the user typed. A session title holding <c>&lt;</c> or <c>&amp;</c>
@@ -418,7 +457,7 @@ internal sealed class SystemAttentionService : IDisposable
         /// <summary><c>IID_ITaskbarList3</c>, from <c>MIDL_INTERFACE</c> at <c>ShObjIdl_core.h:15676</c>.
         /// For the whole of 0.8.x this read <c>…9E9F8A5EEA84</c> — a plausible-looking tail that no shell object
         /// has ever answered, so <c>CoCreateInstance</c> returned E_NOINTERFACE on every call and the latch in
-        /// <see cref="SetApprovalBadge"/> turned one wrong literal into a badge that stayed dead for the rest of
+        /// <see cref="SetApprovalBadgeAsync"/> turned one wrong literal into a badge that stayed dead for the rest of
         /// every session. The value was never a Windows behaviour: <c>…EEA84</c> appears zero times in
         /// <c>explorerframe.dll</c> and has no <c>HKCR\Interface</c> entry, while this one appears once and has
         /// a registered proxy/stub. Do not edit it without editing the assertion that pins it.</summary>
