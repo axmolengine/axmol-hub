@@ -305,6 +305,19 @@
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
     </Style>
 
+    <Style Selector="Border.pane-resize-divider">
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
+    </Style>
+    <Style Selector="Border.pane-resize-divider.resize-hover, Border.pane-resize-divider.dragging">
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderHover}" />
+    </Style>
+    <Style Selector="Grid#StatusStrip">
+      <Setter Property="Margin" Value="18,0" />
+    </Style>
+    <Style Selector="Grid#StatusStrip.log-open">
+      <Setter Property="Margin" Value="24,0" />
+    </Style>
+
     <!-- (The strip's accent plate is gone with the slot's action modes: the queue's line never asks for a
          press any more, and the accent that used to mark 「下载更新」/「重启完成更新」 now belongs to the
          sidebar's update button — see Button.update-action.) -->
@@ -956,7 +969,7 @@
                because then there is no border to continue; SyncTitleZones owns that. -->
           <Border x:Name="TitleZoneDivider" Grid.Column="2"
                   Width="1" HorizontalAlignment="Right"
-                  Background="{DynamicResource Hub.BorderSubtle}"
+                  Background="{Binding #Sidebar.BorderBrush}"
                   IsHitTestVisible="False" IsVisible="False" />
         </Grid>
         <!-- The title owns a bounded lane: SyncInspectorTabInset reserves the part of the inspector column not
@@ -1041,14 +1054,14 @@
          under it. Its visibility is the `show` the column and its grip already share — no new state. -->
     <Border x:Name="InspectorEdgeDivider" Grid.Row="0" Grid.Column="2"
             HorizontalAlignment="Left" Width="1" Margin="5,0,0,0"
-            Background="{DynamicResource Hub.BorderSubtle}"
+            Background="{Binding #Inspector.BorderBrush}"
             IsHitTestVisible="False" IsVisible="False" />
 
     <!-- ==================== Sidebar ==================== -->
     <Grid Grid.Row="1" Grid.Column="0" ColumnDefinitions="*,5">
-      <Border x:Name="Sidebar" Grid.Column="0"
+      <Border x:Name="Sidebar" Grid.Column="0" Classes="pane-resize-divider"
+              Classes.resize-hover="{Binding #ResizeGrip.IsPointerOver}"
               Background="{DynamicResource Hub.SurfaceChrome}"
-              BorderBrush="{DynamicResource Hub.BorderSubtle}"
               BorderThickness="0,0,1,0"
               Padding="14,12,12,18" Width="300"
               ClipToBounds="True">
@@ -1253,12 +1266,19 @@
         <ContentControl x:Name="PageHost" Grid.Row="1" Margin="24,14,24,0" />
       </Grid>
 
-      <!-- Resize the open log drawer from above its status strip, leaving no gap above the log text. -->
-      <Border x:Name="LogResizeGrip" Grid.Row="1" IsVisible="False"
-              Height="6" Margin="18,0" Background="Transparent" Cursor="SizeNorthSouth" />
+      <!-- Draw the divider at the top of the status strip, with a wider hit area above it. -->
+      <Border x:Name="LogResizeGrip" Grid.Row="1" IsVisible="False" Classes="pane-resize-divider"
+              Classes.resize-hover="{Binding IsPointerOver, RelativeSource={RelativeSource Self}}"
+              Height="10" Margin="18,0" Background="Transparent" BorderThickness="0,0,0,1"
+              Cursor="SizeNorthSouth" />
+
+      <!-- Join the resize divider to the log body without framing the collapsed status strip. -->
+      <Border Grid.Row="2" Margin="18,0" IsVisible="{Binding #LogBody.IsVisible}"
+              IsHitTestVisible="False" BorderBrush="{DynamicResource Hub.BorderStrong}"
+              BorderThickness="1,0" />
 
       <!-- Slim status strip. -->
-      <Grid x:Name="StatusStrip" Grid.Row="2" Height="28" Margin="18,0,18,0"
+      <Grid x:Name="StatusStrip" Grid.Row="2" Height="28" Classes.log-open="{Binding #LogBody.IsVisible}"
             ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto">
         <Ellipse x:Name="StatusDot" Grid.Column="0" Width="6" Height="6" VerticalAlignment="Center" />
         <!-- Keep the progress hover lane behind the text, separate from the edge track. -->
@@ -1329,8 +1349,8 @@
           <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
         </Border.Styles>
         <Grid x:Name="LogContent" Height="190">
-          <Border Background="{DynamicResource Hub.SurfaceSunken}" BorderBrush="{DynamicResource Hub.BorderSubtle}"
-                  BorderThickness="1" CornerRadius="4" Padding="6,4" ClipToBounds="True">
+          <Border Background="{DynamicResource Hub.SurfaceSunken}" BorderBrush="{DynamicResource Hub.BorderStrong}"
+                  BorderThickness="1,0,1,1" CornerRadius="0,0,4,4" Padding="6,5,6,4" ClipToBounds="True">
             <ae:TextEditor x:Name="ActivityLog" IsReadOnly="True" WordWrap="False"
                            FontFamily="{StaticResource Hub.Font.Mono}" FontSize="11"
                            Foreground="{DynamicResource Hub.TextPrimary}" Background="Transparent"
@@ -1378,8 +1398,8 @@
         <Border Background="Transparent" />
       </Border>
       <Border x:Name="Inspector" Grid.Column="1" Width="360" ClipToBounds="True"
-              Background="{DynamicResource Hub.SurfaceChrome}"
-              BorderBrush="{DynamicResource Hub.BorderSubtle}" BorderThickness="1,0,0,0">
+              Classes="pane-resize-divider" Classes.resize-hover="{Binding #InspectorResizeGrip.IsPointerOver}"
+              Background="{DynamicResource Hub.SurfaceChrome}" BorderThickness="1,0,0,0">
         <ContentControl x:Name="InspectorHost" />
       </Border>
     </Grid>

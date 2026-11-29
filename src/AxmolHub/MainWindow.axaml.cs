@@ -2383,12 +2383,13 @@ public partial class MainWindow : Window
         ResizeGrip.PointerPressed += OnGripPressed;
         ResizeGrip.PointerMoved += OnGripMoved;
         ResizeGrip.PointerReleased += OnGripReleased;
+        ResizeGrip.PointerCaptureLost += (_, _) => SetPaneGrabbing(Sidebar, ref _grabbing, false);
 
         LogToggle.Click += (_, _) => ShowLog(!LogBody.IsVisible);
         LogResizeGrip.PointerPressed += OnLogGripPressed;
         LogResizeGrip.PointerMoved += OnLogGripMoved;
         LogResizeGrip.PointerReleased += OnLogGripReleased;
-        LogResizeGrip.PointerCaptureLost += (_, _) => _logGrabbing = false;
+        LogResizeGrip.PointerCaptureLost += (_, _) => SetPaneGrabbing(LogResizeGrip, ref _logGrabbing, false);
         ContentArea.SizeChanged += (_, _) => ApplyLogHeight();
 
         // Apply persisted state: width first, then collapsed so a collapsed sidebar really starts at zero.
@@ -2843,7 +2844,8 @@ public partial class MainWindow : Window
 
     private void OnGripPressed(object? sender, PointerPressedEventArgs e)
     {
-        _grabbing = true;
+        if (!e.GetCurrentPoint(ResizeGrip).Properties.IsLeftButtonPressed) return;
+        SetPaneGrabbing(Sidebar, ref _grabbing, true);
         _grabStartX = e.GetPosition(this).X;
         _grabStartWidth = Sidebar.Width;
         e.Pointer.Capture(ResizeGrip);
@@ -2856,7 +2858,7 @@ public partial class MainWindow : Window
         var width = _grabStartWidth + (e.GetPosition(this).X - _grabStartX);
         if (width < SidebarCollapseThreshold)
         {
-            _grabbing = false;
+            SetPaneGrabbing(Sidebar, ref _grabbing, false);
             e.Pointer.Capture(null);
             SetSidebarExpanded(false);
             return;
@@ -2867,7 +2869,7 @@ public partial class MainWindow : Window
     private void OnGripReleased(object? sender, PointerEventArgs e)
     {
         if (!_grabbing) return;
-        _grabbing = false;
+        SetPaneGrabbing(Sidebar, ref _grabbing, false);
         e.Pointer.Capture(null);
 
         if (Sidebar.Width >= SidebarCollapseThreshold)
@@ -2880,7 +2882,7 @@ public partial class MainWindow : Window
     private void OnLogGripPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(LogResizeGrip).Properties.IsLeftButtonPressed) return;
-        _logGrabbing = true;
+        SetPaneGrabbing(LogResizeGrip, ref _logGrabbing, true);
         _logGrabStartY = e.GetPosition(this).Y;
         _logGrabStartHeight = LogContent.Height;
         e.Pointer.Capture(LogResizeGrip);
@@ -2898,8 +2900,14 @@ public partial class MainWindow : Window
     private void OnLogGripReleased(object? sender, PointerEventArgs e)
     {
         if (!_logGrabbing) return;
-        _logGrabbing = false;
+        SetPaneGrabbing(LogResizeGrip, ref _logGrabbing, false);
         e.Pointer.Capture(null);
+    }
+
+    private static void SetPaneGrabbing(Border divider, ref bool isGrabbing, bool grabbing)
+    {
+        isGrabbing = grabbing;
+        divider.Classes.Set("dragging", grabbing);
     }
 
     private void ApplyLogHeight()

@@ -65,6 +65,7 @@ public partial class MainWindow
         InspectorResizeGrip.PointerPressed += OnInspectorGripPressed;
         InspectorResizeGrip.PointerMoved += OnInspectorGripMoved;
         InspectorResizeGrip.PointerReleased += OnInspectorGripReleased;
+        InspectorResizeGrip.PointerCaptureLost += (_, _) => SetPaneGrabbing(Inspector, ref _inspectorGrabbing, false);
 
         // The drawer's two glyphs, resolved once from this window's resources: the button is repainted on every
         // open, close and lift, and a lookup per repaint would be three dictionary walks to answer a question whose
@@ -377,7 +378,8 @@ public partial class MainWindow
 
     private void OnInspectorGripPressed(object? sender, PointerPressedEventArgs e)
     {
-        _inspectorGrabbing = true;
+        if (!e.GetCurrentPoint(InspectorResizeGrip).Properties.IsLeftButtonPressed) return;
+        SetPaneGrabbing(Inspector, ref _inspectorGrabbing, true);
         _inspectorGrabStartX = e.GetPosition(this).X;
         _inspectorGrabStartWidth = FittedInspectorWidth;
         e.Pointer.Capture(InspectorResizeGrip);
@@ -391,7 +393,7 @@ public partial class MainWindow
         var width = _inspectorGrabStartWidth - (e.GetPosition(this).X - _inspectorGrabStartX);
         if (width < InspectorCollapseThreshold)
         {
-            _inspectorGrabbing = false;
+            SetPaneGrabbing(Inspector, ref _inspectorGrabbing, false);
             e.Pointer.Capture(null);
             CloseInspector();
             return;
@@ -402,7 +404,7 @@ public partial class MainWindow
     private void OnInspectorGripReleased(object? sender, PointerEventArgs e)
     {
         if (!_inspectorGrabbing) return;
-        _inspectorGrabbing = false;
+        SetPaneGrabbing(Inspector, ref _inspectorGrabbing, false);
         e.Pointer.Capture(null);
         _preferences.InspectorWidth = InspectorClamp(Inspector.Width);
         _preferencesStore.Save(_preferences);
