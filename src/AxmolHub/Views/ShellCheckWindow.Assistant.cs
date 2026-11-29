@@ -967,7 +967,7 @@ internal sealed class ShellAssistantChecks
         Dispatcher.UIThread.RunJobs();
         Check(shell.SidebarExpandedForCheck && shell.SidebarWidthForCheck >= 240
               && Math.Abs(shell.TitleNavZoneBoundsForCheck.Width - shell.SidebarWidthForCheck) <= 0.5
-              && shell.TitleZoneDividerVisibleForCheck == shell.ConversationTitleVisibleForCheck,
+              && shell.TitleZoneDividerVisibleForCheck,
             "再次点击 ☰ 后侧栏恢复原宽度，标题栏的导航格跟着同宽、区线随边框回到栏里（格 "
             + Fmt(shell.TitleNavZoneBoundsForCheck.Width) + "，侧栏 " + Fmt(shell.SidebarWidthForCheck) + "）");
 

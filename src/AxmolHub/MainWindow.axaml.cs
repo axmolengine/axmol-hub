@@ -3052,10 +3052,10 @@ public partial class MainWindow : Window
     /// <summary>
     /// Decides what the bar's zones show: the two names and the hairline between them. Three facts go in — the page
     /// and the open conversation's title, which <see cref="UpdatePageTitle"/> has just written, and the two drawers'
-    /// state — and this is their only writer, so the hairline cannot end up drawn beside an empty zone.
+    /// state — and this is their only writer.
     ///
-    /// That hairline is the sidebar's own border continued into the bar (MainWindow.axaml), so it exists only while
-    /// there is a border to continue and a second name to separate from the first.
+    /// That hairline is the sidebar's own border continued into the bar (MainWindow.axaml), so it stays visible
+    /// whenever the sidebar is expanded and the bar chrome is shown, avoiding a dangling top edge on non-chat pages.
     /// </summary>
     private void SyncTitleZones()
     {
@@ -3064,7 +3064,7 @@ public partial class MainWindow : Window
         var chrome = !_inspectorExpanded;
         NavTitle.IsVisible = chrome;
         ConversationTitle.IsVisible = chrome && ConversationTitle.Text is { Length: > 0 };
-        TitleZoneDivider.IsVisible = ConversationTitle.IsVisible && IsSidebarExpanded;
+        TitleZoneDivider.IsVisible = chrome && IsSidebarExpanded;
     }
 
     private void InitializeChrome()    {
