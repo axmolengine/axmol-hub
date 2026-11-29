@@ -82,9 +82,11 @@ public static class ChatChanges
         {
             var path = entry.RelativePath == "." ? source : Path.Combine(source, entry.RelativePath);
             var deleted = turn.ToolName == ToolNames.FsDelete;
-            var lines = deleted && !entry.Directory && dataRoot is not null
-                && ReadDeletedText(dataRoot, entry) is { State: TextFileState.Text } snapshot
-                ? FileDiff.CountChangedLines(snapshot.Text, "") : null;
+            // A move changes only the path, so its line counts are known without reading a snapshot.
+            ChangeLineCounts? lines = !deleted ? new(0, 0)
+                : !entry.Directory && dataRoot is not null
+                    && ReadDeletedText(dataRoot, entry) is { State: TextFileState.Text } snapshot
+                    ? FileDiff.CountChangedLines(snapshot.Text, "") : null;
             yield return new ChangedFile(path, deleted ? ChangeVerdict.Deleted : ChangeVerdict.Moved,
                 callId, index, turn.ApprovalPreview, null, turn.ToolArguments, FirstLine(result), true, lines,
                 ManagementBatchId: batch, ManagedRelativePath: entry.RelativePath);
