@@ -94,7 +94,7 @@ P2–P6 期间仓库里曾**同时存在两个 GUI 项目**，CI 里也对应两
 
 1. **服务对象已消失。** 它验证的是 WPF 版 App，而这个项目已被 Avalonia 版整体取代并删除；macOS/Linux 上又根本跑不了，等于为一个死掉的平台独占项目长期维护一条独占步骤。
 2. **它给出的绿灯容易被误读。** 断言只覆盖"进程能启动并退出 0"，而首帧的触发时机一变就可能截到空白窗口却照样通过（详见 [avalonia-migration-plan.md §3.5](avalonia-migration-plan.md)）。证据强度低于它看起来的样子。
-3. **真正需要它的地方不在 CI。** `installer/Test.ps1` 用 `--smoke` 验证"安装后的自包含产物能否启动"，那是发布链路的验收项，跑在 `build.yml` 的 Windows 打包 job 与维护者本机。
+3. **真正需要它的是安装验收，不是常规验证。** `installer/Test.ps1` 用 `--smoke` 验证安装后的自包含产物能否启动，可在维护者本机运行，也可由手动 Build 按需启用。
 
 **`--smoke` 模式本身没有被删除**，Avalonia 版已按 §3.5 重做（`ContentRendered` 在 Avalonia 不存在，改挂 `Opened` + `DispatcherPriority.Loaded`），并补了一道"帧非空白"的断言。**是否把它加回三平台矩阵仍未决定** —— 需要常驻 headless harness，属待办。
 
@@ -213,8 +213,8 @@ CI 固定 `10.0.x`（`build.yml` 的 `DOTNET_SDK_VERSION`，`setup-dotnet` 解�
 - `package-*`：四个 job，`needs: meta` + `if: should_package == 'true'`，各在原生 runner 上打包：
   1. `--prepare-packaging`：按 `installer/packaging-manifest.json` 下载 Velopack CLI **1.2.161** 的 `.nupkg`，校验 SHA-256（`ac9be738…`），再从已校验的本地源把 `vpk` 装进 `cache/packaging-tools/vpk`，**不修改 PATH**。
   2. `installer/Publish.ps1 -Stage Build -Runtime <rid>`：`vpk download github` 拉回上一版（供 delta）→ `installer/Build.ps1 -NoClean` 发布自包含 App 并 `vpk pack`，产出安装器 / `.nupkg` / `releases.<channel>.json`，安装包改名为 `axmol-hub-<version>-<runtime>.<ext>` 并写 `.sha256`。版本号读自仓库根的 `Directory.Build.props`，脚本里没有第二份副本。
-  3. `upload-artifact` 上传产物，artifact 名 = 平台目录名（`win-x64` 等），供 dist 的 `Publish-All.ps1` 按目录定位。
-  4. Windows job 额外跑 `installer/Test.ps1 -Isolated`（一次性身份 + 相邻版本，验证安装/升级/卸载/数据保留）。**排在发布之前**：验收不过就不该有新 release。
+  3. Windows x64 的 `installer/Test.ps1 -Isolated` 默认跳过，包括自动 `ver:` 发版。需要时在 **Actions → Build → Run workflow** 勾选 `Run Windows x64 install, upgrade, and uninstall acceptance`（`windows_install_acceptance`）。它用一次性身份和相邻版本验证安装、升级、卸载及数据保留；勾选后，验收失败会使该次 Build 失败。
+  4. `upload-artifact` 上传产物，artifact 名 = 平台目录名（`win-x64` 等），供 dist 的 `Publish-All.ps1` 按目录定位。启用 `WINDOWS_SIGNED_RELEASES=true` 后，CI 不打 Windows 正式包；Windows x64 打包 job 只在手动勾选验收时启动。
 
 **`dist.yml`**（`on: workflow_run` 监听 build + `workflow_dispatch`）：
 
@@ -231,7 +231,7 @@ CI 固定 `10.0.x`（`build.yml` 的 `DOTNET_SDK_VERSION`，`setup-dotnet` 解�
 
 > 下表是 **P6 删除 WPF 版之前**的记录，因此出现 `AxmolHub.App` / `AxmolHub.App.exe`。
 > 2026-10-08 GUI 项目与产物再次改名（`AxmolHub.App` → `AxmolHub`），今天这些路径指向 `AxmolHub` / `AxmolHub.exe`，
-> 下表按记录当时的名字保留。安装链路本身未经重跑 —— **发布前必须重跑 §4 全链路**。保留原记录是因为它是"这条链路真的走通过"的证据。
+> 下表按记录当时的名字保留；这是历史结果，不代表当前版本已通过安装验收。当前发布流程见 §4。
 
 | 验证项 | 结果 |
 | --- | --- |

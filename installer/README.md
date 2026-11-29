@@ -99,7 +99,7 @@ Windows 安装时为当前用户注册协议，应用启动时刷新，卸载时
 
 1. **`build.yml`** —— `on: push`（master）+ `pull_request` + `workflow_dispatch`。内部两类 job：
    - `verify`：三平台矩阵，验证代码正确性（编译、宿主判定、CLI JSON 契约、下载契约），**任何提交都跑**。
-   - `package-*`：各 RID 在原生 runner 上 `Publish.ps1 -Stage Build`（拉上一版 → 打包出 delta → 改名 + sha256），`upload-artifact` 上产物。**只在提交标题为 `ver: x.y.z`、`ver: x.y.z-beta`、`ver: x.y.z (Preview)` 或手动触发时跑**，普通提交跳过打包。工作流按同一规则将预发布构建标记编入安装包。Windows 还多跑一步 `Test.ps1 -Isolated` 安装验收。
+   - `package-*`：各 RID 在原生 runner 上 `Publish.ps1 -Stage Build`（拉上一版 → 打包出 delta → 改名 + sha256），`upload-artifact` 上产物。**只在提交标题为 `ver: x.y.z`、`ver: x.y.z-beta`、`ver: x.y.z (Preview)` 或手动触发时跑**，普通提交跳过打包。工作流按同一规则将预发布构建标记编入安装包。Windows x64 的 `Test.ps1 -Isolated` 默认不跑（包括自动发版）；需要时，在 **Actions → Build → Run workflow** 勾选 `Run Windows x64 install, upgrade, and uninstall acceptance`。勾选后，验收失败会使该次 Build 失败。
 2. **`dist.yml`** —— `on: workflow_run`（监听 build 完成）+ `workflow_dispatch`。以完整 Git 历史检出本次构建提交，解析上述提交标题决定是否发版；`0.y.z`、带 `-beta` 等预发布后缀、或标题以 `(Preview)` 结尾的 release 会在 GitHub 标记为 Pre-release。`(Preview)` 仅为发布标记，不进入产品版本、tag 或产物名。从最近一个可达 tag 到本次提交生成英文逐提交发布日志（每条只取提交标题即信息首行，正文不进日志；**`ver:` 开头且只改 `Directory.Build.props` 的提交不进日志**，夹带其他文件时仍保留并警告；区间内全是纯版本提交时给出英文“无用户可见变更”说明，不回填版本提交），再下载三平台产物，用 `Publish-All.ps1` 合并上传到一个 release。tag 明确创建在本次构建 SHA 上；重跑已有 release 时会刷新同一份发布日志及 Pre-release 状态。
 
 日常发版：只把版本号修改写进 `Directory.Build.props`，提交标题写 `ver: x.y.z`（如 `ver: 0.19.0`），push 到 master。预览版可使用 `ver: x.y.z (Preview)`；`0.y.z` 或 `-beta` 版本也自动作为预发布版。没有上述版本标记的普通提交只验证、不打包、不发布。旧的 `Version ...`、`misc: Version ...` 和 `release: ...` 格式不再触发发版。在启用 `WINDOWS_SIGNED_RELEASES=true` 前，`Dist` 仍自动发布；启用后改由下方的 Windows 签名流程发布。
@@ -153,7 +153,7 @@ macOS 验收：先确认新 release 有该 RID 的 full、delta，且 `releases.
 
 在不上传的情况下，从同一提交试打两个 RID：先按上文准备固定版 `vpk`，再对 `win-x64`、`win-arm64` 分别执行 `Build.ps1 -Runtime <RID> -SigningThumbprint $thumbprint -TimestampUrl $timestampUrl -OutputDir <test-dir>`。用 `Test-WindowsReleaseSignature.ps1 -SetupPath <exe> -PackagePath <full.nupkg> -Thumbprint $thumbprint -SignToolPath $signTool` 验证安装器和包内主程序、启动器、更新器。分别在对应架构的 Windows 上，从已经安装的无签名版本原位升级，检查应用能够启动且设置和数据未被覆盖。有效 Authenticode 签名不保证 SmartScreen 立即放行。
 
-**实机验收完成后才切换**：确认没有旧 `Dist` 正在上传，在 GitHub Actions 仓库变量中设置 `WINDOWS_SIGNED_RELEASES=true`，然后再推下一条 `ver:` 提交。此后 GitHub runner 保留验证和 Windows x64 隔离安装检查，只有 macOS/Linux 的四个 RID 上传发布产物；`Dist` 不再公开发布。
+**实机验收完成后才切换**：确认没有旧 `Dist` 正在上传，在 GitHub Actions 仓库变量中设置 `WINDOWS_SIGNED_RELEASES=true`，然后再推下一条 `ver:` 提交。此后 GitHub runner 保留常规验证，Windows x64 隔离安装检查只在手动勾选时运行。只有 macOS/Linux 的四个 RID 上传发布产物；`Dist` 不再公开发布。
 
 在 Windows 签名机检出该 Build run 的完整 SHA，保持工作区干净，准备 `ORCAROUTER_APP_ID` 和 `GH_OAUTH_CLIENT_ID`（与 CI 一致）和有发布权限的 `gh` 登录。选择这个 SHA 对应的成功 Build run ID 后执行：
 
