@@ -5127,25 +5127,6 @@ public partial class ChatPanel : UserControl
 
     // ───────────────────────── Actions ─────────────────────────
 
-    private async Task<bool> CopyToClipboardAsync(string text)
-    {
-        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-        if (clipboard is null) return false;
-        var item = new DataTransferItem();
-        item.Set(DataFormat.Text, text);
-        var data = new DataTransfer();
-        data.Add(item);
-        try
-        {
-            await clipboard.SetDataAsync(data);
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
     private async Task<bool> CopyMessageToClipboardAsync(string conversationId, ChatTurn turn, string text)
     {
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
@@ -5170,12 +5151,8 @@ public partial class ChatPanel : UserControl
                 }
             }
 
-            var payload = new ChatMessageClipboardPayload(text, conversationId, images);
-            var textItem = new DataTransferItem();
-            textItem.Set(DataFormat.Text, text);
-            textItem.Set(ChatMessageClipboard.Format, ChatMessageClipboard.Serialize(payload));
             var data = new DataTransfer();
-            data.Add(textItem);
+            data.Add(ChatMessageClipboard.CreateMessageItem(new ChatMessageClipboardPayload(text, conversationId, images)));
             foreach (var bitmap in bitmaps) data.Add(DataTransferItem.Create(DataFormat.Bitmap, bitmap));
             await clipboard.SetDataAsync(data);
             return true;

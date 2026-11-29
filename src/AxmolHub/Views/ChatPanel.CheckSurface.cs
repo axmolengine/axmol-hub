@@ -1110,12 +1110,8 @@ public partial class ChatPanel : UserControl
         var images = turn.Images.Select(image => ReadPictureBytes(_chat.StoredImagePath(conversationId, image.File))
                 is { } bytes ? new ChatMessageClipboardImage(image, bytes) : null)
             .Where(image => image is not null).Cast<ChatMessageClipboardImage>().ToArray();
-        var item = new DataTransferItem();
-        item.Set(DataFormat.Text, turn.Text);
-        item.Set(ChatMessageClipboard.Format, ChatMessageClipboard.Serialize(
-            new ChatMessageClipboardPayload(turn.Text, conversationId, images)));
         var data = new DataTransfer();
-        data.Add(item);
+        data.Add(ChatMessageClipboard.CreateMessageItem(new ChatMessageClipboardPayload(turn.Text, conversationId, images)));
         foreach (var image in images)
         {
             var bitmap = new Bitmap(new System.IO.MemoryStream(image.Bytes));

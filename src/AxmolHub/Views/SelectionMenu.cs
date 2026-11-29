@@ -121,6 +121,15 @@ internal static partial class SelectionMenu
         // and taken back afterwards — long enough to hold the band, short enough that the next right-click is
         // still earned by a selection rather than opened by the framework for everyone.
         var held = target as SelectableTextBlock;
+        if (held is not null && LinuxWaylandRemoteDesktop.IsWayland)
+        {
+            // The plain user message normally uses the framework's own Ctrl+C handler.
+            held.CopyingToClipboard += async (_, e) =>
+            {
+                e.Handled = true;
+                await CopyAsync(target, readSelection());
+            };
+        }
         var previousFlyout = held?.ContextFlyout;
         menu.Closed += (_, _) =>
         {
@@ -276,12 +285,6 @@ internal static partial class SelectionMenu
         }
         if (TopLevel.GetTopLevel(source)?.Clipboard is not { } clipboard) return;
 
-        // The same shape the code block's copy button uses: a DataTransfer with one text item, so the clipboard
-        // carries plain text and nothing else.
-        var item = new DataTransferItem();
-        item.Set(DataFormat.Text, text);
-        var data = new DataTransfer();
-        data.Add(item);
-        await clipboard.SetDataAsync(data);
+        await ChatMessageClipboard.SetTextAsync(clipboard, text);
     }
 }
