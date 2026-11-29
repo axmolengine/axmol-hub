@@ -122,8 +122,8 @@
       <SolidColorBrush x:Key="Hub.RowSelected" Color="#303B4E" />
 
       <SolidColorBrush x:Key="Hub.ScrollTrack" Color="#00000000" />
-      <SolidColorBrush x:Key="Hub.ScrollThumb" Color="#28FFFFFF" />
-      <SolidColorBrush x:Key="Hub.ScrollThumbHover" Color="#48FFFFFF" />
+      <SolidColorBrush x:Key="Hub.ScrollThumb" Color="#30FFFFFF" />
+      <SolidColorBrush x:Key="Hub.ScrollThumbHover" Color="#50FFFFFF" />
 
       <SolidColorBrush x:Key="Hub.CheckBoxFill" Color="#22262E" />
       <SolidColorBrush x:Key="Hub.CheckBoxBorder" Color="#38FFFFFF" />
