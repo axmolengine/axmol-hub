@@ -426,21 +426,19 @@ internal sealed class ShellAssistantChecks
         var syntaxLanguages = new[] { "xml", "html", "svg", "json", "csharp", "python", "powershell", "css", "javascript", "bash" };
         var syntaxFixture = string.Concat(syntaxLanguages.Select(language =>
             $"\n\n```{language}\nsample = \"{language}\";\n```"));
-        var scriptedReply = "# 工具链\n\n你好，Axmol 助手，状态 `Configured`。\n\n"
-                                     + "[Axmol 官网](https://axmol.dev/)\n\n"
-                                     + "更多信息：https://github.com/axmolengine/axmol\n\n"
-                                     + "- First item\n- Second item\n\n"
-                                     + "| Name | Value |\n| --- | --- |\n| Long value | " + new string('x', 160) + " |\n\n"
-                                     + "```cpp\nint main() {}\n```" + syntaxFixture;
-        shell.Chat.ClientOverride = (_, _) => new ScriptedChatClient(
-            [
-                "# 工具链\n\n你好，Axmol 助手，状态 `Configured`。",
-                "\n\n[Axmol 官网](https://axmol.dev/)",
-                "\n\n更多信息：https://github.com/axmolengine/axmol",
-                "\n\n- First item\n- Second item\n\n| Name | Value |\n| --- | --- |\n| Long value | " + new string('x', 160) + " |",
-                "\n\n```cpp\nint main() {}\n```",
-                syntaxFixture,
-            ]);
+        const string tableLink = "https://example.test/xdg-activation";
+        var replyChunks = new[]
+        {
+            "# 工具链\n\n你好，Axmol 助手，状态 `Configured`。",
+            "\n\n[Axmol 官网](https://axmol.dev/)",
+            "\n\n更多信息：https://github.com/axmolengine/axmol",
+            "\n\n- First item\n- Second item\n\n| Name | Value |\n| --- | --- |\n"
+                + $"| Long value | [`xdg-activation`]({tableLink}) {new string('x', 160)} |",
+            "\n\n```cpp\nint main() {}\n```",
+            syntaxFixture,
+        };
+        var scriptedReply = string.Concat(replyChunks);
+        shell.Chat.ClientOverride = (_, _) => new ScriptedChatClient(replyChunks);
         shell.Chat.StartConversation();
         panel.Reload();
         shell.UpdateLayout();
@@ -462,8 +460,8 @@ internal sealed class ShellAssistantChecks
             "流式回复完整落进消息流（实际消息流：\n" + panel.FlowText + "）");
         Check(panel.HasVisibleMarkdownCodeBlock("int main() {}"),
             "聊天消息中的 fenced code block 交给已完成布局的 Markdown 控件渲染");
-        Check(panel.HasScrollableMarkdownTable(),
-            "Markdown 表格超出聊天栏时使用独立横向滚动区域，列表仍留在原有自动换行布局");
+        Check(panel.HasWrappedMarkdownTableLink(tableLink),
+            "Markdown 表格长单元格自动换行不横溢，带行内代码的链接保留可点击目标");
         // The indent, read off the grid the renderer actually laid out rather than off the style: a rule that
         // loses to GithubLike applies nothing at all, and this file's own header says that failure is silent.
         var listIndent = panel.MarkdownListIndentForCheck();

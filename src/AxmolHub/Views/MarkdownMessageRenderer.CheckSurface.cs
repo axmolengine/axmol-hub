@@ -104,7 +104,13 @@ internal static partial class MarkdownMessageRenderer
     // Content), so a style that no longer matches leaves an empty plate behind
     // and every other line above still passes. The Path is what says it draws.
     && button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any(path => path.Data is not null)) && !viewer.GetVisualDescendants().OfType<Label>().Any(label => label.Classes.Contains("LangInfo"));
-    internal static bool HasScrollableTable(MarkdownScrollViewer viewer) => viewer.GetVisualDescendants().OfType<ScrollViewer>().Any(scroller => scroller.Classes.Contains("markdown-table-scroll") && scroller.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto && scroller.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled && scroller.Content is Grid { Classes: var classes } && classes.Contains("Table"));
+    internal static bool HasWrappedTableLink(MarkdownScrollViewer viewer, string url)
+        => viewer.GetVisualDescendants().OfType<WrappingTableScrollViewer>().Any(scroller =>
+            scroller.Viewport.Width > 0 && scroller.Extent.Width <= scroller.Viewport.Width + 1
+            && scroller.Content is Grid table && table.GetVisualDescendants().OfType<CTextBlock>().Any(block =>
+                block.Bounds.Height > block.LineHeight + 1
+                && block.Content.OfType<CHyperlink>().Any(link => link.CommandParameter == url
+                    && link.Command is not null && link.Content.OfType<CCode>().Any())));
     /// <summary>Whether the document's own elements resolve to Hub tokens. GithubLike hardcodes black
     /// headings, LightGray inline code and a translucent navy code block, and because its styles sit in
     /// the viewer's own collection this is the only way to tell a live override from one that silently

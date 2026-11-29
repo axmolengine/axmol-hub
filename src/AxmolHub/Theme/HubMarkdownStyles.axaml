@@ -89,6 +89,10 @@
     <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
   </Style>
 
+  <Style Selector=".Markdown_Avalonia_MarkdownViewer ctxt|CHyperlink ctxt|CCode">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.Link}" />
+  </Style>
+
   <!-- ReadingCode paints this static surface behind CTextBlock, so its ordinary character-range selection
        stays visible without changing the entire chip's background when only one character is selected. -->
 

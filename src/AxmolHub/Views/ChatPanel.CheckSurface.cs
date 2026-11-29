@@ -1968,7 +1968,7 @@ public partial class ChatPanel : UserControl
     internal bool HasThemedMarkdownLink() => RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<MarkdownScrollViewer>().Any(MarkdownMessageRenderer.HasThemedLink);
     internal bool HasSyntaxHighlightedCode(string language) => RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<TextEditor>().Any(editor => string.Equals(editor.Tag?.ToString(), language, StringComparison.OrdinalIgnoreCase) && editor.SyntaxHighlighting is not null);
     internal bool HasMarkdownCopyToolbar() => RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<MarkdownScrollViewer>().Any(MarkdownMessageRenderer.HasCopyToolbar);
-    internal bool HasScrollableMarkdownTable() => RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<MarkdownScrollViewer>().Any(MarkdownMessageRenderer.HasScrollableTable);
+    internal bool HasWrappedMarkdownTableLink(string url) => RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<MarkdownScrollViewer>().Any(viewer => MarkdownMessageRenderer.HasWrappedTableLink(viewer, url));
     internal bool HasThemedMarkdownDocument() => RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<MarkdownScrollViewer>().Any(MarkdownMessageRenderer.HasThemedDocument);
     /// <summary>Exercises click, internal drag and cross-boundary drag on the first inline code in the actual
     /// transcript, rather than substituting a renderer-only fixture for the message the reader sees.</summary>

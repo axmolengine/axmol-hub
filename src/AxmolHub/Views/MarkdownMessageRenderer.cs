@@ -13,6 +13,8 @@ using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Threading;
 using ColorTextBlock.Avalonia;
 using Markdown.Avalonia;
+using Markdown.Avalonia.Parsers;
+using Markdown.Avalonia.Plugins;
 using MarkdownEngine = Markdown.Avalonia.Markdown;
 using Markdown.Avalonia.SyntaxHigh;
 using Markdig;
@@ -29,7 +31,7 @@ internal static partial class MarkdownMessageRenderer
         .UseAdvancedExtensions()
         .UseAutoLinks()
         .Build();
-    private static readonly Regex BareUrlPattern = new(@"https?://[^\s<>""'`]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex BareUrlPattern = new(@"https?://[^\s<>""'`|]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     // One line, no nested delimiter: the pair this pass may rewrite is a bold a chip split, not a heading that
     // happens to start one, and `***both***` is the engine's to get right rather than this regex's.
     private static readonly Regex BoldRunPattern = new(@"\*\*(?=\S)([^*\r\n]+?[^\s*])\*\*", RegexOptions.Compiled);
@@ -78,6 +80,8 @@ internal static partial class MarkdownMessageRenderer
         var plugins = new MdAvPlugins();
         plugins.Plugins.Add(syntax);
         plugins.Plugins.Add(CommonMarkAtxHeadings.Instance);
+        var markdownStarted = measurement?.ElapsedMs ?? 0;
+        var prepared = PrepareInlineMarkdown(markdown, plugins);
         viewer.Plugins = plugins;
         EventHandler? layoutUpdated = null;
         layoutUpdated = (_, _) =>
@@ -93,8 +97,7 @@ internal static partial class MarkdownMessageRenderer
         var engine = new MarkdownEngine();
         engine.HyperlinkCommand = new OpenLinkCommand(viewer, openLocalFile);
         viewer.Engine = engine;
-        var markdownStarted = measurement?.ElapsedMs ?? 0;
-        viewer.Markdown = RejoinBoldAcrossCode(LinkifyBareUrls(markdown));
+        viewer.Markdown = RejoinBoldAcrossCode(prepared);
         ApplyCodeFont(viewer);
         if (measurement is not null) measurement.MarkdownMs += measurement.ElapsedMs - markdownStarted;
         // The menu a selection earns. Attached here rather than by each caller, so a document is never rendered
@@ -377,34 +380,6 @@ internal static partial class MarkdownMessageRenderer
         if (Math.Abs(host.MinHeight - height) > 0.1) host.MinHeight = height;
     }
 
-    private static bool InstallTableScrollViewers(MarkdownScrollViewer viewer)
-    {
-        var foundTable = false;
-        foreach (var border in viewer.GetVisualDescendants().OfType<Border>().ToArray())
-        {
-            if (border.Classes.Contains("hub-table-scroll")) { foundTable = true; continue; }
-            if (!border.Classes.Contains("Table")) continue;
-            if (border.Child is not Grid { Classes: var classes } table
-                || !classes.Contains("Table")) continue;
-
-            var scroller = new ScrollViewer
-            {
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
-                Background = Brushes.Transparent,
-            };
-            scroller.Classes.Add("markdown-table-scroll");
-            border.Child = null;
-            scroller.Content = table;
-            border.Classes.Add("hub-table-scroll");
-            border.Child = scroller;
-            foundTable = true;
-        }
-
-        return foundTable;
-    }
-
     private static void InstallCodeBlockToolbar(TextEditor editor)
     {
         var codeBlock = editor.GetVisualAncestors().OfType<Border>()
@@ -436,11 +411,7 @@ internal static partial class MarkdownMessageRenderer
             var clipboard = TopLevel.GetTopLevel(editor)?.Clipboard;
             if (clipboard is null) return;
 
-            var item = new DataTransferItem();
-            item.Set(DataFormat.Text, editor.Text);
-            var data = new DataTransfer();
-            data.Add(item);
-            await clipboard.SetDataAsync(data);
+            await ChatMessageClipboard.SetTextAsync(clipboard, editor.Text);
 
             var icon = copyButton.GetVisualDescendants()
                 .OfType<Avalonia.Controls.Shapes.Path>()
@@ -521,16 +492,27 @@ internal static partial class MarkdownMessageRenderer
     private static bool IsTransparent(IBrush? brush)
         => brush is null || brush is ISolidColorBrush { Color: var color } && color == Colors.Transparent;
 
-    private static string LinkifyBareUrls(string markdown)
+    private static string PrepareInlineMarkdown(string markdown, MdAvPlugins plugins)
     {
         var document = Markdig.Markdown.Parse(markdown, AutoLinkPipeline);
-        var protectedSpans = document.Descendants()
-            .Where(node => node is CodeBlock or CodeInline
-                           || node is LinkInline { IsAutoLink: false })
-            .Select(node => node.Span)
-            .Where(span => !span.IsEmpty && span.Start >= 0 && span.End < markdown.Length)
-            .ToArray();
-        var links = new List<(int Start, int Length, string Replacement)>();
+        var protectedSpans = new List<SourceSpan>();
+        var replacements = new List<(int Start, int Length, string Replacement)>();
+        LinkLabelCode? labelCode = null;
+        foreach (var node in document.Descendants())
+        {
+            if (node is not (CodeBlock or CodeInline or LinkInline { IsAutoLink: false })) continue;
+            var span = node.Span;
+            if (span.IsEmpty || span.Start < 0 || span.End >= markdown.Length) continue;
+            protectedSpans.Add(span);
+            if (node is CodeInline code && InsideLinkLabel(code))
+            {
+                labelCode ??= new LinkLabelCode();
+                replacements.Add((span.Start, span.End - span.Start + 1, labelCode.Add(code.Content)));
+            }
+        }
+        if (labelCode is not null) plugins.Plugins.Add(labelCode);
+
+        // A pipe can immediately follow a URL in a table cell; it belongs to the table, not the URI.
         foreach (Match match in BareUrlPattern.Matches(markdown))
         {
             var url = TrimTrailingPunctuation(match.Value);
@@ -547,16 +529,43 @@ internal static partial class MarkdownMessageRenderer
             var end = start + length - 1;
             if (protectedSpans.Any(span => span.Start <= end && span.End >= start)) continue;
 
-            links.Add((start, length, $"[{url}]({url})"));
+            replacements.Add((start, length, $"[{url}]({url})"));
         }
 
-        foreach (var link in links.OrderByDescending(link => link.Start))
+        foreach (var edit in replacements.OrderByDescending(edit => edit.Start))
         {
-            markdown = markdown.Remove(link.Start, link.Length)
-                .Insert(link.Start, link.Replacement);
+            markdown = markdown.Remove(edit.Start, edit.Length)
+                .Insert(edit.Start, edit.Replacement);
         }
 
         return markdown;
+    }
+
+    private static bool InsideLinkLabel(CodeInline code)
+    {
+        for (var parent = code.Parent; parent is not null; parent = parent.Parent)
+            if (parent is LinkInline link) return !link.IsImage;
+        return false;
+    }
+
+    // The engine parses code before links, so a code span splits the surrounding [label](url).
+    // Let the link parser see an uninterrupted label, then expand its code during the recursive inline pass.
+    private sealed class LinkLabelCode : IMdAvPlugin
+    {
+        private readonly string _prefix = $"\uE000{Guid.NewGuid():N}:";
+        private readonly List<string> _contents = [];
+
+        internal string Add(string content)
+        {
+            var index = _contents.Count;
+            _contents.Add(content);
+            return FormattableString.Invariant($"{_prefix}{index}\uE001");
+        }
+
+        public void Setup(SetupInfo info) => info.Register(InlineParser.New(
+            new Regex(Regex.Escape(_prefix) + "([0-9]+)\uE001"), nameof(LinkLabelCode), match =>
+                new CCode([new CRun { Text = _contents[int.Parse(match.Groups[1].Value,
+                    System.Globalization.CultureInfo.InvariantCulture)] }])));
     }
 
     private static string TrimTrailingPunctuation(string url)
