@@ -52,7 +52,6 @@
             <TextBlock Text="{DynamicResource CreateForceOverwriteHint}" Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
         </Expander>
-        <TextBlock Text="{DynamicResource BuildPlatformHint}" Classes="muted" TextWrapping="Wrap" />
       </StackPanel>
     </ScrollViewer>
     <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right"
