@@ -36,18 +36,6 @@ internal sealed class SystemAttentionService : IDisposable
     /// </summary>
     internal const string WindowsAppUserModelId = "AxmolHub";
 
-    /// <summary>The freedesktop action identifier Linux clicks come back as; notify-send 0.8.3 prints the
-    /// identifier rather than the label, so this is what the observer compares against.
-    ///
-    /// <para>It is deliberately **not** the spec's <c>default</c>: measured on GNOME 46, the shell invokes
-    /// <c>default</c> by itself when the banner times out, so an untouched notification would have reported a
-    /// click about five seconds after appearing and moved the view to a conversation nobody opened. A named
-    /// action stays silent (the same probe, 30 seconds, empty stdout) and arrives only from a real click on the
-    /// button, while a click on the body keeps the shell's own behaviour — activating the application, which is
-    /// what <see cref="RememberActivationTarget"/> answers.</para>
-    /// </summary>
-    internal const string LinuxActivationActionKey = "axmolhub-open";
-
     /// <summary>How long a Linux notification's pending activation target stays believable. It has to outlast the
     /// banner (a few seconds) plus the moment just after expiry, when the entry has only moved to the message
     /// list; past that it would hijack an unrelated Alt-Tab.</summary>
@@ -272,27 +260,11 @@ internal sealed class SystemAttentionService : IDisposable
             }
             cancellationToken.ThrowIfCancellationRequested();
 
-            var actionLabel = HubStrings.Get("NotificationActionOpen");
-            ProcessStartInfo start;
-            if (attributeToApp)
-            {
-                start = new ProcessStartInfo("notify-send");
-                foreach (var argument in BuildLinuxNotificationArguments(
-                             LinuxDesktopIdentity.Id, title, body, actionLabel, conversationId))
-                    start.ArgumentList.Add(argument);
-                // Only an attributed banner can raise the existing window by itself.
-                RememberActivationTarget(conversationId, DateTimeOffset.UtcNow);
-            }
-            else
-            {
-                start = LinuxNotificationHelper.StartInfo(title, BuildLinuxNotificationBody(body, actionLabel, conversationId),
-                    actionLabel);
-            }
-            start.UseShellExecute = false;
-            start.RedirectStandardOutput = true;
-            start.RedirectStandardError = true;
-            start.CreateNoWindow = true;
+            var start = LinuxNotificationHelper.StartInfo(title, body, HubStrings.Get("NotificationActionOpen"),
+                conversationId, attributeToApp);
             var process = Process.Start(start) ?? throw new IOException("Could not start the Linux notification helper.");
+            // Only an attributed banner can raise the existing window without sending an action.
+            if (attributeToApp) RememberActivationTarget(conversationId, DateTimeOffset.UtcNow);
             Report($"Started Linux notification helper for conversation {conversationId}.");
             await ObserveLinuxNotificationAsync(process, conversationId, cancellationToken).ConfigureAwait(false);
         }
@@ -301,63 +273,6 @@ internal sealed class SystemAttentionService : IDisposable
         {
             Report("Could not show system notification: " + ex);
         }
-    }
-
-    /// <summary>
-    /// The one place the Linux notification's argv is assembled, kept pure so
-    /// <c>--check-linux-integration</c> can pin it on a host with no display.
-    ///
-    /// <para>Three click routes are packed into these arguments, because no single one covers every desktop and
-    /// every moment:</para>
-    /// <list type="number">
-    /// <item>the body carries an <c>axmolhub://sessions/…</c> anchor, and GNOME activates body links through
-    /// the registered <c>x-scheme-handler</c> — exact, and it works even when Hub is not running;</item>
-    /// <item>the action identifier is <see cref="LinuxActivationActionKey"/>, which servers that dispatch
-    /// <c>ActionInvoked</c> hand back to the waiting helper — exact, but only while the helper lives;</item>
-    /// <item>the <c>desktop-entry</c> hint is what lets the shell attribute the notification to Hub at all, so a
-    /// body click on the running app raises this window; that route carries no identifier, which is why
-    /// <see cref="RememberActivationTarget"/> exists. On GNOME docks that count attributed notifications,
-    /// <see cref="LinuxNotificationHelper"/> sends the deep link and named action without the hint.</item>
-    /// </list>
-    ///
-    /// <para>The action syntax is <c>[NAME=]Text</c>: the shipped argument used to be <c>default,Open</c>, which
-    /// has no <c>=</c> and so registers no name at all — the helper printed the option's index <c>0</c> while
-    /// <c>default,Open</c> became the label, and the click was never recognized. There is deliberately no
-    /// <c>--print-id</c>: it prepends the notification id to the stdout this list is parsed from.</para>
-    /// </summary>
-    internal static IReadOnlyList<string> BuildLinuxNotificationArguments(
-        string desktopEntryId, string title, string body, string actionLabel, string conversationId)
-        => [
-            "--app-name=Axmol Hub",
-            "--icon=" + desktopEntryId,
-            "--hint=string:desktop-entry:" + desktopEntryId,
-            $"--action={LinuxActivationActionKey}={actionLabel}",
-            "--wait",
-            title,
-            BuildLinuxNotificationBody(body, actionLabel, conversationId),
-        ];
-
-    private static string BuildLinuxNotificationBody(string body, string actionLabel, string conversationId)
-    {
-        var link = $"axmolhub://sessions/{Uri.EscapeDataString(conversationId)}";
-        return EscapeMarkupText(body) + "\n<a href=\"" + link + "\">" + EscapeMarkupText(actionLabel) + "</a>";
-    }
-
-    /// <summary>Undoes markup meaning in text the user typed. A session title holding <c>&lt;</c> or <c>&amp;</c>
-    /// would otherwise make the whole body fail to parse, and the notification would vanish rather than show a
-    /// stray character — which is why the anchor is appended after escaping, never before.</summary>
-    private static string EscapeMarkupText(string value)
-        => value.Replace("&", "&amp;", StringComparison.Ordinal)
-            .Replace("<", "&lt;", StringComparison.Ordinal)
-            .Replace(">", "&gt;", StringComparison.Ordinal);
-
-    /// <summary>Whether notify-send reported that the user activated the notification. The action identifier is
-    /// what it prints, but a server that received the action without a usable identifier prints the option index
-    /// instead, and exactly one action is registered — so <c>0</c> means the same click.</summary>
-    internal static bool IsActivationActionKey(string? output, string actionKey = LinuxActivationActionKey)
-    {
-        var reported = (output ?? "").Trim();
-        return reported.Length > 0 && (reported == actionKey || reported == "0");
     }
 
     /// <summary>Records the conversation the last Linux notification was about, for the one click route that
@@ -410,7 +325,7 @@ internal sealed class SystemAttentionService : IDisposable
                            + $"(exit {process.ExitCode}): {diagnostic}");
                     return;
                 }
-                if (IsActivationActionKey(action))
+                if (action == LinuxNotificationHelper.OpenActionKey)
                 {
                     Report($"Linux notification action \"{action}\" opened conversation {conversationId}.");
                     NotificationActivated?.Invoke(conversationId);
@@ -426,7 +341,7 @@ internal sealed class SystemAttentionService : IDisposable
                     // nothing on stdout. Recorded because a click that never landed is the other half of "the
                     // notification did nothing", and only this line tells the two apart.
                     Report($"Linux notification for conversation {conversationId} closed without an action key; "
-                           + "only raising the window can still open it.");
+                           + "no session was opened by the helper.");
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

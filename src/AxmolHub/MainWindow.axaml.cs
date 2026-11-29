@@ -276,10 +276,17 @@ public partial class MainWindow : Window
 
     internal void ActivateFromRequest()
     {
-        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-        if (ShouldShowForRequest(!IsVisible, App.Options.IsAutomation)) Show();
+        ShowForActivation();
         if (ConsumeActivationTarget()) return;
         Activate();
+    }
+
+    private WindowState _linuxStateBeforeMinimize = WindowState.Normal;
+
+    private void ShowForActivation(WindowState stateIfMinimized = WindowState.Normal)
+    {
+        if (WindowState == WindowState.Minimized) WindowState = stateIfMinimized;
+        if (ShouldShowForRequest(!IsVisible, App.Options.IsAutomation)) Show();
     }
 
     internal static bool ShouldShowForRequest(bool isHidden, bool isAutomation) => isHidden && !isAutomation;
@@ -804,19 +811,15 @@ public partial class MainWindow : Window
         // the remembered target has been overtaken. Left standing, it would replay this jump on the next
         // ordinary raise, long after the notification it belonged to.
         _attention.ClearActivationTarget();
-        if (string.Equals(conversationId, _attentionDiagnosticConversationId, StringComparison.Ordinal))
-        {
-            NavigateTo("Assistant");
-            LeaveMaximizedForActivation();
-            Activate();
-            WriteLog("The test notification was activated; the app returned to the Assistant page.");
-            return;
-        }
+        var diagnostic = string.Equals(conversationId, _attentionDiagnosticConversationId, StringComparison.Ordinal);
+        if (!diagnostic && _chat.OpenConversation(conversationId) is null) return;
 
-        if (_chat.OpenConversation(conversationId) is null) return;
         NavigateTo("Assistant");
-        LeaveMaximizedForActivation();
+        if (OperatingSystem.IsLinux()) ShowForActivation(_linuxStateBeforeMinimize);
+        else LeaveMaximizedForActivation();
         Activate();
+        if (diagnostic)
+            WriteLog("The test notification was activated; the app returned to the Assistant page.");
     }
 
     internal async Task RunSystemAttentionDiagnosticAsync()
@@ -2454,7 +2457,10 @@ public partial class MainWindow : Window
         _restoreGlyph = this.FindResource("Hub.Icon.CaptionRestore") as Geometry;
         PropertyChanged += (_, e) =>
         {
-            if (e.Property == WindowStateProperty) SyncWindowStateChrome();
+            if (e.Property != WindowStateProperty) return;
+            if (OperatingSystem.IsLinux() && WindowState != WindowState.Minimized)
+                _linuxStateBeforeMinimize = WindowState;
+            SyncWindowStateChrome();
         };
         // The one place the normal geometry is remembered, and the one place the window manager's maximized rect is
         // picked up. A tracker rather than a snapshot taken at the maximize call, because that would only cover this
@@ -2806,10 +2812,8 @@ public partial class MainWindow : Window
             + " client=" + ClientSize);
     }
 
-    /// <summary>Brings the window back onto its own geometry for the routes that ask for a usable window: a
-    /// deeplink, a notification activation. Writing <c>Normal</c> is how the window manager's maximized state is
-    /// left; on a host where the shell holds the work area itself that write changes nothing, so the fill is undone
-    /// here too — otherwise the window would stay covering the screen while the glyph said "maximize".</summary>
+    /// <summary>Restores normal geometry for the website install flow and for session activation on
+    /// Windows and macOS. Linux session activation only brings the window forward.</summary>
     private void LeaveMaximizedForActivation()
     {
         WindowState = WindowState.Normal;

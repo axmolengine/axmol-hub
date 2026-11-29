@@ -1127,8 +1127,7 @@ public static class HubTexts
         ["ChatToolApprovalNotificationBody"] = ("会话「{0}」需要你批准一项操作。", "Session 「{0}」 needs you to approve an action."),
         ["AttentionDiagnosticTitle"] = ("Axmol Hub 通知测试", "Axmol Hub notification test"),
         ["AttentionDiagnosticBody"] = ("这是系统通知测试；任务栏标记将在 30 秒后恢复。", "This is a system notification test; the taskbar badge will reset after 30 seconds."),
-        // Linux notifications carry this twice: as the notify-send action label, and as the anchor text of the
-        // open-in-Hub link appended to the body. It is the only click target that names the conversation exactly.
+        // Linux uses this for the named action and, only on servers that support hyperlinks, the body link.
         ["NotificationActionOpen"] = ("打开会话", "Open session"),
         // After the decision the card collapses to one of these lines — the record stays in the transcript, the
         // buttons do not.

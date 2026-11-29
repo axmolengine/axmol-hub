@@ -16,9 +16,8 @@ namespace AxmolHub;
 /// <para><b>It runs the production entry point</b> (<see cref="DeepLinkProtocolRegistration.Register"/>) rather
 /// than a parallel copy of it, so what is asserted is what ships.</para>
 ///
-/// <para><b>It never touches a user's profile.</b> <c>XDG_DATA_HOME</c> is pointed into the scratch directory for
-/// the duration of the run, and the scratch directory must be given or derived from the temp path — the check
-/// has no mode that writes to the real <c>~/.local/share</c>.</para>
+/// <para><b>It never touches a user's profile.</b> XDG data and configuration are pointed into the scratch
+/// directory for the duration of the run, including the scheme default written by <c>xdg-mime</c>.</para>
 ///
 /// <para>Output is <c>PASS:</c>/<c>FAIL:</c> lines plus the integration's own diagnostics, in English: this is
 /// terminal text, not interface text. Exit code is the number of failed assertions.</para>
@@ -42,8 +41,11 @@ internal static class LinuxIntegrationSelfCheck
             ? Path.Combine(Path.GetTempPath(), "axmolhub-linux-integration-" + Environment.ProcessId)
             : Path.GetFullPath(scratchDirectory);
         var dataHome = Path.Combine(scratch, "xdg-data");
+        var configHome = Path.Combine(scratch, "xdg-config");
         Directory.CreateDirectory(dataHome);
+        Directory.CreateDirectory(configHome);
         Environment.SetEnvironmentVariable("XDG_DATA_HOME", dataHome);
+        Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", configHome);
 
         var notes = new List<string>();
 
@@ -82,47 +84,33 @@ internal static class LinuxIntegrationSelfCheck
         DeepLinkProtocolRegistration.Register(null);
         Check(File.Exists(desktopFile) && File.GetLastWriteTimeUtc(desktopFile) == before, "a second registration rewrites nothing (bytes already match)");
 
-        // A click on a Linux notification can only be proven by a person clicking, so what the click is built out
-        // of is pinned here instead. Both halves of the bug this guards against were invisible at build time: an
-        // action argument with no identifier (notify-send's syntax is [NAME=]Text, so "default,Open" registered a
-        // button labelled "default,Open" and printed the index), and a notification no shell could attribute to
-        // this app — the same family as the desktop entry that shipped without an Icon= for months.
+        // Check the data passed to the helper without touching the session bus. A desktop click is still needed
+        // to verify delivery, but the payload must not depend on the most recently notified session.
         var conversationId = Guid.NewGuid().ToString("N");
-        var argv = SystemAttentionService.BuildLinuxNotificationArguments(
-            LinuxDesktopIdentity.Id, "计划等待确认", "会话「fix <A> & B」需要你的决定。", "打开会话", conversationId);
-        const string hintPrefix = "--hint=string:desktop-entry:";
-        var hint = argv.FirstOrDefault(a => a.StartsWith(hintPrefix, StringComparison.Ordinal));
-        Check(hint is not null && hint[hintPrefix.Length..] == LinuxDesktopIdentity.Id,
-            $"the notification sends the desktop-entry hint ({LinuxDesktopIdentity.Id}) the shell attributes it to");
-        // One string, three places: the hint is what a banner click is matched with, while StartupWMClass and
-        // Icon are how the running window and its logo are matched. Two spellings and the click lands nowhere.
-        Check(hint is not null && hint[hintPrefix.Length..] == Get(keys, "StartupWMClass")
-              && Get(keys, "StartupWMClass") == Get(keys, "Icon"),
-            "the desktop-entry hint, StartupWMClass and Icon are the same identifier");
-        Check(argv.Contains("--action=" + SystemAttentionService.LinuxActivationActionKey + "=打开会话"),
-            "the action names the identifier it must print back, with the label after an equals sign");
-        Check(!argv.Any(a => a.StartsWith("--action=default", StringComparison.Ordinal)),
-            "the action is not the spec's \"default\": a GNOME banner invokes that by itself when it times out untouched");
-        Check(!argv.Contains("--print-id"),
-            "no --print-id: it would prepend the notification id to the stdout the action key is read from");
-        var body = argv[^1];
-        Check(body.Contains($"<a href=\"axmolhub://sessions/{conversationId}\">", StringComparison.Ordinal),
-            "the body carries the session deep link as a markup anchor, the route that works with the app closed");
-        Check(SystemAttentionService.TryGetConversationId($"axmolhub://sessions/{conversationId}", out var sessionLinkId)
+        var laterId = Guid.NewGuid().ToString("N");
+        const string title = "计划等待确认";
+        const string text = "会话「fix <A> & B」需要你的决定。";
+        const string actionLabel = "打开会话";
+        var first = LinuxNotificationHelper.StartInfo(title, text, actionLabel, conversationId, attributeToApp: true).ArgumentList;
+        var later = LinuxNotificationHelper.StartInfo(title, text, actionLabel, laterId, attributeToApp: false).ArgumentList;
+        Check(first[^3] == actionLabel && later[^3] == actionLabel
+              && first[^2] == conversationId && later[^2] == laterId,
+            "each helper receives its own session ID and open action label");
+        Check(first[^1] == Get(keys, "StartupWMClass") && later[^1] == "",
+            "attribution matches the window class unless the dock must not count the notification");
+
+        const string escaped = "会话「fix &lt;A&gt; &amp; B」需要你的决定。";
+        var link = $"axmolhub://sessions/{conversationId}";
+        Check(LinuxNotificationHelper.BuildBody(text, actionLabel, conversationId, ["body"]) == text
+              && LinuxNotificationHelper.BuildBody(text, actionLabel, conversationId, ["body-markup"]) == escaped
+              && LinuxNotificationHelper.BuildBody(text, actionLabel, conversationId, ["body-markup", "body-hyperlinks"])
+                 == $"{escaped}\n<a href=\"{link}\">{actionLabel}</a>",
+            "plain bodies keep their text, markup bodies escape it, and only hyperlink-capable servers get an anchor");
+        Check(HubHostOptions.ActivationArgument([link]) == link
+              && SystemAttentionService.TryGetConversationId(link, out var sessionLinkId)
               && sessionLinkId == conversationId
               && !SystemAttentionService.TryGetConversationId($"axmolhub://conversation/{conversationId}", out _),
-            "only the plural sessions deep-link route resolves to the session id");
-        Check(body.Contains("fix &lt;A&gt; &amp; B", StringComparison.Ordinal) && !body.Contains("<A>", StringComparison.Ordinal),
-            "a session title holding markup characters is escaped instead of breaking the whole body");
-        Check(SystemAttentionService.IsActivationActionKey("axmolhub-open")
-              && SystemAttentionService.IsActivationActionKey(" axmolhub-open\n")
-              && SystemAttentionService.IsActivationActionKey("0")
-              && !SystemAttentionService.IsActivationActionKey("default")
-              && !SystemAttentionService.IsActivationActionKey("1")
-              && !SystemAttentionService.IsActivationActionKey("")
-              && !SystemAttentionService.IsActivationActionKey(null),
-            "the action key reader takes this app's identifier and the single-action index fallback, and refuses the "
-            + "bare \"default\" a GNOME banner reports when it times out untouched");
+            "the desktop entry's URI argument reaches the plural sessions deep-link route");
 
         // The route that carries no identifier at all: GNOME raises the running window for a body click without
         // re-running Exec, so the conversation comes from what the notification remembered.
