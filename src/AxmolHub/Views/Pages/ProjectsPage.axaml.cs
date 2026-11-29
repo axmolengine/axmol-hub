@@ -299,8 +299,12 @@ public partial class ProjectsPage : UserControl
         Add("UpgradeEngine", async () => await _workspace.UpgradeProjectEngineAsync(project));
         Add("OpenFolder", async () => await _workspace.OpenProjectFolderAsync(project));
         Add("ReloadProject", async () => await _workspace.ReloadProjectAsync(project));
-        Add("PrebuiltSettings", async () => await _workspace.EditPrebuiltAsync(project));
-        if (BuildTargets.Get(project.Platform).Family == "android")
+        var target = BuildTargets.Get(project.Platform);
+        if (EnginePrebuilt.Supported(target) && target.CanBuildOn(BuildTargets.Host))
+        {
+            Add("PrebuiltSettings", async () => await _workspace.EditPrebuiltAsync(project));
+        }
+        if (target.Family == "android")
         {
             Add("AndroidReleaseSettings", async () => await _workspace.EditAndroidReleaseAsync(project));
         }

@@ -37,8 +37,6 @@ public sealed class PrebuiltWindow : Window
             Close(HubDialogResult.Cancel);
         };
         panel.Children.Add(_choice);
-        if (!_choice.IsVisible)
-            panel.Children.Add(new TextBlock { Text = HubStrings.Get("PrebuiltPreferenceRetained"), TextWrapping = TextWrapping.Wrap });
 
         var (footer, ok, _) = HubDialogChrome.Footer(HubStrings.Get("Ok"), HubStrings.Get("Cancel"),
             () => { if (_choice.CanContinue) Close(HubDialogResult.Ok); }, () => Close(HubDialogResult.Cancel));

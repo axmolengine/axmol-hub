@@ -12,6 +12,7 @@ internal sealed class PrebuiltChoice : StackPanel
     private readonly CheckBox _check = new() { Name = "UsePrebuiltLibraries", Content = HubStrings.Get("UsePrebuilt") };
     private readonly TextBlock _status = new() { Classes = { "muted" }, TextWrapping = TextWrapping.Wrap };
     private readonly Button _build = new() { Content = HubStrings.Get("PrebuiltBuildThisConfiguration"), Classes = { "compact", "quiet" } };
+    private bool _supported;
     private PrebuiltAvailability? _availability;
     private Func<Task<EngineBuildRequest?>>? _confirmBuild;
 
@@ -37,7 +38,7 @@ internal sealed class PrebuiltChoice : StackPanel
 
     public void Refresh(BuildTarget target, PrebuiltAvailability? availability, Func<Task<EngineBuildRequest?>>? confirmBuild = null)
     {
-        IsVisible = EnginePrebuilt.Supported(target);
+        _supported = EnginePrebuilt.Supported(target);
         _availability = availability;
         _confirmBuild = confirmBuild;
         Update();
@@ -45,16 +46,15 @@ internal sealed class PrebuiltChoice : StackPanel
 
     private void Update()
     {
-        _check.IsEnabled = _availability?.Usable == true || Enabled;
-        _status.Text = _availability switch
-        {
-            { Usable: true } ready => string.Format(HubStrings.Get("PrebuiltReadyFormat"), ready.Label, ready.RelativeDirectory),
-            { } unavailable => HubStrings.Get(unavailable.TextKey),
-            null => HubStrings.Get("EngineMissing"),
-        };
-        _build.IsVisible = _availability?.Usable == false && _confirmBuild is not null;
-        if (!CanContinue)
-            _status.Text += " " + HubStrings.Get(_build.IsVisible ? "PrebuiltDisableOrBuild" : "PrebuiltDisableToContinue");
+        var usable = _availability?.Usable == true;
+        _check.IsVisible = usable || Enabled;
+        _build.IsVisible = !usable && _confirmBuild is not null;
+        IsVisible = _supported && (_check.IsVisible || _build.IsVisible);
+        _status.IsVisible = !CanContinue;
+        var reason = usable ? null : HubStrings.Get(_availability?.TextKey ?? "EngineMissing");
+        _status.Text = _status.IsVisible ? reason + " " + HubStrings.Get("PrebuiltDisableToContinue") : null;
+        ToolTip.SetTip(_check, usable ? _availability?.RelativeDirectory : null);
+        ToolTip.SetTip(_build, _build.IsVisible ? reason : null);
         Changed?.Invoke();
     }
 }

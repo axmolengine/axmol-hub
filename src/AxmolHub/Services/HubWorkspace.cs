@@ -1775,10 +1775,11 @@ public sealed partial class HubWorkspace : IDisposable
         if (RefuseIfBusy() || !CheckProjectDirectory(project)) return false;
         try
         {
-            var engine = RequiredEngine(project);
             var target = BuildTargets.Get(project.Platform);
+            if (!EnginePrebuilt.Supported(target) || !target.CanBuildOn(BuildTargets.Host)) return false;
+            var engine = RequiredEngine(project);
             var availability = InspectPrebuilt(engine, target, project.Configuration);
-            var enabled = EnginePrebuilt.Supported(target) && PrebuiltSettings.Load(project)?.Enabled == true;
+            var enabled = PrebuiltSettings.Load(project)?.Enabled == true;
             var dialog = new PrebuiltWindow(project, engine, target, availability, enabled,
                 PrebuiltBuildOffer(engine, target, project.Configuration, availability));
             var result = await dialog.ShowDialog<HubDialogResult>(Owner!);

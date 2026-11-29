@@ -22,7 +22,8 @@ public sealed class EngineBuildWindow : Window
             IsEnabled = requiredConfiguration is null,
             MinWidth = 200,
         };
-        _cleanup = new BuildCleanupChoice(() => BuildCleanup.ForEngine(engine, (BuildTarget)_target.SelectedItem!));
+        _cleanup = new BuildCleanupChoice(() => _target.SelectedItem is BuildTarget target
+            ? BuildCleanup.ForEngine(engine, target) : null);
         _target.SelectionChanged += (_, _) => _cleanup.Refresh();
 
         Title = HubStrings.Get("BuildEngineConfirm");

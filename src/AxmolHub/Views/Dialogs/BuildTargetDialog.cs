@@ -16,7 +16,13 @@ public sealed class BuildTargetDialog : Window
 {
     private readonly ComboBox _picker = new() { Name = "BuildTargetPicker", Margin = new Thickness(0, 12, 0, 12) };
     private readonly ComboBox _configuration = new() { Margin = new Thickness(0, 6, 0, 8) };
-    private readonly TextBlock _hint = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16) };
+    private readonly TextBlock _androidReleaseHint = new()
+    {
+        Text = HubStrings.Get("AndroidReleasePending"),
+        TextWrapping = TextWrapping.Wrap,
+        Classes = { "muted" },
+        Margin = new Thickness(0, 0, 0, 8),
+    };
     private readonly Expander _advanced = new() { Name = "AdvancedBuild", Header = HubStrings.Get("AdvancedBuild") };
     private readonly TextBox _parameters = new()
     {
@@ -51,26 +57,22 @@ public sealed class BuildTargetDialog : Window
         body.Children.Add(_picker);
         body.Children.Add(new TextBlock { Text = HubStrings.Get("BuildConfiguration") });
         body.Children.Add(_configuration);
+        body.Children.Add(_androidReleaseHint);
         body.Children.Add(_prebuilt);
-        body.Children.Add(_hint);
-        _cleanup = new BuildCleanupChoice(() => BuildCleanup.ForProject(project, (BuildTarget)_picker.SelectedItem!));
+        _cleanup = new BuildCleanupChoice(() => _picker.SelectedItem is BuildTarget target
+            ? BuildCleanup.ForProject(project, target) : null);
         body.Children.Add(_cleanup);
-        body.Children.Add(new TextBlock
-        {
-            Text = HubStrings.Get("BuildPlatformHint"),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 16),
-        });
 
         var advancedBody = new StackPanel { ClipToBounds = true };
-        advancedBody.Children.Add(new TextBlock { Text = HubStrings.Get("AdditionalBuildParameters"), Margin = new Thickness(0, 8, 0, 0) });
-        advancedBody.Children.Add(_parameters);
-        advancedBody.Children.Add(new TextBlock
+        var parametersLabel = new TextBlock { Text = HubStrings.Get("AdditionalBuildParameters"), Margin = new Thickness(0, 8, 0, 0) };
+        ToolTip.SetTip(parametersLabel, new TextBlock
         {
             Text = HubStrings.Get("AdditionalBuildParametersHint"),
+            MaxWidth = 400,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 16),
         });
+        advancedBody.Children.Add(parametersLabel);
+        advancedBody.Children.Add(_parameters);
         _advanced.Content = advancedBody;
         _advanced.IsExpanded = project.AdvancedBuildEnabled;
         body.Children.Add(_advanced);
@@ -99,21 +101,17 @@ public sealed class BuildTargetDialog : Window
             RefreshTarget();
             _cleanup.Refresh();
         };
-        _configuration.SelectionChanged += (_, _) => RefreshPrebuilt();
+        _configuration.SelectionChanged += (_, _) => RefreshTarget();
         RefreshTarget();
         RefreshFooter();
     }
 
     private void RefreshTarget()
     {
-        var android = (_picker.SelectedItem as BuildTarget)?.Family == "android";
-        _hint.Text = HubStrings.Get(android ? "AndroidReleasePending" : "ConfigurationHint");
-        RefreshPrebuilt();
-    }
-
-    private void RefreshPrebuilt()
-    {
-        if (_picker.SelectedItem is not BuildTarget target || _configuration.SelectedItem is not string configuration)
+        var target = _picker.SelectedItem as BuildTarget;
+        var configuration = _configuration.SelectedItem as string;
+        _androidReleaseHint.IsVisible = target?.Family == "android" && configuration == "Release";
+        if (target is null || configuration is null)
         {
             _prebuilt.IsVisible = false;
             return;
