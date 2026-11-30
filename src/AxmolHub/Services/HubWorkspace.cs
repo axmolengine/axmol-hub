@@ -1831,19 +1831,17 @@ public sealed partial class HubWorkspace : IDisposable
     }
 
     /// <summary>
-    /// What a project would open with right now: its own choice, then the default, then the first editor found.
+    /// What a project would open with right now: the global default, then the first editor found.
     /// Null means nothing usable is configured — a state the pages show, rather than an exception at launch time.
     /// </summary>
-    public EditorBinding? EffectiveEditor(ProjectEntry? project) => CodeEditors.Resolve(project, DetectedEditors, State);
+    public EditorBinding? EffectiveEditor() => CodeEditors.Resolve(DetectedEditors, State);
 
-    /// <summary>Opens the project in the effective editor, or in <paramref name="presetId"/> for this one time.</summary>
-    public async Task OpenEditorAsync(string? presetId = null, ProjectEntry? requested = null) => await ExecuteAsync("OpenInEditor", _ =>
+    /// <summary>Opens the project in the effective editor.</summary>
+    public async Task OpenEditorAsync(ProjectEntry? requested = null) => await ExecuteAsync("OpenInEditor", _ =>
     {
         var project = requested ?? RequiredProject();
         if (!CheckProjectDirectory(project)) return Task.CompletedTask;
-        var binding = presetId is null
-            ? EffectiveEditor(project)
-            : DetectedEditors.FirstOrDefault(candidate => candidate.Preset.Id == presetId);
+        var binding = EffectiveEditor();
         if (binding is null)
         {
             throw new InvalidOperationException(HubStrings.Get("NoEditorFound"));
@@ -1866,13 +1864,12 @@ public sealed partial class HubWorkspace : IDisposable
     });
 
     /// <summary>
-    /// Records a choice — the global default, or this project's own — and returns whether the path was accepted.
+    /// Records the global default editor and returns whether the path was accepted.
     /// The caller gets the verdict because "select an editor" failing silently is how a saved application came to
     /// look unselected forever; an unacceptable path is refused here and said out loud by the page.
     /// </summary>
-    public async Task<bool> SelectEditorAsync(string id, string path, bool global, ProjectEntry? requested = null)
+    public async Task<bool> SelectEditorAsync(string id, string path)
     {
-        if (!global && (requested ?? SelectedProject) is { } selected && !CheckProjectDirectory(selected)) return false;
         var editor = new CodeEditor(id, path);
         if (CodeEditors.Bind(editor) is not { } binding)
         {
@@ -1884,38 +1881,12 @@ public sealed partial class HubWorkspace : IDisposable
             return false;
         }
 
-        if (global)
-        {
-            State.CodeEditor = new CodeEditor(binding.Preset.Id, binding.Path);
-        }
-        else if ((requested ?? SelectedProject) is { } project)
-        {
-            project.CodeEditor = new CodeEditor(binding.Preset.Id, binding.Path);
-        }
-        else
-        {
-            return false;
-        }
-
+        State.CodeEditor = new CodeEditor(binding.Preset.Id, binding.Path);
         Store.Save(State);
         Log.Write($"Selected editor: {binding.Preset.DisplayName} · {binding.Path}");
         Refresh();
         await Task.CompletedTask;
         return true;
-    }
-
-    /// <summary>Drops a project's own choice, so it follows the default again.</summary>
-    public void ClearProjectEditor(ProjectEntry? requested = null)
-    {
-        if ((requested ?? SelectedProject) is not { CodeEditor: not null } project)
-        {
-            return;
-        }
-
-        if (!CheckProjectDirectory(project)) return;
-        project.CodeEditor = null;
-        Store.Save(State);
-        Refresh();
     }
 
     // ───────────────────────── Toolchains ─────────────────────────

@@ -234,7 +234,7 @@ public partial class ProjectsPage : UserControl
         {
             if (hit is Button) return;
             if (hit is not DataGridRow { DataContext: ProjectListItem item }) continue;
-            if (_workspace.EffectiveEditor(item.Project) is not null)
+            if (_workspace.EffectiveEditor() is not null)
             {
                 e.Handled = true;
                 _ = _workspace.OpenEditorAsync(requested: item.Project);
@@ -246,7 +246,7 @@ public partial class ProjectsPage : UserControl
     private void OnProjectsKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || e.Source is Button || ProjectsGrid.SelectedItem is not ProjectListItem item) return;
-        if (_workspace.EffectiveEditor(item.Project) is not null)
+        if (_workspace.EffectiveEditor() is not null)
         {
             _ = _workspace.OpenEditorAsync(requested: item.Project);
             e.Handled = true;
@@ -257,43 +257,8 @@ public partial class ProjectsPage : UserControl
     {
         if (sender is not Button { Tag: ProjectEntry project } button) return;
         var menu = new MenuFlyout();
-        var editor = _workspace.EffectiveEditor(project);
+        var editor = _workspace.EffectiveEditor();
         Add("OpenInEditor", async () => await _workspace.OpenEditorAsync(requested: project), editor is not null);
-        var editorMenu = new MenuItem { Header = HubStrings.Get("OpenWith") };
-        var defaultEditorMenu = new MenuItem { Header = HubStrings.Get("DefaultEditor") };
-        foreach (var binding in _workspace.DetectedEditors)
-        {
-            var once = new MenuItem { Header = HubStrings.EditorName(binding) };
-            once.Click += async (_, _) => await _workspace.OpenEditorAsync(binding.Preset.Id, project);
-            editorMenu.Items.Add(once);
-
-            var current = _workspace.State.CodeEditor?.Id == binding.Preset.Id
-                && _workspace.State.CodeEditor.Path == binding.Path;
-            var makeDefault = new MenuItem
-            {
-                Header = MenuRow.Build(null, HubStrings.EditorName(binding), current),
-                IsChecked = current,
-            };
-            makeDefault.Click += async (_, _) => await _workspace.SelectEditorAsync(binding.Preset.Id, binding.Path, global: true);
-            defaultEditorMenu.Items.Add(makeDefault);
-        }
-        editorMenu.Items.Add(new Separator());
-        var projectEditor = new MenuItem { Header = HubStrings.Get("EditorForProject") };
-        foreach (var binding in _workspace.DetectedEditors)
-        {
-            var choice = new MenuItem { Header = HubStrings.EditorName(binding) };
-            choice.Click += async (_, _) => await _workspace.SelectEditorAsync(binding.Preset.Id, binding.Path, global: false, requested: project);
-            projectEditor.Items.Add(choice);
-        }
-        editorMenu.Items.Add(projectEditor);
-        editorMenu.Items.Add(defaultEditorMenu);
-        if (project.CodeEditor is not null)
-        {
-            var follow = new MenuItem { Header = HubStrings.Get("EditorFollowDefault") };
-            follow.Click += (_, _) => _workspace.ClearProjectEditor(project);
-            editorMenu.Items.Add(follow);
-        }
-        menu.Items.Add(editorMenu);
         menu.Items.Add(new Separator());
         Add("Configure", async () => await _workspace.BuildAsync(configureOnly: true, requested: project));
         Add("UpgradeEngine", async () => await _workspace.UpgradeProjectEngineAsync(project));

@@ -295,8 +295,8 @@ public static class CodeEditors
 
 
     /// <summary>
-    /// Which editor a request uses: the project's own choice, then the reserved per-target-family slot, then the
-    /// one global default, then the first editor detected.
+    /// Which editor a request uses: the reserved per-target-family slot, then the global default, then the first
+    /// editor detected.
     ///
     /// <paramref name="family"/> and <paramref name="familyOverrides"/> are wired without a UI. The chain is where
     /// "Android always opens in Android Studio" would live if it is ever asked for, and having the shape now is
@@ -305,14 +305,9 @@ public static class CodeEditors
     /// A saved choice that no longer resolves (application deleted, path moved) falls through rather than sticking:
     /// answering "not selected" forever is what the old two-slot model did.
     /// </summary>
-    public static EditorBinding? Resolve(ProjectEntry? project, IReadOnlyList<EditorBinding> detected, HubState state,
+    public static EditorBinding? Resolve(IReadOnlyList<EditorBinding> detected, HubState state,
         string? family = null, IReadOnlyDictionary<string, CodeEditor>? familyOverrides = null)
     {
-        if (Bind(project?.CodeEditor) is { } own)
-        {
-            return own;
-        }
-
         var familyEditor = family is not null ? familyOverrides?.GetValueOrDefault(family) : null;
         if (Bind(familyEditor) is { } familyBinding)
         {

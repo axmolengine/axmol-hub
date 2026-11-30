@@ -896,16 +896,12 @@ internal sealed class ShellLayoutChecks
               && legacyState.CodeEditor.Path == @"C:\Tools\Microsoft VS Code\Code.exe",
             "旧的两个编辑器槽位一次性折叠成默认编辑器，路径原样保留且重复迁移不再改写");
 
-        // Which editor a press uses — the project's own, then the default, then what was detected — is the whole
-        // reason one settings slot can serve someone who owns two IDEs, and the reason a deleted application falls
+        // Which editor a press uses — the global default, then what was detected — and a deleted application falls
         // through instead of stranding the button on "not selected".
         var detectedPath = Path.Combine(scratchRoot, "detected-editor.exe");
         var globalPath = Path.Combine(scratchRoot, "global-editor.exe");
-        var projectPath = Path.Combine(scratchRoot, "project-editor.exe");
         File.WriteAllText(detectedPath, "");
         File.WriteAllText(globalPath, "");
-        File.WriteAllText(projectPath, "");
-        var editorProject = new ProjectEntry { Name = "SampleProject", Path = Path.Combine(scratchRoot, "SampleProject"), Platform = "windows-x64" };
         var solutionBuild = Path.Combine(scratchRoot, "visual-studio-solution", "build");
         Directory.CreateDirectory(solutionBuild);
         var solutionProject = new ProjectEntry { Name = "SampleProject", Path = Path.Combine(scratchRoot, "visual-studio-solution", "source"), Platform = "windows-x64" };
@@ -925,24 +921,22 @@ internal sealed class ShellLayoutChecks
             "Visual Studio chooses a matching CMake .slnx first, falls back to .sln, and ignores a cache for another source tree");
         var editorState = new HubState { CodeEditor = new CodeEditor(CodeEditors.CustomId, globalPath) };
         var editorDetected = new[] { new EditorBinding(new EditorPreset("vscode", "VS Code"), detectedPath) };
-        var byDefault = CodeEditors.Resolve(editorProject, editorDetected, editorState);
-        editorProject.CodeEditor = new CodeEditor(CodeEditors.CustomId, projectPath);
-        var byProject = CodeEditors.Resolve(editorProject, editorDetected, editorState);
-        editorProject.CodeEditor = new CodeEditor(CodeEditors.CustomId, Path.Combine(scratchRoot, "removed-editor.exe"));
-        var byFallback = CodeEditors.Resolve(editorProject, editorDetected, editorState);
+        var byDefault = CodeEditors.Resolve(editorDetected, editorState);
+        editorState.CodeEditor = new CodeEditor(CodeEditors.CustomId, Path.Combine(scratchRoot, "removed-editor.exe"));
+        var byFallback = CodeEditors.Resolve(editorDetected, editorState);
         editorState.CodeEditor = null;
-        var byDetection = CodeEditors.Resolve(editorProject, editorDetected, editorState);
+        var byDetection = CodeEditors.Resolve(editorDetected, editorState);
         var oldHubBundle = Path.Combine(scratchRoot, "Renamed Hub.app");
         Directory.CreateDirectory(Path.Combine(oldHubBundle, "Contents"));
         File.WriteAllText(Path.Combine(oldHubBundle, "Contents", "Info.plist"),
             "<plist><dict><key>CFBundleIdentifier</key><string>dev.axmol.hub</string></dict></plist>\n");
         editorState.CodeEditor = new CodeEditor(CodeEditors.BuiltInId, "");
-        Check(byDefault?.Path == globalPath && byProject?.Path == projectPath && byFallback?.Path == globalPath
+        Check(byDefault?.Path == globalPath && byFallback?.Path == detectedPath
               && byDetection?.Path == detectedPath
-              && CodeEditors.Resolve(editorProject, editorDetected, editorState) == CodeEditors.BuiltIn
+              && CodeEditors.Resolve(editorDetected, editorState) == CodeEditors.BuiltIn
               && CodeEditors.Bind(new CodeEditor(CodeEditors.CustomId, oldHubBundle)) == CodeEditors.BuiltIn,
-            "编辑器解析顺序：项目自身 → 全局默认 → 探测结果，项目路径失效时回落（实际 "
-            + byDefault?.Path + " / " + byProject?.Path + " / " + byFallback?.Path + " / " + byDetection?.Path + "）");
+            "编辑器解析顺序：全局默认 → 探测结果，默认路径失效时回落（实际 "
+            + byDefault?.Path + " / " + byFallback?.Path + " / " + byDetection?.Path + "）");
 
         // The download-speed tooltip rests on two pure functions that fail **silently** if wrong: a wrong
         // total still yields a plausible-looking rate, and an off-by-1024 still reads like a speed.

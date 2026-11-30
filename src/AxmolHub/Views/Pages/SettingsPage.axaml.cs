@@ -1238,8 +1238,7 @@ public partial class SettingsPage : UserControl
             rows.Insert(0, saved);
         }
 
-        // This picker edits the global default, so its selection must not follow a project-specific override.
-        // With no usable global choice, the first detected editor is the fallback used for new projects too.
+        // With no usable global choice, the first detected editor is the fallback.
         var selected = saved ?? rows.FirstOrDefault();
         foreach (var binding in rows)
         {
@@ -1274,7 +1273,7 @@ public partial class SettingsPage : UserControl
         {
             // SelectEditorAsync notifies the workspace synchronously. Reload still updates the page, but leaves this
             // picker intact until its SelectionChanged handler has finished.
-            selected = await _workspace.SelectEditorAsync(editor.Id, editor.Path, global: true);
+            selected = await _workspace.SelectEditorAsync(editor.Id, editor.Path);
         }
         finally
         {

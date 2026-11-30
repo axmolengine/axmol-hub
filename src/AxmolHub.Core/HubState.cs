@@ -30,12 +30,6 @@ public sealed class ProjectEntry
     public DateTimeOffset? LastOpened { get; set; }
     public string BuildStatus { get; set; } = "Not built";
 
-    /// <summary>
-    /// This project's own editor, when it should not follow the default. Null is the normal state and means
-    /// "whatever <see cref="HubState.CodeEditor"/> says" — a per-project choice, not a second global slot.
-    /// </summary>
-    public CodeEditor? CodeEditor { get; set; }
-
     /// <summary>Refreshes persisted project settings without replacing Hub-only preferences or history.</summary>
     public void ReloadSettings(ProjectEntry source)
     {
@@ -58,7 +52,7 @@ public sealed class HubState
     public List<ProjectEntry> Projects { get; set; } = [];
     public string? DefaultEnginePath { get; set; }
 
-    /// <summary>The one default editor. A project may override it (<see cref="ProjectEntry.CodeEditor"/>).</summary>
+    /// <summary>The global default editor.</summary>
     public CodeEditor? CodeEditor { get; set; }
 
     /// <summary>
@@ -82,7 +76,6 @@ public sealed class HubState
         foreach (var project in Projects)
         {
             project.Path = Map(project.Path);
-            project.CodeEditor = Editor(project.CodeEditor);
         }
         DefaultEnginePath = DataRootTransfer.RebasePath(DefaultEnginePath, source, destination);
         CodeEditor = Editor(CodeEditor);

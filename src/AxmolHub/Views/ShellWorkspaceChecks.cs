@@ -117,9 +117,17 @@ internal sealed partial class ShellDecisionsChecks
         var switched = shell.Chat.ActiveWorkspaceRoot == alternateRoot;
         var alternateConversation = shell.Chat.ActiveConversation!;
         Directory.CreateDirectory(Path.Combine(root, "proj.android"));
-        var project = new ProjectEntry { Path = root, Platform = "android-arm64",
-            CodeEditor = new CodeEditor(CodeEditors.BuiltInId, "") };
-        await shell.Workspace.OpenEditorAsync(requested: project);
+        var project = new ProjectEntry { Path = root, Platform = "android-arm64" };
+        var previousEditor = shell.Workspace.State.CodeEditor;
+        shell.Workspace.State.CodeEditor = new CodeEditor(CodeEditors.BuiltInId, "");
+        try
+        {
+            await shell.Workspace.OpenEditorAsync(requested: project);
+        }
+        finally
+        {
+            shell.Workspace.State.CodeEditor = previousEditor;
+        }
         var reopened = shell.Chat.ActiveWorkspaceRoot == root && project.LastOpened is not null;
         var conversationCount = shell.Chat.Conversations.Count;
         await shell.HandleActivationAsync(HubHostOptions.ActivationArgument([root])!);
