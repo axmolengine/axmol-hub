@@ -18,8 +18,14 @@ param(
     # keychain identity (Developer ID -> Simdsoft Limited -> first valid identity) and fall
     # back to ad-hoc ('-'); CI builds default to ad-hoc ('-') unless -MacSignIdentity is supplied.
     [string]$MacSignIdentity,
+    # Optional macOS Developer ID Installer identity (subject name or SHA-1) for signing the .pkg.
+    # When omitted on local non-CI builds with a Developer ID Application identity, auto-selects
+    # the matching Developer ID Installer identity from the login keychain.
+    [string]$MacSignInstallIdentity,
     # Optional keychain path passed to Velopack / codesign (used by CI temporary keychains).
     [string]$MacSignKeychain,
+    # Optional notarytool keychain profile name (e.g. 'axmol-notary') for macOS notarization.
+    [string]$MacNotaryProfile,
     # Delta packages presuppose the previous version's .nupkg already present in the output
     # directory at pack time. Publish.ps1 first fetches it with `vpk download github`, then
     # calls this script with -NoClean; the default still cleans, because releases.<channel>.json is a single index and leftover old versions would be pulled into the release content.
@@ -243,15 +249,46 @@ if ($Runtime -like 'osx-*') {
     # packing anything. The plist is the one we need, so the identity travels in it as __BUNDLE_ID__ above.
     $taskArguments += @('--plist', $taskMacPlist)
 
+    $taskMacSignInstallIdentity = $MacSignInstallIdentity
+    if ([string]::IsNullOrWhiteSpace($taskMacSignInstallIdentity) -and -not $taskIsCi -and -not [string]::IsNullOrWhiteSpace($env:HUB_MAC_SIGN_INSTALL_IDENTITY)) {
+        $taskMacSignInstallIdentity = $env:HUB_MAC_SIGN_INSTALL_IDENTITY.Trim()
+    }
+    if ($taskMacSignInstallIdentity -eq 'auto' -or ([string]::IsNullOrWhiteSpace($taskMacSignInstallIdentity) -and ($taskExplicitAuto -or -not $taskIsCi) -and $taskMacSignIdentity -like 'Developer ID Application:*')) {
+        $taskValidBasicIds = @(
+            & /usr/bin/security find-identity -v -p basic |
+                Select-String -Pattern '^\s*\d+\)\s+[0-9A-Fa-f]{40}\s+"([^"]+)"' |
+                ForEach-Object { [regex]::Match($_.Line, '"([^"]+)"').Groups[1].Value }
+        )
+        $taskPickedInstaller = ($taskValidBasicIds | Where-Object { $_ -like 'Developer ID Installer:*' } | Select-Object -First 1)
+        $taskMacSignInstallIdentity = if ($taskPickedInstaller) { $taskPickedInstaller } else { '' }
+    }
+
+    $taskMacNotaryProfile = $MacNotaryProfile
+    if ([string]::IsNullOrWhiteSpace($taskMacNotaryProfile) -and -not $taskIsCi -and -not [string]::IsNullOrWhiteSpace($env:HUB_MAC_NOTARY_PROFILE)) {
+        $taskMacNotaryProfile = $env:HUB_MAC_NOTARY_PROFILE.Trim()
+    }
+
     # Sign directly inside vpk pack with .NET JIT entitlements for all identities (Developer ID, Apple Development,
     # self-signed project certificate, or ad-hoc '-'), so .pkg, .nupkg update payloads, and the portable zip all
     # share the exact same application identity and designated requirement.
     $taskMacEntitlements = Join-Path $PSScriptRoot 'HubMacEntitlements.entitlements'
     $taskArguments += @('--signAppIdentity', $taskMacSignIdentity, '--signEntitlements', $taskMacEntitlements)
+    if (-not [string]::IsNullOrWhiteSpace($taskMacSignInstallIdentity) -and $taskMacSignInstallIdentity -ne '-') {
+        $taskArguments += @('--signInstallIdentity', $taskMacSignInstallIdentity)
+    }
     if (-not [string]::IsNullOrWhiteSpace($MacSignKeychain)) {
         $taskArguments += @('--keychain', $MacSignKeychain)
     }
+    if (-not [string]::IsNullOrWhiteSpace($taskMacNotaryProfile)) {
+        $taskArguments += @('--notaryProfile', $taskMacNotaryProfile)
+    }
     Write-Host "macOS app signing identity: $taskMacSignIdentity"
+    if (-not [string]::IsNullOrWhiteSpace($taskMacSignInstallIdentity) -and $taskMacSignInstallIdentity -ne '-') {
+        Write-Host "macOS installer signing identity: $taskMacSignInstallIdentity"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($taskMacNotaryProfile)) {
+        Write-Host "macOS notary profile: $taskMacNotaryProfile"
+    }
 }
 try {
     & $taskVpk @taskArguments

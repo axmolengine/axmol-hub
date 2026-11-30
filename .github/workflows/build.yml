@@ -419,6 +419,13 @@ jobs:
           MAC_SIGN_P12_BASE64: ${{ secrets.MAC_SIGN_P12_BASE64 }}
           MAC_SIGN_P12_PASSWORD: ${{ secrets.MAC_SIGN_P12_PASSWORD }}
           MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+          MAC_SIGN_INSTALL_P12_BASE64: ${{ secrets.MAC_SIGN_INSTALL_P12_BASE64 }}
+          MAC_SIGN_INSTALL_P12_PASSWORD: ${{ secrets.MAC_SIGN_INSTALL_P12_PASSWORD }}
+          MAC_SIGN_INSTALL_IDENTITY: ${{ secrets.MAC_SIGN_INSTALL_IDENTITY }}
+          MAC_NOTARY_KEY_BASE64: ${{ secrets.MAC_NOTARY_KEY_BASE64 }}
+          MAC_NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
+          MAC_NOTARY_ISSUER_ID: ${{ secrets.MAC_NOTARY_ISSUER_ID }}
+          MAC_NOTARY_PROFILE: ${{ secrets.MAC_NOTARY_PROFILE }}
         run: ./installer/Import-MacSigningCert.ps1
 
       - name: Build release packages
@@ -432,7 +439,9 @@ jobs:
           $prereleaseBuild = $env:PRERELEASE_BUILD -eq 'true'
           $signArgs = @{}
           if (-not [string]::IsNullOrWhiteSpace($env:MAC_SIGN_IDENTITY)) { $signArgs['MacSignIdentity'] = $env:MAC_SIGN_IDENTITY }
+          if (-not [string]::IsNullOrWhiteSpace($env:MAC_SIGN_INSTALL_IDENTITY)) { $signArgs['MacSignInstallIdentity'] = $env:MAC_SIGN_INSTALL_IDENTITY }
           if (-not [string]::IsNullOrWhiteSpace($env:MAC_SIGN_KEYCHAIN)) { $signArgs['MacSignKeychain'] = $env:MAC_SIGN_KEYCHAIN }
+          if (-not [string]::IsNullOrWhiteSpace($env:MAC_NOTARY_PROFILE)) { $signArgs['MacNotaryProfile'] = $env:MAC_NOTARY_PROFILE }
           ./installer/Publish.ps1 -Stage Build -Runtime osx-arm64 -PrereleaseBuild:$prereleaseBuild @signArgs
 
       - name: Clean up temporary signing keychain
@@ -474,6 +483,13 @@ jobs:
           MAC_SIGN_P12_BASE64: ${{ secrets.MAC_SIGN_P12_BASE64 }}
           MAC_SIGN_P12_PASSWORD: ${{ secrets.MAC_SIGN_P12_PASSWORD }}
           MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+          MAC_SIGN_INSTALL_P12_BASE64: ${{ secrets.MAC_SIGN_INSTALL_P12_BASE64 }}
+          MAC_SIGN_INSTALL_P12_PASSWORD: ${{ secrets.MAC_SIGN_INSTALL_P12_PASSWORD }}
+          MAC_SIGN_INSTALL_IDENTITY: ${{ secrets.MAC_SIGN_INSTALL_IDENTITY }}
+          MAC_NOTARY_KEY_BASE64: ${{ secrets.MAC_NOTARY_KEY_BASE64 }}
+          MAC_NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
+          MAC_NOTARY_ISSUER_ID: ${{ secrets.MAC_NOTARY_ISSUER_ID }}
+          MAC_NOTARY_PROFILE: ${{ secrets.MAC_NOTARY_PROFILE }}
         run: ./installer/Import-MacSigningCert.ps1
 
       - name: Build release packages
@@ -487,7 +503,9 @@ jobs:
           $prereleaseBuild = $env:PRERELEASE_BUILD -eq 'true'
           $signArgs = @{}
           if (-not [string]::IsNullOrWhiteSpace($env:MAC_SIGN_IDENTITY)) { $signArgs['MacSignIdentity'] = $env:MAC_SIGN_IDENTITY }
+          if (-not [string]::IsNullOrWhiteSpace($env:MAC_SIGN_INSTALL_IDENTITY)) { $signArgs['MacSignInstallIdentity'] = $env:MAC_SIGN_INSTALL_IDENTITY }
           if (-not [string]::IsNullOrWhiteSpace($env:MAC_SIGN_KEYCHAIN)) { $signArgs['MacSignKeychain'] = $env:MAC_SIGN_KEYCHAIN }
+          if (-not [string]::IsNullOrWhiteSpace($env:MAC_NOTARY_PROFILE)) { $signArgs['MacNotaryProfile'] = $env:MAC_NOTARY_PROFILE }
           ./installer/Publish.ps1 -Stage Build -Runtime osx-x64 -PrereleaseBuild:$prereleaseBuild @signArgs
 
       - name: Clean up temporary signing keychain

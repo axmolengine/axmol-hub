@@ -11,7 +11,9 @@ param(
     [string]$SigningThumbprint,
     [string]$TimestampUrl,
     [string]$MacSignIdentity,
+    [string]$MacSignInstallIdentity,
     [string]$MacSignKeychain,
+    [string]$MacNotaryProfile,
     [switch]$PrereleaseBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -22,12 +24,14 @@ if ($SigningThumbprint -or $TimestampUrl) {
     }
     $taskSigning = @{ SigningThumbprint = $SigningThumbprint; TimestampUrl = $TimestampUrl }
 }
-if ($MacSignIdentity -or $MacSignKeychain) {
+if ($MacSignIdentity -or $MacSignInstallIdentity -or $MacSignKeychain -or $MacNotaryProfile) {
     if ($Stage -ne 'Build' -or -not $IsMacOS -or $Runtime -notlike 'osx-*') {
         throw 'Pass macOS signing options only with -Stage Build on macOS (osx-*).'
     }
     if (-not [string]::IsNullOrWhiteSpace($MacSignIdentity)) { $taskSigning['MacSignIdentity'] = $MacSignIdentity }
+    if (-not [string]::IsNullOrWhiteSpace($MacSignInstallIdentity)) { $taskSigning['MacSignInstallIdentity'] = $MacSignInstallIdentity }
     if (-not [string]::IsNullOrWhiteSpace($MacSignKeychain)) { $taskSigning['MacSignKeychain'] = $MacSignKeychain }
+    if (-not [string]::IsNullOrWhiteSpace($MacNotaryProfile)) { $taskSigning['MacNotaryProfile'] = $MacNotaryProfile }
 }
 . "$PSScriptRoot/GitHubRelease.ps1"
 . "$PSScriptRoot/AssetNames.ps1"

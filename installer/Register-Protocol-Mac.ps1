@@ -62,6 +62,11 @@ try {
         & /usr/bin/codesign -d -r- $taskAppBundle 2>&1 | Select-String -Pattern '^designated' | ForEach-Object { Write-Host $_.Line }
     }
 
+    if (-not $taskPlistModified -and [string]::IsNullOrWhiteSpace($SignIdentity)) {
+        & "$PSScriptRoot/Test-MacPackage.ps1" -PackagePath $taskPackage
+        return
+    }
+
     # Fully expanded payloads must be archived again, not stored as directories in the XAR.
     & /usr/sbin/pkgutil --flatten-full $taskExpanded $taskRebuilt
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $taskRebuilt)) { throw 'pkgutil could not rebuild the Hub installer package.' }
