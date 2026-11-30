@@ -63,6 +63,8 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
     {
         _log = log;
         _host = host;
+        // Stay hidden until WorkspaceView activates this tab so background-workspace opens cannot bleed over the active pane.
+        IsVisible = false;
         RowDefinitions = new RowDefinitions("Auto,*");
         ClipToBounds = true;
         _suggestionsScroll = new ScrollViewer
@@ -472,7 +474,9 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
         StateChanged = null;
         CancelFavicon();
         SetFavicon(null);
+        _active = false;
         IsVisible = false;
+        if (_web is not null) _web.IsVisible = false;
         // An initializing WebView2 controller must keep its HWND until its callback completes.
         if (!_initializing) Release();
     }

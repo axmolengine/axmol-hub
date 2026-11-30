@@ -380,8 +380,11 @@ internal sealed class WorkspaceView : Grid, IDisposable
 
     internal void SetPaneShown(bool shown)
     {
+        var becameShown = shown && !_paneShown;
         _paneShown = shown;
         SyncChangesVisibility();
+        // Re-run tab layout once the newly revealed title-bar slot has been arranged.
+        if (becameShown) Dispatcher.UIThread.Post(LayoutTabs, DispatcherPriority.Loaded);
     }
 
     private void SyncChangesVisibility()
@@ -956,13 +959,28 @@ internal sealed class WorkspaceView : Grid, IDisposable
 
             if (ReferenceEquals(state, _state))
             {
+                state.Selected = browser.TabId;
+                PublishBrowserSnapshot(state);
+                Render();
                 ensureAttached();
-                SelectBrowser(state, browser);
+                // Wait for the inspector layout pass before attaching or navigating a native WebView;
+                // initializing WKWebView while the pane is still hidden or at transitional bounds can
+                // leave macOS CoreAnimation layers stuck in a half-resized state.
+                if (!browser.IsNativeVisible || browser.Bounds.Width <= 1 || browser.Bounds.Height <= 1)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        ApplyTreeLayout();
+                        LayoutTabs();
+                    }, DispatcherPriority.Loaded);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
             }
             else
             {
                 state.Selected = browser.TabId;
                 PublishBrowserSnapshot(state);
+                SyncBrowsers();
             }
 
             return await browser.NavigateAndWaitAsync(request.Target, request.Timeout, cancellationToken);
