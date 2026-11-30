@@ -1243,6 +1243,10 @@ public static class HubTexts
         ["PictureViewerNext"] = ("下一张", "Next picture"),
         ["PictureViewerCopy"] = ("复制图片", "Copy picture"),
         ["PictureViewerClose"] = ("关闭", "Close"),
+        ["PictureViewerCloseHint"] = ("关闭预览 (Esc)", "Close preview (Esc)"),
+        ["PictureViewerZoomOut"] = ("缩小", "Zoom out"),
+        ["PictureViewerZoomIn"] = ("放大", "Zoom in"),
+        ["PictureViewerZoomReset"] = ("重置缩放（适应窗口）", "Reset zoom (fit to window)"),
         ["PictureViewerMissing"] = ("图片已不可读", "Picture no longer readable"),
         // ── The right-hand inspector ──
         ["InspectorTabPlan"] = ("计划", "Plan"),

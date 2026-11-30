@@ -161,6 +161,19 @@
       <BoxShadows x:Key="Hub.Shadow.Modal">0 12 32 0 #48000000</BoxShadows>
       <BoxShadows x:Key="Hub.Shadow.Toast">0 2 10 0 #44000000</BoxShadows>
 
+      <!-- Picture viewer lightbox tokens: a translucent dark backdrop keeps the underlying session faintly
+           visible for spatial context while framing dark and light screenshots cleanly. -->
+      <SolidColorBrush x:Key="Hub.PictureViewerScrim" Color="#CC090B0E" />
+      <SolidColorBrush x:Key="Hub.PictureViewerChromeSurface" Color="#EB181B22" />
+      <SolidColorBrush x:Key="Hub.PictureViewerChromeHover" Color="#FF272C37" />
+      <SolidColorBrush x:Key="Hub.PictureViewerChromeBorder" Color="#2EFFFFFF" />
+      <SolidColorBrush x:Key="Hub.PictureViewerChromeText" Color="#F1F5F9" />
+      <SolidColorBrush x:Key="Hub.PictureViewerChromeMuted" Color="#B0BAC9" />
+      <SolidColorBrush x:Key="Hub.PictureViewerStageBorder" Color="#38FFFFFF" />
+      <SolidColorBrush x:Key="Hub.PictureViewerCheckerLight" Color="#252A34" />
+      <SolidColorBrush x:Key="Hub.PictureViewerCheckerDark" Color="#1C2028" />
+      <BoxShadows x:Key="Hub.PictureViewerStageShadow">0 18 48 0 #80000000</BoxShadows>
+
       <!-- Fluent MenuItem / submenu popup brushes mapped to Hub's dark palette so nested submenus match primary menus. -->
       <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#232730" />
       <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#24FFFFFF" />
@@ -301,6 +314,19 @@
       <BoxShadows x:Key="Hub.Shadow.Popover">0 6 18 0 #18182436</BoxShadows>
       <BoxShadows x:Key="Hub.Shadow.Modal">0 10 28 0 #20182436</BoxShadows>
       <BoxShadows x:Key="Hub.Shadow.Toast">0 2 10 0 #1A182436</BoxShadows>
+
+      <!-- Light-theme counterparts for the picture viewer lightbox: keep a dark translucent scrim so white
+           and light-grey screenshots stand out clearly instead of blending into the page. -->
+      <SolidColorBrush x:Key="Hub.PictureViewerScrim" Color="#B80F172A" />
+      <SolidColorBrush x:Key="Hub.PictureViewerChromeSurface" Color="#EB1A202C" />
+      <SolidColorBrush x:Key="Hub.PictureViewerChromeHover" Color="#FF2B3344" />
+      <SolidColorBrush x:Key="Hub.PictureViewerChromeBorder" Color="#2EFFFFFF" />
+      <SolidColorBrush x:Key="Hub.PictureViewerChromeText" Color="#F8FAFC" />
+      <SolidColorBrush x:Key="Hub.PictureViewerChromeMuted" Color="#CBD5E1" />
+      <SolidColorBrush x:Key="Hub.PictureViewerStageBorder" Color="#42FFFFFF" />
+      <SolidColorBrush x:Key="Hub.PictureViewerCheckerLight" Color="#2A303C" />
+      <SolidColorBrush x:Key="Hub.PictureViewerCheckerDark" Color="#20252F" />
+      <BoxShadows x:Key="Hub.PictureViewerStageShadow">0 18 48 0 #66000000</BoxShadows>
 
       <!-- Light counterparts for Fluent MenuItem / submenu popups. -->
       <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#FFFFFF" />

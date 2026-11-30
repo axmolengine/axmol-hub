@@ -392,30 +392,36 @@
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
     </Style>
 
-    <!-- The viewer's prev/next. Visible at rest, in tertiary ink, brightening on hover: navigation that only
-         appears on hover is a dead end in a surface whose whole job is being looked at, which is the same
-         exemption the approval card has and for the same reason. -->
+    <!-- The viewer's round floating controls (prev/next arrows and top-right close). Always visible on a
+         high-contrast dark pill surface so the lightbox reads unmistakably as an overlay in both themes. -->
     <Style Selector="Button.picture-nav">
       <Setter Property="MinHeight" Value="0" />
       <Setter Property="Width" Value="36" />
       <Setter Property="Height" Value="36" />
       <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0" />
       <Setter Property="CornerRadius" Value="18" />
-      <Setter Property="Background" Value="{DynamicResource Hub.PopupSurface}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+      <Setter Property="Background" Value="{DynamicResource Hub.PictureViewerChromeSurface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.PictureViewerChromeBorder}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="Opacity" Value="0.75" />
+      <Setter Property="Opacity" Value="0.88" />
+      <Setter Property="Cursor" Value="Hand" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
     <Style Selector="Button.picture-nav:pointerover">
       <Setter Property="Opacity" Value="1" />
+      <Setter Property="Background" Value="{DynamicResource Hub.PictureViewerChromeHover}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderHover}" />
     </Style>
-    <!-- The square caption-row button: the picture viewer's copy and close, the review column's repo refresh, and
-         the settings card's ×. Quieter than the round nav arrows because they sit beside text, but still visible
-         at rest for the same reason the arrows are. Margin is zeroed so the base Button theme's trailing 0,0,8,0
-         does not stack onto a cluster's Spacing. -->
+    <Style Selector="Button.picture-nav:pointerover Path.picture-nav-fill">
+      <Setter Property="Fill" Value="{DynamicResource Hub.PictureViewerChromeText}" />
+    </Style>
+    <Style Selector="Button.picture-nav:pointerover Path.picture-nav-stroke">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.PictureViewerChromeText}" />
+    </Style>
+    <!-- The square caption-row button: the review column's repo refresh, workspace actions, and the settings
+         card's ×. Margin is zeroed so the base Button theme's trailing 0,0,8,0 does not stack onto Spacing. -->
     <Style Selector="Button.viewer-action">
       <Setter Property="MinHeight" Value="0" />
       <Setter Property="Width" Value="30" />
@@ -437,18 +443,105 @@
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
     </Style>
+    <!-- Picture viewer bottom-pill buttons: always light ink on the dark translucent pill in both themes. -->
+    <Style Selector="Button.picture-toolbar-btn">
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.PictureViewerChromeMuted}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.picture-toolbar-btn:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.PictureViewerChromeHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.PictureViewerChromeText}" />
+    </Style>
+    <Style Selector="Button.picture-toolbar-btn Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.PictureViewerChromeMuted}" />
+    </Style>
+    <Style Selector="Button.picture-toolbar-btn:pointerover Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.PictureViewerChromeText}" />
+    </Style>
+    <Style Selector="Button.picture-zoom-readout">
+      <Setter Property="MinWidth" Value="44" />
+      <Setter Property="Padding" Value="6,0" />
+      <Setter Property="FontSize" Value="11.5" />
+      <Setter Property="FontWeight" Value="Medium" />
+    </Style>
+    <Style Selector="Border.picture-viewer-pill-shadow">
+      <Setter Property="CornerRadius" Value="999" />
+      <Setter Property="Background" Value="{DynamicResource Hub.PictureViewerChromeSurface}" />
+      <Setter Property="BoxShadow" Value="{DynamicResource Hub.Shadow.Popover}" />
+    </Style>
+    <Style Selector="Border.picture-viewer-pill">
+      <Setter Property="CornerRadius" Value="999" />
+      <Setter Property="Background" Value="{DynamicResource Hub.PictureViewerChromeSurface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.PictureViewerChromeBorder}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="14,4,8,4" />
+    </Style>
+    <Style Selector="Border.picture-viewer-sep">
+      <Setter Property="Width" Value="1" />
+      <Setter Property="Height" Value="14" />
+      <Setter Property="Background" Value="{DynamicResource Hub.PictureViewerChromeBorder}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Margin" Value="4,0" />
+    </Style>
     <Style Selector="TextBlock.picture-viewer-caption">
       <Setter Property="FontSize" Value="12" />
-      <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.PictureViewerChromeText}" />
       <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      <Setter Property="MaxWidth" Value="420" />
     </Style>
-    <!-- The viewer's scrim. An overlay of this window rather than a Popup on purpose: a popup is its own
-         top-level window, so nothing that photographs this one would ever see it, and a viewer nobody can
-         assert on is a viewer that quietly stops working. The scrim is the theme's own raised surface at
-         almost full opacity rather than a literal black, so it reads in both themes. -->
+    <!-- The viewer's scrim and stage frame. An overlay of this window rather than a Popup so it remains
+         photographable by the shell self-check. The dark translucent backdrop lets the underlying session
+         show through slightly while framing dark and light screenshots cleanly; entrance motion animates
+         only Opacity (on the scrim) and RenderTransform (on the stage) per HubMotion rules, keeping the
+         image itself opaque on frame 0 for pixel assertions. -->
     <Style Selector="Border.picture-preview-scrim">
-      <Setter Property="Background" Value="{DynamicResource Hub.PopupSurface}" />
-      <Setter Property="Opacity" Value="0.94" />
+      <Setter Property="Background" Value="{DynamicResource Hub.PictureViewerScrim}" />
+      <Setter Property="Opacity" Value="0" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:00:00.140" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Grid#PictureViewerHost.viewer-open Border.picture-preview-scrim">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Grid.picture-stage-enter">
+      <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+      <Setter Property="RenderTransform" Value="scale(0.96)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:00:00.140" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Grid#PictureViewerHost.viewer-open Grid.picture-stage-enter">
+      <Setter Property="RenderTransform" Value="scale(1)" />
+    </Style>
+    <Style Selector="Border.picture-stage-shadow">
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Background" Value="{DynamicResource Hub.PictureViewerCheckerDark}" />
+      <Setter Property="BoxShadow" Value="{DynamicResource Hub.PictureViewerStageShadow}" />
+    </Style>
+    <Style Selector="Border.picture-stage-frame">
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <Style Selector="Border.picture-stage-border">
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.PictureViewerStageBorder}" />
     </Style>
 
     <!-- ==================== Settings overlay ====================
@@ -1423,29 +1516,96 @@
   </Grid>
 
   <!-- ==================== Picture viewer ====================
-       Fills the window because a capture is only readable at the size the window allows. The margins leave a
-       lane for the prev/next buttons and keep the top bar and status strip readable, so opening a picture
-       never feels like losing the window. It spans both client rows — unlike the expanded inspector it is a
-       modal layer, and the title bar is under it as much as the rest of the shell is. -->
-  <Grid x:Name="PictureViewerHost" Grid.Row="0" Grid.RowSpan="2" IsVisible="False">
+       Modal lightbox spanning both client rows. A dark translucent scrim dims the session underneath while
+       a framed, shadowed stage (with a subtle checkerboard behind transparent images) gives every screenshot
+       a clear physical boundary. Shadow layers stay on childless sibling Borders to preserve 2x captures. -->
+  <Grid x:Name="PictureViewerHost" Grid.Row="0" Grid.RowSpan="2" IsVisible="False" ClipToBounds="True">
     <Border x:Name="PictureViewerScrim" Classes="picture-preview-scrim" />
-    <Image x:Name="PictureViewerImage" Stretch="Uniform" Margin="72,44,72,44" />
+    <Grid x:Name="PictureViewerViewport" Margin="72,56,72,76">
+      <Grid x:Name="PictureViewerStageEnter" Classes="picture-stage-enter"
+            HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Grid x:Name="PictureViewerStage" HorizontalAlignment="Center" VerticalAlignment="Center"
+              RenderTransformOrigin="50%,50%">
+          <Border Classes="picture-stage-shadow" IsHitTestVisible="False" />
+          <Border x:Name="PictureViewerStageFrame" Classes="picture-stage-frame">
+            <Panel>
+              <Border x:Name="PictureViewerChecker" IsHitTestVisible="False">
+                <Border.Background>
+                  <DrawingBrush TileMode="Tile" SourceRect="0,0,16,16" DestinationRect="0,0,16,16" Stretch="None">
+                    <DrawingBrush.Drawing>
+                      <DrawingGroup>
+                        <GeometryDrawing Brush="{DynamicResource Hub.PictureViewerCheckerDark}">
+                          <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,16,16" />
+                          </GeometryDrawing.Geometry>
+                        </GeometryDrawing>
+                        <GeometryDrawing Brush="{DynamicResource Hub.PictureViewerCheckerLight}">
+                          <GeometryDrawing.Geometry>
+                            <GeometryGroup>
+                              <RectangleGeometry Rect="0,0,8,8" />
+                              <RectangleGeometry Rect="8,8,8,8" />
+                            </GeometryGroup>
+                          </GeometryDrawing.Geometry>
+                        </GeometryDrawing>
+                      </DrawingGroup>
+                    </DrawingBrush.Drawing>
+                  </DrawingBrush>
+                </Border.Background>
+              </Border>
+              <Image x:Name="PictureViewerImage" Stretch="Uniform" />
+            </Panel>
+          </Border>
+          <Border Classes="picture-stage-border" IsHitTestVisible="False" />
+        </Grid>
+      </Grid>
+    </Grid>
+    <Button x:Name="PictureViewerTopCloseButton" Classes="picture-nav"
+            HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,18,18,0"
+            ToolTip.Tip="{DynamicResource PictureViewerCloseHint}">
+      <Path Classes="picture-nav-stroke" Width="12" Height="12" Stretch="Uniform"
+            Data="{StaticResource Hub.Icon.Close}"
+            Fill="Transparent" Stroke="{DynamicResource Hub.PictureViewerChromeMuted}"
+            StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round" />
+    </Button>
     <Button x:Name="PicturePrevButton" Classes="picture-nav" HorizontalAlignment="Left"
             VerticalAlignment="Center" Margin="18,0,0,0" ToolTip.Tip="{DynamicResource PictureViewerPrevious}">
-      <Path Width="10" Height="14" Stretch="Uniform" Data="{StaticResource Hub.Icon.ChevronRight}"
-            Fill="{DynamicResource Hub.TextSecondary}" RenderTransform="rotate(180deg)"
+      <Path Classes="picture-nav-fill" Width="10" Height="14" Stretch="Uniform"
+            Data="{StaticResource Hub.Icon.ChevronRight}"
+            Fill="{DynamicResource Hub.PictureViewerChromeMuted}" RenderTransform="rotate(180deg)"
             RenderTransformOrigin="50%,50%" />
     </Button>
     <Button x:Name="PictureNextButton" Classes="picture-nav" HorizontalAlignment="Right"
             VerticalAlignment="Center" Margin="0,0,18,0" ToolTip.Tip="{DynamicResource PictureViewerNext}">
-      <Path Width="10" Height="14" Stretch="Uniform" Data="{StaticResource Hub.Icon.ChevronRight}"
-            Fill="{DynamicResource Hub.TextSecondary}" />
+      <Path Classes="picture-nav-fill" Width="10" Height="14" Stretch="Uniform"
+            Data="{StaticResource Hub.Icon.ChevronRight}"
+            Fill="{DynamicResource Hub.PictureViewerChromeMuted}" />
     </Button>
-    <Grid VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,14"
-          ColumnDefinitions="Auto,Auto">
-      <TextBlock x:Name="PictureViewerCaption" Classes="picture-viewer-caption" />
-      <StackPanel x:Name="PictureViewerBar" Grid.Column="1" Orientation="Horizontal" Spacing="2"
-                  Margin="10,0,0,0" />
+    <Grid x:Name="PictureViewerToolbar" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+          Margin="0,0,0,18">
+      <Border Classes="picture-viewer-pill-shadow" IsHitTestVisible="False" />
+      <Border Classes="picture-viewer-pill">
+        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <TextBlock x:Name="PictureViewerCaption" Classes="picture-viewer-caption" />
+          <Border Classes="picture-viewer-sep" />
+          <StackPanel x:Name="PictureViewerZoomBar" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
+            <Button x:Name="PictureZoomOutButton" Classes="picture-toolbar-btn" Width="26" Height="26"
+                    ToolTip.Tip="{DynamicResource PictureViewerZoomOut}">
+              <Path Width="12" Height="12" Stretch="Uniform" Data="{StaticResource Hub.Icon.Minus}"
+                    Fill="Transparent" StrokeThickness="1.6" StrokeLineCap="Round" />
+            </Button>
+            <Button x:Name="PictureZoomResetButton" Classes="picture-toolbar-btn picture-zoom-readout"
+                    Height="26" Content="100%"
+                    ToolTip.Tip="{DynamicResource PictureViewerZoomReset}" />
+            <Button x:Name="PictureZoomInButton" Classes="picture-toolbar-btn" Width="26" Height="26"
+                    ToolTip.Tip="{DynamicResource PictureViewerZoomIn}">
+              <Path Width="12" Height="12" Stretch="Uniform" Data="{StaticResource Hub.Icon.Plus}"
+                    Fill="Transparent" StrokeThickness="1.6" StrokeLineCap="Round" />
+            </Button>
+          </StackPanel>
+          <Border Classes="picture-viewer-sep" />
+          <StackPanel x:Name="PictureViewerBar" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
+        </StackPanel>
+      </Border>
     </Grid>
   </Grid>
 

@@ -412,55 +412,77 @@ public partial class MainWindow
 
     // ───────────────────────── Picture viewer ─────────────────────────
 
+    private const double ViewerZoomMin = 0.5;
+    private const double ViewerZoomMax = 5.0;
+    private const double ViewerZoomStep = 1.25;
+    private const double ViewerWheelFactor = 1.15;
+
     /// <summary>The set the viewer pages through and where it stands in it. Empty when shut; the loader on each
     /// entry stays unread until the viewer lands on that entry (see <see cref="PictureRef"/>).</summary>
     private IReadOnlyList<PictureRef> _viewerSet = Array.Empty<PictureRef>();
     private int _viewerIndex;
     private Bitmap? _viewerBitmap;
 
+    // Interactive zoom and pan state for the framed picture stage. Reset on every open, page step, or close.
+    private double _viewerZoom = 1.0;
+    private double _viewerPanX;
+    private double _viewerPanY;
+    private bool _viewerDragging;
+    private Point _viewerDragStart;
+    private double _viewerDragOriginX;
+    private double _viewerDragOriginY;
+    private readonly ScaleTransform _viewerScale = new(1, 1);
+    private readonly TranslateTransform _viewerTranslate = new(0, 0);
+
     /// <summary>Builds the caption-row buttons once. They never change, so rebuilding them per open would only
     /// churn the object graph a check counts.</summary>
     private void InitializePictureViewer()
     {
+        PictureViewerTopCloseButton.Click += (_, _) => ClosePictureViewer();
         PicturePrevButton.Click += (_, _) => StepPictureViewer(-1);
         PictureNextButton.Click += (_, _) => StepPictureViewer(+1);
+        PictureZoomOutButton.Click += (_, _) => SetViewerZoom(_viewerZoom / ViewerZoomStep);
+        PictureZoomInButton.Click += (_, _) => SetViewerZoom(_viewerZoom * ViewerZoomStep);
+        PictureZoomResetButton.Click += (_, _) => ResetViewerTransform();
         PictureViewerScrim.PointerPressed += (_, e) => { ClosePictureViewer(); e.Handled = true; };
+
+        var transform = new TransformGroup();
+        transform.Children.Add(_viewerScale);
+        transform.Children.Add(_viewerTranslate);
+        PictureViewerStage.RenderTransform = transform;
+
+        PictureViewerHost.PointerWheelChanged += OnViewerPointerWheelChanged;
+        PictureViewerStage.PointerPressed += OnViewerStagePointerPressed;
+        PictureViewerStage.PointerMoved += OnViewerStagePointerMoved;
+        PictureViewerStage.PointerReleased += OnViewerStagePointerReleased;
+        PictureViewerStage.PointerCaptureLost += (_, _) => _viewerDragging = false;
+        PictureViewerStage.DoubleTapped += OnViewerStageDoubleTapped;
 
         PictureViewerBar.Children.Add(ViewerCopyActionButton());
         PictureViewerBar.Children.Add(ViewerActionButton(
             "PictureViewerClose", "Hub.Icon.Close", ClosePictureViewer));
 
         // Window-level keys, on the tunnel so a focused composer or transcript cannot eat them first: while the
-        // viewer is up it owns ←/→/Esc, and only while it is up.
+        // viewer is up it owns ←/→/Esc/+/-/0, and only while it is up.
         AddHandler(KeyDownEvent, OnViewerKeyDown, RoutingStrategies.Tunnel);
     }
 
     private static Button ViewerActionButton(string textKey, string geometryKey, Action? onClick)
     {
-        Control icon;
-        if (geometryKey == "Hub.Icon.Close")
+        var path = new Avalonia.Controls.Shapes.Path
         {
-            icon = HubActionIcon.Close(10, 1.35);
-        }
-        else
-        {
-            var path = new Avalonia.Controls.Shapes.Path
-            {
-                Width = 13,
-                Height = 13,
-                Stretch = Stretch.Uniform,
-                Fill = Brushes.Transparent,
-                StrokeThickness = 1.5,
-                StrokeLineCap = PenLineCap.Round,
-                StrokeJoin = PenLineJoin.Round,
-            };
-            path.Bind(Avalonia.Controls.Shapes.Path.DataProperty, new DynamicResourceExtension(geometryKey));
-            path.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty, new DynamicResourceExtension("Hub.TextSecondary"));
-            icon = path;
-        }
+            Width = geometryKey == "Hub.Icon.Close" ? 11 : 13,
+            Height = geometryKey == "Hub.Icon.Close" ? 11 : 13,
+            Stretch = Stretch.Uniform,
+            Fill = Brushes.Transparent,
+            StrokeThickness = 1.5,
+            StrokeLineCap = PenLineCap.Round,
+            StrokeJoin = PenLineJoin.Round,
+        };
+        path.Bind(Avalonia.Controls.Shapes.Path.DataProperty, new DynamicResourceExtension(geometryKey));
 
-        var button = new Button { Content = icon, Tag = textKey, Width = 26, Height = 26 };
-        button.Classes.Add("viewer-action");
+        var button = new Button { Content = path, Tag = textKey, Width = 26, Height = 26 };
+        button.Classes.Add("picture-toolbar-btn");
         ToolTip.SetTip(button, HubStrings.Get(textKey));
         if (onClick is not null)
             button.Click += (_, _) => onClick();
@@ -496,8 +518,15 @@ public partial class MainWindow
     {
         if (set is null || set.Count == 0) return;
         _viewerSet = set;
+        PictureViewerHost.Classes.Remove("viewer-open");
         PictureViewerHost.IsVisible = true;
         ShowPictureAt(index);
+        // Trigger entrance transitions on the next render tick so scrim fade and stage pop animate cleanly.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (PictureViewerHost.IsVisible)
+                PictureViewerHost.Classes.Add("viewer-open");
+        }, DispatcherPriority.Render);
     }
 
     /// <summary>Lands the viewer on one entry: decodes it, captions it, and arms the paging buttons. Wraps, so
@@ -513,12 +542,18 @@ public partial class MainWindow
         _viewerBitmap?.Dispose();
         _viewerBitmap = Decode(bytes);
         PictureViewerImage.Source = _viewerBitmap;
+        ResetViewerTransform();
 
         var position = string.Format(
             HubStrings.Get("PictureViewerPositionFormat"), _viewerIndex + 1, count);
+        var dimensions = _viewerBitmap is { PixelSize: { Width: > 0, Height: > 0 } px }
+            ? $"{px.Width}×{px.Height}"
+            : null;
         PictureViewerCaption.Text = _viewerBitmap is null
             ? $"{reference.Caption} · {HubStrings.Get("PictureViewerMissing")}"
-            : $"{reference.Caption} · {position}";
+            : dimensions is not null
+                ? $"{reference.Caption} · {dimensions} · {position}"
+                : $"{reference.Caption} · {position}";
 
         // Paging is meaningless with one picture; hiding the arrows says so without a disabled-looking control.
         var many = count > 1;
@@ -530,12 +565,126 @@ public partial class MainWindow
 
     internal void ClosePictureViewer()
     {
+        PictureViewerHost.Classes.Remove("viewer-open");
         PictureViewerHost.IsVisible = false;
         PictureViewerImage.Source = null;
         _viewerBitmap?.Dispose();
         _viewerBitmap = null;
         _viewerSet = Array.Empty<PictureRef>();
         _viewerIndex = 0;
+        ResetViewerTransform();
+    }
+
+    private static readonly Cursor ViewerHandCursor = new(StandardCursorType.Hand);
+
+    private void ResetViewerTransform()
+    {
+        _viewerDragging = false;
+        _viewerZoom = 1.0;
+        _viewerPanX = 0;
+        _viewerPanY = 0;
+        ApplyViewerTransform();
+    }
+
+    private void SetViewerZoom(double zoom)
+    {
+        if (_viewerBitmap is null) return;
+        var clamped = Math.Clamp(zoom, ViewerZoomMin, ViewerZoomMax);
+        // Snap near 100% back to exact fit so wheel steps do not strand the image at 99% or 101%.
+        if (Math.Abs(clamped - 1.0) < 0.04) clamped = 1.0;
+        _viewerZoom = clamped;
+        if (_viewerZoom <= 1.0)
+        {
+            _viewerPanX = 0;
+            _viewerPanY = 0;
+        }
+        else
+        {
+            ClampViewerPan();
+        }
+        ApplyViewerTransform();
+    }
+
+    private void ClampViewerPan()
+    {
+        var bounds = PictureViewerStage.Bounds;
+        var maxX = Math.Max(0, bounds.Width * (_viewerZoom - 1.0) * 0.5 + 80);
+        var maxY = Math.Max(0, bounds.Height * (_viewerZoom - 1.0) * 0.5 + 80);
+        _viewerPanX = Math.Clamp(_viewerPanX, -maxX, maxX);
+        _viewerPanY = Math.Clamp(_viewerPanY, -maxY, maxY);
+    }
+
+    private void ApplyViewerTransform()
+    {
+        _viewerScale.ScaleX = _viewerZoom;
+        _viewerScale.ScaleY = _viewerZoom;
+        _viewerTranslate.X = _viewerPanX;
+        _viewerTranslate.Y = _viewerPanY;
+        PictureZoomResetButton.Content = $"{Math.Round(_viewerZoom * 100):0}%";
+        PictureViewerStage.Cursor = _viewerZoom > 1.0
+            ? ViewerHandCursor
+            : Cursor.Default;
+    }
+
+    private void OnViewerPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (!PictureViewerHost.IsVisible || _viewerBitmap is null) return;
+        if (Math.Abs(e.Delta.Y) < 0.001) return;
+        var factor = e.Delta.Y > 0 ? ViewerWheelFactor : 1.0 / ViewerWheelFactor;
+        SetViewerZoom(_viewerZoom * factor);
+        e.Handled = true;
+    }
+
+    private void OnViewerStageDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (!PictureViewerHost.IsVisible || _viewerBitmap is null) return;
+        if (Math.Abs(_viewerZoom - 1.0) > 0.05)
+        {
+            ResetViewerTransform();
+        }
+        else
+        {
+            var naturalRatio = PictureViewerStage.Bounds.Width > 0
+                ? _viewerBitmap.PixelSize.Width / PictureViewerStage.Bounds.Width
+                : 2.0;
+            var target = Math.Clamp(Math.Max(2.0, naturalRatio), 2.0, 3.0);
+            SetViewerZoom(target);
+        }
+        e.Handled = true;
+    }
+
+    private void OnViewerStagePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(PictureViewerStage).Properties.IsLeftButtonPressed) return;
+        if (_viewerZoom > 1.0)
+        {
+            _viewerDragging = true;
+            _viewerDragStart = e.GetPosition(PictureViewerHost);
+            _viewerDragOriginX = _viewerPanX;
+            _viewerDragOriginY = _viewerPanY;
+            e.Pointer.Capture(PictureViewerStage);
+        }
+        // Always consume clicks on the framed picture so inspecting or double-clicking it never hits the scrim.
+        e.Handled = true;
+    }
+
+    private void OnViewerStagePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_viewerDragging) return;
+        var pos = e.GetPosition(PictureViewerHost);
+        _viewerPanX = _viewerDragOriginX + (pos.X - _viewerDragStart.X);
+        _viewerPanY = _viewerDragOriginY + (pos.Y - _viewerDragStart.Y);
+        ClampViewerPan();
+        ApplyViewerTransform();
+        e.Handled = true;
+    }
+
+    private void OnViewerStagePointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_viewerDragging) return;
+        _viewerDragging = false;
+        e.Pointer.Capture(null);
+        e.Handled = true;
     }
 
     private void OnViewerKeyDown(object? sender, KeyEventArgs e)
@@ -556,6 +705,21 @@ public partial class MainWindow
                 break;
             case Key.Right:
                 StepPictureViewer(+1);
+                e.Handled = true;
+                break;
+            case Key.OemPlus:
+            case Key.Add:
+                SetViewerZoom(_viewerZoom * ViewerZoomStep);
+                e.Handled = true;
+                break;
+            case Key.OemMinus:
+            case Key.Subtract:
+                SetViewerZoom(_viewerZoom / ViewerZoomStep);
+                e.Handled = true;
+                break;
+            case Key.D0:
+            case Key.NumPad0:
+                ResetViewerTransform();
                 e.Handled = true;
                 break;
         }
