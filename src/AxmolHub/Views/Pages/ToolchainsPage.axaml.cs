@@ -74,11 +74,24 @@ public partial class ToolchainsPage : UserControl
             _workspace.ToolchainEngine = engine;
             var engineVersion = engine?.Version ?? "";
             var available = BuildTargets.ForHost(engineVersion);
-            ToolTargetPicker.ItemsSource = available;
-            ToolTargetPicker.SelectedItem = _workspace.ToolTarget is { } current && available.Contains(current)
+            var selectedTarget = _workspace.ToolTarget is { } current && available.Contains(current)
                 ? current
                 : available[0];
-            await _workspace.VerifyToolchainsAsync();
+
+            // Suppress ToolTargetPicker.SelectionChanged while rebinding its ItemsSource/SelectedItem;
+            // otherwise it starts a concurrent verify task and makes the call below hit RefuseIfBusy().
+            _ready = false;
+            try
+            {
+                ToolTargetPicker.ItemsSource = available;
+                ToolTargetPicker.SelectedItem = selectedTarget;
+            }
+            finally
+            {
+                _ready = true;
+            }
+
+            await _workspace.ChangeToolTargetAsync(selectedTarget);
         };
 
         RunEngineSetupButton.Click += async (_, _) => await RunEngineSetupAsync();
@@ -141,10 +154,12 @@ public partial class ToolchainsPage : UserControl
         // If the previously chosen ToolTarget is no longer in this version's list (e.g. v3's arm64 switched to v2), fall back to the first.
         var engineVersion = (_workspace.ToolchainEngine?.Version) ?? "";
         var available = BuildTargets.ForHost(engineVersion);
-        ToolTargetPicker.ItemsSource = available;
-        ToolTargetPicker.SelectedItem = _workspace.ToolTarget is { } current && available.Contains(current)
+        var selectedTarget = _workspace.ToolTarget is { } current && available.Contains(current)
             ? current
             : available[0];
+        ToolTargetPicker.ItemsSource = available;
+        ToolTargetPicker.SelectedItem = selectedTarget;
+        _workspace.ToolTarget = selectedTarget;
         ToolTargetHint.Text = _workspace.ToolTargetHint;
 
         ReloadTools();
