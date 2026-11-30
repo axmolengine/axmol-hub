@@ -2120,7 +2120,12 @@ public partial class MainWindow : Window
         {
             if (_logScroll is not null) _logScroll.ScrollChanged -= OnActivityLogScrollChanged;
             _logScroll = e.NameScope.Find<ScrollViewer>("PART_ScrollViewer");
-            if (_logScroll is not null) _logScroll.ScrollChanged += OnActivityLogScrollChanged;
+            if (_logScroll is not null)
+            {
+                // Reserve dedicated scrollbar rows and columns so always-visible bars never obscure log text.
+                _logScroll.AllowAutoHide = false;
+                _logScroll.ScrollChanged += OnActivityLogScrollChanged;
+            }
         };
         // Keep caret/selection changes during a drain from moving the restored reading position.
         ActivityLog.AddHandler(Control.RequestBringIntoViewEvent, (_, e) =>

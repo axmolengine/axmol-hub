@@ -17,16 +17,64 @@ public partial class App : Application
     internal static HubHostOptions Options { get; set; } = HubHostOptions.Parse([]);
     internal static DeepLinkActivationBroker? Activations { get; set; }
     private WindowsTrayIntegration? _trayIntegration;
-    private static bool _menuItemHandlerRegistered;
+    private static bool _templateHandlersRegistered;
 
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
-        if (!_menuItemHandlerRegistered)
+        if (!_templateHandlersRegistered)
         {
-            _menuItemHandlerRegistered = true;
+            _templateHandlersRegistered = true;
             TemplatedControl.TemplateAppliedEvent.AddClassHandler<MenuItem>(OnMenuItemTemplateApplied);
+            TemplatedControl.TemplateAppliedEvent.AddClassHandler<DataGrid>(OnDataGridTemplateApplied);
         }
+    }
+
+    /// <summary>DataGrid's Fluent template lets PART_RowsPresenter span across the scrollbar tracks (local
+    /// Grid.RowSpan=2, Grid.ColumnSpan=3) and leaves ClipToBounds=False, so rows paint underneath Hub's
+    /// always-visible scrollbars. Clamp and clip the presenter and keep both scrollbars in dedicated tracks.</summary>
+    private static void OnDataGridTemplateApplied(DataGrid grid, TemplateAppliedEventArgs e)
+    {
+        if (e.NameScope.Find<Control>("PART_RowsPresenter") is not { } rowsPresenter)
+            return;
+
+        rowsPresenter.ClipToBounds = true;
+        Grid.SetRowSpan(rowsPresenter, 1);
+        Grid.SetColumnSpan(rowsPresenter, 2);
+
+        if (rowsPresenter.Parent is not Grid root)
+            return;
+
+        var rowsRow = Grid.GetRow(rowsPresenter);
+        var rowsCol = Grid.GetColumn(rowsPresenter);
+
+        if (e.NameScope.Find<ScrollBar>("PART_HorizontalScrollbar") is { } hScroll
+            && FindDirectChild(hScroll, root) is { } hHost)
+        {
+            if (Grid.GetRow(hHost) == rowsRow)
+            {
+                if (root.RowDefinitions.Count <= rowsRow + 1)
+                    root.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                Grid.SetRow(hHost, rowsRow + 1);
+            }
+            var rowSpan = Grid.GetRow(hHost) - rowsRow;
+            if (rowSpan >= 1) Grid.SetRowSpan(rowsPresenter, rowSpan);
+        }
+
+        if (e.NameScope.Find<ScrollBar>("PART_VerticalScrollbar") is { } vScroll
+            && FindDirectChild(vScroll, root) is { } vHost)
+        {
+            var colSpan = Grid.GetColumn(vHost) - rowsCol;
+            if (colSpan >= 1) Grid.SetColumnSpan(rowsPresenter, colSpan);
+        }
+    }
+
+    private static Control? FindDirectChild(Control descendant, Grid root)
+    {
+        Control current = descendant;
+        while (current.Parent is Control parent && !ReferenceEquals(parent, root))
+            current = parent;
+        return ReferenceEquals(current.Parent, root) ? current : null;
     }
 
     /// <summary>FluentTheme sets PART_ChevronPath's size/data and PART_Popup's border radius/padding as

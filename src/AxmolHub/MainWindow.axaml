@@ -1437,6 +1437,7 @@
             <ae:TextEditor x:Name="ActivityLog" IsReadOnly="True" WordWrap="False"
                            FontFamily="{StaticResource Hub.Font.Mono}" FontSize="11"
                            Foreground="{DynamicResource Hub.TextPrimary}" Background="Transparent"
+                           ScrollViewer.AllowAutoHide="False"
                            HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
           </Border>
         </Grid>
