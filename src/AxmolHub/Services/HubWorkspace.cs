@@ -1772,14 +1772,16 @@ public sealed partial class HubWorkspace : IDisposable
         string configuration, PrebuiltAvailability availability)
         => !availability.Usable && EnginePrebuilt.BuildableTargets(engine).Contains(target)
             ? owner => RefuseIfBusy() ? Task.FromResult<EngineBuildRequest?>(null)
-                : EngineBuildWindow.PickAsync(owner, engine, [target], configuration)
+                : EngineBuildWindow.PickAsync(owner, engine, [target], configuration,
+                    (selectedTarget, selectedConfig) => InspectPrebuilt(engine, selectedTarget, selectedConfig))
             : null;
 
     public async Task BuildEngineAsync(EngineEntry? requested = null)
     {
         if (RefuseIfBusy()) return;
         var engine = RequiredEngine(requested);
-        var request = await EngineBuildWindow.PickAsync(Owner, engine, EnginePrebuilt.BuildableTargets(engine));
+        var request = await EngineBuildWindow.PickAsync(Owner, engine, EnginePrebuilt.BuildableTargets(engine),
+            inspectPrebuilt: (target, configuration) => InspectPrebuilt(engine, target, configuration));
         if (request is not null) await RunEngineBuildAsync(request);
     }
 

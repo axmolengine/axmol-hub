@@ -375,6 +375,8 @@ public static class HubTexts
         ["PrebuiltLabelNotBuilt"] = ("未构建", "Not built"),
         ["PrebuiltLabelRebuild"] = ("需重建", "Rebuild required"),
         ["PrebuiltLabelIncomplete"] = ("不完整", "Incomplete"),
+        ["PrebuiltLastBuilt"] = ("上次预编译：{0}", "Last prebuilt: {0}"),
+        ["PrebuiltNotBuiltForConfiguration"] = ("当前配置尚未预编译", "No prebuilt libraries for this configuration"),
         ["PrebuiltUnsupportedHost"] = ("此宿主无法使用预编译库（仅 Windows 构建目标支持链接预编译引擎）。", "Prebuilt libraries are unavailable on this host (only Windows build targets can link the prebuilt engine)."),
         ["PrebuiltSettings"] = ("预编译库设置", "Prebuilt library settings"),
         ["PrebuiltDisableToContinue"] = ("关闭预编译后可继续。", "Turn off prebuilt libraries to continue."),

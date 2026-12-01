@@ -27,7 +27,7 @@ public enum PrebuiltStatus
     MissingContents,
 }
 
-public sealed record PrebuiltAvailability(PrebuiltStatus Status, string Detail, string? RelativeDirectory = null, string? AbsoluteDirectory = null, string? Label = null)
+public sealed record PrebuiltAvailability(PrebuiltStatus Status, string Detail, string? RelativeDirectory = null, string? AbsoluteDirectory = null, string? Label = null, DateTimeOffset? BuiltAt = null)
 {
     public bool Usable => Status == PrebuiltStatus.Ready;
 
@@ -109,26 +109,29 @@ public static class EnginePrebuilt
                 : new(PrebuiltStatus.ConfigurationMissing, $"No {configuration} build for {target.Name} is recorded; a {other} build is recorded.");
         }
 
+        var builtAt = record.BuiltAt == default ? (DateTimeOffset?)null : record.BuiltAt;
         if (record.EngineToken != ProjectService.EngineInstallationToken(engine))
         {
             return new(PrebuiltStatus.EngineChanged,
-                "The engine installation changed after it was built; its prebuilt libraries may be stale. Rebuild the engine.");
+                "The engine installation changed after it was built; its prebuilt libraries may be stale. Rebuild the engine.",
+                BuiltAt: builtAt);
         }
 
         if (record.Target != target.Id)
         {
             return new(PrebuiltStatus.TargetMismatch,
-                $"The engine was built for {record.Target}, but this project targets {target.Id}. Rebuild the engine for {target.Id}.");
+                $"The engine was built for {record.Target}, but this project targets {target.Id}. Rebuild the engine for {target.Id}.",
+                BuiltAt: builtAt);
         }
 
         if (record.Configuration != configuration || ResolveDirectory(engine, record.BuildDirectory) is not { } directory)
-            return new(PrebuiltStatus.MissingCache, $"Invalid engine build record for {target.Name} ({configuration}).");
+            return new(PrebuiltStatus.MissingCache, $"Invalid engine build record for {target.Name} ({configuration}).", BuiltAt: builtAt);
 
         var problem = Validate(directory, configuration);
-        if (problem is { } failure) return failure;
+        if (problem is { } failure) return failure with { BuiltAt = builtAt };
         var relative = Path.GetRelativePath(engine.Path, directory).Replace('\\', '/');
         var label = $"{target.Name} · {configuration}";
-        return new(PrebuiltStatus.Ready, $"{label} -> {relative}", relative, directory, label);
+        return new(PrebuiltStatus.Ready, $"{label} -> {relative}", relative, directory, label, builtAt);
     }
 
     internal static string? ResolveDirectory(EngineEntry engine, string? buildDirectory)

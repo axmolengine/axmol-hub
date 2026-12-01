@@ -301,6 +301,7 @@ public partial class InstallsPage : UserControl
             ? HubStrings.Get("PrebuiltLabelNotBuilt")
             : string.Format(HubStrings.Get("PrebuiltReadyCount"), ready, statuses.Length);
         var details = statuses.Select(row => $"{row.target.Name} · {row.configuration}: {HubStrings.Get(PrebuiltLabelKey(row.status.Status))}"
+            + (row.status.BuiltAt is { } builtAt ? $" ({builtAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)})" : "")
             + " — " + (row.status.Usable ? row.status.RelativeDirectory : HubStrings.Get(row.status.TextKey)));
         return ($"{HubStrings.Get("PrebuiltStatus")} · {summary}", string.Join("\n", details), warning);
     }
