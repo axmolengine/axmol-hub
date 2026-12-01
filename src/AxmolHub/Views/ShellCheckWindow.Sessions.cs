@@ -191,10 +191,14 @@ internal sealed class ShellSessionsChecks
               && tags.Contains(SessionGroupKey.Recent),
             "没有目录的那一组标题读作「对话 / Chats」、它的 ＋ 读作「新建对话 / New chat」，不再叫「最近聊天」，分组键仍是 recent（实际标题："
             + string.Join(" / ", sidebar.GroupHeaderText.Split('\n')) + "）");
-        Check(sidebar.GroupMenuTitlesForCheck(SessionGroupKey.Workspaces).SequenceEqual(
-                  sidebar.WorkspaceProjectsRequested is null ? [] : new[] { HubStrings.Get("WorkspaceFromProjects") })
+        var expectedWorkspacesMenu = new List<string>();
+        if (sidebar.CloneRepositoryRequested is not null)
+            expectedWorkspacesMenu.Add(HubStrings.Get("WorkspaceCloneRepository"));
+        if (sidebar.WorkspaceProjectsRequested is not null)
+            expectedWorkspacesMenu.Add(HubStrings.Get("WorkspaceFromProjects"));
+        Check(sidebar.GroupMenuTitlesForCheck(SessionGroupKey.Workspaces).SequenceEqual(expectedWorkspacesMenu)
               && sidebar.GroupRowIdsForCheck(SessionGroupKey.Workspaces).Length == 0,
-            "「工作区」不收会话行或编辑路径；只有项目选择这个次级入口");
+            "「工作区」不收会话行或编辑路径；只保留次级工作区入口");
         var upperRows = sidebar.GroupRowIdsForCheck(foldsCase ? keyA : keyUpper);
         Check(sidebar.GroupOfForCheck(aOne.Id) == keyA
               && sidebar.GroupOfForCheck(aUpper.Id) == (foldsCase ? keyA : keyUpper)

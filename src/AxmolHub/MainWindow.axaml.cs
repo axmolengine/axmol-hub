@@ -2375,6 +2375,7 @@ public partial class MainWindow : Window
         {
             StatusReporter = ShowFeedback,
             OpenFolderRequested = () => _ = OpenWorkspaceFolderAsync(),
+            CloneRepositoryRequested = OpenCloneRepository,
             WorkspaceProjectsRequested = NavigationViews.Normalize(_preferences.NavigationView) == NavigationViews.WorkbenchPlus
                 ? OpenNewWorkspace : null,
         };

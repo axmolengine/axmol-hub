@@ -242,6 +242,32 @@ public sealed partial class ChatWorkspace : IDisposable
         catch (Exception ex) when (ex is SecretStoreException or IOException or UnauthorizedAccessException) { return false; }
     }
 
+    internal string? ReadGitHubCloneToken()
+    {
+        try { return OperatingSystem.IsLinux() ? _gitHubPushSignIn.Read() : null; }
+        catch (Exception ex) when (ex is SecretStoreException or IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>Validates a prospective workspace directory before it is created (for example, by <c>git clone</c>).</summary>
+    internal WorkspacePathVerdict? ValidateNewWorkspacePath(string path)
+    {
+        string full;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path))
+                return WorkspacePathVerdict.EscapesWorkspace;
+            full = Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or System.Security.SecurityException or NotSupportedException or PathTooLongException)
+        {
+            return WorkspacePathVerdict.EscapesWorkspace;
+        }
+
+        return WorkspacePaths.IsProtectedNewWorkspace(full, _execution.Guards)
+            ? WorkspacePathVerdict.ProtectedRoot
+            : null;
+    }
+
     internal UserFeedback SignOutGitHubPush()
     {
         if (TaskQueue.Instance.ActiveMutating is { } busy)

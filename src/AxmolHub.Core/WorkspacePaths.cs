@@ -584,14 +584,18 @@ public static class WorkspacePaths
     /// repository above it cannot.</para>
     /// </summary>
     public static (ProtectedKind Kind, string Anchor)? ProtectedLocationOf(string fullPath, WorkspaceGuards guards)
+        => ProtectedLocationOf(fullPath, guards, allowUncreatedProject: false);
+
+    private static (ProtectedKind Kind, string Anchor)? ProtectedLocationOf(string fullPath, WorkspaceGuards guards,
+        bool allowUncreatedProject)
     {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         fullPath = Path.GetFullPath(fullPath);
         if (IsInside(fullPath, guards.AuthRoot, comparison)
-            && !(guards.DataRoot is { } data && IsManagedProjectPath(fullPath, data, comparison)))
+            && !(guards.DataRoot is { } data && IsManagedProjectPath(fullPath, data, comparison, !allowUncreatedProject)))
             return (ProtectedKind.DataRoot, guards.AuthRoot!);
         if (IsInside(fullPath, guards.DataRoot, comparison)
-            && !IsManagedProjectPath(fullPath, guards.DataRoot!, comparison))
+            && !IsManagedProjectPath(fullPath, guards.DataRoot!, comparison, !allowUncreatedProject))
             return (ProtectedKind.DataRoot, guards.DataRoot!);
         foreach (var engineRoot in guards.EngineRoots)
             if (IsInside(fullPath, engineRoot, comparison)) return (ProtectedKind.Engine, engineRoot);
@@ -607,7 +611,8 @@ public static class WorkspacePaths
     /// <summary>Only an individual project below the fixed data-root/projects container is user source.
     /// The container, loose files and linked paths keep the data-root protection. Engine and .git checks
     /// still run after this exception; a project designation never opens Hub's internal state.</summary>
-    private static bool IsManagedProjectPath(string fullPath, string dataRoot, StringComparison comparison)
+    private static bool IsManagedProjectPath(string fullPath, string dataRoot, StringComparison comparison,
+        bool requireExisting = true)
     {
         var projects = Path.Combine(Path.GetFullPath(dataRoot), "projects");
         var prefix = projects + Path.DirectorySeparatorChar;
@@ -616,11 +621,17 @@ public static class WorkspacePaths
         if (relative.Length == 0) return false;
         var separator = relative.IndexOf(Path.DirectorySeparatorChar);
         var project = Path.Combine(projects, separator < 0 ? relative : relative[..separator]);
-        if (!Directory.Exists(project)) return false;
+        if (requireExisting && !Directory.Exists(project)) return false;
         try
         {
-            if (new FileInfo(fullPath).LinkTarget is not null) return false;
-            return !ContainsReparsePoint(fullPath, dataRoot);
+            if (requireExisting)
+            {
+                if (new FileInfo(fullPath).LinkTarget is not null) return false;
+                return !ContainsReparsePoint(fullPath, dataRoot);
+            }
+
+            if (Directory.Exists(projects) && ContainsReparsePoint(projects, dataRoot)) return false;
+            return !Directory.Exists(project) || !ContainsReparsePoint(project, dataRoot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -636,6 +647,12 @@ public static class WorkspacePaths
 
     public static bool IsProtected(string fullPath, WorkspaceGuards guards)
         => ProtectedLocationOf(fullPath, guards) is not null;
+
+    /// <summary>Whether a directory about to be created (e.g. via <c>git clone</c>) would sit inside a protected
+    /// location. Allows a new folder directly under <c>&lt;dataRoot&gt;/projects</c>, matching what
+    /// <see cref="IsProtected"/> accepts once that folder exists.</summary>
+    public static bool IsProtectedNewWorkspace(string fullPath, WorkspaceGuards guards)
+        => ProtectedLocationOf(fullPath, guards, allowUncreatedProject: true) is not null;
 
     /// <summary>
     /// Whether a grant this session holds opens <paramref name="anchor"/>: the grant has to be that location or

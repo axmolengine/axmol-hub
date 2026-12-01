@@ -1,0 +1,46 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="AxmolHub.CloneRepositoryView" ClipToBounds="True">
+  <Grid RowDefinitions="Auto,*,Auto">
+    <Grid ColumnDefinitions="*,Auto" Margin="24,16,18,12">
+      <TextBlock Text="{DynamicResource WorkspaceCloneTitle}" FontSize="20" FontWeight="SemiBold"
+                 VerticalAlignment="Center" />
+      <Button x:Name="CloseButton" Grid.Column="1" Classes="viewer-action"
+              ToolTip.Tip="{DynamicResource CloseWindow}">
+        <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource Hub.Icon.Close}"
+              Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}" StrokeThickness="1.7"
+              StrokeLineCap="Round" StrokeJoin="Round" />
+      </Button>
+    </Grid>
+
+    <StackPanel Grid.Row="1" Margin="24,4,24,18" Spacing="12">
+      <StackPanel Spacing="6">
+        <TextBlock Text="{DynamicResource WorkspaceCloneUrl}" />
+        <TextBox x:Name="UrlBox" PlaceholderText="{DynamicResource WorkspaceCloneUrlPlaceholder}" />
+      </StackPanel>
+
+      <StackPanel Spacing="6">
+        <TextBlock Text="{DynamicResource WorkspaceCloneParent}" />
+        <DockPanel>
+          <Button x:Name="BrowseButton" Content="{DynamicResource Browse}"
+                  DockPanel.Dock="Right" Margin="6,0,0,0" Classes="compact more" />
+          <TextBox x:Name="ParentBox" Margin="0" />
+        </DockPanel>
+      </StackPanel>
+
+      <TextBlock x:Name="TargetPreview" Classes="muted" FontSize="12"
+                 TextTrimming="CharacterEllipsis" IsVisible="False" />
+
+      <TextBlock x:Name="ErrorLabel" IsVisible="False" Foreground="{DynamicResource Hub.DangerText}"
+                 TextWrapping="Wrap" MaxHeight="72" />
+    </StackPanel>
+
+    <Border Grid.Row="2" BorderBrush="{DynamicResource Hub.BorderSubtle}" BorderThickness="0,1,0,0" Padding="20,14">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <Button x:Name="CancelButton" Content="{DynamicResource Cancel}" Classes="compact quiet" Margin="0" />
+        <Button x:Name="CloneButton" Content="{DynamicResource WorkspaceCloneAction}" Classes="compact primary"
+                Margin="0" IsEnabled="False" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

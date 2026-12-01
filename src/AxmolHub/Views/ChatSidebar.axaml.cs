@@ -61,6 +61,7 @@ public partial class ChatSidebar : UserControl
     /// </summary>
     internal Action<UserFeedback>? StatusReporter { get; init; }
     internal Action? OpenFolderRequested { get; init; }
+    internal Action? CloneRepositoryRequested { get; init; }
     internal Action? WorkspaceProjectsRequested { get; init; }
 
     /// <summary>
@@ -490,15 +491,28 @@ public partial class ChatSidebar : UserControl
     private List<MenuItem> GroupMenuItems(SessionBucket bucket)
     {
         var items = new List<MenuItem>();
-        if (bucket.Key == SessionGroupKey.Workspaces && WorkspaceProjectsRequested is not null)
+        if (bucket.Key == SessionGroupKey.Workspaces)
         {
-            var projects = new MenuItem { Header = HubStrings.Get("WorkspaceFromProjects") };
-            projects.Click += (_, _) =>
+            if (CloneRepositoryRequested is not null)
             {
-                CloseGroupMenu();
-                WorkspaceProjectsRequested.Invoke();
-            };
-            items.Add(projects);
+                var clone = new MenuItem { Header = HubStrings.Get("WorkspaceCloneRepository") };
+                clone.Click += (_, _) =>
+                {
+                    CloseGroupMenu();
+                    CloneRepositoryRequested.Invoke();
+                };
+                items.Add(clone);
+            }
+            if (WorkspaceProjectsRequested is not null)
+            {
+                var projects = new MenuItem { Header = HubStrings.Get("WorkspaceFromProjects") };
+                projects.Click += (_, _) =>
+                {
+                    CloseGroupMenu();
+                    WorkspaceProjectsRequested.Invoke();
+                };
+                items.Add(projects);
+            }
             return items;
         }
         if (bucket.Key == SessionGroupKey.Archived)

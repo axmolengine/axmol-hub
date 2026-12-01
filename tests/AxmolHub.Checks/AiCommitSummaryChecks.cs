@@ -264,6 +264,36 @@ internal static class AiCommitSummaryChecks
         {
             Console.WriteLine("SKIP: git executable unavailable; repository commit fixture not run.");
         }
+        // Clone URL protocol allowlist, folder extraction, progress parsing, and prospective workspace protection.
+        foreach (var (url, expected) in new[]
+                 {
+                     ("https://github.com/axmolengine/axmol-hub.git", "axmol-hub"),
+                     ("https://github.com/axmolengine/axmol-hub/", "axmol-hub"),
+                     ("ssh://git@github.com/axmolengine/axmol-hub.git", "axmol-hub"),
+                     ("git@github.com:axmolengine/axmol-hub.git", "axmol-hub"),
+                     ("git://example.invalid/repo.git", "repo"),
+                 })
+        {
+            if (!GitRepository.TryParseCloneFolderName(url, out var folder) || folder != expected)
+                throw new Exception("Valid clone URL was rejected or misparsed: " + url);
+        }
+        foreach (var bad in new[] { "", "-u=evil", "file:///tmp/repo", "ext::sh -c id", "https://github.com/a/b?x=1", "https://github.com/a/.git", "https://github.com/a/.." })
+        {
+            if (GitRepository.TryParseCloneFolderName(bad, out _))
+                throw new Exception("Unsafe or invalid clone URL was accepted: " + bad);
+        }
+        var (pct, fin) = GitRepository.ParseCloneProgress("stderr: Receiving objects:  42% (10/24), 1.0 MiB");
+        var (pct2, fin2) = GitRepository.ParseCloneProgress("stderr: Resolving deltas: 100% (5/5), done.");
+        if (pct != 42 || fin || pct2 is not null || !fin2)
+            throw new Exception("Clone progress lines were not parsed accurately.");
+        var dataRoot = Path.Combine(root, "clone-guard-data");
+        var guards = new WorkspaceGuards(dataRoot, [Path.Combine(dataRoot, "engines", "3.0")], null);
+        if (WorkspacePaths.IsProtectedNewWorkspace(Path.Combine(dataRoot, "projects", "axmol-hub"), guards)
+            || !WorkspacePaths.IsProtectedNewWorkspace(Path.Combine(dataRoot, "ai", "axmol-hub"), guards)
+            || !WorkspacePaths.IsProtectedNewWorkspace(Path.Combine(dataRoot, "engines", "3.0", "repo"), guards)
+            || !WorkspacePaths.IsProtectedNewWorkspace(Path.Combine(dataRoot, "projects", ".git"), guards))
+            throw new Exception("Prospective clone target protection boundary failed.");
+
         Console.WriteLine("PASS: commit-summary parsing and legacy defaults; commit preserves unstaged content; first push sets upstream, tracked push is scoped and non-forced, pull rejects divergence, switch preserves worktree content.");
         return;
     }
