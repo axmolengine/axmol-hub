@@ -37,7 +37,7 @@
         <TextBlock Name="DialogSubheading" Classes="muted" FontSize="13" TextWrapping="Wrap" IsVisible="False" />
       </StackPanel>
       <!-- Long text (exception stack traces) goes through scrolling, so the dialog never grows off-screen. -->
-      <ScrollViewer MaxHeight="320" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <ScrollViewer Name="DialogMessageScroll" MaxHeight="320" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
         <TextBlock Name="DialogMessage" Classes="muted" TextWrapping="Wrap" />
       </ScrollViewer>
       <ContentControl Name="DialogOptions" IsVisible="False" HorizontalContentAlignment="Stretch" />

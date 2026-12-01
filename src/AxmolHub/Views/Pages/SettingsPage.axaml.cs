@@ -1136,10 +1136,10 @@ public partial class SettingsPage : UserControl
             // The success path ends here; only the failure path needs a dialog — and this page is still alive then.
             // The whole workspace is rebuilt on switch (page cache cleared), so confirm first: it is the one
             // "Browse" on this page that really re-homes Hub rather than just storing a path.
-            var confirm = string.Format(HubStrings.Get("SwitchDataRootPrompt"), picked.Path);
-            var (choices, migrate) = BuildDataRootChoices();
-            if (await HubDialog.ShowAsync(top as Window, HubStrings.Get("DataDirectory"), confirm,
-                    HubDialogButtons.OkCancel, options: choices) != HubDialogResult.Ok)
+            var (choices, migrate) = BuildDataRootChoices(picked.Path!);
+            if (await HubDialog.ShowAsync(top as Window, HubStrings.Get("DataDirectory"), "",
+                    HubDialogButtons.OkCancel, options: choices,
+                    primaryCaption: HubStrings.Get("MigrateAndSwitch")) != HubDialogResult.Ok)
             {
                 return;
             }
@@ -1152,31 +1152,97 @@ public partial class SettingsPage : UserControl
         }
     }
 
-    private static (Control Choices, RadioButton Migrate) BuildDataRootChoices()
+    private static (Control Choices, RadioButton Migrate) BuildDataRootChoices(string targetPath)
     {
-        var choices = new StackPanel { Spacing = 12 };
-        RadioButton Choice(string name, string title, string detail, bool selected)
+        var root = new StackPanel { Spacing = 12 };
+
+        var destination = new StackPanel { Spacing = 6 };
+        destination.Children.Add(new TextBlock
         {
+            Text = HubStrings.Get("DataRootDestination"),
+            Classes = { "muted" },
+        });
+        var pathPlate = new Border
+        {
+            Classes = { "dialog-path" },
+            Child = new TextBlock
+            {
+                Text = targetPath,
+                FontFamily = CodeSurface.Mono,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+            },
+        };
+        ToolTip.SetTip(pathPlate, targetPath);
+        destination.Children.Add(pathPlate);
+        root.Children.Add(destination);
+
+        RadioButton Choice(string name, string titleKey, string detailKey, bool selected, string? badgeKey = null)
+        {
+            var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            header.Children.Add(new TextBlock
+            {
+                Text = HubStrings.Get(titleKey),
+                FontSize = 13.5,
+                FontWeight = FontWeight.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            if (badgeKey is not null)
+            {
+                header.Children.Add(new Border
+                {
+                    Classes = { "choice-badge" },
+                    Child = new TextBlock
+                    {
+                        Text = HubStrings.Get(badgeKey),
+                        Classes = { "muted" },
+                        FontSize = 11,
+                    },
+                });
+            }
+
             var content = new StackPanel { Spacing = 4 };
-            content.Children.Add(new TextBlock { Text = HubStrings.Get(title), TextWrapping = TextWrapping.Wrap });
+            content.Children.Add(header);
             content.Children.Add(new TextBlock
             {
-                Text = HubStrings.Get(detail), Classes = { "muted" }, TextWrapping = TextWrapping.Wrap,
+                Text = HubStrings.Get(detailKey),
+                Classes = { "muted" },
+                LineHeight = 18,
+                TextWrapping = TextWrapping.Wrap,
             });
             return new RadioButton
             {
-                Name = name, GroupName = "DataRootMode", IsChecked = selected,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = content,
+                Name = name,
+                GroupName = "DataRootMode",
+                IsChecked = selected,
+                Classes = { "choice-card" },
+                Content = content,
             };
         }
-        var migrate = Choice("MigrateDataChoice", "MigrateDataChoice", "MigrateDataDetail", true);
-        choices.Children.Add(migrate);
-        choices.Children.Add(Choice("SwitchDataOnlyChoice", "SwitchDataOnlyChoice", "SwitchDataOnlyDetail", false));
-        choices.Children.Add(new TextBlock
+
+        var cards = new StackPanel { Spacing = 8 };
+        var migrate = Choice("MigrateDataChoice", "MigrateDataChoice", "MigrateDataDetail", true, "Default");
+        var switchOnly = Choice("SwitchDataOnlyChoice", "SwitchDataOnlyChoice", "SwitchDataOnlyDetail", false);
+        migrate.IsCheckedChanged += (_, _) =>
         {
-            Text = HubStrings.Get("DataRootFixedSettings"), Classes = { "muted" }, TextWrapping = TextWrapping.Wrap,
+            if (TopLevel.GetTopLevel(migrate) is HubDialog dialog)
+            {
+                dialog.SetPrimaryCaption(HubStrings.Get(migrate.IsChecked == true ? "MigrateAndSwitch" : "SwitchOnly"));
+            }
+        };
+        cards.Children.Add(migrate);
+        cards.Children.Add(switchOnly);
+        root.Children.Add(cards);
+
+        root.Children.Add(new TextBlock
+        {
+            Text = HubStrings.Get("DataRootFixedSettings"),
+            Classes = { "muted" },
+            FontSize = 11.5,
+            LineHeight = 17,
+            TextWrapping = TextWrapping.Wrap,
         });
-        return (choices, migrate);
+        return (root, migrate);
     }
 
     private async Task ChooseProjectDirectoryAsync()

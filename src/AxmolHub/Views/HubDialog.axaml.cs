@@ -45,6 +45,7 @@ public sealed record HubDialogLink(
 public partial class HubDialog : Window
 {
     private TaskCompletionSource<HubDialogResult>? _standalone;
+    private Button? _primaryButton;
     private bool _finished;
 
     public HubDialogResult Result { get; private set; } = HubDialogResult.Cancel;
@@ -82,7 +83,8 @@ public partial class HubDialog : Window
         bool centerBody = false,
         Control? options = null,
         string? heading = null,
-        string? subheading = null)
+        string? subheading = null,
+        string? primaryCaption = null)
     {
         var dialog = new HubDialog();
 
@@ -103,6 +105,7 @@ public partial class HubDialog : Window
 
         dialog.DialogHeader.IsVisible = dialog.DialogHeading.IsVisible || dialog.DialogSubheading.IsVisible;
         dialog.DialogMessage.Text = message;
+        dialog.DialogMessageScroll.IsVisible = !string.IsNullOrEmpty(message);
         dialog.DialogOptions.Content = options;
         dialog.DialogOptions.IsVisible = options is not null;
         dialog.SetPicture(picture);
@@ -118,7 +121,7 @@ public partial class HubDialog : Window
                 row.HorizontalAlignment = HorizontalAlignment.Center;
         }
 
-        dialog.Build(buttons, danger);
+        dialog.Build(buttons, danger, primaryCaption);
         if (footerLink is not null)
         {
             dialog.DialogFooter.Content = dialog.CreateLinkRow(footerLink, "DialogFooterLink");
@@ -214,8 +217,18 @@ public partial class HubDialog : Window
         return row;
     }
 
-    private void Build(HubDialogButtons buttons, bool danger)
+    internal void SetPrimaryCaption(string caption)
     {
+        if (_primaryButton is not null)
+        {
+            _primaryButton.Content = caption;
+        }
+    }
+
+    private void Build(HubDialogButtons buttons, bool danger, string? primaryCaption)
+    {
+        string Primary(string fallback) => string.IsNullOrEmpty(primaryCaption) ? fallback : primaryCaption;
+
         switch (buttons)
         {
             case HubDialogButtons.None:
@@ -231,22 +244,22 @@ public partial class HubDialog : Window
 
             case HubDialogButtons.OkCancel:
                 Add(HubDialogResult.Cancel, HubStrings.Get("Cancel"), primary: false, cancel: true, danger: false);
-                Add(HubDialogResult.Ok, HubStrings.Get("Ok"), primary: true, cancel: false, danger: danger);
+                Add(HubDialogResult.Ok, Primary(HubStrings.Get("Ok")), primary: true, cancel: false, danger: danger);
                 break;
 
             case HubDialogButtons.SaveDiscardCancel:
                 Add(HubDialogResult.Cancel, HubStrings.Get("Cancel"), primary: false, cancel: true, danger: false);
                 Add(HubDialogResult.Discard, HubStrings.Get("CodeDiscard"), primary: false, cancel: false, danger: true);
-                Add(HubDialogResult.Save, HubStrings.Get("CodeSave"), primary: true, cancel: false, danger: false);
+                Add(HubDialogResult.Save, Primary(HubStrings.Get("CodeSave")), primary: true, cancel: false, danger: false);
                 break;
 
             case HubDialogButtons.YesNo:
                 Add(HubDialogResult.No, HubStrings.Get("No"), primary: false, cancel: true, danger: false);
-                Add(HubDialogResult.Yes, HubStrings.Get("Yes"), primary: true, cancel: false, danger: danger);
+                Add(HubDialogResult.Yes, Primary(HubStrings.Get("Yes")), primary: true, cancel: false, danger: danger);
                 break;
 
             default:
-                Add(HubDialogResult.Ok, HubStrings.Get("Ok"), primary: true, cancel: false, danger: danger);
+                Add(HubDialogResult.Ok, Primary(HubStrings.Get("Ok")), primary: true, cancel: false, danger: danger);
                 break;
         }
     }
@@ -265,6 +278,7 @@ public partial class HubDialog : Window
         if (primary)
         {
             button.Classes.Add("primary");
+            _primaryButton = button;
         }
 
         if (danger)
