@@ -5,18 +5,39 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $taskPackage = (Resolve-Path -LiteralPath $PackagePath).Path
+$taskExt = [IO.Path]::GetExtension($taskPackage).ToLowerInvariant()
 $taskWork = Join-Path ([IO.Path]::GetTempPath()) ('axmolhub-package-check-' + [Guid]::NewGuid().ToString('N'))
+$taskMounted = $false
 
 try {
-    # Read the actual archive, not the BOM: a broken package can still have a valid file manifest.
-    $taskPayload = @(& /usr/sbin/pkgutil --payload-files $taskPackage)
-    if ($LASTEXITCODE -ne 0 -or $taskPayload.Count -eq 0) { throw 'The Hub installer payload is unreadable or empty.' }
+    $taskInspectRoot = $taskWork
+    if ($taskExt -eq '.dmg') {
+        New-Item -ItemType Directory -Force -Path $taskWork | Out-Null
+        & /usr/bin/hdiutil attach -readonly -nobrowse -mountpoint $taskWork $taskPackage | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "hdiutil could not mount the Hub disk image: $taskPackage." }
+        $taskMounted = $true
 
-    & /usr/sbin/pkgutil --expand-full $taskPackage $taskWork
-    if ($LASTEXITCODE -ne 0) { throw 'pkgutil could not expand the rebuilt Hub installer package.' }
-    $taskPlists = @(Get-ChildItem -LiteralPath $taskWork -Filter 'Info.plist' -File -Recurse |
+        $taskAppsLink = Join-Path $taskWork 'Applications'
+        if (-not (Test-Path -LiteralPath $taskAppsLink)) {
+            throw 'The Hub disk image is missing the Applications symlink for drag-and-drop installation.'
+        }
+        $taskAppsTarget = & /usr/bin/readlink $taskAppsLink
+        if ($LASTEXITCODE -ne 0 -or $taskAppsTarget -cne '/Applications') {
+            throw "The Hub disk image Applications symlink must target '/Applications' (found '$taskAppsTarget')."
+        }
+    }
+    else {
+        # Read the actual archive, not the BOM: a broken package can still have a valid file manifest.
+        $taskPayload = @(& /usr/sbin/pkgutil --payload-files $taskPackage)
+        if ($LASTEXITCODE -ne 0 -or $taskPayload.Count -eq 0) { throw 'The Hub installer payload is unreadable or empty.' }
+
+        & /usr/sbin/pkgutil --expand-full $taskPackage $taskWork
+        if ($LASTEXITCODE -ne 0) { throw 'pkgutil could not expand the rebuilt Hub installer package.' }
+    }
+
+    $taskPlists = @(Get-ChildItem -LiteralPath $taskInspectRoot -Filter 'Info.plist' -File -Recurse |
         Where-Object { $_.FullName -match '\.app/Contents/Info\.plist$' })
-    if ($taskPlists.Count -ne 1) { throw "Expected one Hub app Info.plist in the rebuilt package, found $($taskPlists.Count)." }
+    if ($taskPlists.Count -ne 1) { throw "Expected one Hub app Info.plist in the package, found $($taskPlists.Count)." }
     $taskPlist = $taskPlists[0].FullName
     $taskExecutable = Join-Path $taskPlists[0].DirectoryName 'MacOS/AxmolHub'
     if (-not (Test-Path -LiteralPath $taskExecutable -PathType Leaf)) { throw 'The Hub installer is missing the AxmolHub executable.' }
@@ -46,5 +67,8 @@ try {
     & /usr/bin/codesign -d -r- $taskAppBundle 2>&1 | Select-String -Pattern '^designated' | ForEach-Object { Write-Host $_.Line }
 }
 finally {
+    if ($taskMounted) {
+        & /usr/bin/hdiutil detach $taskWork -force *> $null
+    }
     if (Test-Path -LiteralPath $taskWork) { Remove-Item -LiteralPath $taskWork -Recurse -Force }
 }

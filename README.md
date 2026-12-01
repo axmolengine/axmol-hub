@@ -88,15 +88,15 @@ No telemetry; logs stay on your machine. Hub contacts configured AI providers fo
 
 ## Code signing
 
-Installers are not notarized or signed with a commercial certificate (macOS app bundles may carry a self-signed or ad-hoc signature to keep local permissions and notifications working). Windows may show a SmartScreen warning; macOS may show a Gatekeeper warning. Committer, reviewer, and approver: [@halx99](https://github.com/halx99).
+Official macOS `.dmg` releases are signed with an Apple Developer ID certificate (`Simdsoft Limited`) and notarized by Apple; drag `Axmol Hub.app` into `Applications` to install. Windows builds may show a SmartScreen warning unless signed with a commercial certificate. Committer, reviewer, and approver: [@halx99](https://github.com/halx99).
 
-On macOS, if Gatekeeper blocks the downloaded `.pkg` or installed app, remove the quarantine attribute first:
+For local or unsigned macOS builds, if Gatekeeper blocks the downloaded `.dmg` or installed app, remove the quarantine attribute first:
 
 ```sh
-# Before opening the downloaded installer
-sudo xattr -r -d com.apple.quarantine ~/Downloads/axmol-hub-*-osx-*.pkg
+# Before opening an unsigned disk image
+sudo xattr -r -d com.apple.quarantine ~/Downloads/axmol-hub-*-osx-*.dmg
 
-# Or after installation if macOS blocks launching the app
+# Or after installation if macOS blocks launching an unsigned app
 sudo xattr -r -d com.apple.quarantine "/Applications/Axmol Hub.app"
 ```
 

@@ -269,13 +269,13 @@ if ($Runtime -like 'osx-*') {
     }
 
     # Sign directly inside vpk pack with .NET JIT entitlements for all identities (Developer ID, Apple Development,
-    # self-signed project certificate, or ad-hoc '-'), so .pkg, .nupkg update payloads, and the portable zip all
-    # share the exact same application identity and designated requirement.
+    # self-signed project certificate, or ad-hoc '-'), so the .dmg drag-and-drop bundle, .nupkg update payloads,
+    # and the portable zip all share the exact same application identity and designated requirement.
+    # Use --noInst to skip .pkg generation: .pkg installs into /Applications as root:wheel, which forces Velopack
+    # in-app updates to invoke osascript admin elevation; shipping a signed + notarized .dmg lets users drag the
+    # app into /Applications as their own user so subsequent Velopack updates stay completely silent.
     $taskMacEntitlements = Join-Path $PSScriptRoot 'HubMacEntitlements.entitlements'
-    $taskArguments += @('--signAppIdentity', $taskMacSignIdentity, '--signEntitlements', $taskMacEntitlements)
-    if (-not [string]::IsNullOrWhiteSpace($taskMacSignInstallIdentity) -and $taskMacSignInstallIdentity -ne '-') {
-        $taskArguments += @('--signInstallIdentity', $taskMacSignInstallIdentity)
-    }
+    $taskArguments += @('--noInst', '--signAppIdentity', $taskMacSignIdentity, '--signEntitlements', $taskMacEntitlements)
     if (-not [string]::IsNullOrWhiteSpace($MacSignKeychain)) {
         $taskArguments += @('--keychain', $MacSignKeychain)
     }
@@ -283,9 +283,6 @@ if ($Runtime -like 'osx-*') {
         $taskArguments += @('--notaryProfile', $taskMacNotaryProfile)
     }
     Write-Host "macOS app signing identity: $taskMacSignIdentity"
-    if (-not [string]::IsNullOrWhiteSpace($taskMacSignInstallIdentity) -and $taskMacSignInstallIdentity -ne '-') {
-        Write-Host "macOS installer signing identity: $taskMacSignInstallIdentity"
-    }
     if (-not [string]::IsNullOrWhiteSpace($taskMacNotaryProfile)) {
         Write-Host "macOS notary profile: $taskMacNotaryProfile"
     }
@@ -308,26 +305,84 @@ if ($Runtime -like 'osx-*') {
         throw "Velopack did not produce the macOS full update package for $PackId $Version ($Channel)."
     }
     & "$PSScriptRoot/Test-MacUpdatePackage.ps1" -PackagePath $taskFullUpdatePackage
+
+    # Build a signed (+ notarized when configured) drag-and-drop .dmg from the signed/notarized .app inside
+    # Velopack's Portable zip so users own /Applications/Axmol Hub.app after dragging it in.
+    $taskPortableZips = @(Get-ChildItem -LiteralPath $taskOutput -File -Filter '*-Portable.zip')
+    if ($taskPortableZips.Count -ne 1) {
+        throw "Expected exactly one macOS portable zip in $taskOutput, found $($taskPortableZips.Count)."
+    }
+    $taskDmgStage = Join-Path ([IO.Path]::GetTempPath()) ('axmolhub-dmg-stage-' + [Guid]::NewGuid().ToString('N'))
+    $taskDmgRawPath = Join-Path $taskOutput "$PackId-$Channel.dmg"
+    New-Item -ItemType Directory -Force -Path $taskDmgStage | Out-Null
+    try {
+        # Use ditto (not Expand-Archive) to preserve symlinks, executable bits, code signatures, and stapled tickets.
+        & /usr/bin/ditto -x -k $taskPortableZips[0].FullName $taskDmgStage
+        if ($LASTEXITCODE -ne 0) { throw "Failed to extract macOS portable zip: $($taskPortableZips[0].FullName)" }
+        $taskAppBundles = @(Get-ChildItem -LiteralPath $taskDmgStage -Directory -Filter '*.app')
+        if ($taskAppBundles.Count -ne 1) {
+            throw "Expected exactly one .app bundle in $($taskPortableZips[0].Name), found $($taskAppBundles.Count)."
+        }
+        & /bin/ln -s '/Applications' (Join-Path $taskDmgStage 'Applications')
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to create Applications symlink in DMG staging directory.' }
+
+        if (Test-Path -LiteralPath $taskDmgRawPath) { Remove-Item -LiteralPath $taskDmgRawPath -Force }
+        & /usr/bin/hdiutil create -volname $PackTitle -srcfolder $taskDmgStage -ov -format ULMO $taskDmgRawPath
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $taskDmgRawPath)) {
+            throw "hdiutil failed to create macOS disk image at $taskDmgRawPath."
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $taskDmgStage) { Remove-Item -LiteralPath $taskDmgStage -Recurse -Force }
+    }
+
+    if ($taskMacSignIdentity -ne '-') {
+        $taskDmgSignArgs = @('--force', '--sign', $taskMacSignIdentity)
+        if ($taskMacSignIdentity -like 'Developer ID Application:*') {
+            $taskDmgSignArgs += '--timestamp'
+        } else {
+            $taskDmgSignArgs += '--timestamp=none'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($MacSignKeychain)) {
+            $taskDmgSignArgs += @('--keychain', $MacSignKeychain)
+        }
+        $taskDmgSignArgs += $taskDmgRawPath
+        & /usr/bin/codesign @taskDmgSignArgs
+        if ($LASTEXITCODE -ne 0) { throw "codesign failed to sign macOS disk image: $taskDmgRawPath." }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($taskMacNotaryProfile)) {
+        Write-Host "Notarizing macOS disk image: $taskDmgRawPath"
+        $taskNotaryArgs = @('notarytool', 'submit', $taskDmgRawPath, '--keychain-profile', $taskMacNotaryProfile, '--wait')
+        if (-not [string]::IsNullOrWhiteSpace($MacSignKeychain)) {
+            $taskNotaryArgs += @('--keychain', $MacSignKeychain)
+        }
+        & /usr/bin/xcrun @taskNotaryArgs
+        if ($LASTEXITCODE -ne 0) { throw "notarytool failed to notarize macOS disk image: $taskDmgRawPath." }
+        & /usr/bin/xcrun stapler staple $taskDmgRawPath
+        if ($LASTEXITCODE -ne 0) { throw "stapler failed to staple macOS disk image: $taskDmgRawPath." }
+        & /usr/bin/xcrun stapler validate $taskDmgRawPath
+        if ($LASTEXITCODE -ne 0) { throw "stapler validation failed for macOS disk image: $taskDmgRawPath." }
+    }
+
+    & "$PSScriptRoot/Test-MacPackage.ps1" -PackagePath $taskDmgRawPath
 }
 
 # The artifact users download directly is renamed; the rule lives in one place, installer/AssetNames.ps1 — Publish.ps1 and
 # Publish-All.ps1 look this file up by the same name, so writing the rule out twice means "rename in one place, release job red in the other".
-# vpk's native names are {packId}-{channel}-Setup.exe / {packId}-{channel}.pkg / {packId}-{channel}-Portable etc. —
+# vpk's native names are {packId}-{channel}-Setup.exe / {packId}-{channel}.dmg / {packId}-{channel}-Portable etc. —
 # they carry neither the version nor the architecture; on the GitHub Release page versions can only be told apart by the release title,
 # while same-named files recur in every release. Rename only this one file: auto-update reads releases.<channel>.json
 # and the .nupkg entries it references, independent of what the downloaded file is called (measured: releases.linux-x64.json holds only nupkgs, the AppImage
 # is not in the update source at all). Side effect: assets.<channel>.json still records vpk's native names —
 # that is `vpk upload`'s upload manifest, and this project lists its own files with gh release upload, so it is never consumed.
-# Installer picked per platform: Windows is *-Setup.exe, macOS is *.pkg, Linux is *.AppImage.
+# Installer picked per platform: Windows is *-Setup.exe, macOS is *.dmg, Linux is *.AppImage.
 $taskSetup = switch -Wildcard ($Runtime) {
     'win-*'   { @(Get-ChildItem -LiteralPath $taskOutput -File -Filter '*-Setup.exe') }
-    'osx-*'   { @(Get-ChildItem -LiteralPath $taskOutput -File -Filter '*.pkg') }
+    'osx-*'   { @(Get-ChildItem -LiteralPath $taskOutput -File -Filter '*.dmg') }
     default   { @(Get-ChildItem -LiteralPath $taskOutput -File -Filter '*.AppImage') }
 }
 if ($taskSetup.Count -ne 1) { throw "Expected exactly one installer in $taskOutput for $Runtime, found $($taskSetup.Count)." }
-if ($Runtime -like 'osx-*') {
-    & "$PSScriptRoot/Register-Protocol-Mac.ps1" -PackagePath $taskSetup[0].FullName
-}
 $taskSetupName = Get-HubAssetName -AssetPrefix $taskManifest.assetPrefix -Version $Version -Runtime $Runtime `
     -Extension $taskSetup[0].Extension -ReleaseAssetNames:$ReleaseAssetNames
 Move-Item -LiteralPath $taskSetup[0].FullName -Destination (Join-Path $taskOutput $taskSetupName) -Force

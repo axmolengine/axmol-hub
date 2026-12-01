@@ -145,7 +145,7 @@ if ($Stage -in @('All', 'Upload')) {
     # .AppImage on Linux. The build stage uses -ReleaseAssetNames for stable release filenames.
     $taskSuffix = switch -Wildcard ($Runtime) {
         'win-*' { '.exe' }
-        'osx-*' { '.pkg' }
+        'osx-*' { '.dmg' }
         default { '.AppImage' }
     }
     # The name rule is shared with Build.ps1 (AssetNames.ps1). The Upload stage faces release names: the Build stage packs

@@ -52,8 +52,8 @@ $taskPlatforms = @(
     @{ Channel = 'win-x64';    Suffix = '.exe';      Dir = 'win-x64' },
     @{ Channel = 'win-arm64';  Suffix = '.exe';      Dir = 'win-arm64' },
     @{ Channel = 'linux-arm64'; Suffix = '.AppImage'; Dir = 'linux-arm64' },
-    @{ Channel = 'osx-arm64';  Suffix = '.pkg';      Dir = 'osx-arm64' },
-    @{ Channel = 'osx-x64';    Suffix = '.pkg';      Dir = 'osx-x64' },
+    @{ Channel = 'osx-arm64';  Suffix = '.dmg';      Dir = 'osx-arm64' },
+    @{ Channel = 'osx-x64';    Suffix = '.dmg';      Dir = 'osx-x64' },
     @{ Channel = 'linux-x64';  Suffix = '.AppImage'; Dir = 'linux-x64' }
 )
 

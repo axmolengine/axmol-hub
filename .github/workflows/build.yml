@@ -454,8 +454,8 @@ jobs:
         with:
           name: osx-arm64
           path: |
-            artifacts/releases/osx-arm64/axmol-hub-*-osx-arm64.pkg
-            artifacts/releases/osx-arm64/axmol-hub-*-osx-arm64.pkg.sha256
+            artifacts/releases/osx-arm64/axmol-hub-*-osx-arm64.dmg
+            artifacts/releases/osx-arm64/axmol-hub-*-osx-arm64.dmg.sha256
             artifacts/releases/osx-arm64/*.nupkg
             artifacts/releases/osx-arm64/releases.*.json
           if-no-files-found: error
@@ -518,8 +518,8 @@ jobs:
         with:
           name: osx-x64
           path: |
-            artifacts/releases/osx-x64/axmol-hub-*-osx-x64.pkg
-            artifacts/releases/osx-x64/axmol-hub-*-osx-x64.pkg.sha256
+            artifacts/releases/osx-x64/axmol-hub-*-osx-x64.dmg
+            artifacts/releases/osx-x64/axmol-hub-*-osx-x64.dmg.sha256
             artifacts/releases/osx-x64/*.nupkg
             artifacts/releases/osx-x64/releases.*.json
           if-no-files-found: error
