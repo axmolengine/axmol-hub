@@ -2069,23 +2069,18 @@ public partial class MainWindow : Window
         UpdateTaskSlot();
         SyncMacComputerPermissions();
 
-        // The settings card is not in the page cache any more, so it gets told on its own — and told even while
-        // it is closed, because its ComboBox labels are written in code and a stale English dropdown would be
-        // waiting there the moment the gear is pressed again.
-        _settings?.Reload();
-
         foreach (var page in _pages.Values)
         {
             // The assistant's copy is written in code (it composes values), so it only follows a language
-            // switch if it is told to — the same reason the settings card reloads above.
+            // switch if it is told to.
             if (page is ChatPanel chat)
             {
                 chat.Reload();
             }
         }
 
-        // Copy computed in code inside pages (headers, empty-state hints, button labels) must all be
-        // recomputed.
+        // Copy computed in code inside workspace-bound pages — including the settings overlay, which subscribes
+        // to _workspace.Changed in its constructor — must all be recomputed once here.
         _workspace.Refresh();
 
         // Switching language is the second moment to warn about fonts — and the more accurate one:

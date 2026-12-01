@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Data.Converters;
 using AxmolHub.Core;
 
@@ -7,16 +9,24 @@ namespace AxmolHub;
 
 /// <summary>
 /// The Avalonia-side localization adapter. **The copy itself is not here** — it lives in
-/// <see cref="HubTexts"/> (Core).
+/// <see cref="HubTexts"/> (Core), backed by embedded JSON locale files.
 ///
-/// This layer does exactly one thing: load <see cref="HubTexts.Keys"/> into Avalonia's resource
-/// dictionary so that <c>{DynamicResource Projects}</c> in page XAML is verbatim identical to the
-/// WPF version — only then can the P5 migration achieve "pages work the moment they're copied over".
-/// The only remaining difference between the two sides is "which resource dictionary to write
-/// into"; the copy and the language fallback rules are the same implementation.
+/// Strings are exposed to XAML <c>{DynamicResource ...}</c> via a dedicated detached
+/// <see cref="ResourceDictionary"/> that is populated off-tree and swapped atomically into
+/// <c>Application.Resources.MergedDictionaries</c>. Writing keys one by one directly into
+/// <c>Application.Resources</c> triggers a full visual-tree resource invalidation on every key
+/// (~1,470 broadcasts per switch); swapping one merged dictionary reduces that to a single broadcast.
 /// </summary>
 public static class HubStrings
 {
+    private sealed class AppliedLocale
+    {
+        public required string Language;
+        public required ResourceDictionary Dictionary;
+    }
+
+    private static readonly ConditionalWeakTable<Application, AppliedLocale> Applied = new();
+
     public static string Language { get; private set; } = HubTexts.DefaultLanguage;
 
     public static string Get(string key) => HubTexts.Get(key, Language);
@@ -31,19 +41,60 @@ public static class HubStrings
     /// </summary>
     public static void Apply(string language, Application application)
     {
-        Language = HubTexts.Normalize(language);
-        foreach (var key in HubTexts.Keys)
+        var normalized = HubTexts.Normalize(language);
+        Language = normalized;
+
+        var merged = application.Resources.MergedDictionaries;
+        if (Applied.TryGetValue(application, out var current))
         {
-            application.Resources[key] = Get(key);
+            var existingIndex = merged.IndexOf(current.Dictionary);
+            if (existingIndex >= 0 && current.Language == normalized)
+            {
+                return;
+            }
+
+            var next = BuildDictionary(normalized);
+            if (existingIndex >= 0)
+            {
+                merged[existingIndex] = next;
+            }
+            else
+            {
+                merged.Add(next);
+            }
+
+            current.Language = normalized;
+            current.Dictionary = next;
+            return;
         }
+
+        var dictionary = BuildDictionary(normalized);
+        merged.Add(dictionary);
+        Applied.AddOrUpdate(application, new AppliedLocale
+        {
+            Language = normalized,
+            Dictionary = dictionary,
+        });
+    }
+
+    private static ResourceDictionary BuildDictionary(string language)
+    {
+        // Populate while unattached (Owner == null) so Avalonia emits zero notifications per key.
+        var dictionary = new ResourceDictionary();
+        foreach (var (key, value) in HubTexts.GetTable(language))
+        {
+            dictionary[key] = value;
+        }
+
+        return dictionary;
     }
 }
 
 /// <summary>
 /// Counterpart of WPF's <c>LocalizedValueConverter</c>: translates the English identifiers in the
 /// data (<c>device</c> / <c>Missing</c> / <c>Succeeded</c> …) into UI text.
-/// It exists because these values come from Core's domain model, and Core can't store Chinese just
-/// for display purposes.
+/// It exists because these values come from Core's domain model, and Core can't store localized copy
+/// just for display purposes.
 /// </summary>
 public sealed class LocalizedValueConverter : IValueConverter
 {

@@ -121,6 +121,7 @@ public partial class SettingsPage : UserControl
         _applyTheme = _ => null;
 
         InitializeComponent();
+        PopulateLanguageItems();
     }
 
     public SettingsPage(
@@ -145,6 +146,7 @@ public partial class SettingsPage : UserControl
         _openConversation = openConversation;
 
         InitializeComponent();
+        PopulateLanguageItems();
 
         _workspace.Changed += Reload;
 
@@ -1089,13 +1091,23 @@ public partial class SettingsPage : UserControl
     };
 
     /// <summary>
-    /// The languages the interface speaks and the name each one is called by its own speakers. The picker in
-    /// XAML declares the same pairs and an assertion compares the two — the bottom menu cannot read the
-    /// picker's items (the page may not exist yet), and a second copy of the list is exactly where they would
-    /// drift. The display names are **not** localized: they are here for people who cannot read the current UI.
+    /// The languages the interface speaks and the name each one is called by its own speakers, derived
+    /// directly from <see cref="HubTexts.SupportedLanguages"/> (<c>Localization/languages.json</c>). Both the
+    /// bottom appearance menu and <see cref="LanguagePicker"/> read this single source of truth so adding a
+    /// locale requires no UI edits. Display names are **not** localized: they are here for people who cannot
+    /// read the current UI.
     /// </summary>
     internal static readonly (string Tag, string Display)[] LanguageChoices =
-        [(HubTexts.ChineseLanguage, "简体中文"), (HubTexts.EnglishLanguage, "English")];
+        HubTexts.SupportedLanguages.Select(language => (language.Code, language.NativeName)).ToArray();
+
+    private void PopulateLanguageItems()
+    {
+        LanguagePicker.Items.Clear();
+        foreach (var (tag, display) in LanguageChoices)
+        {
+            LanguagePicker.Items.Add(new ComboBoxItem { Content = display, Tag = tag });
+        }
+    }
 
     /// <summary>
     /// Writes the three labels from the text table. It is imperative **on purpose**: a ComboBoxItem

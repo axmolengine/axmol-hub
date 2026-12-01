@@ -29,15 +29,13 @@ public sealed class AndroidReleaseWindow : Window
     private readonly string _toolsRoot;
     private readonly ProcessRunner _runner;
 
-    private static string L(string chinese, string english) => HubStrings.Language == HubTexts.ChineseLanguage ? chinese : english;
-
     public AndroidReleaseWindow(ProjectEntry project, string toolsRoot, ProcessRunner runner, AndroidSigningPasswords? previous = null)
     {
         _project = project;
         _toolsRoot = toolsRoot;
         _runner = runner;
 
-        Title = L("Android 发行设置", "Android release settings");
+        Title = HubStrings.Get("AndroidReleaseSettingsTitle");
         Width = 560;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
@@ -60,42 +58,41 @@ public sealed class AndroidReleaseWindow : Window
             return field;
         }
 
-        var application = Field(L("应用包名（Application ID）", "Application ID"), current.ApplicationId);
-        var code = Field(L("版本代码（每次发布递增）", "Version code (increase for each release)"), current.VersionCode.ToString());
-        var version = Field(L("版本名称", "Version name"), current.VersionName);
-        _keystore = Field(L("密钥库路径", "Keystore path"), current.KeystorePath);
-        var alias = Field(L("密钥别名", "Key alias"), current.KeyAlias);
+        var application = Field(HubStrings.Get("AndroidReleaseApplicationId"), current.ApplicationId);
+        var code = Field(HubStrings.Get("AndroidReleaseVersionCode"), current.VersionCode.ToString());
+        var version = Field(HubStrings.Get("AndroidReleaseVersionName"), current.VersionName);
+        _keystore = Field(HubStrings.Get("AndroidReleaseKeystorePath"), current.KeystorePath);
+        var alias = Field(HubStrings.Get("AndroidReleaseKeyAlias"), current.KeyAlias);
 
-        panel.Children.Add(new TextBlock { Text = L("密钥库密码", "Keystore password") });
+        panel.Children.Add(new TextBlock { Text = HubStrings.Get("AndroidReleaseKeystorePassword") });
         _storePassword = new TextBox { Text = previous?.StorePassword ?? "", PasswordChar = '•', Classes = { "password" }, Margin = new Thickness(0, 5, 0, 10) };
         panel.Children.Add(_storePassword);
 
-        panel.Children.Add(new TextBlock { Text = L("私钥密码（空白时同密钥库密码）", "Key password (blank uses keystore password)") });
+        panel.Children.Add(new TextBlock { Text = HubStrings.Get("AndroidReleaseKeyPassword") });
         _keyPassword = new TextBox { Text = previous?.KeyPassword ?? "", PasswordChar = '•', Classes = { "password" }, Margin = new Thickness(0, 5, 0, 12) };
         panel.Children.Add(_keyPassword);
 
         panel.Children.Add(new TextBlock
         {
-            Text = L("配置按项目保存；密码仅在当前会话使用。请自行备份密钥库与密码，更新已发布应用需要相应签名密钥。",
-                     "Settings are saved per project; passwords stay in this session. Back up your keystore and passwords: updates require the appropriate signing key."),
+            Text = HubStrings.Get("AndroidReleaseSettingsNote"),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 14),
         });
 
         var buttons = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
-        _browse = new Button { Content = L("选择密钥库", "Choose keystore"), Classes = { "compact" }, Margin = new Thickness(0) };
+        _browse = new Button { Content = HubStrings.Get("AndroidReleaseChooseKeystore"), Classes = { "compact" }, Margin = new Thickness(0) };
         _browse.Click += async (_, _) =>
         {
             var result = await Pickers.PickFileAsync(this, Title!,
-                [new FilePickerFileType(L("密钥库", "Keystore")) { Patterns = ["*.jks", "*.keystore", "*.p12", "*.pfx"] }]);
+                [new FilePickerFileType(HubStrings.Get("AndroidReleaseKeystoreFileType")) { Patterns = ["*.jks", "*.keystore", "*.p12", "*.pfx"] }]);
             if (result.Outcome == PickOutcome.Picked)
             {
                 _keystore.Text = result.Path!;
             }
         };
 
-        _create = new Button { Content = L("新建密钥库", "Create keystore"), Classes = { "compact" }, Margin = new Thickness(0) };
-        _save = new Button { Content = L("验证并保存", "Verify and save"), Classes = { "compact", "primary" }, Margin = new Thickness(0) };
+        _create = new Button { Content = HubStrings.Get("AndroidReleaseCreateKeystore"), Classes = { "compact" }, Margin = new Thickness(0) };
+        _save = new Button { Content = HubStrings.Get("AndroidReleaseVerifyAndSave"), Classes = { "compact", "primary" }, Margin = new Thickness(0) };
         var cancel = new Button { Content = HubStrings.Get("Cancel"), IsCancel = true, Classes = { "compact" }, Margin = new Thickness(0) };
 
         AndroidReleaseSettings Read() => new()
@@ -148,7 +145,7 @@ public sealed class AndroidReleaseWindow : Window
 
                 if (newKey)
                 {
-                    await HubDialog.ShowAsync(this, Title!, L("密钥库已创建，请备份。点击验证并保存完成设置。", "Keystore created. Back it up, then verify and save the settings."));
+                    await HubDialog.ShowAsync(this, Title!, HubStrings.Get("AndroidReleaseKeystoreCreated"));
                     return;
                 }
 
