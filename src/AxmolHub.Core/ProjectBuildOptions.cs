@@ -18,10 +18,10 @@ public static class ProjectBuildOptions
     {
         var extra = ProjectBuildArguments.Parse(project.AdvancedBuildEnabled, project.AdditionalBuildParameters);
         var target = BuildTargets.Get(project.Platform);
-        var usesPrebuilt = PrebuiltSettings.AppliesTo(project, target);
+        var usesPrebuilt = !project.IsPlainCmake && PrebuiltSettings.AppliesTo(project, target);
         var options = new List<string>();
         var force = ProjectService.NeedsReconfigure(project);
-        if (EnginePrebuilt.Supported(target))
+        if (!project.IsPlainCmake && EnginePrebuilt.Supported(target))
         {
             string? prebuiltDirectory = null;
             if (usesPrebuilt)

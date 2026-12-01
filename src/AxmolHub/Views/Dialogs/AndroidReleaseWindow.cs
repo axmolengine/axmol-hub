@@ -44,8 +44,11 @@ public sealed class AndroidReleaseWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var chrome = new HubDialogChrome(this, "CloseWindow", () => Close(HubDialogResult.Cancel));
 
+        var defaultAppId = File.Exists(Path.Combine(project.Path, ".axproj"))
+            ? AndroidPackageService.PackageName(project)
+            : "";
         var current = AndroidReleaseSettings.Load(project)
-                      ?? new AndroidReleaseSettings { ApplicationId = AndroidPackageService.PackageName(project), KeyAlias = "upload" };
+                      ?? new AndroidReleaseSettings { ApplicationId = defaultAppId, KeyAlias = "upload" };
 
         var panel = new StackPanel();
 

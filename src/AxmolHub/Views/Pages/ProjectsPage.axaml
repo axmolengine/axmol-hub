@@ -118,7 +118,8 @@
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate x:DataType="local:ProjectListItem">
                     <StackPanel Margin="2,2" Spacing="2">
-                      <TextBlock Text="{Binding Project.Version}" FontWeight="SemiBold" TextWrapping="NoWrap" />
+                      <TextBlock Text="{Binding Project.Version}" FontWeight="SemiBold" IsVisible="{Binding HasEngineVersion}" TextWrapping="NoWrap" />
+                      <TextBlock Text="-" Classes="muted" IsVisible="{Binding !HasEngineVersion}" TextWrapping="NoWrap" />
                       <TextBlock Text="{Binding EngineChannel}" Classes="muted" IsVisible="{Binding HasEngineChannel}"
                                  TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Project.Channel}" />
                     </StackPanel>

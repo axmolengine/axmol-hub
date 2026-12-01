@@ -27,6 +27,8 @@ public sealed class ProjectEntry
         set => _additionalBuildParameters = TextEol.ToLf(value ?? "");
     }
     public string ProjectType { get; set; } = "cpp";
+    [JsonIgnore]
+    public bool IsPlainCmake => string.Equals(ProjectType, ProjectService.PlainCmakeType, StringComparison.Ordinal);
     public DateTimeOffset? LastOpened { get; set; }
     public string BuildStatus { get; set; } = "Not built";
 
@@ -279,15 +281,48 @@ public sealed class StateStore(string root, string? indexRoot = null)
     public static string MetadataPath(string project) => System.IO.Path.Combine(project, ".axmol-hub.json");
     public static void LockProject(ProjectEntry project) => WriteJson(MetadataPath(project.Path), new
     {
-        engine = "axmol", version = project.Version, channel = project.Channel, platform = project.Platform, configuration = project.Configuration, projectType = project.ProjectType,
-        advancedBuildEnabled = project.AdvancedBuildEnabled, additionalBuildParameters = project.AdditionalBuildParameters
+        engine = project.IsPlainCmake ? ProjectService.PlainCmakeType : "axmol",
+        version = project.IsPlainCmake ? "" : project.Version,
+        channel = project.IsPlainCmake ? "" : project.Channel,
+        platform = project.Platform,
+        configuration = project.Configuration,
+        projectType = project.ProjectType,
+        advancedBuildEnabled = project.AdvancedBuildEnabled,
+        additionalBuildParameters = project.AdditionalBuildParameters
     });
     public static ProjectEntry ReadProject(string path) => ReadProject(path, File.Exists, File.ReadAllText);
+
+    /// <summary>Returns true when a directory contains CMakeLists.txt without Axmol project metadata (.axproj or .axmol-hub.json).</summary>
+    public static bool IsPlainCmakeDirectory(string path)
+    {
+        path = System.IO.Path.GetFullPath(path);
+        return File.Exists(System.IO.Path.Combine(path, "CMakeLists.txt"))
+            && !File.Exists(System.IO.Path.Combine(path, ".axproj"))
+            && !File.Exists(MetadataPath(path));
+    }
+
+    /// <summary>Creates a plain CMake project entry without binding an Axmol engine version.</summary>
+    public static ProjectEntry CreatePlainCmakeProject(string path, string? hostEngineVersion = null)
+    {
+        path = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
+        if (!File.Exists(System.IO.Path.Combine(path, "CMakeLists.txt")))
+            throw new InvalidDataException("Project must contain CMakeLists.txt.");
+        return new ProjectEntry
+        {
+            Name = System.IO.Path.GetFileName(path),
+            Path = path,
+            Version = "",
+            Channel = "",
+            Platform = BuildTargets.DefaultForHost(hostEngineVersion ?? "3.0.0").Id,
+            Configuration = BuildConfigurations.Default,
+            ProjectType = ProjectService.PlainCmakeType,
+        };
+    }
 
     // The assistant supplies sandboxed file access; lock parsing and validation stay identical to the builder's.
     internal static ProjectEntry ReadProject(string path, Func<string, bool> exists, Func<string, string> readText)
     {
-        path = System.IO.Path.GetFullPath(path);
+        path = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
         if (!exists(System.IO.Path.Combine(path, "CMakeLists.txt"))) throw new InvalidDataException("Project must contain CMakeLists.txt.");
         var project = new ProjectEntry { Name = System.IO.Path.GetFileName(path), Path = path };
         var profile = System.IO.Path.Combine(path, ".axproj");
@@ -299,9 +334,10 @@ public sealed class StateStore(string root, string? indexRoot = null)
         if (exists(metadata))
         {
             using var doc = JsonDocument.Parse(readText(metadata));
-            if (doc.RootElement.GetProperty("engine").GetString() != "axmol") throw new InvalidDataException("Unsupported project engine.");
-            project.Version = doc.RootElement.GetProperty("version").GetString() ?? "";
-            project.Channel = doc.RootElement.GetProperty("channel").GetString() ?? "";
+            var engineKind = doc.RootElement.GetProperty("engine").GetString();
+            if (engineKind is not ("axmol" or ProjectService.PlainCmakeType)) throw new InvalidDataException("Unsupported project engine.");
+            project.Version = doc.RootElement.TryGetProperty("version", out var versionProp) ? versionProp.GetString() ?? "" : "";
+            project.Channel = doc.RootElement.TryGetProperty("channel", out var channelProp) ? channelProp.GetString() ?? "" : "";
             project.Platform = doc.RootElement.GetProperty("platform").GetString() ?? "";
             project.Configuration = doc.RootElement.TryGetProperty("configuration", out var configuration)
                 ? configuration.GetString() ?? BuildConfigurations.Default : BuildConfigurations.Default;
@@ -310,25 +346,34 @@ public sealed class StateStore(string root, string? indexRoot = null)
             if (doc.RootElement.TryGetProperty("projectType", out var projectType))
             {
                 project.ProjectType = projectType.GetString() ?? "cpp";
-                if (sourceType.Length > 0 && sourceType != project.ProjectType) throw new InvalidDataException("Project scripting type differs from .axproj. Reimport the project.");
             }
+            if (engineKind == ProjectService.PlainCmakeType) project.ProjectType = ProjectService.PlainCmakeType;
+            if (sourceType.Length > 0 && sourceType != project.ProjectType) throw new InvalidDataException("Project scripting type differs from .axproj. Reimport the project.");
         }
         else
         {
             if (!profileExists) throw new InvalidDataException("Axmol project requires .axproj or .axmol-hub.json.");
             project.Version = Regex.Match(profileText, @"(?m)^engine_version\s*=\s*([^\r\n]+)").Groups[1].Value.Trim();
         }
-        // The version must resolve exactly to x.y.z — but when the engine creates a project from a
-        // **git-backed source tree** it writes the commit id into engine_version (axmol.ps1 appends
-        // -<short-hash> to $axmolVersion), e.g. `3.0.0-30e6f4d`. The commit id carries no compatibility
-        // information, so only this suffix is stripped; prerelease tags (`3.0.0-alpha33`) are still rejected,
-        // and the "must be exactly x.y.z" discipline is not relaxed.
-        var version = Regex.Match(project.Version, @"^(\d+\.\d+\.\d+)(?:-[0-9a-fA-F]{7,})?$");
-        if (!version.Success) throw new InvalidDataException("Project has no supported exact engine version.");
-        project.Version = version.Groups[1].Value;
+        if (project.IsPlainCmake)
+        {
+            project.Version = "";
+            project.Channel = "";
+        }
+        else
+        {
+            // The version must resolve exactly to x.y.z — but when the engine creates a project from a
+            // **git-backed source tree** it writes the commit id into engine_version (axmol.ps1 appends
+            // -<short-hash> to $axmolVersion), e.g. `3.0.0-30e6f4d`. The commit id carries no compatibility
+            // information, so only this suffix is stripped; prerelease tags (`3.0.0-alpha33`) are still rejected,
+            // and the "must be exactly x.y.z" discipline is not relaxed.
+            var version = Regex.Match(project.Version, @"^(\d+\.\d+\.\d+)(?:-[0-9a-fA-F]{7,})?$");
+            if (!version.Success) throw new InvalidDataException("Project has no supported exact engine version.");
+            project.Version = version.Groups[1].Value;
+        }
         BuildTargets.Get(project.Platform);
         BuildConfigurations.Validate(project.Configuration);
-        ProjectService.ValidateProjectType(project.ProjectType);
+        ProjectService.ValidateRegisteredProjectType(project.ProjectType);
         return project;
     }
 }

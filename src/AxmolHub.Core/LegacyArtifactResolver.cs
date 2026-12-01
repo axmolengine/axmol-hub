@@ -7,12 +7,31 @@ public static class LegacyArtifactResolver
 {
     public static ProjectBuildResult Resolve(ProjectEntry project)
     {
-        var android = BuildTargets.Get(project.Platform).Family == "android";
-        var build = android ? null : FindBuildDirectory(project);
-        var paths = android ? AndroidArtifacts(project) : build is null ? []
-            : new[] { FindArtifact(build, project.Name, project.Configuration, BuildTargets.Get(project.Platform).Family)! };
+        var target = BuildTargets.Get(project.Platform);
+        var android = target.Family == "android";
+        var usesGradle = android && AndroidReleaseSettings.UsesAndroidGradle(project);
+        var build = usesGradle ? null : FindBuildDirectory(project);
+        string[] paths;
+        if (usesGradle)
+        {
+            paths = AndroidArtifacts(project);
+        }
+        else if (android)
+        {
+            paths = [];
+        }
+        else
+        {
+            paths = build is null ? []
+                : new[] { FindArtifact(build, project.Name, project.Configuration, target.Family)! };
+        }
         if (paths.Length == 0)
-            throw Missing(project, android ? Path.Combine(project.Path, "proj.android/app/build/outputs/apk") : project.Path);
+        {
+            if (!project.IsPlainCmake)
+                throw Missing(project, android ? Path.Combine(project.Path, "proj.android/app/build/outputs/apk") : project.Path);
+            var expectedBuild = Path.GetFullPath(Path.Combine(project.Path, BuildCleanup.NativeDirectory(target)));
+            build ??= Directory.Exists(expectedBuild) ? expectedBuild : null;
+        }
         var (os, cpu) = ProjectBuildResult.Target(project);
         var result = new ProjectBuildResult
         {

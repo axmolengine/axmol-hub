@@ -13,6 +13,9 @@ public sealed class AndroidReleaseSettings
     public string KeystorePath { get; set; } = "";
     public string KeyAlias { get; set; } = "";
     public static string PathFor(ProjectEntry project) => Path.Combine(project.Path, ".axmol-hub.android-release.json");
+    /// <summary>Plain CMake projects without proj.android/gradlew build via NDK CMake rather than Gradle APK packaging.</summary>
+    public static bool UsesAndroidGradle(ProjectEntry project)
+        => !project.IsPlainCmake || File.Exists(Path.Combine(project.Path, "proj.android", "gradlew"));
     public static AndroidReleaseSettings? Load(ProjectEntry project) => StateStore.ReadJson<AndroidReleaseSettings>(PathFor(project), ignoreErrors: false);
     public static AndroidReleaseSettings Require(ProjectEntry project)
     {

@@ -25,6 +25,7 @@ public sealed record BuildArtifact(string Target, string Path)
 public sealed class ProjectBuildResult
 {
     public const string Marker = "AXMOL_BUILD_RESULT=";
+    public const string NoRunnableCmakeArtifactMessage = "No runnable artifact was reported for this CMake project. It may be a library or use a custom output path.";
     [JsonPropertyName("version")] public int Version { get; init; }
     [JsonPropertyName("buildDir")] public string? BuildDirectory { get; init; }
     [JsonPropertyName("config")] public string Configuration { get; init; } = "";
@@ -74,7 +75,10 @@ public sealed class ProjectBuildResult
         if (BuildDirectory is not null && (!System.IO.Path.IsPathFullyQualified(BuildDirectory) || !Directory.Exists(BuildDirectory)))
             throw new InvalidDataException("Invalid build result directory: " + BuildDirectory);
         if (Artifacts is null || Artifacts.Length == 0)
+        {
+            if (project.IsPlainCmake) return;
             throw new InvalidDataException("Build command succeeded, but no artifacts were reported.");
+        }
         foreach (var artifact in Artifacts)
         {
             if (artifact is null || string.IsNullOrWhiteSpace(artifact.Target) || string.IsNullOrWhiteSpace(artifact.Path)
@@ -84,9 +88,14 @@ public sealed class ProjectBuildResult
         _ = FindArtifact(project);
     }
 
+    public string? TryFindArtifact(ProjectEntry project)
+        => project.IsPlainCmake && (Artifacts is null || Artifacts.Length == 0) ? null : FindArtifact(project);
+
     /// <summary>Select the requested application's final artifact, never an arbitrary first output.</summary>
     public string FindArtifact(ProjectEntry project)
     {
+        if (project.IsPlainCmake && (Artifacts is null || Artifacts.Length == 0))
+            throw new InvalidOperationException(NoRunnableCmakeArtifactMessage);
         var family = BuildTargets.Get(project.Platform).Family;
         var candidates = Artifacts.Where(artifact => (File.Exists(artifact.Path)
             || family is "macos" or "ios" or "tvos" && Directory.Exists(artifact.Path)) && (family switch

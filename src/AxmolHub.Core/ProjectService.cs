@@ -28,9 +28,18 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
     internal static bool NeedsReconfigure(ProjectEntry project)
         => File.Exists(Path.Combine(project.Path, MarkerDirectory, ReconfigureMarker));
 
+    /// <summary>Project type for plain CMake projects without .axproj.</summary>
+    public const string PlainCmakeType = "cmake";
+
     public static void ValidateProjectType(string projectType)
     {
         if (projectType is not ("cpp" or "lua")) throw new ArgumentException("Scripting must be cpp or lua.");
+    }
+
+    public static void ValidateRegisteredProjectType(string projectType)
+    {
+        if (projectType is not ("cpp" or "lua" or PlainCmakeType))
+            throw new ArgumentException("Project type must be cpp, lua or cmake.");
     }
 
     public async Task<ProjectEntry> CreateAsync(string name, string parent, EngineEntry engine, CancellationToken cancellation = default,
@@ -208,13 +217,15 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
         var target = BuildTargets.Get(project.Platform);
         if (!target.CanBuildOn(BuildTargets.Host))
             throw new PlatformNotSupportedException($"{target.Name} requires {string.Join(" / ", target.Hosts)}. Current host: {BuildTargets.Host}.");
-        if (target.RequiresMajor(BuildTargets.MajorVersion(project.Version)))
-            throw new PlatformNotSupportedException($"{target.Name} requires Axmol {target.MinimumMajorVersion}+ (project is on Axmol {project.Version}).");
+        var effectiveVersion = project.IsPlainCmake ? engine.Version : project.Version;
+        if (target.RequiresMajor(BuildTargets.MajorVersion(effectiveVersion)))
+            throw new PlatformNotSupportedException($"{target.Name} requires Axmol {target.MinimumMajorVersion}+ (project is on Axmol {effectiveVersion}).");
         if (!target.CanCrossBuild(BuildTargets.HostArch))
             throw new PlatformNotSupportedException($"{target.Name} cannot be cross-compiled on {BuildTargets.Host}/{BuildTargets.HostArch} (its target arch is {target.Architecture}).");
-        if (project.Version != engine.Version || project.Channel != engine.Channel) throw new InvalidOperationException("Required Axmol version/channel is not installed.");
+        if (!project.IsPlainCmake && (project.Version != engine.Version || project.Channel != engine.Channel)) throw new InvalidOperationException("Required Axmol version/channel is not installed.");
         var locked = StateStore.ReadProject(project.Path);
-        if (locked.Version != project.Version || locked.Channel != project.Channel || locked.Platform != project.Platform || locked.Configuration != project.Configuration
+        if ((!project.IsPlainCmake && (locked.Version != project.Version || locked.Channel != project.Channel))
+            || locked.Platform != project.Platform || locked.Configuration != project.Configuration
             || locked.AdvancedBuildEnabled != project.AdvancedBuildEnabled || locked.AdditionalBuildParameters != project.AdditionalBuildParameters)
             throw new InvalidOperationException("Project metadata changed. Reopen the project before building.");
         StateStore.ValidateEngine(engine.Path, engine.Channel);
@@ -293,6 +304,8 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
 
     public string FindExecutable(ProjectEntry project) => PlatformBuildService.FindArtifact(project);
 
+    public string? TryFindExecutable(ProjectEntry project) => ReadBuildResult(project).TryFindArtifact(project);
+
     /// <summary>Only native packaging helpers require a build directory; final artifact lookup never does.</summary>
     public static string BuildDirectory(ProjectEntry project)
     {
@@ -349,7 +362,10 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
         // log colors a direct launch has, and nothing is piped back — an app's output belongs to its own
         // console or its own log file. FileUtils treats the working directory as the resource root, so Content
         // is stated explicitly and the launch location does not affect resource resolution.
-        return runner.StartDetached(executable, Path.Combine(Path.GetDirectoryName(executable)!, "Content"));
+        var executableDir = Path.GetDirectoryName(executable)!;
+        var contentDir = Path.Combine(executableDir, "Content");
+        var workingDirectory = Directory.Exists(contentDir) ? contentDir : executableDir;
+        return runner.StartDetached(executable, workingDirectory);
     }
 
     /// <summary>Every check a Windows run needs before anything is started, in one place so the launch and the
@@ -362,10 +378,11 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
         if (!target.CanRunLocally(BuildTargets.HostArch))
             throw new PlatformNotSupportedException($"{target.Name} was built for {target.Architecture}; a {target.Architecture} host is required to run it (current host: {BuildTargets.Host}/{BuildTargets.HostArch}).");
         var locked = StateStore.ReadProject(project.Path);
-        if (locked.Platform != project.Platform || locked.Configuration != project.Configuration || locked.Version != project.Version || locked.Channel != project.Channel
+        if (locked.Platform != project.Platform || locked.Configuration != project.Configuration
+            || (!project.IsPlainCmake && (locked.Version != project.Version || locked.Channel != project.Channel))
             || locked.AdvancedBuildEnabled != project.AdvancedBuildEnabled || locked.AdditionalBuildParameters != project.AdditionalBuildParameters)
             throw new InvalidOperationException("Project metadata changed. Reopen the project before Run.");
-        if (project.Version != engine.Version || project.Channel != engine.Channel) throw new InvalidOperationException("Required Axmol version/channel is not installed.");
+        if (!project.IsPlainCmake && (project.Version != engine.Version || project.Channel != engine.Channel)) throw new InvalidOperationException("Required Axmol version/channel is not installed.");
         ValidateBuildReceipt(project, engine);
         return FindExecutable(project);
     }

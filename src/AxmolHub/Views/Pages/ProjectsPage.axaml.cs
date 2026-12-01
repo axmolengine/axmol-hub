@@ -54,11 +54,12 @@ public sealed record ProjectListItem(ProjectEntry Project, bool IsPreviewRunning
     public string Target => BuildTargets.Get(Project.Platform).Name;
     public string ProjectTypeLabel => HubStrings.Get(Project.ProjectType);
     public string ProjectTypeAndStatus => ProjectTypeLabel + " · " + ConfigurationAndStatus;
-    public string Engine => Project.Version + (Project.Channel == "local" ? "" : " · " + Project.Channel);
+    public string Engine => HasEngineVersion ? Project.Version + (Project.Channel == "local" ? "" : " · " + Project.Channel) : "";
     public string EngineChannel => Project.Channel;
-    public bool HasEngineChannel => !string.IsNullOrWhiteSpace(Project.Channel) && Project.Channel != "local";
+    public bool HasEngineVersion => !Project.IsPlainCmake && !string.IsNullOrWhiteSpace(Project.Version);
+    public bool HasEngineChannel => HasEngineVersion && !string.IsNullOrWhiteSpace(Project.Channel) && Project.Channel != "local";
     public string ConfigurationAndStatus => Project.Configuration + " · " + HubStrings.Get(Project.BuildStatus);
-    public string CompactDetails => string.Join(" · ", Target, HubStrings.Get(Project.ProjectType), ConfigurationAndStatus, Engine, LastActivity);
+    public string CompactDetails => string.Join(" · ", new[] { Target, HubStrings.Get(Project.ProjectType), ConfigurationAndStatus, Engine, LastActivity }.Where(s => s.Length > 0));
     public string ExactLastActivity => Project.LastOpened?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture) ?? HubStrings.Get("NoActivity");
     public string LastActivity => Project.LastOpened is not { } activity ? HubStrings.Get("NoActivity")
         : activity.ToLocalTime().Date == DateTime.Now.Date ? HubStrings.Get("TodayAt") + " " + activity.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture)
@@ -261,15 +262,16 @@ public partial class ProjectsPage : UserControl
         Add("OpenInEditor", async () => await _workspace.OpenEditorAsync(requested: project), editor is not null);
         menu.Items.Add(new Separator());
         Add("Configure", async () => await _workspace.BuildAsync(configureOnly: true, requested: project));
-        Add("UpgradeEngine", async () => await _workspace.UpgradeProjectEngineAsync(project));
+        if (!project.IsPlainCmake)
+            Add("UpgradeEngine", async () => await _workspace.UpgradeProjectEngineAsync(project));
         Add("OpenFolder", async () => await _workspace.OpenProjectFolderAsync(project));
         Add("ReloadProject", async () => await _workspace.ReloadProjectAsync(project));
         var target = BuildTargets.Get(project.Platform);
-        if (EnginePrebuilt.Supported(target) && target.CanBuildOn(BuildTargets.Host))
+        if (!project.IsPlainCmake && EnginePrebuilt.Supported(target) && target.CanBuildOn(BuildTargets.Host))
         {
             Add("PrebuiltSettings", async () => await _workspace.EditPrebuiltAsync(project));
         }
-        if (target.Family == "android")
+        if (target.Family == "android" && AndroidReleaseSettings.UsesAndroidGradle(project))
         {
             Add("AndroidReleaseSettings", async () => await _workspace.EditAndroidReleaseAsync(project));
         }
@@ -337,10 +339,15 @@ public partial class ProjectsPage : UserControl
         if (_workspace is null) return;
         var previousEngine = (EngineFilter.SelectedItem as ProjectFilterChoice)?.Value ?? "";
         var previousPlatform = (PlatformFilter.SelectedItem as ProjectFilterChoice)?.Value ?? "";
-        EngineFilter.ItemsSource = new[] { new ProjectFilterChoice(HubStrings.Get("AllEngines"), "") }
-            .Concat(_workspace.State.Projects.Select(p => p.Version + "|" + p.Channel).Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-                .Select(x => new ProjectFilterChoice(x.Replace('|', ' '), x))).ToArray();
+        var engineChoices = new List<ProjectFilterChoice> { new(HubStrings.Get("AllEngines"), "") };
+        engineChoices.AddRange(_workspace.State.Projects
+            .Where(p => !p.IsPlainCmake && !string.IsNullOrWhiteSpace(p.Version))
+            .Select(p => p.Version + "|" + p.Channel).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+            .Select(x => new ProjectFilterChoice(x.Replace('|', ' '), x)));
+        if (_workspace.State.Projects.Any(p => p.IsPlainCmake))
+            engineChoices.Add(new ProjectFilterChoice(HubStrings.Get(ProjectService.PlainCmakeType), ProjectService.PlainCmakeType));
+        EngineFilter.ItemsSource = engineChoices.ToArray();
         PlatformFilter.ItemsSource = new[] { new ProjectFilterChoice(HubStrings.Get("AllPlatforms"), "") }
             .Concat(_workspace.State.Projects.Select(p => p.Platform).Distinct(StringComparer.Ordinal)
                 .Select(id => new ProjectFilterChoice(BuildTargets.Get(id).Name, id)).OrderBy(x => x.Label, StringComparer.CurrentCulture)).ToArray();
@@ -359,7 +366,9 @@ public partial class ProjectsPage : UserControl
         var filtered = _workspace.State.Projects.Where(project =>
                 (needle.Length == 0 || project.Name.Contains(needle, StringComparison.OrdinalIgnoreCase)
                     || project.Path.Contains(needle, StringComparison.OrdinalIgnoreCase))
-                && (engine.Length == 0 || (project.Version + "|" + project.Channel).Equals(engine, StringComparison.OrdinalIgnoreCase))
+                && (engine.Length == 0 || (engine == ProjectService.PlainCmakeType
+                    ? project.IsPlainCmake
+                    : !project.IsPlainCmake && (project.Version + "|" + project.Channel).Equals(engine, StringComparison.OrdinalIgnoreCase)))
                 && (platform.Length == 0 || project.Platform == platform))
             .ToArray();
         var ordered = _sortMode switch

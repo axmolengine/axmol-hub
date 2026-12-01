@@ -121,7 +121,7 @@ public static class BuildTargets
         bool? advancedBuildEnabled = null, string? additionalBuildParameters = null)
     {
         var target = Get(id);
-        if (target.RequiresMajor(MajorVersion(project.Version)))
+        if (!project.IsPlainCmake && target.RequiresMajor(MajorVersion(project.Version)))
             throw new PlatformNotSupportedException($"{target.Name} requires Axmol {target.MinimumMajorVersion}+ (project is on Axmol {project.Version}).");
         configuration ??= project.Configuration;
         BuildConfigurations.Validate(configuration);
@@ -163,6 +163,8 @@ public static class BuildConfigurations
     public static void ValidateTarget(ProjectEntry project)
     {
         Validate(project.Configuration);
-        if (project.Configuration == "Release" && BuildTargets.Get(project.Platform).Family == "android") AndroidReleaseSettings.Require(project);
+        if (project.Configuration == "Release" && BuildTargets.Get(project.Platform).Family == "android"
+            && AndroidReleaseSettings.UsesAndroidGradle(project))
+            AndroidReleaseSettings.Require(project);
     }
 }

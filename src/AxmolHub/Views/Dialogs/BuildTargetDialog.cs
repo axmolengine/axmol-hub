@@ -32,13 +32,17 @@ public sealed class BuildTargetDialog : Window
     };
     private readonly BuildCleanupChoice _cleanup;
     private readonly PrebuiltChoice _prebuilt;
+    private readonly ProjectEntry _project;
     private readonly Func<Window, BuildTarget, string, PrebuiltChoiceState>? _prebuiltState;
     private EngineBuildRequest? _engineBuild;
 
     private BuildTargetDialog(ProjectEntry project, bool usePrebuilt,
-        Func<Window, BuildTarget, string, PrebuiltChoiceState>? prebuiltState)
+        Func<Window, BuildTarget, string, PrebuiltChoiceState>? prebuiltState, string? engineVersion)
     {
+        _project = project;
         _prebuiltState = prebuiltState;
+        if (project.IsPlainCmake)
+            _parameters.PlaceholderText = "-t <target> -xc \"-DBUILD_SHARED_LIBS=ON\"";
         _prebuilt = new PrebuiltChoice(usePrebuilt);
         _prebuilt.BuildRequested += request =>
         {
@@ -87,7 +91,7 @@ public sealed class BuildTargetDialog : Window
         _prebuilt.Changed += RefreshFooter;
         Content = chrome.Wrap(body, footer);
 
-        var available = BuildTargets.ForHost(project.Version);
+        var available = BuildTargets.ForHost(project.IsPlainCmake ? engineVersion ?? "3.0.0" : project.Version);
         _picker.ItemsSource = available;
         // The project's current target may not be buildable on this host (e.g. picked on another machine
         // or via the CLI); fall back to the first buildable target so the combo box never shows a selection
@@ -110,8 +114,9 @@ public sealed class BuildTargetDialog : Window
     {
         var target = _picker.SelectedItem as BuildTarget;
         var configuration = _configuration.SelectedItem as string;
-        _androidReleaseHint.IsVisible = target?.Family == "android" && configuration == "Release";
-        if (target is null || configuration is null)
+        _androidReleaseHint.IsVisible = target?.Family == "android" && configuration == "Release"
+            && AndroidReleaseSettings.UsesAndroidGradle(_project);
+        if (_project.IsPlainCmake || target is null || configuration is null)
         {
             _prebuilt.IsVisible = false;
             return;
@@ -121,9 +126,9 @@ public sealed class BuildTargetDialog : Window
     }
 
     internal static async Task<(BuildSelection? Selection, EngineBuildRequest? EngineBuild)> PickAsync(Window? owner, ProjectEntry project,
-        bool usePrebuilt = false, Func<Window, BuildTarget, string, PrebuiltChoiceState>? prebuiltState = null)
+        bool usePrebuilt = false, Func<Window, BuildTarget, string, PrebuiltChoiceState>? prebuiltState = null, string? engineVersion = null)
     {
-        var dialog = new BuildTargetDialog(project, usePrebuilt, prebuiltState);
+        var dialog = new BuildTargetDialog(project, usePrebuilt, prebuiltState, engineVersion);
         var result = owner is null
             ? await dialog.ShowDialog<HubDialogResult>(null!)
             : await dialog.ShowDialog<HubDialogResult>(owner);
@@ -131,7 +136,7 @@ public sealed class BuildTargetDialog : Window
         BuildSelection? selection = result == HubDialogResult.Ok && dialog._picker.SelectedItem is BuildTarget target
             && dialog._configuration.SelectedItem is string configuration
             ? new BuildSelection(target, configuration, dialog._advanced.IsExpanded, TextEol.ToLf(dialog._parameters.Text ?? ""),
-                dialog._cleanup.Cleanup, EnginePrebuilt.Supported(target) ? dialog._prebuilt.Enabled : null)
+                dialog._cleanup.Cleanup, !project.IsPlainCmake && EnginePrebuilt.Supported(target) ? dialog._prebuilt.Enabled : null)
             : null;
         return (selection, dialog._engineBuild);
     }

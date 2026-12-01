@@ -80,7 +80,62 @@ internal static class BuildResultChecks
             Check(service.FindExecutable(project) == apk, "Legacy standard-output fallback checks APK ABI when Gradle metadata is absent");
             File.Delete(apk);
             await Reject<InvalidDataException>(() => Task.Run(() => service.FindExecutable(project)), "Recorded artifact lookup never rescans when its file disappears");
+
+            await RunPlainCmakeChecksAsync(fixture, engine, script, service);
         }
         finally { Directory.Delete(fixture, true); }
+    }
+
+    private static async Task RunPlainCmakeChecksAsync(string fixture, EngineEntry engine, string script, ProjectService service)
+    {
+        var cmakeRoot = Path.Combine(fixture, "plain-cmake");
+        Directory.CreateDirectory(cmakeRoot);
+        File.WriteAllText(Path.Combine(cmakeRoot, "CMakeLists.txt"), "cmake_minimum_required(VERSION 3.20)\nproject(plain_cmake)\nadd_library(plain_cmake STATIC foo.cpp)\n");
+        Check(StateStore.IsPlainCmakeDirectory(cmakeRoot), "Plain CMake directory without .axproj or lock is detected");
+        await Reject<InvalidDataException>(() => Task.Run(() => StateStore.ReadProject(cmakeRoot)), "Unlocked plain CMake folder still requires explicit import before ReadProject");
+
+        var cmakeProject = StateStore.CreatePlainCmakeProject(cmakeRoot, engine.Version);
+        StateStore.LockProject(cmakeProject);
+        var loaded = StateStore.ReadProject(cmakeRoot);
+        Check(loaded.IsPlainCmake && loaded.ProjectType == ProjectService.PlainCmakeType && loaded.Version.Length == 0 && loaded.Channel.Length == 0,
+            "Plain CMake project persists without binding an Axmol engine version or channel");
+
+        // Plain CMake Android NDK builds without proj.android/gradlew skip APK release signing; adding gradlew enables it.
+        BuildTargets.Select(cmakeProject, "android-arm64", "Release");
+        BuildConfigurations.ValidateTarget(cmakeProject);
+        var gradleDir = Path.Combine(cmakeRoot, "proj.android");
+        Directory.CreateDirectory(gradleDir);
+        File.WriteAllText(Path.Combine(gradleDir, "gradlew"), "#!/bin/sh\n");
+        await Reject<InvalidOperationException>(() => Task.Run(() => BuildConfigurations.ValidateTarget(cmakeProject)),
+            "Plain CMake Android project with proj.android/gradlew still requires release signing");
+        Directory.Delete(gradleDir, true);
+
+        // Empty AXMOL_BUILD_RESULT artifacts succeed for plain CMake builds and return null from TryFindExecutable.
+        var emptyProtocol = ProjectBuildResult.Marker + JsonSerializer.Serialize(new
+        {
+            version = 1, buildDir = (string?)null, config = "Release", targetOS = "android", targetCPU = "arm64",
+            artifacts = Array.Empty<object>()
+        });
+        File.WriteAllText(script, "[Console]::WriteLine('" + emptyProtocol.Replace("'", "''") + "')\nexit 0\n");
+        await service.BuildAsync(cmakeProject, engine);
+        Check(service.TryFindExecutable(cmakeProject) is null, "Plain CMake build with empty artifacts succeeds without a runnable executable");
+        await Reject<InvalidOperationException>(() => Task.Run(() => service.FindExecutable(cmakeProject)),
+            "Running a plain CMake build with no runnable artifact reports a clear error");
+
+        // Legacy engine output (no AXMOL_BUILD_RESULT) also succeeds for plain CMake projects without Axmol artifact layout.
+        File.WriteAllText(script, "exit 0\n");
+        await service.BuildAsync(cmakeProject, engine);
+        Check(ProjectService.ReadBuildResult(cmakeProject).Source == BuildResultSource.LegacyDiscovery && service.TryFindExecutable(cmakeProject) is null,
+            "Legacy plain CMake build succeeds even when no Axmol-layout artifact exists");
+
+        // AI assistant stays in general mode for plain CMake projects without Axmol metadata.
+        var guards = WorkspacePaths.GuardsForWorkspace(Path.Combine(fixture, "hub-data"), [engine]);
+        var scope = new WorkspaceToolScope(cmakeRoot, guards, Path.Combine(fixture, "hub-data"), "cmake-check", [], null)
+        {
+            Engines = [engine],
+            Sandbox = new WorkspaceSandbox(cmakeRoot, [engine.Path], []),
+        };
+        Check(AxmolSkillEngine.Resolve(scope).Status == AxmolEngineStatus.NotAxmolWorkspace,
+            "Plain CMake project does not trigger Axmol workspace digest");
     }
 }

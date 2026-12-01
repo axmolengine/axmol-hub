@@ -240,8 +240,12 @@ async Task<int> RunAsync(string[] arguments, string verb, bool asJson, Cancellat
     }
 
     var state = store.Load();
-    var engine = state.Engines.FirstOrDefault(e => e.Version == entry.Version && e.Channel == entry.Channel)
-        ?? throw new InvalidOperationException("Required engine version/channel is not registered in this data root.");
+    var engine = entry.IsPlainCmake
+        ? state.Engines.FirstOrDefault(e => e.Path == state.DefaultEnginePath)
+            ?? state.Engines.FirstOrDefault()
+            ?? throw new InvalidOperationException("Import an Axmol engine first (its axmol CLI builds CMake projects).")
+        : state.Engines.FirstOrDefault(e => e.Version == entry.Version && e.Channel == entry.Channel)
+            ?? throw new InvalidOperationException("Required engine version/channel is not registered in this data root.");
     var service = new ProjectService(runner, commandLine, new EnginePrebuiltState(store.Root));
     switch (verb)
     {
@@ -269,10 +273,10 @@ async Task<int> RunAsync(string[] arguments, string verb, bool asJson, Cancellat
             catch { entry.BuildStatus = "Failed"; throw; }
             finally { store.SaveProject(entry); }
 
-            var executable = verb == "configure" ? null : service.FindExecutable(entry);
+            var executable = verb == "configure" ? null : service.TryFindExecutable(entry);
             if (!asJson)
             {
-                Console.WriteLine(verb == "configure" ? "Configured." : "Built: " + executable);
+                Console.WriteLine(verb == "configure" ? "Configured." : executable is null ? "Built." : "Built: " + executable);
             }
 
             return Emit(true, 0, new BuildPayload(entry, entry.BuildStatus, executable));

@@ -1069,7 +1069,7 @@ public sealed partial class HubWorkspace : IDisposable
             return null;
         }
 
-        var fullPath = Path.GetFullPath(path);
+        var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         await ExecuteAsync("Open project", _ =>
         {
             var registered = State.Projects.FirstOrDefault(p => PathEquals(p.Path, fullPath));
@@ -1081,7 +1081,9 @@ public sealed partial class HubWorkspace : IDisposable
                 return Task.CompletedTask;
             }
 
-            var project = StateStore.ReadProject(fullPath);
+            var project = StateStore.IsPlainCmakeDirectory(fullPath)
+                ? StateStore.CreatePlainCmakeProject(fullPath, ActiveCmakeEngine()?.Version)
+                : StateStore.ReadProject(fullPath);
             if (!File.Exists(StateStore.MetadataPath(fullPath))) StateStore.LockProject(project);
             // Adding an existing project counts as project activity.
             project.LastOpened = DateTimeOffset.Now;
@@ -1106,6 +1108,16 @@ public sealed partial class HubWorkspace : IDisposable
         project.ReloadSettings(StateStore.ReadProject(project.Path));
         Log.Write($"{project.Name}: project settings reloaded ({project.Platform} · {project.Configuration}).");
     }
+
+    /// <summary>Default valid engine, or newest valid installed engine, used to invoke axmol CLI for plain CMake projects.</summary>
+    private EngineEntry? ActiveCmakeEngine()
+        => State.Engines
+            .Where(EngineIsValid)
+            .DistinctBy(engine => engine.Path, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            .OrderByDescending(engine => State.DefaultEnginePath is not null && PathEquals(engine.Path, State.DefaultEnginePath))
+            .ThenByDescending(engine => engine.Version, Comparer<string>.Create(EngineReleases.CompareVersions))
+            .ThenBy(engine => engine.Channel, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
 
     /// <summary>Installed engines newer than the project's exact binding, ordered with same-major upgrades first.</summary>
     public IReadOnlyList<EngineEntry> ProjectEngineUpgradeCandidates(ProjectEntry project)
@@ -1326,9 +1338,10 @@ public sealed partial class HubWorkspace : IDisposable
 
     private EngineEntry RequiredEngine(ProjectEntry project)
     {
-        var engine = State.Engines
-            .FirstOrDefault(e => e.Version == project.Version && e.Channel == project.Channel)
-            ?? throw new InvalidOperationException(HubStrings.Get("EngineMissing"));
+        var engine = project.IsPlainCmake
+            ? ActiveCmakeEngine() ?? throw new InvalidOperationException(HubStrings.Get("CmakeBuildRequiresEngine"))
+            : State.Engines.FirstOrDefault(e => e.Version == project.Version && e.Channel == project.Channel)
+                ?? throw new InvalidOperationException(HubStrings.Get("EngineMissing"));
         // Every caller of this is about to read the engine tree — a build, a run, a packaging dialog — and
         // a repair swaps that tree underneath them while it lands. Same at-rest rule as the destructive
         // engine operations, stated here so no caller has to remember it.
@@ -1369,13 +1382,16 @@ public sealed partial class HubWorkspace : IDisposable
         BuildSelection? chosen;
         try
         {
-            var selectedEngine = State.Engines.FirstOrDefault(engine => engine.Version == selected.Version && engine.Channel == selected.Channel);
+            var selectedEngine = selected.IsPlainCmake
+                ? ActiveCmakeEngine()
+                : State.Engines.FirstOrDefault(engine => engine.Version == selected.Version && engine.Channel == selected.Channel);
             chosen = selection;
             if (chosen is null)
             {
                 var draft = await BuildTargetDialog.PickAsync(Owner, selected,
-                    PrebuiltSettings.Load(selected)?.Enabled == true,
-                    (window, target, configuration) => PrebuiltChoiceFor(window, selectedEngine, target, configuration));
+                    !selected.IsPlainCmake && PrebuiltSettings.Load(selected)?.Enabled == true,
+                    (window, target, configuration) => PrebuiltChoiceFor(window, selectedEngine, target, configuration),
+                    selectedEngine?.Version);
                 if (draft.EngineBuild is { } request)
                 {
                     await RunEngineBuildAsync(request);
@@ -1406,8 +1422,10 @@ public sealed partial class HubWorkspace : IDisposable
             return;
         }
 
-        // Android Release must first obtain the signing configuration, otherwise the output is an unsigned package.
-        if (target.Family == "android" && configuration == "Release" && !await EditAndroidReleaseAsync(selected))
+        // Android Release must first obtain the signing configuration when packaging an APK/AAB via Gradle.
+        if (target.Family == "android" && configuration == "Release"
+            && AndroidReleaseSettings.UsesAndroidGradle(selected)
+            && !await EditAndroidReleaseAsync(selected))
         {
             return;
         }
@@ -1532,6 +1550,11 @@ public sealed partial class HubWorkspace : IDisposable
 
             if (family == "android")
             {
+                if (project.IsPlainCmake)
+                {
+                    ProjectService.ValidateBuildReceipt(project, engine);
+                    _ = PlatformBuildService.FindArtifact(project);
+                }
                 if (_androidRunPending || RefuseIfBusy()) return;
                 _androidRunPending = ownsAndroidRun = true;
                 SetAndroidRunState(project.Path, "AndroidRunDetecting");

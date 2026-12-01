@@ -120,6 +120,10 @@ public static class AxmolSkillEngine
             if (hasLock || hasAxproj)
                 project = StateStore.ReadProject(root.Full, Exists, ReadText);
 
+            if (!hasEmbedded && !hasAxproj && project?.IsPlainCmake == true)
+                return new(AxmolEngineStatus.NotAxmolWorkspace,
+                    "Plain CMake project (not bound to an Axmol engine).");
+
             WorkspacePath source;
             if (hasEmbedded)
             {
