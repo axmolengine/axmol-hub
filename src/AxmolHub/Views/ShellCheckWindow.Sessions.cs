@@ -49,12 +49,24 @@ internal sealed class ShellSessionsChecks
         shell.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
 
+        var expectedWorkspaceAddMenu = new List<string>();
+        if (sidebar.OpenFolderRequested is not null)
+            expectedWorkspaceAddMenu.Add(HubStrings.Get("GroupNewWorkspaceTip"));
+        if (sidebar.WorkspaceProjectsRequested is not null)
+            expectedWorkspaceAddMenu.Add(HubStrings.Get("WorkspaceFromProjects"));
+        if (sidebar.CloneRepositoryRequested is not null)
+            expectedWorkspaceAddMenu.Add(HubStrings.Get("WorkspaceCloneRepository"));
+        var expectedWorkspaceNewTip = expectedWorkspaceAddMenu.Count > 1
+            ? HubStrings.Get("GroupAddWorkspaceTip")
+            : HubStrings.Get("GroupNewWorkspaceTip");
         Check(sidebar.GroupHeaderTagsForCheck().SequenceEqual([SessionGroupKey.Workspaces])
               && sidebar.GroupNewButtonForCheck(SessionGroupKey.Workspaces)
-              && sidebar.GroupNewTipForCheck(SessionGroupKey.Workspaces) == HubStrings.Get("GroupNewWorkspaceTip")
+              && sidebar.GroupNewTipForCheck(SessionGroupKey.Workspaces) == expectedWorkspaceNewTip
+              && HubTexts.Get("GroupAddWorkspaceTip", HubTexts.ChineseLanguage) == "添加工作区"
+              && HubTexts.Get("GroupAddWorkspaceTip", HubTexts.EnglishLanguage) == "Add workspace"
               && HubTexts.Get("GroupNewWorkspaceTip", HubTexts.ChineseLanguage) == "打开文件夹…"
               && HubTexts.Get("GroupNewWorkspaceTip", HubTexts.EnglishLanguage) == "Open folder…",
-            "没有工作区会话时根节点仍显示，并提供新建入口（实际分组："
+            "没有工作区会话时根节点仍显示，并提供添加工作区入口（实际分组："
             + string.Join(" / ", sidebar.GroupHeaderTagsForCheck()) + "）");
         var priorWorkspace = chat.StartConversation();
         chat.SetWorkspaceRoot(priorWorkspace.Id, workspaceBase);
@@ -191,14 +203,11 @@ internal sealed class ShellSessionsChecks
               && tags.Contains(SessionGroupKey.Recent),
             "没有目录的那一组标题读作「对话 / Chats」、它的 ＋ 读作「新建对话 / New chat」，不再叫「最近聊天」，分组键仍是 recent（实际标题："
             + string.Join(" / ", sidebar.GroupHeaderText.Split('\n')) + "）");
-        var expectedWorkspacesMenu = new List<string>();
-        if (sidebar.CloneRepositoryRequested is not null)
-            expectedWorkspacesMenu.Add(HubStrings.Get("WorkspaceCloneRepository"));
-        if (sidebar.WorkspaceProjectsRequested is not null)
-            expectedWorkspacesMenu.Add(HubStrings.Get("WorkspaceFromProjects"));
-        Check(sidebar.GroupMenuTitlesForCheck(SessionGroupKey.Workspaces).SequenceEqual(expectedWorkspacesMenu)
+        Check(sidebar.GroupMenuTitlesForCheck(SessionGroupKey.Workspaces).Length == 0
+              && (expectedWorkspaceAddMenu.Count <= 1
+                  || sidebar.GroupNewMenuTitlesForCheck(SessionGroupKey.Workspaces).SequenceEqual(expectedWorkspaceAddMenu))
               && sidebar.GroupRowIdsForCheck(SessionGroupKey.Workspaces).Length == 0,
-            "「工作区」不收会话行或编辑路径；只保留次级工作区入口");
+            "「工作区」根节点不再单独放 ⋯，所有添加工作区入口收拢在 ＋ 菜单中");
         var upperRows = sidebar.GroupRowIdsForCheck(foldsCase ? keyA : keyUpper);
         Check(sidebar.GroupOfForCheck(aOne.Id) == keyA
               && sidebar.GroupOfForCheck(aUpper.Id) == (foldsCase ? keyA : keyUpper)
@@ -329,7 +338,7 @@ internal sealed class ShellSessionsChecks
         Check(shell.ToastTextForCheck.Contains(HubStrings.Get("ConversationFilePathCopied"), StringComparison.Ordinal),
             "复制会话文件路径通过 Toast 报告成功");
 
-        // ── Archive: a single conversation ──
+        // ── Archive: a single conversation (managed under Settings -> Archived sessions) ──
         Check(sidebar.SessionHasArchiveMenu(bOne.Id),
             "会话操作菜单提供归档（实际菜单：" + string.Join(" / ", sidebar.SessionMenuTitlesForCheck(bOne.Id)) + "）");
         var liveBefore = sidebar.ConversationCount;
@@ -337,49 +346,58 @@ internal sealed class ShellSessionsChecks
               && sidebar.ConversationCount == liveBefore - 1
               && !sidebar.ConversationListText.Contains("B 项目一", StringComparison.Ordinal),
             "归档一条对话后它离开实时列表与计数（实际 " + sidebar.ConversationCount + "/" + liveBefore + " 项）");
-        Check(sidebar.GroupHeaderTagsForCheck().Contains(SessionGroupKey.Archived)
-              && sidebar.GroupCollapsedForCheck(SessionGroupKey.Archived)
-              && sidebar.GroupHeaderTagsForCheck().Contains(keyB)
+        Check(sidebar.GroupHeaderTagsForCheck().Contains(keyB)
               && sidebar.GroupPlaceholderForCheck(keyB) == HubStrings.Get("NoWorkspaceSessions")
-              && sidebar.GroupRowIdsForCheck(keyB).Length == 0,
-            "归档分组排在末尾并默认折起；该目录下的会话都被归档后，目录分组仍在，只剩一行「暂无会话」，Workspace 根节点保留");
-        Check(sidebar.ToggleGroupForCheck(SessionGroupKey.Archived)
-              && sidebar.GroupOfForCheck(bOne.Id) == SessionGroupKey.Archived,
-            "展开归档分组能看到被归档的那条对话");
-        var archivedMenu = sidebar.SessionMenuTitlesForCheck(bOne.Id);
-        Check(archivedMenu.Contains(HubStrings.Get("RestoreConversation"))
-              && archivedMenu.Contains(HubStrings.Get("CopyConversationId"))
-              && !archivedMenu.Contains(HubStrings.Get("PinConversation"))
-              && !archivedMenu.Contains(HubStrings.Get("ArchiveConversation")),
-            "归档分组里的会话行提供恢复与复制会话 ID，不再提供置顶或重复归档（实际菜单：" + string.Join(" / ", archivedMenu) + "）");
-        var copiedArchived = sidebar.CopiedConversationIdFromMenuForCheck(bOne.Id);
+              && sidebar.GroupRowIdsForCheck(keyB).Length == 0
+              && shell.ToastTextForCheck.Contains(HubStrings.Get("ConversationArchivedFeedback"), StringComparison.Ordinal),
+            "归档不再在侧栏新增分组；原目录分组保留「暂无会话」，并通过提示告知在设置中恢复");
+        var settings = shell.OpenSettingsForCheck("archived")!;
+        Check(settings.ArchivedSessionRowIdsForCheck.Contains(bOne.Id),
+            "归档后的对话出现在「设置 → 已归档会话」的列表中");
+        var copiedArchived = settings.CopiedArchivedSessionIdForCheck(bOne.Id);
         Check(copiedArchived == bOne.Id,
-            "被收起来的会话行照样复制的是它自己的 ID，归档不会让这一项失效（实际「" + copiedArchived + "」）");
-        Check(sidebar.RestoreConversationFromMenuForCheck(bOne.Id)
+            "设置里的已归档会话照样能复制它自己的会话 ID（实际「" + copiedArchived + "」）");
+        Check(settings.OpenArchivedSessionForCheck(bOne.Id) && !shell.SettingsOverlayVisibleForCheck,
+            "在设置里点击已归档会话会自动关闭设置浮层并打开该会话");
+        shell.OpenSettingsForCheck("archived");
+        Check(settings.RestoreArchivedSessionForCheck(bOne.Id)
               && sidebar.GroupHeaderTagsForCheck().Contains(keyB)
-              && !sidebar.GroupHeaderTagsForCheck().Contains(SessionGroupKey.Archived),
-            "恢复归档对话把它带回原来的工作区分组，归档分组随之消失");
+              && !settings.ArchivedSessionRowIdsForCheck.Contains(bOne.Id),
+            "在设置里恢复归档对话后它回到原来的工作区分组，并从已归档列表移除");
+        shell.CloseSettings();
 
         // ── Archive: a whole workspace ──
         // "The whole workspace" is the group, and how many conversations that group holds is the filesystem's
         // answer again — two where the uppercase spelling is the same directory, one where it is a second one.
         // What must hold either way is that archiving takes every row the group has, leaves the group standing
         // with its placeholder, and drops the live count by exactly that many.
+        shell.OpenSettingsForCheck("appearance");
         var rowsUnderA = sidebar.GroupRowIdsForCheck(keyA).Length;
         Check(sidebar.ArchiveWorkspaceForCheck(workspaceA, archived: true) == rowsUnderA
+              && sidebar.ArchiveWorkspaceForCheck(workspaceB, archived: true) == 1
+              && settings.ArchivedSessionRenderedCountForCheck == 0
               && sidebar.GroupHeaderTagsForCheck().Contains(keyA)
               && sidebar.GroupPlaceholderForCheck(keyA) == HubStrings.Get("NoWorkspaceSessions")
-              && sidebar.ConversationCount == liveBefore - rowsUnderA,
-            "归档工作区连带归档它这一组里的每一条对话（" + rowsUnderA + " 条），分组不收掉，改显一行「暂无会话」（实际剩余 "
-            + sidebar.ConversationCount + " 项）");
-        Check(sidebar.GroupMenuTitlesForCheck(SessionGroupKey.Archived)
-                  .Contains(HubStrings.Get("RestoreAllArchived")),
-            "归档分组提供一次全部恢复，而不是逐条点击");
-        Check(sidebar.RestoreAllArchivedFromMenuForCheck(SessionGroupKey.Archived)
+              && sidebar.ConversationCount == liveBefore - rowsUnderA - 1,
+            "归档工作区连带归档它这一组里的每一条对话，未切入「已归档会话」分类时不提前重建隐藏行（实际剩余 "
+            + sidebar.ConversationCount + " 项，隐藏行 " + settings.ArchivedSessionRenderedCountForCheck + "）");
+        settings.SelectCategoryForCheck("archived");
+        var builtOnSwitch = settings.ArchivedSessionRenderedCountForCheck == rowsUnderA + 1;
+        settings.SetArchivedFilterForCheck(keyA);
+        var scopedHidesRestoreAll = !settings.RestoreAllArchivedButtonVisibleForCheck
+                                    && !settings.ArchivedSessionRowIdsForCheck.Contains(bOne.Id);
+        settings.SetArchivedFilterForCheck(null, "没有这条归档记录");
+        var emptySearchHidesRestoreAll = !settings.RestoreAllArchivedButtonVisibleForCheck;
+        settings.SetArchivedFilterForCheck(null, "");
+        Check(builtOnSwitch && scopedHidesRestoreAll && emptySearchHidesRestoreAll
+              && settings.RestoreAllArchivedButtonVisibleForCheck,
+            "切入「已归档会话」时按需刷新；筛选到单个工作区或零结果时隐藏「全部恢复」，避免误恢复未显示的会话");
+        Check(settings.RestoreAllArchivedFromSettingsForCheck()
               && sidebar.GroupHeaderTagsForCheck().Contains(keyA)
               && sidebar.GroupPlaceholderForCheck(keyA).Length == 0
               && sidebar.ConversationCount == 5,
             "全部恢复把整组对话带回原来的工作区分组，占位行让位给它们（实际 " + sidebar.ConversationCount + " 项）");
+        shell.CloseSettings();
 
         // ── Edit path: the whole group is re-pointed ──
         var refusal = sidebar.RepointWorkspaceForCheck(movedAway, Full("nowhere-at-all"));
@@ -474,18 +492,9 @@ internal sealed class ShellSessionsChecks
             + missingStatus + "」，当前目录 " + RootOf(chat.ActiveConversation?.Id) + "）");
 
         Check(sidebar.GroupNewButtonForCheck(SessionGroupKey.Workspaces)
-              && sidebar.GroupNewTipForCheck(SessionGroupKey.Workspaces) == HubStrings.Get("GroupNewWorkspaceTip")
+              && sidebar.GroupNewTipForCheck(SessionGroupKey.Workspaces) == expectedWorkspaceNewTip
               && sidebar.GroupNewIsRightmostForCheck(SessionGroupKey.Workspaces),
-            "「工作区」根节点的 ＋ 位于最右侧，提示新建工作区");
-        chat.SetArchived(plainOne.Id, true);
-        sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
-        Check(sidebar.GroupHeaderTagsForCheck().Contains(SessionGroupKey.Archived)
-              && !sidebar.GroupNewButtonForCheck(SessionGroupKey.Archived),
-            "「已归档」是收起来的地方，它也没有 ＋ —— 在那里新建是把这个分组反着用");
-        chat.SetArchived(plainOne.Id, false);
-        sidebar.Reload();
+            "「工作区」根节点的 ＋ 位于最右侧，提示添加工作区");
 
         // ＋ has its own style class, so it is neither mistaken for a group menu item (those come
         // from reading the ⋯'s Tag) nor mixed into the actions-menu count — the row count expects a menu on
@@ -550,34 +559,32 @@ internal sealed class ShellSessionsChecks
             + RootOf(plainDraft) + "）");
 
         // ⋯ on a group whose only session is a draft has to answer too. The draft no longer makes a row, so what the
-        // group holds is the designation — and putting the workspace away still puts that draft in 已归档, where it
-        // is the one record that says the group was not simply removed. The header stays, because the place is still
-        // named, and it reads 「暂无会话」 until the draft comes back.
+        // group holds is the designation — and putting the workspace away still puts that draft in Settings -> Archived
+        // sessions, where it is the one record that says the group was not simply removed. The header stays, because the
+        // place is still named, and it reads 「暂无会话」 until the draft comes back.
         Check(sidebar.ArchiveWorkspaceForCheck(workspaceC, archived: true) == 1
               && sidebar.GroupHeaderTagsForCheck().Contains(keyC)
               && sidebar.GroupPlaceholderForCheck(keyC) == HubStrings.Get("NoWorkspaceSessions")
-              && sidebar.GroupHeaderTagsForCheck().Contains(SessionGroupKey.Archived),
-            "只有一条空草稿的工作区也能整组归档：分组留在原地显「暂无会话」，草稿进「已归档」可逐条恢复（实际分组："
+              && settings.ArchivedSessionRowIdsForCheck.Contains(draftC),
+            "只有一条空草稿的工作区也能整组归档：分组留在原地显「暂无会话」，草稿进「设置 → 已归档会话」可逐条恢复（实际分组："
             + string.Join(" / ", sidebar.GroupHeaderTagsForCheck()) + "）");
-        Check(sidebar.RestoreAllArchivedFromMenuForCheck(SessionGroupKey.Archived)
+        Check(settings.RestoreAllArchivedFromSettingsForCheck()
               && sidebar.GroupHeaderTagsForCheck().Contains(keyC)
               && sidebar.GroupPlaceholderForCheck(keyC) == HubStrings.Get("NoWorkspaceSessions")
               && chat.WorkspaceRootFor(draftC) == System.IO.Path.GetFullPath(workspaceC),
             "全部恢复把那条草稿带回它自己的分组：分组本来就没走，草稿一条消息都没有，占位行也照旧（实际目录 "
             + RootOf(draftC) + "）");
 
-        // 已归档 is the way back, so the rule that keeps "nothing yet" out of history deliberately does not reach
-        // it: a draft with no directory and no message still takes a row here once put away. Apply the live rule
-        // here instead and the session is archived invisibly — recoverable only by someone who knows the id.
-        if (sidebar.GroupCollapsedForCheck(SessionGroupKey.Archived)) sidebar.ToggleGroupForCheck(SessionGroupKey.Archived);
+        // Settings -> Archived sessions is the way back, so the rule that keeps "nothing yet" out of history
+        // deliberately does not reach it: a draft with no directory and no message still takes a row there once put away.
         chat.SetArchived(plainDraft, true);
         sidebar.Reload();
         shell.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
         Check(chat.ArchivedConversations.Any(summary => summary.Id == plainDraft)
-              && sidebar.GroupRowIdsForCheck(SessionGroupKey.Archived).Contains(plainDraft),
-            "没有目录也没有消息的草稿归档后仍在「已归档」里占一行，看得见才恢复得了（实际归档行："
-            + string.Join(" / ", sidebar.GroupRowIdsForCheck(SessionGroupKey.Archived)) + "）");
+              && settings.ArchivedSessionRowIdsForCheck.Contains(plainDraft),
+            "没有目录也没有消息的草稿归档后仍在「设置 → 已归档会话」列表里占一行，看得见才恢复得了（实际归档行："
+            + string.Join(" / ", settings.ArchivedSessionRowIdsForCheck) + "）");
         chat.SetArchived(plainDraft, false);
         // A fixture that could not be created leaves an empty id behind; deleting one would throw and take the
         // assertions after it down with it.

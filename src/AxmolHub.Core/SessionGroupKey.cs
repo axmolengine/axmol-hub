@@ -9,9 +9,9 @@ namespace AxmolHub.Core;
 /// put away is still the place somebody named, and a group that vanished with its sessions took its ＋ and its
 /// 编辑路径 entry point along with them.
 ///
-/// <para>Some of the keys name a bucket rather than a place: sessions with no workspace at all, sessions the user
-/// put away, and the heading the workspace groups hang under. Those are real states of the list, not paths, so
-/// they get a constant instead of a spelling.</para>
+/// <para>Some of the keys name a bucket rather than a place: sessions with no workspace at all and the heading
+/// the workspace groups hang under. Those are real states of the list, not paths, so they get a constant instead
+/// of a spelling.</para>
 ///
 /// <para>A key doubles as the identity of a group in the saved collapse state, which is why <see cref="Workspace"/>
 /// canonicalizes rather than passing the path through: the same directory under two spellings must be one group
@@ -32,10 +32,6 @@ public static class SessionGroupKey
     /// should answer before a person reads a single folder name.
     /// </summary>
     public const string Workspaces = "workspaces";
-
-    /// <summary>Sessions the user archived. A bucket rather than a flag on screen, because something hidden with
-    /// no way back is indistinguishable from something lost.</summary>
-    public const string Archived = "archived";
 
     /// <summary>The group one workspace directory owns, or <c>null</c> when the session has no workspace and
     /// belongs to <see cref="Recent"/>.</summary>

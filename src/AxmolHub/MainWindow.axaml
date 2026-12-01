@@ -1285,7 +1285,7 @@
 
             <Grid x:Name="AssistantNavRow" ColumnDefinitions="*,Auto,Auto">
               <RadioButton x:Name="NavAssistant" Grid.ColumnSpan="3"
-                           Classes="nav" GroupName="Navigation" Padding="9,10,64,10">
+                           Classes="nav" GroupName="Navigation" Padding="9,10,80,10">
                 <StackPanel Orientation="Horizontal">
                   <Path Classes="icon" Data="{StaticResource Hub.Icon.Assistant}"
                         Width="17" Height="17" Stretch="Uniform"
@@ -1294,13 +1294,14 @@
                 </StackPanel>
               </RadioButton>
               <Button x:Name="AssistantSearchButton" Grid.Column="1" Classes="assistant-action"
-                      IsVisible="False" VerticalAlignment="Center">
-                <Path Data="{StaticResource Hub.Icon.Search}" Width="12" Height="12" Stretch="Uniform"
+                      Margin="0,0,4,0" IsVisible="False" VerticalAlignment="Center">
+                <Path Data="{StaticResource Hub.Icon.Search}" Width="13" Height="13" Stretch="Uniform"
                       VerticalAlignment="Center" />
               </Button>
               <Button x:Name="AssistantNewButton" Grid.Column="2" Classes="assistant-action"
-                      IsVisible="False" VerticalAlignment="Center">
-                <Path Data="{StaticResource Hub.Icon.Plus}" Width="14" Height="14" Stretch="Uniform" />
+                      Margin="0,0,18,0" IsVisible="False" VerticalAlignment="Center">
+                <Path Data="{StaticResource Hub.Icon.NewChat}" Width="13" Height="13" Stretch="Uniform"
+                      VerticalAlignment="Center" />
               </Button>
             </Grid>
 
@@ -1308,7 +1309,7 @@
 
           <!-- Fill child of the DockPanel: it receives a bounded height, so the ChatSidebar's own
                ScrollViewer scrolls instead of overflowing over the bottom brand block. -->
-          <ContentControl x:Name="ChatSidebarHost" Margin="2,6,0,0" />
+          <ContentControl x:Name="ChatSidebarHost" Margin="0,6,0,0" />
 
         </DockPanel>
       </Border>

@@ -129,8 +129,10 @@ public partial class ChatSidebar : UserControl
 
     private ToggleButton? GroupToggle(string key) => GroupToggles().FirstOrDefault(toggle => string.Equals(toggle.Tag?.ToString(), key, StringComparison.Ordinal));
     /// <summary>Titles of a group's own ⋯ menu, in order. An empty answer is the honest one for a bucket that
-    /// offers nothing (the plain-chat group), so callers assert on content rather than existence.</summary>
+    /// offers nothing (the plain-chat group or the Workspace heading), so callers assert on content rather than existence.</summary>
     internal string[] GroupMenuTitlesForCheck(string key) => GroupMenuButtons(key).SelectMany(button => (button.Tag as MenuFlyout)?.Items.OfType<MenuItem>() ?? []).Select(item => item.Header?.ToString() ?? "").ToArray();
+    /// <summary>Titles inside a group's ＋ flyout menu, when the ＋ opens a chooser (the Workspace heading).</summary>
+    internal string[] GroupNewMenuTitlesForCheck(string key) => GroupNewButtons(key).SelectMany(button => (button.Tag as MenuFlyout)?.Items.OfType<MenuItem>() ?? []).Select(item => item.Header?.ToString() ?? "").ToArray();
     /// <summary>Whether a group header carries the ＋ at its right edge.</summary>
     internal bool GroupNewButtonForCheck(string key) => GroupNewButtons(key).Any();
     /// <summary>That the ＋ is the last thing in the header row, which is what "at its right edge" claims. The
@@ -166,17 +168,6 @@ public partial class ChatSidebar : UserControl
     }
 
     private IEnumerable<Button> GroupNewButtons(string key) => GroupToggles().Where(toggle => string.Equals(toggle.Tag?.ToString(), key, StringComparison.Ordinal)).Select(toggle => toggle.Parent as Grid).OfType<Grid>().SelectMany(grid => grid.Children.OfType<Button>().Where(button => button.Classes.Contains("group-new")));
-    /// <summary>Clicks a group's 全部恢复. Archiving a workspace is confirmed by a dialog, so it is driven through
-    /// <see cref = "ChatWorkspace"/> by the assertions instead — what is checked here is that the menu item exists
-    /// and what the service does with it.</summary>
-    internal bool RestoreAllArchivedFromMenuForCheck(string key)
-    {
-        var item = GroupMenuButtons(key).SelectMany(button => (button.Tag as MenuFlyout)?.Items.OfType<MenuItem>() ?? []).FirstOrDefault(candidate => string.Equals(candidate.Header?.ToString(), HubStrings.Get("RestoreAllArchived"), StringComparison.Ordinal));
-        if (item is null)
-            return false;
-        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        return _chat.ArchivedConversations.Count == 0;
-    }
 
     private IEnumerable<ToggleButton> GroupToggles() => ConversationList.GetLogicalDescendants().OfType<ToggleButton>().Where(toggle => toggle.Classes.Contains("group-toggle"));
     private IEnumerable<Button> GroupMenuButtons(string key) => GroupToggles().Where(toggle => string.Equals(toggle.Tag?.ToString(), key, StringComparison.Ordinal)).Select(toggle => toggle.Parent as Grid).OfType<Grid>().SelectMany(grid => grid.Children.OfType<Button>().Where(button => button.Classes.Contains("group-menu")));
@@ -199,17 +190,6 @@ public partial class ChatSidebar : UserControl
             return false;
         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         return _chat.Conversations.All(summary => summary.Id != id) && _chat.ArchivedConversations.Any(summary => summary.Id == id);
-    }
-
-    /// <summary>Restores an archived session from the archived group's row menu, and says whether it came back
-    /// to the list it was put away from.</summary>
-    internal bool RestoreConversationFromMenuForCheck(string id)
-    {
-        var item = SessionMenuItems(id).FirstOrDefault(candidate => string.Equals(candidate.Header?.ToString(), HubStrings.Get("RestoreConversation"), StringComparison.Ordinal));
-        if (item is null)
-            return false;
-        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        return _chat.Conversations.Any(summary => summary.Id == id) && _chat.ArchivedConversations.All(summary => summary.Id != id);
     }
 
     /// <summary>Runs a row's own copy-id item and answers with the text that reached the clipboard sink. The write

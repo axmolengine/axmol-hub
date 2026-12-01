@@ -23,12 +23,12 @@ namespace AxmolHub;
 ///
 /// Owns: the search field (toggled by the navigation magnifier), the grouped conversation rows
 /// and their rename/pin/archive/delete flyout, and the workspace groups those rows are sorted into — each group
-/// with its own fold and actions menu; workspace headings also offer a ＋ to choose a folder for a new session.
+/// with its own fold and actions menu; the Workspace heading offers a unified ＋ menu to add a workspace.
 ///
 /// <para>The list is grouped by the directory a session works in rather than by when it last moved: several
 /// chats about one project are one job, and a sidebar that splits them across "today" and "older" shows a
 /// pile of messages instead of the work. Sessions with no directory land in one plain-chats bucket at the
-/// bottom, and put-away sessions in an archived bucket below that.</para>
+/// bottom; archived sessions move out of the sidebar into Settings → Archived sessions.</para>
 ///
 /// <para>A group is a place somebody named, not a count of the chats inside it. A workspace that runs out of
 /// sessions keeps its header and says so in one muted line, because the ＋ that starts the next chat and the ⋯ that
@@ -62,7 +62,7 @@ public partial class ChatSidebar : UserControl
     internal Action<UserFeedback>? StatusReporter { get; init; }
     internal Action? OpenFolderRequested { get; init; }
     internal Action? CloneRepositoryRequested { get; init; }
-    internal Action? WorkspaceProjectsRequested { get; init; }
+    internal Action? WorkspaceProjectsRequested { get; set; }
 
     /// <summary>
     /// Where a text copy lands, when a check wants it. <see cref="CopyConversationIdAsync"/> writes the real clipboard
@@ -79,11 +79,22 @@ public partial class ChatSidebar : UserControl
         InitializeComponent();
     }
 
-    public ChatSidebar(ChatWorkspace chat, PreferencesStore preferencesStore, HubPreferences preferences)
+    public ChatSidebar(
+        ChatWorkspace chat,
+        PreferencesStore preferencesStore,
+        HubPreferences preferences,
+        Action<UserFeedback>? statusReporter = null,
+        Action? openFolderRequested = null,
+        Action? cloneRepositoryRequested = null,
+        Action? workspaceProjectsRequested = null)
     {
         _chat = chat;
         _preferencesStore = preferencesStore;
         _preferences = preferences;
+        StatusReporter = statusReporter;
+        OpenFolderRequested = openFolderRequested;
+        CloneRepositoryRequested = cloneRepositoryRequested;
+        WorkspaceProjectsRequested = workspaceProjectsRequested;
         InitializeComponent();
 
         ConversationScrollViewer.SizeChanged += (_, _) => UpdateIdleScrollThumb();
@@ -146,11 +157,11 @@ public partial class ChatSidebar : UserControl
 
     /// <summary>
     /// One group of the list. <c>WorkspaceRoot</c> is the directory the group is made of, and the only thing that
-    /// can be acted on: <see cref="SessionGroupKey.Recent"/>, <see cref="SessionGroupKey.Workspaces"/> and
-    /// <see cref="SessionGroupKey.Archived"/> are buckets of many directories, of none, or a heading over other
-    /// groups, so they get no path to edit. <c>Depth</c> is how far the header and its rows sit in from the edge.
-    /// <c>Registered</c> says the group exists because somebody named the directory, not because a session is in it —
-    /// which is the difference between an empty bucket that means 「暂无会话」 and one that means nothing to show.
+    /// can be acted on: <see cref="SessionGroupKey.Recent"/> and <see cref="SessionGroupKey.Workspaces"/> are
+    /// buckets of no directory or a heading over other groups, so they get no path to edit. <c>Depth</c> is how far
+    /// the header and its rows sit in from the edge. <c>Registered</c> says the group exists because somebody named
+    /// the directory, not because a session is in it — which is the difference between an empty bucket that means
+    /// 「暂无会话」 and one that means nothing to show.
     /// </summary>
     private sealed record SessionBucket(
         string Key,
@@ -167,8 +178,8 @@ public partial class ChatSidebar : UserControl
         var query = (SearchBox.Text ?? "").Trim();
         var activeId = _chat.ActiveConversation?.Id;
         // Spawned child sessions stay out of the left sidebar and are surfaced in the parent's Subagents panel.
+        // Archived sessions live under Settings -> Archived sessions so the sidebar stays focused on active work.
         var live = Matching(_chat.Conversations.Where(summary => summary.SpawnedBy is null), query);
-        var archived = Matching(_chat.ArchivedConversations.Where(summary => summary.SpawnedBy is null), query);
 
         // Stand down every thinking glyph before its row is torn away. A detached control keeps IsVisible == true,
         // so the glyph's own clock guard would never see the row leave and would tick forever on a control nothing
@@ -192,7 +203,8 @@ public partial class ChatSidebar : UserControl
         // workspace to the front of the heading, which is all pinning can mean now there is no separate list for it.
         var workspaces = WorkspaceBuckets(live, query);
         ConversationList.Children.Add(BuildGroupHeader(new SessionBucket(
-            SessionGroupKey.Workspaces, HubStrings.Get("GroupWorkspaces"), null, [])));
+            SessionGroupKey.Workspaces, HubStrings.Get("GroupWorkspaces"), null, []),
+            workspaces.SelectMany(bucket => bucket.Sessions)));
         if (workspaces.Count > 0)
         {
             // Folding the heading takes the groups with it: they are what it is a heading over, and a folded
@@ -206,15 +218,12 @@ public partial class ChatSidebar : UserControl
         AddGroup(new SessionBucket(SessionGroupKey.Recent, HubStrings.Get("GroupChats"), null,
             [.. live.Where(summary => string.IsNullOrWhiteSpace(summary.WorkspaceRoot))]), activeId);
 
-        if (archived.Length > 0)
-            AddGroup(new SessionBucket(SessionGroupKey.Archived, HubStrings.Get("GroupArchived"), null, archived), activeId);
-
         void AddGroup(SessionBucket bucket, string? openId)
         {
             // A workspace the user named keeps its group with nothing in it; every other bucket is a reading of the
             // sessions that fill it, and an empty reading has nothing to show.
             if (bucket.Sessions.Length == 0 && !bucket.Registered) return;
-            ConversationList.Children.Add(BuildGroupHeader(bucket));
+            ConversationList.Children.Add(BuildGroupHeader(bucket, bucket.Sessions));
             // Collapsed means the rows are not built at all. The list is destroyed on every repaint anyway, so
             // hiding them with IsVisible would leave their height in the scroll extent and a folded sidebar that
             // still scrolls like an open one — and every accessor that counts rows would be counting a lie. The
@@ -228,23 +237,22 @@ public partial class ChatSidebar : UserControl
 
             foreach (var summary in bucket.Sessions)
             {
-                ConversationList.Children.Add(BuildSessionRow(summary, openId,
-                    bucket.Key == SessionGroupKey.Archived, bucket.Depth));
+                ConversationList.Children.Add(BuildSessionRow(summary, openId, bucket.Depth));
             }
         }
 
         // Nothing anywhere to look at: no group is painted, and no workspace section is folded away hiding one.
         // Every group already says what it holds, so this sentence must not appear beside one — and a fold is not
-        // the same as emptiness, which is why the workspace list is part of the test and not only the two session
-        // lists (a group exists here only with a session in it or a designation behind it).
-        if (live.Length == 0 && archived.Length == 0 && workspaces.Count == 0)
+        // the same as emptiness, which is why the workspace list is part of the test and not only the live session
+        // list (a group exists here only with a session in it or a designation behind it).
+        if (live.Length == 0 && workspaces.Count == 0)
         {
             ConversationList.Children.Add(new TextBlock
             {
                 Text = query.Length == 0 ? HubStrings.Get("NoConversations") : HubStrings.Get("NoSearchResults"),
                 Classes = { "muted" },
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(8, 6),
+                Margin = new Thickness(12, 6),
             });
         }
     }
@@ -315,22 +323,22 @@ public partial class ChatSidebar : UserControl
         Text = HubStrings.Get("NoWorkspaceSessions"),
         Classes = { "session-empty" },
         TextWrapping = TextWrapping.Wrap,
-        // A row's title starts at its header's indent plus the session button's own 10 of padding, so the notice
-        // lines up with the text it stands in for rather than with the fold arrow beside it.
-        Margin = new Thickness(bucket.Depth * 12 + 10, 1, 16, 3),
+        // Aligns directly beneath the workspace header label (depth * 10 + 10 toggle margin + 2 frame + 10 arrow + 8 gap).
+        Margin = new Thickness(bucket.Depth * 10 + 30, 1, 16, 3),
     };
 
     /// <summary>
-    /// A group's own line: the fold on the left, then ＋ and ⋯ on the right — creating is the more common act of
+    /// A group's own line: the fold on the left, then ⋯ and ＋ on the right — creating is the more common act of
     /// the two, so it takes the outer edge. Nothing else: the count is left off, because a group is as big as the
-    /// rows under it and the rows are one scroll away.
+    /// rows under it and the rows are one scroll away. When collapsed, a quiet dot beside the label surfaces any
+    /// hidden pending approval or active run so folded groups never hide blocked work.
     ///
     /// <para>The header is a <see cref="ToggleButton"/> wearing the shell's expander-header theme rather than a
     /// styled default one: the default paints a checked toggle with a solid accent plate, which turns a quiet row
     /// label into a block of colour, and that is decided by style precedence rather than by any line here. The
     /// theme also owns the arrow, which is what makes the fold readable as a state rather than as a guess.</para>
     /// </summary>
-    private Control BuildGroupHeader(SessionBucket bucket)
+    private Control BuildGroupHeader(SessionBucket bucket, IEnumerable<ConversationSummary>? collapsedScope = null)
     {
         var collapsed = IsGroupCollapsed(bucket.Key);
         var row = new Grid
@@ -339,15 +347,16 @@ public partial class ChatSidebar : UserControl
             Background = Brushes.Transparent,
             // One indent step per level, so the heading and the groups under it are one shape rather than a
             // list of names that happen to be related.
-            Margin = new Thickness(bucket.Depth * 10, 8, 0, 2),
+            Margin = new Thickness(bucket.Depth * 10, bucket.Depth == 0 ? 6 : 4, 0, 2),
         };
         row.Classes.Add("group-row");
+        // Every group header wears a full-row hover plate so its left label and right hover actions stay visually tied.
+        var plate = new Border { Classes = { "group-plate" }, IsHitTestVisible = false };
+        Grid.SetColumnSpan(plate, 3);
+        row.Children.Add(plate);
         if (bucket.WorkspaceRoot is { Length: > 0 })
         {
             row.Classes.Add("workspace-row");
-            var plate = new Border { Classes = { "group-plate" }, IsHitTestVisible = false };
-            Grid.SetColumnSpan(plate, 3);
-            row.Children.Add(plate);
         }
 
         var label = new TextBlock
@@ -357,23 +366,54 @@ public partial class ChatSidebar : UserControl
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        if (bucket.WorkspaceRoot is { Length: > 0 } root)
+        Control headerContent = label;
+        if (collapsed && collapsedScope is not null)
         {
-            // The path is what the folder name stands for, so it lives in the tooltip rather than as a second
-            // label under it — and the same sentence the composer's chip already uses.
-            ToolTip.SetTip(label, string.Format(CultureInfo.CurrentCulture,
-                HubStrings.Get("ChatWorkspaceChipHintFormat"), root));
+            var hasApproval = false;
+            var hasRunning = false;
+            foreach (var session in collapsedScope)
+            {
+                if (session.PendingApprovals > 0) { hasApproval = true; break; }
+                if (_chat.IsRunning(session.Id)) hasRunning = true;
+            }
+            if (hasApproval || hasRunning)
+            {
+                var headerDock = new DockPanel { LastChildFill = true };
+                var dot = new Ellipse
+                {
+                    Name = hasApproval ? "CollapsedApprovalDot" : "CollapsedRunningDot",
+                    Width = 6,
+                    Height = 6,
+                    Margin = new Thickness(6, 0, 4, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                dot.Bind(Shape.FillProperty, new DynamicResourceExtension(hasApproval ? "Hub.AlertDot" : "Hub.Accent"));
+                ToolTip.SetTip(dot, HubStrings.Get(hasApproval
+                    ? "CollapsedPendingApprovalsTip"
+                    : "CollapsedRunningSessionsTip"));
+                DockPanel.SetDock(dot, Dock.Right);
+                headerDock.Children.Add(dot);
+                headerDock.Children.Add(label);
+                headerContent = headerDock;
+            }
         }
 
         var toggle = new ToggleButton
         {
-            Content = label,
+            Content = headerContent,
             Classes = { "group-toggle" },
             Theme = HubExpanderHeaderTheme,
+            // Inset inside the row's hover plate so the chevron centers beneath the assistant nav icon
+            // instead of protruding to its left, while the hover plate stays flush with the nav item above.
+            Margin = new Thickness(10, 0, 0, 0),
             IsChecked = !collapsed,
             Tag = bucket.Key,
         };
-        ToolTip.SetTip(toggle, HubStrings.Get("ToggleGroup"));
+        // Workspace rows carry the full directory path across the whole toggle rather than only on the text block,
+        // so hovering anywhere on the row shows a consistent tooltip.
+        ToolTip.SetTip(toggle, bucket.WorkspaceRoot is { Length: > 0 } root
+            ? string.Format(CultureInfo.CurrentCulture, HubStrings.Get("ChatWorkspaceChipHintFormat"), root)
+            : HubStrings.Get("ToggleGroup"));
         toggle.IsCheckedChanged += (_, _) =>
         {
             var nowCollapsed = toggle.IsChecked != true;
@@ -393,14 +433,13 @@ public partial class ChatSidebar : UserControl
             var menuButton = new Button
             {
                 Content = HubActionIcon.More(),
-                Width = 24,
-                Height = 24,
+                Width = 26,
+                Height = 26,
+                Margin = new Thickness(0, 0, 4, 0),
                 Classes = { "sidebar-action" },
             };
             menuButton.Classes.Add("group-menu");
-            ToolTip.SetTip(menuButton, HubStrings.Get(bucket.WorkspaceRoot is { Length: > 0 }
-                ? "WorkspaceActions"
-                : "ConversationActions"));
+            ToolTip.SetTip(menuButton, HubStrings.Get("WorkspaceActions"));
             menuButton.Click += (_, _) =>
             {
                 foreach (var item in items.Where(item => Equals(item.Tag, "reveal")))
@@ -416,10 +455,13 @@ public partial class ChatSidebar : UserControl
         }
 
         // A named workspace group starts a session there. The Workspace heading has no directory of its own, so
-        // its ＋ asks for one; the plain-chat group stays directory-free and archived stays action-free.
+        // its ＋ offers every way to add a workspace in one place; the plain-chat group stays directory-free.
+        var workspaceAddItems = bucket.Key == SessionGroupKey.Workspaces ? WorkspaceAddMenuItems() : null;
         string? newTip = bucket.Key switch
         {
-            SessionGroupKey.Workspaces => "GroupNewWorkspaceTip",
+            SessionGroupKey.Workspaces => workspaceAddItems is { Count: > 1 }
+                ? "GroupAddWorkspaceTip"
+                : "GroupNewWorkspaceTip",
             SessionGroupKey.Recent => "GroupNewChatTip",
             _ when bucket.WorkspaceRoot is { Length: > 0 } => "GroupNewSessionTip",
             _ => null,
@@ -435,8 +477,9 @@ public partial class ChatSidebar : UserControl
                     Height = 12,
                     Stretch = Stretch.Uniform,
                 },
-                Width = 24,
-                Height = 24,
+                Width = 26,
+                Height = 26,
+                Margin = new Thickness(0, 0, 2, 0),
                 Classes = { "sidebar-action" },
                 Tag = bucket.Key,
             };
@@ -448,7 +491,21 @@ public partial class ChatSidebar : UserControl
             if (bucket.Key == SessionGroupKey.Workspaces)
             {
                 newButton.Name = "NewWorkspaceButton";
-                newButton.Click += (_, _) => OpenFolderRequested?.Invoke();
+                if (workspaceAddItems is { Count: > 1 })
+                {
+                    var addMenu = new MenuFlyout();
+                    foreach (var item in workspaceAddItems) addMenu.Items.Add(item);
+                    newButton.Tag = addMenu;
+                    newButton.Click += (_, _) =>
+                    {
+                        _openGroupMenu = addMenu;
+                        addMenu.ShowAt(newButton);
+                    };
+                }
+                else
+                {
+                    newButton.Click += (_, _) => OpenFolderRequested?.Invoke();
+                }
             }
             // A group is named after the workspace of the sessions in it, so it can outlive the reason that workspace
             // was accepted: the folder can be gone, and it can have become an engine installation since. The ＋ goes
@@ -465,6 +522,46 @@ public partial class ChatSidebar : UserControl
         return row;
     }
 
+    /// <summary>
+    /// All ways to add a workspace, consolidated under the Workspace heading's ＋ so local folders, existing
+    /// Axmol projects, and cloned repositories are discoverable from a single affordance.
+    /// </summary>
+    private List<MenuItem> WorkspaceAddMenuItems()
+    {
+        var items = new List<MenuItem>();
+        if (OpenFolderRequested is not null)
+        {
+            var open = new MenuItem { Header = HubStrings.Get("GroupNewWorkspaceTip") };
+            open.Click += (_, _) =>
+            {
+                CloseGroupMenu();
+                OpenFolderRequested.Invoke();
+            };
+            items.Add(open);
+        }
+        if (WorkspaceProjectsRequested is not null)
+        {
+            var projects = new MenuItem { Header = HubStrings.Get("WorkspaceFromProjects") };
+            projects.Click += (_, _) =>
+            {
+                CloseGroupMenu();
+                WorkspaceProjectsRequested.Invoke();
+            };
+            items.Add(projects);
+        }
+        if (CloneRepositoryRequested is not null)
+        {
+            var clone = new MenuItem { Header = HubStrings.Get("WorkspaceCloneRepository") };
+            clone.Click += (_, _) =>
+            {
+                CloseGroupMenu();
+                CloneRepositoryRequested.Invoke();
+            };
+            items.Add(clone);
+        }
+        return items;
+    }
+
     private WorkspacePathVerdict? StartWorkspaceConversation(string path)
     {
         var (conversation, verdict) = _chat.StartOrOpenEmptyConversationInWorkspace(path);
@@ -479,54 +576,16 @@ public partial class ChatSidebar : UserControl
     }
 
     /// <summary>
-    /// What a group offers. Only a workspace has actions of its own: it is the one bucket that names a place, so
-    /// it is the one bucket whose place can be wrong. 全部恢复 is the archived group's, because putting months
-    /// away should be undoable in one click rather than one hundred.
+    /// What a group's ⋯ offers. Only a named workspace directory has management actions of its own: reveal in file
+    /// manager, repair a moved path, and archive or remove.
     ///
-    /// <para>归档 and 移除 are each other's opposite, so a group gets one of them: putting away a workspace with
-    /// nothing in it would confirm 「它的 0 个对话」, and removing one that has sessions would be a lie — the group is
-    /// re-derived from those sessions on the next repaint either way, so the entry that keeps it on screen is not
-    /// what is holding it up.</para>
+    /// <para>Archive and remove are mutually exclusive: archiving a workspace with no sessions would confirm
+    /// zero conversations, while removing one with active sessions would immediately regenerate the group from
+    /// those sessions on the next repaint.</para>
     /// </summary>
     private List<MenuItem> GroupMenuItems(SessionBucket bucket)
     {
         var items = new List<MenuItem>();
-        if (bucket.Key == SessionGroupKey.Workspaces)
-        {
-            if (CloneRepositoryRequested is not null)
-            {
-                var clone = new MenuItem { Header = HubStrings.Get("WorkspaceCloneRepository") };
-                clone.Click += (_, _) =>
-                {
-                    CloseGroupMenu();
-                    CloneRepositoryRequested.Invoke();
-                };
-                items.Add(clone);
-            }
-            if (WorkspaceProjectsRequested is not null)
-            {
-                var projects = new MenuItem { Header = HubStrings.Get("WorkspaceFromProjects") };
-                projects.Click += (_, _) =>
-                {
-                    CloseGroupMenu();
-                    WorkspaceProjectsRequested.Invoke();
-                };
-                items.Add(projects);
-            }
-            return items;
-        }
-        if (bucket.Key == SessionGroupKey.Archived)
-        {
-            var restore = new MenuItem { Header = HubStrings.Get("RestoreAllArchived") };
-            restore.Click += (_, _) =>
-            {
-                _chat.RestoreArchivedSessions();
-                CloseGroupMenu();
-            };
-            items.Add(restore);
-            return items;
-        }
-
         if (bucket.WorkspaceRoot is not { Length: > 0 } root) return items;
 
         items.Add(FileRevealMenu.Create(GetOwner, () => root, directory: true, beforeReveal: CloseGroupMenu));
@@ -613,7 +672,12 @@ public partial class ChatSidebar : UserControl
                 bucket.Label, bucket.Sessions.Length),
             HubDialogButtons.YesNo);
         if (confirmation != HubDialogResult.Yes) return;
-        _chat.ArchiveWorkspace(bucket.WorkspaceRoot, true);
+        var archived = _chat.ArchiveWorkspace(bucket.WorkspaceRoot, true);
+        if (archived > 0)
+        {
+            StatusReporter?.Invoke(UserFeedback.Success(string.Format(CultureInfo.CurrentCulture,
+                HubStrings.Get("WorkspaceArchivedFeedbackFormat"), bucket.Label, archived), "session-archived"));
+        }
     }
 
     /// <summary>
@@ -652,22 +716,22 @@ public partial class ChatSidebar : UserControl
         return app.TryGetResource(key, null, out var plain) == true ? plain as ControlTheme : null;
     }
 
-    private Border BuildSessionRow(ConversationSummary summary, string? activeId, bool archived, int depth)
+    private Border BuildSessionRow(ConversationSummary summary, string? activeId, int depth)
     {
         var title = summary.Title.Length > 0 ? summary.Title : HubStrings.Get("NewConversation");
         var row = new Border
         {
             CornerRadius = new CornerRadius(6),
-            // The rows follow their header in, so a session reads as belonging to the group above it without a
-            // line, a box or a second label saying so.
-            Margin = new Thickness(depth * 10, 0, 0, 0),
+            // Aligns session titles directly under their parent group label while keeping a natural 12px pill inset.
+            Margin = new Thickness(depth * 10 + 18, 0, 0, 0),
         };
         row.Classes.Add("session-row");
         row.Classes.Set("active", summary.Id == activeId);
         // The middle column is the status slot, and it is sized to the widest mark it can hold — the thinking
         // glyph's running dot needs room past the arc's ends — so every mark sits at the same x on every row and
-        // nothing in this grid reflows when a state changes.
-        var layout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,16,36") };
+        // nothing in this grid reflows when a state changes. The 30px trailing column aligns the ⋯ button center
+        // vertically with the group header's ＋ and the assistant nav row's compose action.
+        var layout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,16,30") };
         var label = new DockPanel { LastChildFill = true };
         var titleBlock = new TextBlock
         {
@@ -683,7 +747,7 @@ public partial class ChatSidebar : UserControl
             Content = label,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(8, 4),
+            Padding = new Thickness(12, 4, 8, 4),
             Margin = new Thickness(0),
         };
         ToolTip.SetTip(item, summary.SpawnedTask is { Length: > 0 } task
@@ -706,27 +770,29 @@ public partial class ChatSidebar : UserControl
 
         var archiveItem = new MenuItem
         {
-            Header = HubStrings.Get(archived ? "RestoreConversation" : "ArchiveConversation"),
+            Header = HubStrings.Get("ArchiveConversation"),
         };
-        archiveItem.Click += (_, _) => _chat.SetArchived(summary.Id, !archived);
+        archiveItem.Click += (_, _) =>
+        {
+            if (_chat.SetArchived(summary.Id, true))
+            {
+                StatusReporter?.Invoke(UserFeedback.Success(
+                    HubStrings.Get("ConversationArchivedFeedback"), "session-archived"));
+            }
+        };
         menu.Items.Add(archiveItem);
 
         var renameItem = new MenuItem { Header = HubStrings.Get("RenameConversation") };
         renameItem.Click += (_, _) => _ = RenameConversationAsync(summary.Id, title);
         menu.Items.Add(renameItem);
 
-        if (!archived)
+        var pinItem = new MenuItem
         {
-            var pinItem = new MenuItem
-            {
-                Header = HubStrings.Get(summary.Pinned ? "UnpinConversation" : "PinConversation"),
-            };
-            pinItem.Click += (_, _) => _chat.SetPinned(summary.Id, !summary.Pinned);
-            menu.Items.Add(pinItem);
-        }
+            Header = HubStrings.Get(summary.Pinned ? "UnpinConversation" : "PinConversation"),
+        };
+        pinItem.Click += (_, _) => _chat.SetPinned(summary.Id, !summary.Pinned);
+        menu.Items.Add(pinItem);
 
-        // Archived rows carry it too: a session that has been put away is still the one a log line or a deep link
-        // names, and its id is the only way back to it.
         var copyIdItem = new MenuItem { Header = HubStrings.Get("CopyConversationId") };
         copyIdItem.Click += (_, _) => _ = CopyConversationTextAsync(summary.Id, "ConversationIdCopied");
         menu.Items.Add(copyIdItem);
@@ -956,14 +1022,11 @@ public partial class ChatSidebar : UserControl
     // ───────────────────────── Collapse state ─────────────────────────
 
     /// <summary>
-    /// Whether a group is folded. Absent from the settings means its default: everything open, the archived
-    /// bucket closed, because a list that quietly keeps everything the user put away is a second history to
-    /// scroll past. The keys of groups that no longer exist are simply never read.
+    /// Whether a group is folded. Absent from the settings means its default (expanded). The keys of groups that
+    /// no longer exist are simply never read.
     /// </summary>
     private bool IsGroupCollapsed(string key)
-        => _preferences.SidebarGroupExpanded.TryGetValue(key, out var expanded)
-            ? !expanded
-            : key == SessionGroupKey.Archived;
+        => _preferences.SidebarGroupExpanded.TryGetValue(key, out var expanded) && !expanded;
 
     private void SetGroupCollapsed(string key, bool collapsed)
     {

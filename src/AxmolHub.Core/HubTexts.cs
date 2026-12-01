@@ -685,10 +685,10 @@ public static class HubTexts
         ["AssistantHint"] = ("向助手提问 Axmol 相关问题。模型由你配置的 provider 提供。", "Ask the assistant about Axmol. Answers come from the provider you configure."),
         ["AssistantEmpty"] = ("开始新的对话。", "Start a new session."),
         ["NewConversation"] = ("新建对话", "New session"),
-        ["DeleteConversation"] = ("删除对话", "Delete session"),
+        ["DeleteConversation"] = ("删除会话", "Delete session"),
         ["SearchConversations"] = ("搜索对话", "Search sessions"),
         ["NoSearchResults"] = ("没有匹配的对话。", "No matching sessions."),
-        ["ConversationActions"] = ("对话操作", "Session actions"),
+        ["ConversationActions"] = ("会话操作", "Session actions"),
         ["Conversation"] = ("对话", "Session"),
         ["NoConversations"] = ("还没有对话。", "No sessions yet."),
         ["NoAvailableChatModels"] = ("请先在设置中鉴权并添加可用模型。", "Authenticate a provider and add an available model in Settings first."),
@@ -1643,7 +1643,7 @@ public static class HubTexts
         ["ScrollToBottom"] = ("回到底部", "Scroll to bottom"),
         // Session management (the session list in the left column).
         ["RenameConversation"] = ("重命名", "Rename"),
-        ["RenameConversationTitle"] = ("重命名对话", "Rename session"),
+        ["RenameConversationTitle"] = ("重命名会话", "Rename session"),
         // The id is what the session's own file, a log line and an axmolhub://sessions/… link all key on, and it
         // is otherwise only readable off the disk. The copy says so in words because a clipboard write is invisible.
         ["CopyConversationId"] = ("复制会话 ID", "Copy session ID"),
@@ -1654,19 +1654,21 @@ public static class HubTexts
         ["ConversationFilePathCopied"] = ("会话文件路径已复制到剪贴板。", "The session file path is on the clipboard."),
         ["PinConversation"] = ("置顶", "Pin"),
         ["UnpinConversation"] = ("取消置顶", "Unpin"),
-        // Session grouping: workspaces first, conversations with no working directory all go to the trailing "Chats" group, archived ones sink to the very bottom.
+        // Session grouping: workspaces first, conversations with no working directory go to the trailing "Chats" group; archived sessions live under Settings -> Archived sessions.
         // Time buckets gave way to directory grouping — conversations of one project scattered over "Today" and "Earlier" no longer read as one project.
         // "Chats" stays "Chats": it is the one group whose rows have no directory to work in, so the word "session" (a run inside a
         // workspace) would describe the opposite of what the group holds. A sweep renaming conversation to session must skip this key
         // and the ＋ tip below it, and the same holds for the Chinese pair, which already says 对话.
         ["GroupWorkspaces"] = ("工作区", "Workspace"),
         ["GroupChats"] = ("对话", "Chats"),
-        ["GroupArchived"] = ("已归档", "Archived"),
         ["ToggleGroup"] = ("展开或折叠这一组", "Expand or collapse this group"),
-        // The "+" at the right of a group header: the workspace root node picks a directory first, the other groups create a session or a chat per what that group means.
+        // The "+" at the right of a group header: the workspace root node offers all ways to add a workspace, while other groups create a session or a chat per what that group means.
+        ["GroupAddWorkspaceTip"] = ("添加工作区", "Add workspace"),
         ["GroupNewSessionTip"] = ("新建会话", "New session"),
         ["GroupNewChatTip"] = ("新建对话", "New chat"),
         ["GroupNewWorkspaceTip"] = ("打开文件夹…", "Open folder…"),
+        ["CollapsedPendingApprovalsTip"] = ("此分组内有待确认的操作", "This group has pending approvals"),
+        ["CollapsedRunningSessionsTip"] = ("此分组内有正在运行的会话", "This group has running sessions"),
         ["WorkspaceOpenOtherFolder"] = ("打开其他文件夹…", "Open another folder…"),
         ["WorkspaceProjectSearch"] = ("搜索 Axmol 项目…", "Search Axmol projects…"),
         ["WorkspaceAlreadyAdded"] = ("已添加", "Added"),
@@ -1691,9 +1693,22 @@ public static class HubTexts
             "Clone stopped responding; check the connection and try again."),
         ["GitCloneSucceededFormat"] = ("已克隆并打开：{0}", "Cloned and opened: {0}"),
         ["WorkspaceNoMatches"] = ("没有匹配的项目", "No matching projects"),
-        ["ArchiveConversation"] = ("归档对话", "Archive session"),
-        ["RestoreConversation"] = ("恢复对话", "Restore session"),
+        ["ArchiveConversation"] = ("归档会话", "Archive session"),
+        ["RestoreConversation"] = ("恢复会话", "Restore session"),
+        ["RestoreSessionShort"] = ("恢复", "Restore"),
         ["RestoreAllArchived"] = ("全部恢复", "Restore all archived"),
+        ["ArchivedSessionsTitle"] = ("已归档会话", "Archived sessions"),
+        ["ArchivedSessionsHint"] = ("查找已归档的会话，并恢复你想继续使用的会话。",
+            "Find archived sessions and restore the ones you want to resume."),
+        ["SearchArchivedSessions"] = ("搜索已归档会话…", "Search archived sessions…"),
+        ["ArchivedScopeAll"] = ("全部", "All"),
+        ["NoArchivedSessions"] = ("暂无已归档会话", "No archived sessions"),
+        ["NoMatchingArchivedSessions"] = ("未找到匹配的已归档会话", "No matching archived sessions"),
+        ["OpenArchivedSessionTip"] = ("打开并查看该归档会话", "Open this archived session"),
+        ["ConversationArchivedFeedback"] = ("已归档会话，可在「设置 → 已归档会话」中查看或恢复",
+            "Session archived; view or restore it in Settings → Archived sessions"),
+        ["WorkspaceArchivedFeedbackFormat"] = ("已归档「{0}」的 {1} 个会话，可在「设置 → 已归档会话」中查看或恢复",
+            "Archived {1} sessions in “{0}”; view or restore them in Settings → Archived sessions"),
         ["ArchiveWorkspace"] = ("归档工作区", "Archive workspace"),
         ["ArchiveWorkspaceConfirmFormat"] = ("归档「{0}」和它的 {1} 个对话？它们会从列表里收起，记录一条都不删。",
             "Archive “{0}” and its {1} sessions? They fold out of the list; nothing is deleted."),

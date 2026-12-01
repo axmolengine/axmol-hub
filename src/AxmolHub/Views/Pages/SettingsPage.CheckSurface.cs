@@ -614,4 +614,97 @@ public partial class SettingsPage : UserControl
     /// <summary>Whether the affiliate disclosure is rendered at all (inside the OrcaRouter group).</summary>
     internal bool AffiliateDisclosureVisible => ProviderGroups.Any(group => group.HasAffiliateBox);
     internal string AffiliateDisclosureText => _affiliateTextForCheck;
+
+    // ── Verification hooks for archived sessions under Archived sessions ──
+    /// <summary>Rendered row count currently in the list without forcing a rebuild, to prove off-category changes
+    /// do not rebuild hidden archived rows.</summary>
+    internal int ArchivedSessionRenderedCountForCheck => ArchivedSessionList.Children.OfType<Border>().Count();
+
+    internal void SetArchivedFilterForCheck(string? scopeKey, string query = "")
+    {
+        _archivedScopeKey = scopeKey;
+        ArchivedSearchBox.Text = query;
+        RebuildArchivedSessions();
+    }
+
+    internal string[] ArchivedSessionRowIdsForCheck
+    {
+        get
+        {
+            RebuildArchivedSessions();
+            return ArchivedSessionList.Children.OfType<Border>()
+                .Select(row => row.Tag?.ToString() ?? "")
+                .ToArray();
+        }
+    }
+
+    internal bool RestoreAllArchivedButtonVisibleForCheck
+    {
+        get
+        {
+            RebuildArchivedSessions();
+            return RestoreAllArchivedButton.IsVisible;
+        }
+    }
+
+    internal bool RestoreArchivedSessionForCheck(string id)
+    {
+        RebuildArchivedSessions();
+        var button = ArchivedSessionList.Children.OfType<Border>()
+            .Where(row => string.Equals(row.Tag?.ToString(), id, StringComparison.Ordinal))
+            .SelectMany(row => (row.Child as Grid)?.Children.OfType<Button>() ?? [])
+            .FirstOrDefault(candidate => Equals(candidate.Tag, ArchivedRowAction.Restore));
+        if (button is null) return false;
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        RebuildArchivedSessions();
+        return _chat.Conversations.Any(summary => summary.Id == id)
+            && _chat.ArchivedConversations.All(summary => summary.Id != id);
+    }
+
+    internal bool RestoreAllArchivedFromSettingsForCheck()
+    {
+        RebuildArchivedSessions();
+        if (!RestoreAllArchivedButton.IsVisible) return false;
+        RestoreAllArchivedButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        RebuildArchivedSessions();
+        return _chat.ArchivedConversations.Count == 0;
+    }
+
+    internal string? CopiedArchivedSessionIdForCheck(string id)
+    {
+        RebuildArchivedSessions();
+        var item = ArchivedSessionList.Children.OfType<Border>()
+            .Where(row => string.Equals(row.Tag?.ToString(), id, StringComparison.Ordinal))
+            .SelectMany(row => (row.Child as Grid)?.Children.OfType<Button>() ?? [])
+            .SelectMany(button => (button.Tag as MenuFlyout)?.Items.OfType<MenuItem>() ?? [])
+            .FirstOrDefault(candidate => string.Equals(candidate.Header?.ToString(), HubStrings.Get("CopyConversationId"), StringComparison.Ordinal));
+        if (item is null) return null;
+        string? copied = null;
+        TestArchivedClipboardWriter = text =>
+        {
+            copied = text;
+            return Task.CompletedTask;
+        };
+        try
+        {
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
+        finally
+        {
+            TestArchivedClipboardWriter = null;
+        }
+        return copied;
+    }
+
+    internal bool OpenArchivedSessionForCheck(string id)
+    {
+        RebuildArchivedSessions();
+        var button = ArchivedSessionList.Children.OfType<Border>()
+            .Where(row => string.Equals(row.Tag?.ToString(), id, StringComparison.Ordinal))
+            .SelectMany(row => (row.Child as Grid)?.Children.OfType<Button>() ?? [])
+            .FirstOrDefault(candidate => Equals(candidate.Tag, ArchivedRowAction.Open));
+        if (button is null) return false;
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        return _chat.ActiveConversation?.Id == id;
+    }
 }

@@ -1774,6 +1774,15 @@ public partial class MainWindow : Window
             _ => "NavigationWorkbenchPlus",
         });
         ToolTip.SetTip(NavigationViewButton, HubStrings.Get("NavigationViewTip"));
+        if (_chatSidebar is not null)
+        {
+            var nextProjectsAction = view == NavigationViews.WorkbenchPlus ? (Action?)OpenNewWorkspace : null;
+            if (!Equals(_chatSidebar.WorkspaceProjectsRequested, nextProjectsAction))
+            {
+                _chatSidebar.WorkspaceProjectsRequested = nextProjectsAction;
+                _chatSidebar.Reload();
+            }
+        }
     }
 
     /// <summary>
@@ -2371,14 +2380,15 @@ public partial class MainWindow : Window
     /// dialog was open — and that answer belongs in the strip rather than in a card.
     /// </summary>
     private ChatSidebar BuildChatSidebar()
-        => new(_chat, _preferencesStore, _preferences)
-        {
-            StatusReporter = ShowFeedback,
-            OpenFolderRequested = () => _ = OpenWorkspaceFolderAsync(),
-            CloneRepositoryRequested = OpenCloneRepository,
-            WorkspaceProjectsRequested = NavigationViews.Normalize(_preferences.NavigationView) == NavigationViews.WorkbenchPlus
-                ? OpenNewWorkspace : null,
-        };
+        => new(
+            _chat,
+            _preferencesStore,
+            _preferences,
+            statusReporter: ShowFeedback,
+            openFolderRequested: () => _ = OpenWorkspaceFolderAsync(),
+            cloneRepositoryRequested: OpenCloneRepository,
+            workspaceProjectsRequested: NavigationViews.Normalize(_preferences.NavigationView) == NavigationViews.WorkbenchPlus
+                ? OpenNewWorkspace : null);
 
     /// <summary>
     /// Builds the conversation sidebar section, applies persisted sidebar state, and wires the collapse

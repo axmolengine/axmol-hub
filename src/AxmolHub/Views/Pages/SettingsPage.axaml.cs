@@ -49,6 +49,9 @@ public partial class SettingsPage : UserControl
     /// items drive the same path, so the picker must not grow a second copy of it.</summary>
     private readonly Func<string, string?> _applyTheme;
 
+    /// <summary>Asks the shell to dismiss the settings overlay and open a conversation in the assistant view.</summary>
+    private readonly Action<string>? _openConversation;
+
     /// <summary>Suppresses <c>SelectionChanged</c> during initialization: the WPF version likewise had a <c>preferencesReady</c> gate.</summary>
     private bool _ready;
 
@@ -128,7 +131,8 @@ public partial class SettingsPage : UserControl
         Action<string> openFolder,
         Action languageChanged,
         Func<string, bool, Task<bool>> switchDataRoot,
-        Func<string, string?> applyTheme)
+        Func<string, string?> applyTheme,
+        Action<string>? openConversation = null)
     {
         _workspace = workspace;
         _preferencesStore = preferencesStore;
@@ -138,6 +142,7 @@ public partial class SettingsPage : UserControl
         _languageChanged = languageChanged;
         _switchDataRoot = switchDataRoot;
         _applyTheme = applyTheme;
+        _openConversation = openConversation;
 
         InitializeComponent();
 
@@ -191,6 +196,7 @@ public partial class SettingsPage : UserControl
         };
         WireMacSystemPermissions();
         WireProviders();
+        WireArchivedSessions();
         InitializeCategories();
 
         // The update card is a *view* of the shared UpdateService, so a check started elsewhere (the shell's
@@ -205,12 +211,16 @@ public partial class SettingsPage : UserControl
             HookMacSystemPermissions();
             StartAcpProbes();
             _chat.GitHubPushSignInChanged += RefreshGitHubPushSignIn;
+            _chat.Changed += RebuildArchivedSessionsIfVisible;
             RefreshGitHubPushSignIn();
+            RebuildArchivedSessionsIfVisible();
         };
         DetachedFromVisualTree += (_, _) =>
         {
             FinalizeDownloadSourceDraft();
+            _archivedScopeMenu?.Hide();
             _chat.GitHubPushSignInChanged -= RefreshGitHubPushSignIn;
+            _chat.Changed -= RebuildArchivedSessionsIfVisible;
             UnhookUpdateService();
             UnhookMacSystemPermissions();
             CancelAcpProbes();
@@ -229,7 +239,7 @@ public partial class SettingsPage : UserControl
     /// <summary>Every category the rail can land on, in rail order. The shell holds the deep-link string, so
     /// this is the one list both sides agree on — a key that is not here is not a category.</summary>
     internal static readonly string[] CategoryKeys =
-        ["appearance", "providers", "permission", "engine", "storage", "updates", "editors"];
+        ["appearance", "providers", "permission", "archived", "engine", "storage", "updates", "editors"];
 
     internal static bool IsCategory(string? key)
         => key is { Length: > 0 } && Array.IndexOf(CategoryKeys, key) >= 0;
@@ -247,6 +257,7 @@ public partial class SettingsPage : UserControl
             ("appearance", CatAppearance, PaneAppearance),
             ("providers", CatProviders, PaneProviders),
             ("permission", CatPermission, PanePermission),
+            ("archived", CatArchived, PaneArchived),
             ("engine", CatEngine, PaneEngine),
             ("storage", CatStorage, PaneStorage),
             ("updates", CatUpdates, PaneUpdates),
@@ -261,7 +272,7 @@ public partial class SettingsPage : UserControl
         SelectCategory(_selectedCategory);
     }
 
-    /// <summary>Shows one group and hides the other six. The rail's checked state is set here rather than left
+    /// <summary>Shows one group and hides the others. The rail's checked state is set here rather than left
     /// to the toggle: a raised <c>Click</c> does not flip a ToggleButton (measured, and the reason the shell's
     /// own checks drive rows through this method), and a row that reads checked while its pane is hidden is a
     /// worse answer than one that reads unchecked.</summary>
@@ -275,6 +286,10 @@ public partial class SettingsPage : UserControl
         if (_selectedCategory == "engine" && key != "engine")
         {
             FinalizeDownloadSourceDraft();
+        }
+        if (_selectedCategory == "archived" && key != "archived")
+        {
+            _archivedScopeMenu?.Hide();
         }
 
         _selectedCategory = key;
@@ -300,6 +315,10 @@ public partial class SettingsPage : UserControl
         {
             StartAcpProbes();
         }
+        else if (key == "archived")
+        {
+            RebuildArchivedSessions();
+        }
 
         // Every group shares the one detail scroll, so an offset left over from the bottom of a long provider
         // list would open the next group somewhere in its middle.
@@ -313,7 +332,8 @@ public partial class SettingsPage : UserControl
     /// dropdown is its own top-level: the key belongs to the list the reader is looking at, not to the card
     /// behind it.</summary>
     internal bool HasOpenDropDown
-        => this.GetLogicalDescendants().OfType<ComboBox>().Any(box => box.IsDropDownOpen);
+        => _archivedScopeMenu?.IsOpen == true
+           || this.GetLogicalDescendants().OfType<ComboBox>().Any(box => box.IsDropDownOpen);
 
     /// <summary>The currently selected language tag. Unknown/none fall back to the default language (same rule as <see cref="HubTexts.Normalize"/>).</summary>
     internal string SelectedLanguage
@@ -395,6 +415,7 @@ public partial class SettingsPage : UserControl
             RefreshMacSystemPermissions();
             RenderUpdateState();
             ReloadProviders();
+            RebuildArchivedSessionsIfVisible();
         }
         finally
         {

@@ -1911,7 +1911,7 @@ internal sealed class ShellLayoutChecks
         Check(panes.Count == SettingsPage.CategoryKeys.Length
               && panes.Count(node => node.IsVisible) == 1
               && panes.Single(node => node.IsVisible).Name == "PaneAppearance",
-            "七类容器都在，恰好一类可见且就是选中的那一类（可见 "
+            "全部设置分类容器都在，恰好一类可见且就是选中的那一类（可见 "
             + panes.Count(node => node.IsVisible) + " 个）");
 
         // A long group scrolled to the bottom, then a switch: the next group must open at its own top, not

@@ -106,9 +106,8 @@ public sealed class HubPreferences
 
     /// <summary>
     /// Whether each group in the session sidebar is expanded or collapsed. Keys come from <see cref="SessionGroupKey"/> (<c>ws:&lt;directory&gt;</c> / <c>workspaces</c> /
-    /// <c>recent</c> / <c>archived</c>); the value is <b>the user's explicit choice</b>. A dictionary rather than a list of booleans because the
-    /// defaults are not uniform: workspaces and "Chats" start expanded, "Archived" starts collapsed, and "I opened this collapsed one" has to stay
-    /// distinguishable from "I never touched this one". The copy changes but the keys do not — <c>recent</c> doubles as the stored collapse
+    /// <c>recent</c>); the value is <b>the user's explicit choice</b>. Workspaces and "Chats" start expanded, while an absent entry means the default
+    /// so "the user collapsed this one" stays distinguishable from "never touched". The copy changes but the keys do not — <c>recent</c> doubles as the stored collapse
     /// preference, so renaming the string would orphan that preference. A group can now outlive its sessions (the workspace registry), but it can
     /// still leave — removed, or re-pathed away — so the same rule holds: an unrecognised key simply never renders, no cleanup is needed, and
     /// leaving it costs nothing. What it does buy is a fold that survives an empty stretch, which is the one time a group's state is all there is.
