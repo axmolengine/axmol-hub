@@ -22,6 +22,8 @@ public sealed class ConversationStore(string root)
     /// call each other.
     /// </summary>
     private readonly object _indexGate = new();
+    private List<ConversationSummary>? _cachedIndex;
+    private (DateTime LastWriteUtc, long Length) _cachedIndexStamp;
 
     private string SessionsDirectory => Path.Combine(root, "ai", "sessions");
     private string IndexPath => Path.Combine(SessionsDirectory, "index.json");
@@ -124,23 +126,62 @@ public sealed class ConversationStore(string root)
     }
 
     /// <summary>Session headers, pinned first then most recently engaged first. Rebuilds the index when it is
-    /// absent or unreadable.</summary>
+    /// absent or unreadable, and serves a shallow copy from memory while <c>index.json</c> is unchanged on disk.</summary>
     public List<ConversationSummary> List()
     {
         lock (_indexGate)
         {
-            if (!File.Exists(IndexPath)) return RebuildIndex();
+            var info = new FileInfo(IndexPath);
+            if (!info.Exists)
+            {
+                _cachedIndex = null;
+                return RebuildIndex();
+            }
+
+            var stampBefore = (info.LastWriteTimeUtc, info.Length);
+            if (_cachedIndex is not null && _cachedIndexStamp == stampBefore)
+            {
+                return [.. _cachedIndex];
+            }
+
             try
             {
-                var rows = JsonSerializer.Deserialize<SessionIndexFile>(File.ReadAllText(IndexPath), Json)?.Sessions;
-                return rows is null ? RebuildIndex() : [.. Order(rows)];
+                var bytes = File.ReadAllBytes(IndexPath);
+                var after = new FileInfo(IndexPath);
+                var rows = JsonSerializer.Deserialize<SessionIndexFile>(bytes, Json)?.Sessions;
+                if (rows is null)
+                {
+                    _cachedIndex = null;
+                    _cachedIndexStamp = default;
+                    return RebuildIndex();
+                }
+
+                var ordered = Order(rows).ToList();
+                // Cache only when the file stamp remained stable across the read so a concurrent external
+                // writer cannot pair our snapshot with a newer stamp.
+                if (after.Exists && (after.LastWriteTimeUtc, after.Length) == stampBefore)
+                {
+                    _cachedIndex = ordered;
+                    _cachedIndexStamp = stampBefore;
+                }
+                else
+                {
+                    _cachedIndex = null;
+                    _cachedIndexStamp = default;
+                }
+                return [.. ordered];
             }
             // An index this build cannot read is rebuilt rather than trusted, and that is also the whole
             // migration story for the workspace and archive columns: the file written before them is a bare
             // array, which does not bind to <see cref="SessionIndexFile"/> at all. Reading it as "no workspace
             // anywhere" would fold every project into the plain-chat bucket forever, while the session files
             // beside it already know where each session works.
-            catch (JsonException) { return RebuildIndex(); }
+            catch (JsonException)
+            {
+                _cachedIndex = null;
+                _cachedIndexStamp = default;
+                return RebuildIndex();
+            }
         }
     }
 
@@ -348,8 +389,8 @@ public sealed class ConversationStore(string root)
             }
 
             summaries = [.. Order(summaries)];
-            StateStore.WriteJson(IndexPath, new SessionIndexFile { Sessions = summaries });
-            return summaries;
+            WriteIndex(summaries);
+            return [.. summaries];
         }
     }
 
@@ -357,7 +398,14 @@ public sealed class ConversationStore(string root)
     /// leaving it to the caller is the point: a delete that reshuffled the list would reorder rows the user
     /// never touched.</summary>
     private void WriteIndex(IEnumerable<ConversationSummary> rows)
-        => StateStore.WriteJson(IndexPath, new SessionIndexFile { Sessions = [.. Order(rows)] });
+    {
+        var ordered = Order(rows).ToList();
+        StateStore.WriteJson(IndexPath, new SessionIndexFile { Sessions = ordered });
+        // Invalidate rather than stamping our in-memory snapshot with a post-write FileInfo: another instance
+        // sharing the data root could replace index.json in between, causing a stale false cache hit.
+        _cachedIndex = null;
+        _cachedIndexStamp = default;
+    }
 
     /// <summary>The single ordering rule for the session list: pinned first, then most recently engaged.
     /// Engagement is a person acting or a run ending — not mid-run transcript writes — so several parallel

@@ -324,92 +324,6 @@
           </StackPanel>
         </StackPanel>
 
-        <!-- ─────────────── Archived sessions ───────────────
-             Archived conversations live in their own settings category rather than the sidebar so the active
-             session list stays focused on current work while still offering search, workspace filtering,
-             viewing, restore, copy-id, and deletion. -->
-        <StackPanel x:Name="PaneArchived" Spacing="16" IsVisible="False">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-            <StackPanel Spacing="6">
-              <TextBlock Text="{DynamicResource ArchivedSessionsTitle}" FontSize="16" FontWeight="SemiBold" />
-              <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource ArchivedSessionsHint}" />
-            </StackPanel>
-            <Button Grid.Column="1" x:Name="RestoreAllArchivedButton" Classes="compact quiet" Margin="0"
-                    VerticalAlignment="Center" Content="{DynamicResource RestoreAllArchived}" IsVisible="False" />
-          </Grid>
-
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-            <Grid>
-              <TextBox x:Name="ArchivedSearchBox" Margin="0" Padding="32,0,10,0"
-                       PlaceholderText="{DynamicResource SearchArchivedSessions}"
-                       PlaceholderForeground="{DynamicResource Hub.TextTertiary}" />
-              <Path Data="{StaticResource Hub.Icon.Search}" Width="13" Height="13" Stretch="Uniform"
-                    Fill="Transparent" Stroke="{DynamicResource Hub.TextTertiary}"
-                    StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
-                    HorizontalAlignment="Left" VerticalAlignment="Center" Margin="11,0,0,0"
-                    IsHitTestVisible="False" />
-            </Grid>
-
-            <Button Grid.Column="1" x:Name="ArchivedScopeButton"
-                    MinHeight="{DynamicResource Hub.Control.Height}"
-                    Width="184" Margin="0" Padding="11,0"
-                    Background="{DynamicResource Hub.SurfaceSunken}"
-                    BorderBrush="{DynamicResource Hub.BorderStrong}" BorderThickness="1"
-                    CornerRadius="7" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
-              <Button.Styles>
-                <Style Selector="Button#ArchivedScopeButton:focus /template/ Border#Frame">
-                  <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
-                </Style>
-                <Style Selector="Button#ArchivedScopeButton:pointerover /template/ Border#Frame">
-                  <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderHover}" />
-                  <Setter Property="Opacity" Value="1" />
-                </Style>
-              </Button.Styles>
-              <Button.Template>
-                <ControlTemplate>
-                  <Border Name="Frame"
-                          Background="{TemplateBinding Background}"
-                          BorderBrush="{TemplateBinding BorderBrush}"
-                          BorderThickness="{TemplateBinding BorderThickness}"
-                          CornerRadius="{TemplateBinding CornerRadius}"
-                          Padding="{TemplateBinding Padding}">
-                    <ContentPresenter Name="PART_ContentPresenter"
-                                      Content="{TemplateBinding Content}"
-                                      ContentTemplate="{TemplateBinding ContentTemplate}"
-                                      Foreground="{TemplateBinding Foreground}"
-                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
-                  </Border>
-                </ControlTemplate>
-              </Button.Template>
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                <Path x:Name="ArchivedScopeIcon" Grid.Column="0"
-                      Data="{StaticResource Hub.Icon.Folder}" Width="13" Height="13" Stretch="Uniform"
-                      Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
-                      StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
-                      VerticalAlignment="Center" IsVisible="False" />
-                <TextBlock x:Name="ArchivedScopeLabel" Grid.Column="1"
-                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                <Path Grid.Column="2" Data="{StaticResource Hub.Icon.Caret}" Width="10" Height="10"
-                      Stretch="Uniform" Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
-                      StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
-                      VerticalAlignment="Center" />
-              </Grid>
-            </Button>
-          </Grid>
-
-          <Border x:Name="ArchivedEmptyCard" CornerRadius="10" BorderThickness="1" MinHeight="88"
-                  Padding="20,16"
-                  Background="{DynamicResource Hub.Surface}"
-                  BorderBrush="{DynamicResource Hub.BorderSubtle}">
-            <TextBlock x:Name="ArchivedEmptyLine" Classes="muted" TextWrapping="Wrap"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Text="{DynamicResource NoArchivedSessions}" />
-          </Border>
-
-          <StackPanel x:Name="ArchivedSessionList" Spacing="6" />
-        </StackPanel>
-
         <!-- ─────────────── Engine download source ───────────────
              Where the engine release package comes from. It is **not** the engine's own dependency mirror
              (that lives in the engine tree, switched on the engines page) — this only decides the host Hub
@@ -558,6 +472,129 @@
       </StackPanel>
       </Grid>
     </ScrollViewer>
+
+    <!-- ─────────────── Archived sessions (bounded virtualized viewport) ───────────────
+         Lives in its own bounded Grid slot parallel to DetailScroll so VirtualizingStackPanel receives a real
+         viewport height instead of StackPanel's infinite measure, while keeping the header and filter bar pinned
+         above the single scrollable list and preserving the 820px detail measure. -->
+    <Grid Grid.Column="2" x:Name="PaneArchived" RowDefinitions="Auto,Auto,*" RowSpacing="16"
+          IsVisible="False" ClipToBounds="True">
+      <Grid Grid.Row="0" Margin="26,18,26,0" HorizontalAlignment="Stretch">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" MaxWidth="820" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Grid Grid.Column="0" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="6">
+            <TextBlock Text="{DynamicResource ArchivedSessionsTitle}" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource ArchivedSessionsHint}" />
+          </StackPanel>
+          <Button Grid.Column="1" x:Name="RestoreAllArchivedButton" Classes="compact quiet" Margin="0"
+                  VerticalAlignment="Center" Content="{DynamicResource RestoreAllArchived}" IsVisible="False" />
+        </Grid>
+      </Grid>
+
+      <Grid Grid.Row="1" Margin="26,0,26,0" HorizontalAlignment="Stretch">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" MaxWidth="820" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Grid Grid.Column="0" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <Grid>
+            <TextBox x:Name="ArchivedSearchBox" Margin="0" Padding="32,0,10,0"
+                     PlaceholderText="{DynamicResource SearchArchivedSessions}"
+                     PlaceholderForeground="{DynamicResource Hub.TextTertiary}" />
+            <Path Data="{StaticResource Hub.Icon.Search}" Width="13" Height="13" Stretch="Uniform"
+                  Fill="Transparent" Stroke="{DynamicResource Hub.TextTertiary}"
+                  StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
+                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="11,0,0,0"
+                  IsHitTestVisible="False" />
+          </Grid>
+
+          <Button Grid.Column="1" x:Name="ArchivedScopeButton"
+                  MinHeight="{DynamicResource Hub.Control.Height}"
+                  Width="184" Margin="0" Padding="11,0"
+                  Background="{DynamicResource Hub.SurfaceSunken}"
+                  BorderBrush="{DynamicResource Hub.BorderStrong}" BorderThickness="1"
+                  CornerRadius="7" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
+            <Button.Styles>
+              <Style Selector="Button#ArchivedScopeButton:focus /template/ Border#Frame">
+                <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
+              </Style>
+              <Style Selector="Button#ArchivedScopeButton:pointerover /template/ Border#Frame">
+                <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderHover}" />
+                <Setter Property="Opacity" Value="1" />
+              </Style>
+            </Button.Styles>
+            <Button.Template>
+              <ControlTemplate>
+                <Border Name="Frame"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Padding="{TemplateBinding Padding}">
+                  <ContentPresenter Name="PART_ContentPresenter"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                </Border>
+              </ControlTemplate>
+            </Button.Template>
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+              <Path x:Name="ArchivedScopeIcon" Grid.Column="0"
+                    Data="{StaticResource Hub.Icon.Folder}" Width="13" Height="13" Stretch="Uniform"
+                    Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
+                    StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
+                    VerticalAlignment="Center" IsVisible="False" />
+              <TextBlock x:Name="ArchivedScopeLabel" Grid.Column="1"
+                         TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <Path Grid.Column="2" Data="{StaticResource Hub.Icon.Caret}" Width="10" Height="10"
+                    Stretch="Uniform" Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
+                    StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
+                    VerticalAlignment="Center" />
+            </Grid>
+          </Button>
+        </Grid>
+      </Grid>
+
+      <Grid Grid.Row="2" x:Name="ArchivedEmptyHost" Margin="26,0,26,24" HorizontalAlignment="Stretch"
+            IsVisible="False">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" MaxWidth="820" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Border Grid.Column="0" x:Name="ArchivedEmptyCard" CornerRadius="10" BorderThickness="1" MinHeight="88"
+                Padding="20,16" VerticalAlignment="Top"
+                Background="{DynamicResource Hub.Surface}"
+                BorderBrush="{DynamicResource Hub.BorderSubtle}">
+          <TextBlock x:Name="ArchivedEmptyLine" Classes="muted" TextWrapping="Wrap"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Text="{DynamicResource NoArchivedSessions}" />
+        </Border>
+      </Grid>
+
+      <ScrollViewer Grid.Row="2" x:Name="ArchivedScroll"
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled"
+                    Padding="26,0,26,24" IsVisible="False">
+        <Grid HorizontalAlignment="Stretch">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" MaxWidth="820" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <ItemsControl Grid.Column="0" x:Name="ArchivedSessionList">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <VirtualizingStackPanel />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+          </ItemsControl>
+        </Grid>
+      </ScrollViewer>
+    </Grid>
     <!-- This layer stays inside the settings surface, below the shell title bar and above its status strip. -->
     <Border x:Name="OpenAiLoginLayer" Grid.ColumnSpan="3" IsVisible="False" Background="#66000000" ClipToBounds="True">
       <Border Margin="20" MaxWidth="560" HorizontalAlignment="Center" VerticalAlignment="Center"

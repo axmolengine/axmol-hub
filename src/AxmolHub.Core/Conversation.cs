@@ -1032,41 +1032,41 @@ public sealed class Conversation
 /// loading every message.</summary>
 public sealed class ConversationSummary
 {
-    public string Id { get; set; } = "";
-    public string Title { get; set; } = "";
-    public string ProviderId { get; set; } = "";
-    public int MessageCount { get; set; }
-    public DateTimeOffset UpdatedAt { get; set; }
+    public string Id { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string ProviderId { get; init; } = "";
+    public int MessageCount { get; init; }
+    public DateTimeOffset UpdatedAt { get; init; }
 
     /// <summary>The list order key carried on the header so ordering never opens a transcript. Null on rows
     /// rebuilt from files written before it existed; readers then fall back to <see cref="UpdatedAt"/>.</summary>
-    public DateTimeOffset? EngagedAt { get; set; }
+    public DateTimeOffset? EngagedAt { get; init; }
 
-    public bool Pinned { get; set; }
+    public bool Pinned { get; init; }
 
     /// <summary>Whether the user put this session away. On the header for the same reason the pin is: the sidebar
     /// has to know it before opening a single transcript, and a session that still showed up in the live list
     /// after being archived would be archived in name only.</summary>
-    public bool Archived { get; set; }
+    public bool Archived { get; init; }
 
     /// <summary>The directory this session works in, spelled the way the session spells it: the group label wants
     /// the folder name and its tooltip wants the whole path, so this is not canonicalized. Carried on the header
     /// because grouping the list by workspace would otherwise mean opening every transcript to read one string.</summary>
-    public string? WorkspaceRoot { get; set; }
+    public string? WorkspaceRoot { get; init; }
 
     /// <summary>How many tool calls in this session are waiting for a decision. Derived from the transcript on
     /// every save rather than counted separately, so a session cannot advertise a decision nobody can make —
     /// and a file written before the field existed simply reads as zero.</summary>
-    public int PendingApprovals { get; set; }
+    public int PendingApprovals { get; init; }
 
     /// <summary>Set when this session was started by another one. Carried on the header rather than only on the
     /// transcript because a sidebar and <c>list_sessions</c> both have to say where an unfamiliar session came
     /// from without reading its messages.</summary>
-    public string? SpawnedBy { get; set; }
+    public string? SpawnedBy { get; init; }
 
-    public string? SpawnedTask { get; set; }
+    public string? SpawnedTask { get; init; }
 
-    public string? SpawnedState { get; set; }
+    public string? SpawnedState { get; init; }
 
     public static ConversationSummary From(Conversation conversation) => new()
     {

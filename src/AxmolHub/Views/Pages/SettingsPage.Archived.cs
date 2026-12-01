@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
@@ -13,17 +14,26 @@ public partial class SettingsPage
 {
     private enum ArchivedRowAction { Open, Restore }
 
+    private sealed record ArchivedSessionRow(ConversationSummary Summary);
+
     /// <summary>Selected scope filter: null = all, <see cref="SessionGroupKey.Recent"/> = plain chats,
     /// or a <c>ws:...</c> canonical workspace key.</summary>
     private string? _archivedScopeKey;
 
     private MenuFlyout? _archivedScopeMenu;
+    private List<ArchivedSessionRow> _archivedRows = [];
+    private bool _archivedLayoutPendingForCheck;
 
     /// <summary>Captures clipboard writes during shell checks without altering the host clipboard.</summary>
     internal Func<string, Task>? TestArchivedClipboardWriter { get; set; }
 
     private void WireArchivedSessions()
     {
+        ArchivedSessionList.ItemTemplate = new FuncDataTemplate<ArchivedSessionRow>(
+            (row, _) => row is null ? new Border() : BuildArchivedSessionRow(row.Summary),
+            supportsRecycling: false);
+        ArchivedSessionList.LayoutUpdated += (_, _) => _archivedLayoutPendingForCheck = false;
+
         RestoreAllArchivedButton.Click += (_, _) =>
         {
             if (_archivedScopeKey is not null || !string.IsNullOrWhiteSpace(ArchivedSearchBox.Text)) return;
@@ -165,7 +175,6 @@ public partial class SettingsPage
     {
         if (_chat is null) return;
 
-        ArchivedSessionList.Children.Clear();
         ArchivedSearchBox.PlaceholderText = HubStrings.Get("SearchArchivedSessions");
 
         var all = _chat.ArchivedConversations
@@ -183,18 +192,25 @@ public partial class SettingsPage
 
         if (visible.Length == 0)
         {
+            _archivedRows = [];
+            _archivedLayoutPendingForCheck = true;
+            ArchivedSessionList.ItemsSource = _archivedRows;
             ArchivedEmptyLine.Text = HubStrings.Get(filtered
                 ? "NoMatchingArchivedSessions"
                 : "NoArchivedSessions");
+            ArchivedEmptyHost.IsVisible = true;
             ArchivedEmptyCard.IsVisible = true;
+            ArchivedScroll.IsVisible = false;
             return;
         }
 
+        ArchivedEmptyHost.IsVisible = false;
         ArchivedEmptyCard.IsVisible = false;
-        foreach (var summary in visible)
-        {
-            ArchivedSessionList.Children.Add(BuildArchivedSessionRow(summary));
-        }
+        ArchivedScroll.IsVisible = true;
+        var rows = visible.Select(summary => new ArchivedSessionRow(summary)).ToList();
+        _archivedRows = rows;
+        _archivedLayoutPendingForCheck = true;
+        ArchivedSessionList.ItemsSource = rows;
     }
 
     private bool MatchesArchivedScope(ConversationSummary summary)
@@ -225,6 +241,7 @@ public partial class SettingsPage
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(10, 7),
+            Margin = new Thickness(0, 0, 0, 6),
         };
         row.Bind(Border.BackgroundProperty, new DynamicResourceExtension("Hub.Surface"));
         row.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("Hub.BorderSubtle"));
@@ -292,6 +309,31 @@ public partial class SettingsPage
         Grid.SetColumn(restoreButton, 1);
         grid.Children.Add(restoreButton);
 
+        Func<MenuFlyout> buildMenu = () => BuildArchivedSessionMenu(summary);
+        var moreButton = new Button
+        {
+            Tag = buildMenu,
+            Classes = { "compact", "quiet" },
+            Content = HubActionIcon.More(),
+            Width = 26,
+            Height = 26,
+            Padding = new Thickness(0),
+            Margin = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        ToolTip.SetTip(moreButton, HubStrings.Get("ConversationActions"));
+        moreButton.Click += (_, _) => buildMenu().ShowAt(moreButton);
+        Grid.SetColumn(moreButton, 2);
+        grid.Children.Add(moreButton);
+
+        row.Child = grid;
+        return row;
+    }
+
+    private MenuFlyout BuildArchivedSessionMenu(ConversationSummary summary)
+    {
         var menu = new MenuFlyout();
 
         var copyId = new MenuItem { Header = HubStrings.Get("CopyConversationId") };
@@ -312,26 +354,7 @@ public partial class SettingsPage
         delete.Click += async (_, _) => await ConfirmDeleteArchivedAsync(summary);
         menu.Items.Add(delete);
 
-        var moreButton = new Button
-        {
-            Tag = menu,
-            Classes = { "compact", "quiet" },
-            Content = HubActionIcon.More(),
-            Width = 26,
-            Height = 26,
-            Padding = new Thickness(0),
-            Margin = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-        };
-        ToolTip.SetTip(moreButton, HubStrings.Get("ConversationActions"));
-        moreButton.Click += (_, _) => menu.ShowAt(moreButton);
-        Grid.SetColumn(moreButton, 2);
-        grid.Children.Add(moreButton);
-
-        row.Child = grid;
-        return row;
+        return menu;
     }
 
     private async Task CopyArchivedTextAsync(string text, string copiedMessageKey)

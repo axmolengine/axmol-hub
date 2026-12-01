@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
@@ -19,12 +20,70 @@ namespace AxmolHub;
 public partial class ChatSidebar : UserControl
 {
     internal bool SearchBoxVisibleForCheck => SearchBox.IsVisible;
+    internal bool UsesVirtualizingPanelForCheck => ConversationList.ItemsPanel?.Build() is VirtualizingStackPanel;
+    internal int TotalRowCountForCheck => _sidebarRows.Count;
+    internal int RealizedRowCountForCheck
+    {
+        get
+        {
+            EnsureSidebarLayoutForCheck();
+            return ConversationList.GetRealizedContainers().Count();
+        }
+    }
+
+    private void EnsureSidebarLayoutForCheck(int? scrollToIndex = null)
+    {
+        if (_layoutPendingForCheck)
+        {
+            UpdateLayout();
+            _layoutPendingForCheck = false;
+        }
+
+        if (scrollToIndex is >= 0 && scrollToIndex.Value < _sidebarRows.Count
+            && ConversationList.ContainerFromIndex(scrollToIndex.Value) is null)
+        {
+            ConversationList.ScrollIntoView(scrollToIndex.Value);
+            UpdateLayout();
+        }
+    }
+
+    private static Control? UnwrapContainer(Control? container)
+    {
+        if (container is ContentPresenter presenter)
+        {
+            if (presenter.Child is null) presenter.UpdateChild();
+            return presenter.Child;
+        }
+        return container;
+    }
+
+    private static MenuFlyout? ResolveFlyout(Button button) => button.Tag switch
+    {
+        Func<MenuFlyout> build => build(),
+        MenuFlyout flyout => flyout,
+        _ => null,
+    };
+
+    private IEnumerable<Control> RealizedRowControls()
+    {
+        EnsureSidebarLayoutForCheck();
+        return ConversationList.GetRealizedContainers()
+            .Select(UnwrapContainer)
+            .OfType<Control>();
+    }
+
+    private int SessionRowIndexForCheck(string id)
+        => _sidebarRows.FindIndex(row => row is SessionItemRow item && string.Equals(item.Summary.Id, id, StringComparison.Ordinal));
+
+    private int GroupHeaderIndexForCheck(string key)
+        => _sidebarRows.FindIndex(row => row is GroupHeaderRow header && string.Equals(header.Bucket.Key, key, StringComparison.Ordinal));
+
     /// <summary>How many rows carry the running mark — the thinking glyph, counted rather than sampled: a mark on
     /// a row nobody asked for is the same bug as one that never appears. The name is the old one so the shell
     /// assertions read as they always did; only what counts as "running" moved from an ellipse to the glyph.</summary>
-    internal int RunningDotCountForCheck => ConversationList.GetLogicalDescendants().OfType<ActivityGlyph>().Count(glyph => glyph.IsVisible);
+    internal int RunningDotCountForCheck => RealizedRowControls().SelectMany(row => row.GetLogicalDescendants().OfType<ActivityGlyph>()).Count(glyph => glyph.IsVisible);
     /// <summary>How many rows are waiting for an answer slot rather than answering.</summary>
-    internal int QueuedWakeDotCountForCheck => ConversationList.GetLogicalDescendants().OfType<Ellipse>().Count(dot => dot.Name == "QueuedWakeDot");
+    internal int QueuedWakeDotCountForCheck => RealizedRowControls().SelectMany(row => row.GetLogicalDescendants().OfType<Ellipse>()).Count(dot => dot.Name == "QueuedWakeDot");
 
     /// <summary>Whether one row's thinking glyph has its clock running. The suite asserts the stop as well as the
     /// start: an animation that outlives its row is invisible in every screenshot and expensive in every profile.</summary>
@@ -65,16 +124,16 @@ public partial class ChatSidebar : UserControl
     /// <summary>The groups on screen, in the order painted, by key. Order is the feature here — "workspaces
     /// first, recent chats last" is a statement about this sequence — and a label would let two groups with the
     /// same folder name answer for each other.</summary>
-    internal string[] GroupHeaderTagsForCheck() => GroupToggles().Select(toggle => toggle.Tag?.ToString() ?? "").ToArray();
-    /// <summary>Rows painted, whatever group they are in. Counted off the class rather than off
-    /// <see cref = "ConversationCount"/>, which is the model's list: a collapsed group has to be able to make these
-    /// disagree, and that difference is the assertion.</summary>
-    internal int SessionRowCountForCheck => ConversationList.Children.OfType<Border>().Count(row => row.Classes.Contains("session-row"));
+    internal string[] GroupHeaderTagsForCheck() => _sidebarRows.OfType<GroupHeaderRow>().Select(row => row.Bucket.Key).ToArray();
+    /// <summary>Rows included in the current flattened list, whatever group they are in. Counted off the flattened
+    /// view source rather than off <see cref = "ConversationCount"/>, which is the model's list: a collapsed group
+    /// has to be able to make these disagree, and that difference is the assertion.</summary>
+    internal int SessionRowCountForCheck => _sidebarRows.OfType<SessionItemRow>().Count();
 
     internal void RefreshConversationListForCheck() => RefreshConversationList();
     internal bool SpawnedChildNestedForCheck(string parentId, string childId)
     {
-        var rows = ConversationList.Children.OfType<Border>().Where(row => row.Classes.Contains("session-row")).ToArray();
+        var rows = RealizedRowControls().OfType<Border>().Where(row => row.Classes.Contains("session-row")).ToArray();
         var parentIndex = Array.FindIndex(rows, row => row.Tag?.ToString() == parentId);
         var childIndex = Array.FindIndex(rows, row => row.Tag?.ToString() == childId);
         return parentIndex >= 0 && childIndex == parentIndex + 1 && rows[childIndex].Margin.Left > rows[parentIndex].Margin.Left;
@@ -91,7 +150,7 @@ public partial class ChatSidebar : UserControl
     /// </summary>
     internal bool ToggleGroupForCheck(string key)
     {
-        var toggle = GroupToggles().FirstOrDefault(candidate => string.Equals(candidate.Tag?.ToString(), key, StringComparison.Ordinal));
+        var toggle = GroupToggle(key);
         if (toggle is null)
             return false;
         toggle.IsChecked = !(toggle.IsChecked ?? true);
@@ -127,12 +186,13 @@ public partial class ChatSidebar : UserControl
         return toggle.GetVisualDescendants().OfType<Path>().FirstOrDefault(shape => shape.Name == "Arrow");
     }
 
-    private ToggleButton? GroupToggle(string key) => GroupToggles().FirstOrDefault(toggle => string.Equals(toggle.Tag?.ToString(), key, StringComparison.Ordinal));
+    private ToggleButton? GroupToggle(string key)
+        => FindGroupHeader(key)?.Children.OfType<ToggleButton>().FirstOrDefault(toggle => toggle.Classes.Contains("group-toggle"));
     /// <summary>Titles of a group's own ⋯ menu, in order. An empty answer is the honest one for a bucket that
     /// offers nothing (the plain-chat group or the Workspace heading), so callers assert on content rather than existence.</summary>
-    internal string[] GroupMenuTitlesForCheck(string key) => GroupMenuButtons(key).SelectMany(button => (button.Tag as MenuFlyout)?.Items.OfType<MenuItem>() ?? []).Select(item => item.Header?.ToString() ?? "").ToArray();
+    internal string[] GroupMenuTitlesForCheck(string key) => GroupMenuButtons(key).SelectMany(button => ResolveFlyout(button)?.Items.OfType<MenuItem>() ?? []).Select(item => item.Header?.ToString() ?? "").ToArray();
     /// <summary>Titles inside a group's ＋ flyout menu, when the ＋ opens a chooser (the Workspace heading).</summary>
-    internal string[] GroupNewMenuTitlesForCheck(string key) => GroupNewButtons(key).SelectMany(button => (button.Tag as MenuFlyout)?.Items.OfType<MenuItem>() ?? []).Select(item => item.Header?.ToString() ?? "").ToArray();
+    internal string[] GroupNewMenuTitlesForCheck(string key) => GroupNewButtons(key).SelectMany(button => ResolveFlyout(button)?.Items.OfType<MenuItem>() ?? []).Select(item => item.Header?.ToString() ?? "").ToArray();
     /// <summary>Whether a group header carries the ＋ at its right edge.</summary>
     internal bool GroupNewButtonForCheck(string key) => GroupNewButtons(key).Any();
     /// <summary>That the ＋ is the last thing in the header row, which is what "at its right edge" claims. The
@@ -167,11 +227,26 @@ public partial class ChatSidebar : UserControl
         return _chat.ActiveConversation?.Id;
     }
 
-    private IEnumerable<Button> GroupNewButtons(string key) => GroupToggles().Where(toggle => string.Equals(toggle.Tag?.ToString(), key, StringComparison.Ordinal)).Select(toggle => toggle.Parent as Grid).OfType<Grid>().SelectMany(grid => grid.Children.OfType<Button>().Where(button => button.Classes.Contains("group-new")));
+    private IEnumerable<Button> GroupNewButtons(string key) => FindGroupHeader(key) is { } grid
+        ? grid.Children.OfType<Button>().Where(button => button.Classes.Contains("group-new"))
+        : [];
 
-    private IEnumerable<ToggleButton> GroupToggles() => ConversationList.GetLogicalDescendants().OfType<ToggleButton>().Where(toggle => toggle.Classes.Contains("group-toggle"));
-    private IEnumerable<Button> GroupMenuButtons(string key) => GroupToggles().Where(toggle => string.Equals(toggle.Tag?.ToString(), key, StringComparison.Ordinal)).Select(toggle => toggle.Parent as Grid).OfType<Grid>().SelectMany(grid => grid.Children.OfType<Button>().Where(button => button.Classes.Contains("group-menu")));
-    private IEnumerable<Border> Rows(string id) => ConversationList.Children.OfType<Border>().Where(row => string.Equals(row.Tag?.ToString(), id, StringComparison.Ordinal));
+    private IEnumerable<ToggleButton> GroupToggles() => RealizedRowControls().OfType<Grid>()
+        .Where(grid => grid.Classes.Contains("group-row"))
+        .SelectMany(grid => grid.Children.OfType<ToggleButton>().Where(toggle => toggle.Classes.Contains("group-toggle")));
+    private IEnumerable<Button> GroupMenuButtons(string key) => FindGroupHeader(key) is { } grid
+        ? grid.Children.OfType<Button>().Where(button => button.Classes.Contains("group-menu"))
+        : [];
+    private IEnumerable<Border> Rows(string id)
+    {
+        var index = SessionRowIndexForCheck(id);
+        if (index < 0) return [];
+        EnsureSidebarLayoutForCheck(index);
+        return UnwrapContainer(ConversationList.ContainerFromIndex(index)) is Border row
+            && row.Classes.Contains("session-row")
+            ? [row]
+            : [];
+    }
     internal bool DeleteConversationFromMenuForCheck(string id)
     {
         var deleteItem = SessionMenuItems(id).FirstOrDefault(item => string.Equals(item.Header?.ToString(), HubStrings.Get("DeleteConversation"), StringComparison.Ordinal));
@@ -229,7 +304,7 @@ public partial class ChatSidebar : UserControl
 
     internal bool OpenConversationForCheck(string id)
     {
-        var item = ConversationList.Children.OfType<Border>().Where(row => string.Equals(row.Tag?.ToString(), id, StringComparison.Ordinal)).Select(row => (row.Child as Grid)?.Children.OfType<Button>().FirstOrDefault()).FirstOrDefault(button => button is not null);
+        var item = Rows(id).Select(row => (row.Child as Grid)?.Children.OfType<Button>().FirstOrDefault()).FirstOrDefault(button => button is not null);
         if (item is null)
             return false;
         item.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -246,27 +321,32 @@ public partial class ChatSidebar : UserControl
 
     /// <summary>Search, then the group the session ended up in. This is the whole point of the redesign and the
     /// one thing a row count cannot show.</summary>
-    /// <summary>The rows painted under one group header, in the order they were painted. Order within a group is
+    /// <summary>The rows placed under one group header, in display order. Order within a group is
     /// what "pinned stays at the front of its own group" is a claim about, and no count can show it.</summary>
     internal string[] GroupRowIdsForCheck(string key)
     {
-        var header = FindGroupHeader(key);
-        if (header is null)
-            return[];
-        var start = ConversationList.Children.IndexOf(header);
+        var start = GroupHeaderIndexForCheck(key);
+        if (start < 0)
+            return [];
         var ids = new List<string>();
-        for (var i = start + 1; i < ConversationList.Children.Count; i++)
+        for (var i = start + 1; i < _sidebarRows.Count; i++)
         {
-            if (ConversationList.Children[i] is Border row && row.Classes.Contains("session-row"))
-                ids.Add(row.Tag?.ToString() ?? "");
-            else if (ConversationList.Children[i] is Grid)
+            if (_sidebarRows[i] is SessionItemRow item)
+                ids.Add(item.Summary.Id);
+            else if (_sidebarRows[i] is GroupHeaderRow)
                 break;
         }
 
-        return[..ids];
+        return [..ids];
     }
 
-    private Grid? FindGroupHeader(string key) => ConversationList.Children.OfType<Grid>().LastOrDefault(grid => grid.Classes.Contains("group-row") && grid.Children.OfType<ToggleButton>().Any(toggle => string.Equals(toggle.Tag?.ToString(), key, StringComparison.Ordinal)));
+    private Grid? FindGroupHeader(string key)
+    {
+        var index = GroupHeaderIndexForCheck(key);
+        if (index < 0) return null;
+        EnsureSidebarLayoutForCheck(index);
+        return UnwrapContainer(ConversationList.ContainerFromIndex(index)) as Grid;
+    }
     /// <summary>
     /// The text of a group's 「暂无会话」 line, or empty when the group shows rows instead. Both halves matter: an
     /// empty workspace that says nothing is the bug, and a group that has sessions but wears the notice anyway is the
@@ -288,13 +368,18 @@ public partial class ChatSidebar : UserControl
 
     private TextBlock? GroupNotice(string key)
     {
-        var header = FindGroupHeader(key);
-        if (header is null)
+        var start = GroupHeaderIndexForCheck(key);
+        if (start < 0)
             return null;
-        for (var i = ConversationList.Children.IndexOf(header) + 1; i < ConversationList.Children.Count && ConversationList.Children[i] is not Grid; i++)
+        for (var i = start + 1; i < _sidebarRows.Count && _sidebarRows[i] is not GroupHeaderRow; i++)
         {
-            if (ConversationList.Children[i] is TextBlock notice && notice.Classes.Contains("session-empty"))
-                return notice;
+            if (_sidebarRows[i] is EmptyGroupRow)
+            {
+                EnsureSidebarLayoutForCheck(i);
+                if (UnwrapContainer(ConversationList.ContainerFromIndex(i)) is TextBlock notice
+                    && notice.Classes.Contains("session-empty"))
+                    return notice;
+            }
         }
 
         return null;
@@ -303,7 +388,7 @@ public partial class ChatSidebar : UserControl
     /// <summary>The whole-list notice's text, or empty when there is none. One group's placeholder and the sidebar's
     /// own "nothing here" sentence are different statements, and an assertion has to be able to prove only one of
     /// them is on screen at a time.</summary>
-    internal string EmptyListNoticeForCheck => ConversationList.Children.OfType<TextBlock>().FirstOrDefault(block => block.Classes.Contains("muted"))?.Text ?? "";
+    internal string EmptyListNoticeForCheck => _sidebarRows.OfType<EmptyListRow>().FirstOrDefault()?.Message ?? "";
 
     /// <summary>
     /// Clicks 移除工作区 in a group's ⋯ and answers whether the group left the list. Both halves, because a menu item
@@ -312,7 +397,7 @@ public partial class ChatSidebar : UserControl
     /// </summary>
     internal bool RemoveWorkspaceFromMenuForCheck(string key)
     {
-        var item = GroupMenuButtons(key).SelectMany(button => (button.Tag as MenuFlyout)?.Items.OfType<MenuItem>() ?? []).FirstOrDefault(candidate => string.Equals(candidate.Header?.ToString(), HubStrings.Get("RemoveWorkspace"), StringComparison.Ordinal));
+        var item = GroupMenuButtons(key).SelectMany(button => ResolveFlyout(button)?.Items.OfType<MenuItem>() ?? []).FirstOrDefault(candidate => string.Equals(candidate.Header?.ToString(), HubStrings.Get("RemoveWorkspace"), StringComparison.Ordinal));
         if (item is null)
             return false;
         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -327,40 +412,20 @@ public partial class ChatSidebar : UserControl
     /// </summary>
     internal bool GroupHeaderPlateIsQuietForCheck(string key)
     {
-        var toggles = GroupToggles().Where(toggle => string.Equals(toggle.Tag?.ToString(), key, StringComparison.Ordinal)).ToList();
-        if (toggles.Count == 0)
+        var toggle = GroupToggle(key);
+        if (toggle is null)
             return false;
-        foreach (var toggle in toggles)
-        {
-            toggle.ApplyTemplate();
-            var frame = toggle.GetVisualDescendants().OfType<Border>().FirstOrDefault(border => border.Name == "HeaderFrame");
-            // A missing frame means the header fell back to the default template, which is the accent plate.
-            if (frame is null)
-                return false;
-            if (frame.Background is not (null or ISolidColorBrush { Color.A: 0 }))
-                return false;
-        }
-
-        return true;
+        toggle.ApplyTemplate();
+        var frame = toggle.GetVisualDescendants().OfType<Border>().FirstOrDefault(border => border.Name == "HeaderFrame");
+        // A missing frame means the header fell back to the default template, which is the accent plate.
+        if (frame is null)
+            return false;
+        return frame.Background is null or ISolidColorBrush { Color.A: 0 };
     }
 
     internal string GroupOfForCheck(string id)
-    {
-        var row = Rows(id).FirstOrDefault();
-        if (row is null)
-            return "";
-        var index = ConversationList.Children.IndexOf(row);
-        for (var i = index - 1; i >= 0; i--)
-        {
-            if (ConversationList.Children[i] is Grid header)
-            {
-                var toggle = header.Children.OfType<ToggleButton>().FirstOrDefault();
-                return toggle?.Tag?.ToString() ?? "";
-            }
-        }
-
-        return "";
-    }
+        => _sidebarRows.OfType<SessionItemRow>()
+            .FirstOrDefault(row => string.Equals(row.Summary.Id, id, StringComparison.Ordinal))?.GroupKey ?? "";
 
     internal (int Moved, WorkspacePathVerdict? Verdict) RepointWorkspaceForCheck(string? from, string to) => _chat.RepointWorkspace(from, to);
     internal int ArchiveWorkspaceForCheck(string? root, bool archived) => _chat.ArchiveWorkspace(root, archived);
@@ -392,22 +457,15 @@ public partial class ChatSidebar : UserControl
 
     // ───────────────────────── Self-check hooks ─────────────────────────
     internal int ConversationCount => _chat.Conversations.Count;
-    internal string ConversationListText => string.Join("\n", ConversationList.Children.OfType<Border>().Select(row => TitleOf((row.Child as Grid)?.Children.OfType<Button>().FirstOrDefault())));
+    internal string ConversationListText => string.Join("\n", _sidebarRows.OfType<SessionItemRow>().Select(row => row.Summary.Title.Length > 0 ? row.Summary.Title : HubStrings.Get("NewConversation")));
 
-    /// <summary>A row's label is a DockPanel now (title plus, when a decision is owed, the approval badge), so the
-    /// title is read off its text block rather than out of the button's content string.</summary>
-    private static string? TitleOf(Button? button) => button?.Content switch
-    {
-        DockPanel label => label.Children.OfType<TextBlock>().FirstOrDefault()?.Text,
-        var content => content?.ToString(),
-    };
-    internal string GroupHeaderText => string.Join("\n", ConversationList.GetLogicalDescendants().OfType<TextBlock>().Where(block => block.Classes.Contains("group-header")).Select(block => block.Text));
+    internal string GroupHeaderText => string.Join("\n", _sidebarRows.OfType<GroupHeaderRow>().Select(row => row.Bucket.Label));
 
-    private IEnumerable<Button> SessionMenuButtons(string id) => ConversationList.Children.OfType<Border>().Where(row => string.Equals(row.Tag?.ToString(), id, StringComparison.Ordinal)).SelectMany(row => (row.Child as Grid)?.Children.OfType<Button>() ?? []).Where(button => button.Classes.Contains("session-menu"));
-    private IEnumerable<MenuItem> SessionMenuItems(string id) => SessionMenuButtons(id).SelectMany(button => (button.Tag as MenuFlyout)?.Items.OfType<MenuItem>() ?? []);
-    /// <summary>Rows that carry an actions menu — counted over the painted list, so a session the user can see
+    private IEnumerable<Button> SessionMenuButtons(string id) => Rows(id).SelectMany(row => (row.Child as Grid)?.Children.OfType<Button>() ?? []).Where(button => button.Classes.Contains("session-menu"));
+    private IEnumerable<MenuItem> SessionMenuItems(string id) => SessionMenuButtons(id).SelectMany(button => ResolveFlyout(button)?.Items.OfType<MenuItem>() ?? []);
+    /// <summary>Rows that carry an actions menu — counted over the realized list, so a session the user can see
     /// but cannot act on is a failure rather than a gap nobody looks at.</summary>
-    internal int SessionMenuCount => ConversationList.Children.OfType<Border>().Select(row => row.Child as Grid).Where(grid => grid is not null).Sum(grid => grid!.Children.OfType<Button>().Count(button => button.Classes.Contains("session-menu")));
+    internal int SessionMenuCount => RealizedRowControls().OfType<Border>().Where(row => row.Classes.Contains("session-row")).Select(row => row.Child as Grid).Where(grid => grid is not null).Sum(grid => grid!.Children.OfType<Button>().Count(button => button.Classes.Contains("session-menu")));
 
     internal bool SessionMenuHasAccessibleHitArea(string id) => SessionMenuButtons(id).Any(button => button.Width >= 30 && button.Height >= 30 && button.IsHitTestVisible);
     internal bool SessionHasDeleteMenu(string id) => SessionMenuItems(id).Any(item => string.Equals(item.Header?.ToString(), HubStrings.Get("DeleteConversation"), StringComparison.Ordinal));

@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.LogicalTree;
@@ -10,6 +11,7 @@ using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AxmolHub.Core;
 using Path = Avalonia.Controls.Shapes.Path;
 
@@ -53,6 +55,8 @@ public partial class ChatSidebar : UserControl
     /// empty here and a broken one grows.
     /// </summary>
     private readonly List<ActivityGlyph> _droppedGlyphs = [];
+    private List<SidebarRow> _sidebarRows = [];
+    private bool _layoutPendingForCheck;
 
     /// <summary>
     /// Where a refusal lands. Re-pointing a workspace can fail on a fact about the disk — the folder the user
@@ -97,6 +101,11 @@ public partial class ChatSidebar : UserControl
         WorkspaceProjectsRequested = workspaceProjectsRequested;
         InitializeComponent();
 
+        ConversationList.ItemTemplate = new FuncDataTemplate<SidebarRow>(
+            (row, _) => row is null ? new Border() : BuildSidebarRow(row),
+            supportsRecycling: false);
+        ConversationList.ContainerClearing += (_, e) => StandDownGlyphs(e.Container);
+        ConversationList.LayoutUpdated += (_, _) => _layoutPendingForCheck = false;
         ConversationScrollViewer.SizeChanged += (_, _) => UpdateIdleScrollThumb();
         ConversationScrollViewer.ScrollChanged += (_, _) => UpdateIdleScrollThumb();
         _chat.Changed += Reload;
@@ -147,13 +156,15 @@ public partial class ChatSidebar : UserControl
     /// </summary>
     private void RefreshRunDots()
     {
-        if (RunSignature() == _runsSignature) return;
-        RefreshConversationList();
+        var conversations = _chat.Conversations;
+        if (RunSignature(conversations) == _runsSignature) return;
+        RefreshConversationList(conversations);
     }
 
-    private string RunSignature() => string.Join(",", _chat.Conversations
-        .Where(summary => _chat.IsRunning(summary.Id) || _chat.IsWakeQueued(summary.Id))
-        .Select(summary => summary.Id + ":" + (_chat.IsRunning(summary.Id) ? "running" : "queued")));
+    private string RunSignature(IReadOnlyList<ConversationSummary>? conversations = null)
+        => string.Join(",", (conversations ?? _chat.Conversations)
+            .Where(summary => _chat.IsRunning(summary.Id) || _chat.IsWakeQueued(summary.Id))
+            .Select(summary => summary.Id + ":" + (_chat.IsRunning(summary.Id) ? "running" : "queued")));
 
     /// <summary>
     /// One group of the list. <c>WorkspaceRoot</c> is the directory the group is made of, and the only thing that
@@ -171,28 +182,60 @@ public partial class ChatSidebar : UserControl
         int Depth = 0,
         bool Registered = false);
 
-    private void RefreshConversationList()
+    private abstract record SidebarRow;
+    private sealed record GroupHeaderRow(SessionBucket Bucket, ConversationSummary[]? CollapsedScope) : SidebarRow;
+    private sealed record SessionItemRow(ConversationSummary Summary, string? ActiveId, int Depth, string GroupKey) : SidebarRow;
+    private sealed record EmptyGroupRow(SessionBucket Bucket) : SidebarRow;
+    private sealed record EmptyListRow(string Message) : SidebarRow;
+
+    private Control BuildSidebarRow(SidebarRow row) => row switch
+    {
+        GroupHeaderRow header => BuildGroupHeader(header.Bucket, header.CollapsedScope),
+        SessionItemRow session => BuildSessionRow(session.Summary, session.ActiveId, session.Depth),
+        EmptyGroupRow emptyGroup => BuildEmptyGroupNotice(emptyGroup.Bucket),
+        EmptyListRow emptyList => BuildEmptyListNotice(emptyList.Message),
+        _ => new Border(),
+    };
+
+    private static TextBlock BuildEmptyListNotice(string message) => new()
+    {
+        Text = message,
+        Classes = { "muted" },
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(12, 6, 12, 8),
+    };
+
+    private void StandDownGlyphs(Control root)
+    {
+        // Stand down every thinking glyph before its row is torn away or recycled off-screen. A detached control
+        // keeps IsVisible == true, so the glyph's own clock guard would never see the row leave and would tick
+        // forever on a control nothing is looking at. ApplyPhase is the glyph's own public way to end motion
+        // (it hides and stops the clock in the same call), so the sidebar does not reach into the glyph to do
+        // this — the animation stays exactly what the transcript uses.
+        var dropped = root.GetLogicalDescendants().OfType<ActivityGlyph>()
+            .Concat(root.GetVisualDescendants().OfType<ActivityGlyph>())
+            .Distinct()
+            .ToList();
+        if (dropped.Count == 0) return;
+        _droppedGlyphs.AddRange(dropped);
+        foreach (var glyph in dropped) glyph.ApplyPhase(ActivityPhase.ShowingText);
+        _droppedGlyphs.RemoveAll(glyph => !glyph.IsTicking);
+    }
+
+    private void RefreshConversationList(IReadOnlyList<ConversationSummary>? conversations = null)
     {
         if (_chat is null) return;
-        _runsSignature = RunSignature();
+        conversations ??= _chat.Conversations;
+        _runsSignature = RunSignature(conversations);
         var query = (SearchBox.Text ?? "").Trim();
         var activeId = _chat.ActiveConversation?.Id;
         // Spawned child sessions stay out of the left sidebar and are surfaced in the parent's Subagents panel.
         // Archived sessions live under Settings -> Archived sessions so the sidebar stays focused on active work.
-        var live = Matching(_chat.Conversations.Where(summary => summary.SpawnedBy is null), query);
+        var live = Matching(conversations.Where(summary => summary.SpawnedBy is null), query);
 
-        // Stand down every thinking glyph before its row is torn away. A detached control keeps IsVisible == true,
-        // so the glyph's own clock guard would never see the row leave and would tick forever on a control nothing
-        // is looking at. ApplyPhase is the glyph's own public way to end motion (it hides and stops the clock in the
-        // same call), so the sidebar does not reach into the glyph to do this — the animation stays exactly what
-        // the transcript uses. The dropped glyphs are remembered for one check: a rebuild must leave nothing
-        // ticking behind it, and a control that left the tree cannot be found through the tree again.
-        var dropped = ConversationList.GetLogicalDescendants().OfType<ActivityGlyph>().ToList();
-        _droppedGlyphs.AddRange(dropped);
-        foreach (var glyph in dropped) glyph.ApplyPhase(ActivityPhase.ShowingText);
-        _droppedGlyphs.RemoveAll(glyph => !glyph.IsTicking);
+        StandDownGlyphs(ConversationList);
 
-        ConversationList.Children.Clear();
+        var rows = new List<SidebarRow>();
 
         // The workspace groups hang under one heading, and the plain chats are its sibling rather than a bucket
         // among them: "is this row about a project or just a chat" is the first thing the list answers, and it
@@ -202,9 +245,9 @@ public partial class ChatSidebar : UserControl
         // list that is already sorted keeps that order without sorting twice. A pinned session pulls its own
         // workspace to the front of the heading, which is all pinning can mean now there is no separate list for it.
         var workspaces = WorkspaceBuckets(live, query);
-        ConversationList.Children.Add(BuildGroupHeader(new SessionBucket(
-            SessionGroupKey.Workspaces, HubStrings.Get("GroupWorkspaces"), null, []),
-            workspaces.SelectMany(bucket => bucket.Sessions)));
+        rows.Add(new GroupHeaderRow(
+            new SessionBucket(SessionGroupKey.Workspaces, HubStrings.Get("GroupWorkspaces"), null, []),
+            workspaces.SelectMany(bucket => bucket.Sessions).ToArray()));
         if (workspaces.Count > 0)
         {
             // Folding the heading takes the groups with it: they are what it is a heading over, and a folded
@@ -223,21 +266,21 @@ public partial class ChatSidebar : UserControl
             // A workspace the user named keeps its group with nothing in it; every other bucket is a reading of the
             // sessions that fill it, and an empty reading has nothing to show.
             if (bucket.Sessions.Length == 0 && !bucket.Registered) return;
-            ConversationList.Children.Add(BuildGroupHeader(bucket, bucket.Sessions));
-            // Collapsed means the rows are not built at all. The list is destroyed on every repaint anyway, so
-            // hiding them with IsVisible would leave their height in the scroll extent and a folded sidebar that
-            // still scrolls like an open one — and every accessor that counts rows would be counting a lie. The
-            // placeholder goes with them for the same reason: a folded group shows neither.
+            rows.Add(new GroupHeaderRow(bucket, bucket.Sessions));
+            // Collapsed means the rows are omitted from the flat source completely. Hiding them with IsVisible would
+            // leave their height in the scroll extent and a folded sidebar that still scrolls like an open one — and
+            // every accessor that counts rows would be counting a lie. The placeholder goes with them for the same
+            // reason: a folded group shows neither.
             if (IsGroupCollapsed(bucket.Key)) return;
             if (bucket.Sessions.Length == 0)
             {
-                ConversationList.Children.Add(BuildEmptyGroupNotice(bucket));
+                rows.Add(new EmptyGroupRow(bucket));
                 return;
             }
 
             foreach (var summary in bucket.Sessions)
             {
-                ConversationList.Children.Add(BuildSessionRow(summary, openId, bucket.Depth));
+                rows.Add(new SessionItemRow(summary, openId, bucket.Depth, bucket.Key));
             }
         }
 
@@ -247,14 +290,14 @@ public partial class ChatSidebar : UserControl
         // list (a group exists here only with a session in it or a designation behind it).
         if (live.Length == 0 && workspaces.Count == 0)
         {
-            ConversationList.Children.Add(new TextBlock
-            {
-                Text = query.Length == 0 ? HubStrings.Get("NoConversations") : HubStrings.Get("NoSearchResults"),
-                Classes = { "muted" },
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(12, 6),
-            });
+            rows.Add(new EmptyListRow(query.Length == 0
+                ? HubStrings.Get("NoConversations")
+                : HubStrings.Get("NoSearchResults")));
         }
+
+        _sidebarRows = rows;
+        _layoutPendingForCheck = true;
+        ConversationList.ItemsSource = rows;
     }
 
     private void UpdateIdleScrollThumb()
@@ -324,7 +367,7 @@ public partial class ChatSidebar : UserControl
         Classes = { "session-empty" },
         TextWrapping = TextWrapping.Wrap,
         // Aligns directly beneath the workspace header label (depth * 10 + 10 toggle margin + 2 frame + 10 arrow + 8 gap).
-        Margin = new Thickness(bucket.Depth * 10 + 30, 1, 16, 3),
+        Margin = new Thickness(bucket.Depth * 10 + 30, 1, 16, 5),
     };
 
     /// <summary>
@@ -347,7 +390,7 @@ public partial class ChatSidebar : UserControl
             Background = Brushes.Transparent,
             // One indent step per level, so the heading and the groups under it are one shape rather than a
             // list of names that happen to be related.
-            Margin = new Thickness(bucket.Depth * 10, bucket.Depth == 0 ? 6 : 4, 0, 2),
+            Margin = new Thickness(bucket.Depth * 10, bucket.Depth == 0 ? 6 : 4, 0, 4),
         };
         row.Classes.Add("group-row");
         // Every group header wears a full-row hover plate so its left label and right hover actions stay visually tied.
@@ -425,11 +468,9 @@ public partial class ChatSidebar : UserControl
         };
         row.Children.Add(toggle);
 
-        var items = GroupMenuItems(bucket);
-        if (items.Count > 0)
+        if (bucket.WorkspaceRoot is { Length: > 0 })
         {
-            var menu = new MenuFlyout();
-            foreach (var item in items) menu.Items.Add(item);
+            Func<MenuFlyout> buildMenu = () => BuildGroupMenu(bucket);
             var menuButton = new Button
             {
                 Content = HubActionIcon.More(),
@@ -437,29 +478,28 @@ public partial class ChatSidebar : UserControl
                 Height = 26,
                 Margin = new Thickness(0, 0, 4, 0),
                 Classes = { "sidebar-action" },
+                // Held as a lazy factory on the button so off-screen / unclicked rows never allocate MenuItems,
+                // while checks can still resolve and drive the exact flyout.
+                Tag = buildMenu,
             };
             menuButton.Classes.Add("group-menu");
             ToolTip.SetTip(menuButton, HubStrings.Get("WorkspaceActions"));
             menuButton.Click += (_, _) =>
             {
-                foreach (var item in items.Where(item => Equals(item.Tag, "reveal")))
-                    FileRevealMenu.Refresh(item, bucket.WorkspaceRoot, directory: true);
+                var menu = buildMenu();
                 _openGroupMenu = menu;
                 menu.ShowAt(menuButton);
             };
-            // Held on the button like the row menu's: a flyout nobody can reach from the object graph is a menu
-            // no assertion can prove exists.
-            menuButton.Tag = menu;
             Grid.SetColumn(menuButton, 1);
             row.Children.Add(menuButton);
         }
 
         // A named workspace group starts a session there. The Workspace heading has no directory of its own, so
         // its ＋ offers every way to add a workspace in one place; the plain-chat group stays directory-free.
-        var workspaceAddItems = bucket.Key == SessionGroupKey.Workspaces ? WorkspaceAddMenuItems() : null;
+        var hasWorkspaceAddMenu = bucket.Key == SessionGroupKey.Workspaces && WorkspaceAddActionCount() > 1;
         string? newTip = bucket.Key switch
         {
-            SessionGroupKey.Workspaces => workspaceAddItems is { Count: > 1 }
+            SessionGroupKey.Workspaces => hasWorkspaceAddMenu
                 ? "GroupAddWorkspaceTip"
                 : "GroupNewWorkspaceTip",
             SessionGroupKey.Recent => "GroupNewChatTip",
@@ -491,13 +531,13 @@ public partial class ChatSidebar : UserControl
             if (bucket.Key == SessionGroupKey.Workspaces)
             {
                 newButton.Name = "NewWorkspaceButton";
-                if (workspaceAddItems is { Count: > 1 })
+                if (hasWorkspaceAddMenu)
                 {
-                    var addMenu = new MenuFlyout();
-                    foreach (var item in workspaceAddItems) addMenu.Items.Add(item);
-                    newButton.Tag = addMenu;
+                    Func<MenuFlyout> buildAddMenu = BuildWorkspaceAddMenu;
+                    newButton.Tag = buildAddMenu;
                     newButton.Click += (_, _) =>
                     {
+                        var addMenu = buildAddMenu();
                         _openGroupMenu = addMenu;
                         addMenu.ShowAt(newButton);
                     };
@@ -520,6 +560,30 @@ public partial class ChatSidebar : UserControl
         }
 
         return row;
+    }
+
+    private int WorkspaceAddActionCount()
+        => (OpenFolderRequested is not null ? 1 : 0)
+           + (WorkspaceProjectsRequested is not null ? 1 : 0)
+           + (CloneRepositoryRequested is not null ? 1 : 0);
+
+    private MenuFlyout BuildWorkspaceAddMenu()
+    {
+        var menu = new MenuFlyout();
+        foreach (var item in WorkspaceAddMenuItems()) menu.Items.Add(item);
+        return menu;
+    }
+
+    private MenuFlyout BuildGroupMenu(SessionBucket bucket)
+    {
+        var menu = new MenuFlyout();
+        foreach (var item in GroupMenuItems(bucket))
+        {
+            if (Equals(item.Tag, "reveal"))
+                FileRevealMenu.Refresh(item, bucket.WorkspaceRoot, directory: true);
+            menu.Items.Add(item);
+        }
+        return menu;
     }
 
     /// <summary>
@@ -666,13 +730,17 @@ public partial class ChatSidebar : UserControl
 
     private async System.Threading.Tasks.Task ArchiveWorkspaceAsync(SessionBucket bucket)
     {
+        // Resolve the full workspace target set before confirming so a search filter cannot under-report
+        // how many sessions will be archived, and execute against that exact batch after confirmation.
+        var targetIds = _chat.WorkspaceArchiveTargetIds(bucket.WorkspaceRoot, archived: true);
+        if (targetIds.Length == 0) return;
         var confirmation = await HubDialog.ShowAsync(GetOwner(),
             HubStrings.Get("ArchiveWorkspace"),
             string.Format(CultureInfo.CurrentCulture, HubStrings.Get("ArchiveWorkspaceConfirmFormat"),
-                bucket.Label, bucket.Sessions.Length),
+                bucket.Label, targetIds.Length),
             HubDialogButtons.YesNo);
         if (confirmation != HubDialogResult.Yes) return;
-        var archived = _chat.ArchiveWorkspace(bucket.WorkspaceRoot, true);
+        var archived = _chat.ArchiveSessions(targetIds, archived: true);
         if (archived > 0)
         {
             StatusReporter?.Invoke(UserFeedback.Success(string.Format(CultureInfo.CurrentCulture,
@@ -723,7 +791,7 @@ public partial class ChatSidebar : UserControl
         {
             CornerRadius = new CornerRadius(6),
             // Aligns session titles directly under their parent group label while keeping a natural 12px pill inset.
-            Margin = new Thickness(depth * 10 + 18, 0, 0, 0),
+            Margin = new Thickness(depth * 10 + 18, 0, 0, 2),
         };
         row.Classes.Add("session-row");
         row.Classes.Set("active", summary.Id == activeId);
@@ -766,6 +834,30 @@ public partial class ChatSidebar : UserControl
         menuButton.Classes.Add("session-menu");
         ToolTip.SetTip(menuButton, HubStrings.Get("ConversationActions"));
 
+        Func<MenuFlyout> buildMenu = () => BuildSessionMenu(summary, title);
+        menuButton.Click += (_, _) => buildMenu().ShowAt(menuButton);
+        menuButton.Tag = buildMenu;
+
+        layout.Children.Add(item);
+        // The status slot: at most one mark, always a child of this row's Grid and never of the session Button —
+        // a mark nested in the button's content floats against the title and drifts with its length, which is how
+        // the old shield badge lost its place. The order is the whole scheme: a decision owed outranks a reply
+        // arriving, which outranks a session waiting for an answer slot; an idle row carries nothing at all.
+        if (summary.PendingApprovals > 0) layout.Children.Add(BuildApprovalDot(summary));
+        else if (_chat.IsRunning(summary.Id)) layout.Children.Add(BuildThinkingGlyph());
+        else if (_chat.IsWakeQueued(summary.Id)) layout.Children.Add(BuildQueuedDot());
+        else if (summary.SpawnedState is { } spawnedState)
+            if (BuildSpawnStateGlyph(spawnedState) is { } spawnedGlyph) layout.Children.Add(spawnedGlyph);
+
+        Grid.SetColumn(menuButton, 2);
+        layout.Children.Add(menuButton);
+        row.Child = layout;
+        row.Tag = summary.Id;
+        return row;
+    }
+
+    private MenuFlyout BuildSessionMenu(ConversationSummary summary, string title)
+    {
         var menu = new MenuFlyout();
 
         var archiveItem = new MenuItem
@@ -814,25 +906,7 @@ public partial class ChatSidebar : UserControl
         deleteItem.Click += async (_, _) => await ConfirmDeleteConversationAsync(summary);
         menu.Items.Add(deleteItem);
 
-        menuButton.Click += (_, _) => menu.ShowAt(menuButton);
-        menuButton.Tag = menu;
-
-        layout.Children.Add(item);
-        // The status slot: at most one mark, always a child of this row's Grid and never of the session Button —
-        // a mark nested in the button's content floats against the title and drifts with its length, which is how
-        // the old shield badge lost its place. The order is the whole scheme: a decision owed outranks a reply
-        // arriving, which outranks a session waiting for an answer slot; an idle row carries nothing at all.
-        if (summary.PendingApprovals > 0) layout.Children.Add(BuildApprovalDot(summary));
-        else if (_chat.IsRunning(summary.Id)) layout.Children.Add(BuildThinkingGlyph());
-        else if (_chat.IsWakeQueued(summary.Id)) layout.Children.Add(BuildQueuedDot());
-        else if (summary.SpawnedState is { } spawnedState)
-            if (BuildSpawnStateGlyph(spawnedState) is { } spawnedGlyph) layout.Children.Add(spawnedGlyph);
-
-        Grid.SetColumn(menuButton, 2);
-        layout.Children.Add(menuButton);
-        row.Child = layout;
-        row.Tag = summary.Id;
-        return row;
+        return menu;
     }
 
     private async System.Threading.Tasks.Task ConfirmDeleteConversationAsync(ConversationSummary summary)

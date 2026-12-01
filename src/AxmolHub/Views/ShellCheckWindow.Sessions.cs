@@ -678,6 +678,48 @@ internal sealed class ShellSessionsChecks
               && sidebar.SessionRowCountForCheck == 0
               && sidebar.EmptyListNoticeForCheck == HubStrings.Get("NoConversations"),
             "自检清理：工作区全部移除后只剩空的 Workspace 根节点，全局「还没有对话。」重新出现");
+
+        // ── Virtualization: both sidebar and archived sessions realize only viewport rows under overflow ──
+        var virtualIds = new List<string>(80);
+        for (var i = 0; i < 80; i++)
+        {
+            var created = chat.StartConversation();
+            chat.SeedTurnForCheck(created.Id, $"虚拟化测试会话 {i + 1}");
+            virtualIds.Add(created.Id);
+        }
+        sidebar.Reload();
+        shell.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+        var sidebarRealized = sidebar.RealizedRowCountForCheck;
+        var sidebarTotal = sidebar.TotalRowCountForCheck;
+        Check(sidebar.UsesVirtualizingPanelForCheck
+              && sidebarTotal >= 80
+              && sidebarRealized > 0
+              && sidebarRealized < sidebarTotal,
+            "侧栏会话列表启用虚拟化，溢出时仅实例化视口附近行（已实例化 " + sidebarRealized + " / 总行 " + sidebarTotal + "）");
+
+        foreach (var id in virtualIds) chat.SetArchived(id, true);
+        var archivedSettings = shell.OpenSettingsForCheck("archived")!;
+        shell.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+        var archivedRealized = archivedSettings.ArchivedSessionRealizedCountForCheck;
+        var archivedTotal = archivedSettings.ArchivedSessionRenderedCountForCheck;
+        var tailArchivedId = archivedSettings.ArchivedSessionRowIdsForCheck.Last();
+        Check(archivedSettings.ArchivedUsesVirtualizingPanelForCheck
+              && archivedTotal >= 80
+              && archivedRealized > 0
+              && archivedRealized < archivedTotal
+              && archivedSettings.RestoreArchivedSessionForCheck(tailArchivedId),
+            "已归档会话列表启用虚拟化，仅实例化视口附近行，且滚动到屏外项后仍能准确恢复对应会话（已实例化 "
+            + archivedRealized + " / 总行 " + archivedTotal + "）");
+        shell.CloseSettings();
+
+        chat.RestoreArchivedSessions();
+        foreach (var id in virtualIds) chat.DeleteConversation(id);
+        chat.PruneEmptyConversations();
+        sidebar.Reload();
+        shell.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
     }
 
     internal async Task CheckParallelRunsAsync(MainWindow shell, ChatPanel panel, ChatSidebar sidebar)

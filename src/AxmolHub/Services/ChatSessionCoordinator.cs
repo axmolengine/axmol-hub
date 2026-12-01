@@ -764,16 +764,28 @@ internal sealed partial class ChatSessionCoordinator
         return true;
     }
 
-    internal int ArchiveWorkspace(string? workspaceRoot, bool archived)
+    internal string[] WorkspaceArchiveTargetIds(string? workspaceRoot, bool archived)
     {
         var key = SessionGroupKey.Workspace(workspaceRoot);
-        if (key is null) return 0;
+        if (key is null) return [];
+
+        return _sessions.List()
+            .Where(summary => summary.Archived != archived
+                              && SessionGroupKey.Workspace(summary.WorkspaceRoot) == key)
+            .Select(summary => summary.Id)
+            .ToArray();
+    }
+
+    internal int ArchiveSessions(IEnumerable<string> conversationIds, bool archived)
+    {
+        var targets = new HashSet<string>(conversationIds, StringComparer.Ordinal);
+        if (targets.Count == 0) return 0;
 
         var changed = 0;
         foreach (var summary in _sessions.List())
         {
+            if (!targets.Contains(summary.Id)) continue;
             if (summary.Archived == archived) continue;
-            if (SessionGroupKey.Workspace(summary.WorkspaceRoot) != key) continue;
             if (archived) Execution.StopRunFor(summary.Id);
             if (!_sessions.TryUpdate(summary.Id, conversation => conversation.Archived = archived)) continue;
             if (archived) CloseIfActive(summary.Id);
@@ -783,6 +795,9 @@ internal sealed partial class ChatSessionCoordinator
         if (changed > 0) Execution.Changed?.Invoke();
         return changed;
     }
+
+    internal int ArchiveWorkspace(string? workspaceRoot, bool archived)
+        => ArchiveSessions(WorkspaceArchiveTargetIds(workspaceRoot, archived), archived);
 
     internal int RestoreArchivedSessions()
     {

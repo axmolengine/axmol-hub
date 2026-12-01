@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 // GetLogicalDescendants (not GetVisualDescendants) on purpose: the model section is read for a group that may
@@ -616,9 +617,54 @@ public partial class SettingsPage : UserControl
     internal string AffiliateDisclosureText => _affiliateTextForCheck;
 
     // ── Verification hooks for archived sessions under Archived sessions ──
-    /// <summary>Rendered row count currently in the list without forcing a rebuild, to prove off-category changes
+    /// <summary>Row count currently bound to the list without forcing a rebuild, to prove off-category changes
     /// do not rebuild hidden archived rows.</summary>
-    internal int ArchivedSessionRenderedCountForCheck => ArchivedSessionList.Children.OfType<Border>().Count();
+    internal int ArchivedSessionRenderedCountForCheck => _archivedRows.Count;
+    internal bool ArchivedUsesVirtualizingPanelForCheck => ArchivedSessionList.ItemsPanel?.Build() is VirtualizingStackPanel;
+    internal int ArchivedSessionRealizedCountForCheck
+    {
+        get
+        {
+            EnsureArchivedLayoutForCheck();
+            return ArchivedSessionList.GetRealizedContainers().Count();
+        }
+    }
+
+    private void EnsureArchivedLayoutForCheck(int? scrollToIndex = null)
+    {
+        if (_archivedLayoutPendingForCheck)
+        {
+            UpdateLayout();
+            _archivedLayoutPendingForCheck = false;
+        }
+
+        if (scrollToIndex is >= 0 && scrollToIndex.Value < _archivedRows.Count
+            && ArchivedSessionList.ContainerFromIndex(scrollToIndex.Value) is null)
+        {
+            ArchivedSessionList.ScrollIntoView(scrollToIndex.Value);
+            UpdateLayout();
+        }
+    }
+
+    private Border? ArchivedRowForCheck(string id)
+    {
+        var index = _archivedRows.FindIndex(row => string.Equals(row.Summary.Id, id, StringComparison.Ordinal));
+        if (index < 0) return null;
+        EnsureArchivedLayoutForCheck(index);
+        if (ArchivedSessionList.ContainerFromIndex(index) is ContentPresenter presenter)
+        {
+            if (presenter.Child is null) presenter.UpdateChild();
+            return presenter.Child as Border;
+        }
+        return ArchivedSessionList.ContainerFromIndex(index) as Border;
+    }
+
+    private static MenuFlyout? ResolveArchivedFlyout(Button button) => button.Tag switch
+    {
+        Func<MenuFlyout> build => build(),
+        MenuFlyout flyout => flyout,
+        _ => null,
+    };
 
     internal void SetArchivedFilterForCheck(string? scopeKey, string query = "")
     {
@@ -632,9 +678,7 @@ public partial class SettingsPage : UserControl
         get
         {
             RebuildArchivedSessions();
-            return ArchivedSessionList.Children.OfType<Border>()
-                .Select(row => row.Tag?.ToString() ?? "")
-                .ToArray();
+            return _archivedRows.Select(row => row.Summary.Id).ToArray();
         }
     }
 
@@ -650,9 +694,7 @@ public partial class SettingsPage : UserControl
     internal bool RestoreArchivedSessionForCheck(string id)
     {
         RebuildArchivedSessions();
-        var button = ArchivedSessionList.Children.OfType<Border>()
-            .Where(row => string.Equals(row.Tag?.ToString(), id, StringComparison.Ordinal))
-            .SelectMany(row => (row.Child as Grid)?.Children.OfType<Button>() ?? [])
+        var button = (ArchivedRowForCheck(id)?.Child as Grid)?.Children.OfType<Button>()
             .FirstOrDefault(candidate => Equals(candidate.Tag, ArchivedRowAction.Restore));
         if (button is null) return false;
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -673,10 +715,8 @@ public partial class SettingsPage : UserControl
     internal string? CopiedArchivedSessionIdForCheck(string id)
     {
         RebuildArchivedSessions();
-        var item = ArchivedSessionList.Children.OfType<Border>()
-            .Where(row => string.Equals(row.Tag?.ToString(), id, StringComparison.Ordinal))
-            .SelectMany(row => (row.Child as Grid)?.Children.OfType<Button>() ?? [])
-            .SelectMany(button => (button.Tag as MenuFlyout)?.Items.OfType<MenuItem>() ?? [])
+        var item = ((ArchivedRowForCheck(id)?.Child as Grid)?.Children.OfType<Button>() ?? [])
+            .SelectMany(button => ResolveArchivedFlyout(button)?.Items.OfType<MenuItem>() ?? [])
             .FirstOrDefault(candidate => string.Equals(candidate.Header?.ToString(), HubStrings.Get("CopyConversationId"), StringComparison.Ordinal));
         if (item is null) return null;
         string? copied = null;
@@ -699,9 +739,7 @@ public partial class SettingsPage : UserControl
     internal bool OpenArchivedSessionForCheck(string id)
     {
         RebuildArchivedSessions();
-        var button = ArchivedSessionList.Children.OfType<Border>()
-            .Where(row => string.Equals(row.Tag?.ToString(), id, StringComparison.Ordinal))
-            .SelectMany(row => (row.Child as Grid)?.Children.OfType<Button>() ?? [])
+        var button = (ArchivedRowForCheck(id)?.Child as Grid)?.Children.OfType<Button>()
             .FirstOrDefault(candidate => Equals(candidate.Tag, ArchivedRowAction.Open));
         if (button is null) return false;
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

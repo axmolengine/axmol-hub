@@ -724,6 +724,8 @@ public sealed partial class ChatWorkspace : IDisposable
     /// sessions, the group does not have to come back to exist: it stays listed and reads 「暂无会话」 until the
     /// draft is restored into it.
     /// </summary>
+    public string[] WorkspaceArchiveTargetIds(string? workspaceRoot, bool archived) => _sessions.WorkspaceArchiveTargetIds(workspaceRoot, archived);
+    public int ArchiveSessions(IEnumerable<string> conversationIds, bool archived) => _sessions.ArchiveSessions(conversationIds, archived);
     public int ArchiveWorkspace(string? workspaceRoot, bool archived) => _sessions.ArchiveWorkspace(workspaceRoot, archived);
     /// <summary>
     /// Brings every archived session back at once, and answers how many. The sidebar's archived group has one

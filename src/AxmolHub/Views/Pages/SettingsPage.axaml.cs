@@ -307,6 +307,7 @@ public partial class SettingsPage : UserControl
             row.IsChecked = shown;
             pane.IsVisible = shown;
         }
+        DetailScroll.IsVisible = key != "archived";
 
         if (key == "permission")
         {
@@ -322,9 +323,9 @@ public partial class SettingsPage : UserControl
             RebuildArchivedSessions();
         }
 
-        // Every group shares the one detail scroll, so an offset left over from the bottom of a long provider
-        // list would open the next group somewhere in its middle.
+        // Every group starts from its own top rather than inheriting a scrolled offset from the previous tab.
         DetailScroll.Offset = default;
+        ArchivedScroll.Offset = default;
     }
 
     private void RefreshGitHubPushSignIn()

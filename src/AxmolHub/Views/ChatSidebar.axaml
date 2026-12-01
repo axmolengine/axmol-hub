@@ -186,7 +186,13 @@
       <ScrollViewer x:Name="ConversationScrollViewer"
                     VerticalScrollBarVisibility="Visible">
         <!-- Keep group actions out of the scrollbar's hit area at every list height. -->
-        <StackPanel x:Name="ConversationList" Spacing="2" Margin="0,0,16,0" />
+        <ItemsControl x:Name="ConversationList" Margin="0,0,16,0">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <VirtualizingStackPanel />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+        </ItemsControl>
       </ScrollViewer>
       <Border x:Name="IdleScrollThumb" Width="4" Margin="0,2,3,2"
               HorizontalAlignment="Right"
