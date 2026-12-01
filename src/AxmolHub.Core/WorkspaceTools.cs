@@ -27,7 +27,7 @@ namespace AxmolHub.Core;
 /// <param name="RecordFrames">Where a captured frame is handed to the app so the result turn can carry it. The
 /// turn is written by the app, not by this class, and the call id never reaches a tool body — so the frame goes
 /// out through the request's own scope, which is one request and one conversation by construction.</param>
-/// <param name="Projects">The directories Hub also knows as registered Axmol game projects, so a workspace map can
+/// <param name="Projects">The directories Hub also knows as registered Axmol projects, so a workspace map can
 /// state that attribute. Null in a build with no snapshot, which the map reads as "nothing extra is known" rather
 /// than as "this is not a project" — the two are different claims and only one of them is this build's to make.</param>
 /// <param name="Web">The host's side of an outbound fetch: the setting that allows it and the socket that makes it.

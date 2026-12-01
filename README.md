@@ -4,7 +4,7 @@
 
 [English](README.md) | [简体中文](README_CN.md) · [AtomGit mirror](https://atomgit.com/simdsoft/axmol-hub)
 
-Axmol Hub is a desktop app for general-purpose AI-assisted programming and Axmol engine, project, and toolchain management. Read and edit code, run commands, or build C++ and Lua games in one place — on Windows, Linux, and macOS.
+Axmol Hub is a desktop app for general-purpose AI-assisted programming and Axmol engine, project, and toolchain management. Read and edit code, run commands, or build C++ and Lua games and apps in one place — on Windows, Linux, and macOS.
 
 [![Powered by OrcaRouter](https://img.shields.io/badge/Powered_by-OrcaRouter-2563eb)](https://www.orcarouter.ai/ref/ref_e3b6a1445aa97ab3c359)
 
@@ -52,7 +52,7 @@ Axmol Hub is a desktop app for general-purpose AI-assisted programming and Axmol
 - **Build and toolchains** — detect and prepare development tools; build, run, and deploy through Axmol's CLI.
 - **Settings and logs** — configure AI providers, language, directories, and editor; view build and run logs in-app.
 
-Game targets include desktop, Android, WebAssembly, and Apple mobile platforms, depending on the host OS and engine version. UWP / Xbox support is limited; signing and device deployment require platform-specific tools.
+Build targets include desktop, Android, WebAssembly, and Apple mobile platforms, depending on the host OS and engine version. UWP / Xbox support is limited; signing and device deployment require platform-specific tools.
 
 ## Quick start
 

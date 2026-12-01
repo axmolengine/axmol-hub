@@ -337,7 +337,7 @@ internal static class ChatTools
                     project.BuildStatus,
                 }))),
                 Options(ToolNames.ProjectList,
-                    "List the Axmol game projects registered in Hub — each one is a workspace with a locked engine "
+                    "List the Axmol projects registered in Hub — each one is a workspace with a locked engine "
                     + "version and a build target. A workspace is any directory, so being a project only adds those "
                     + "attributes.")),
             AIFunctionFactory.Create(

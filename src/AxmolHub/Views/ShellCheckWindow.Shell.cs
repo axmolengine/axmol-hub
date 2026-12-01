@@ -1689,16 +1689,16 @@ internal sealed class ShellLayoutChecks
             "从状态条取消之后，浮层底下那条变更真的停了（实际 " + underOverlay?.State + "）");
         TaskQueue.Instance.ClearForCheck();
 
-        // 「运行不是任务」read as two facts: after Hub records the game it launched, the gate is still empty
-        // and the list has no row for it; and when that game is holding its own output directory, a rebuild
+        // 「运行不是任务」read as two facts: after Hub records the app it launched, the gate is still empty
+        // and the list has no row for it; and when that app is holding its own output directory, a rebuild
         // answers with a sentence the user can act on instead of the compiler's sharing-violation text.
         // A fixture project rather than one out of state: the suite has moved to a scratch data root by now and
-        // has no registered project to hand, and the rule under test needs only the path a game was started
+        // has no registered project to hand, and the rule under test needs only the path an app was started
         // for — the refusal happens before the target picker, so no artifact is touched either way.
         var heldProject = new ProjectEntry { Name = "fixture-running", Path = Path.Combine(scratchRoot, "fixture-running") };
         Directory.CreateDirectory(heldProject.Path);
         shell.Workspace.SelectedProject = heldProject;
-        shell.Workspace.RememberGameForCheck(heldProject.Path, Environment.ProcessId);
+        shell.Workspace.RememberAppForCheck(heldProject.Path, Environment.ProcessId);
         Check(!shell.Workspace.IsBusy && TaskQueue.Instance.ActiveCount == 0,
             "游戏跑着的时候闸是空的，运行也不占任务列表");
 
@@ -1723,7 +1723,7 @@ internal sealed class ShellLayoutChecks
         Check(blockerText.Contains(HubTexts.Get("ProjectStillRunning", HubStrings.Language), StringComparison.Ordinal)
               && failedRed && nextWasWorking && IsToken(shell.StatusDot.Fill, "Hub.Success"),
             "构建预检失败时红点与错误同时出现，新操作转为琥珀黄，成功后恢复绿色（" + blockerText + "）");
-        shell.Workspace.ForgetGamesForCheck();
+        shell.Workspace.ForgetAppsForCheck();
         shell.Workspace.SelectedProject = null;
         // The failure opened the drawer, as it should — and the geometry cells downstream measure the shell
         // with it closed. Leave the surface as it was found rather than as the last press left it.

@@ -115,7 +115,7 @@ pwsh installer/Sign-DevBuild.ps1
 dotnet run --project src/AxmolHub.Cli -- <动词> [参数]
 ```
 
-只构建 Hub 时用本机 .NET SDK；它**不会**被当作游戏构建工具链。游戏所需工具由引擎自己的 `setup.ps1` 准备。
+只构建 Hub 时用本机 .NET SDK；它**不会**被当作 Axmol 项目构建工具链。项目所需工具由引擎自己的 `setup.ps1` 准备。
 
 ## 运行期验收开关
 

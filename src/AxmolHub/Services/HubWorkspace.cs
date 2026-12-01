@@ -59,11 +59,11 @@ public sealed partial class HubWorkspace : IDisposable
     private PlatformBuildService.WebPreview? _webPreview;
     private string? _webPreviewProjectPath;
     /// <summary>
-    /// The pid of a game Hub launched, per project path — and the only thing kept about a process it does not
+    /// The pid of an app Hub launched, per project path — and the only thing kept about a process it does not
     /// own. It answers two questions and nothing else: did it die on contact, and is it still holding the
     /// output directory a rebuild wants to write into.
     /// </summary>
-    private readonly Dictionary<string, int> _launchedGames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _launchedApps = new(StringComparer.OrdinalIgnoreCase);
     private readonly TaskCompletionSource _engineIndexReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>
@@ -1138,7 +1138,7 @@ public sealed partial class HubWorkspace : IDisposable
 
         var project = requested ?? SelectedProject;
         if (project is null || !CheckProjectDirectory(project)) return;
-        if (_launchedGames.TryGetValue(project.Path, out var pid) && ProcessRunner.IsRunning(pid))
+        if (_launchedApps.TryGetValue(project.Path, out var pid) && ProcessRunner.IsRunning(pid))
         {
             await ReportFailureAsync(new InvalidOperationException("ProjectStillRunning"));
             return;
@@ -1211,7 +1211,7 @@ public sealed partial class HubWorkspace : IDisposable
         await ExecuteAsync("Delete project", async token =>
         {
             var directoryExists = ValidateProjectDeletePath(project);
-            if (_launchedGames.TryGetValue(project.Path, out var pid) && ProcessRunner.IsRunning(pid))
+            if (_launchedApps.TryGetValue(project.Path, out var pid) && ProcessRunner.IsRunning(pid))
                 throw new InvalidOperationException(HubStrings.Get("ProjectStillRunning"));
             if (PathEquals(_webPreviewProjectPath, project.Path))
                 throw new InvalidOperationException(HubStrings.Get("StopProjectPreviewFirst"));
@@ -1244,7 +1244,7 @@ public sealed partial class HubWorkspace : IDisposable
     {
         if (IsBusy) throw new InvalidOperationException(HubStrings.Get("DeepLinkBusy"));
         ValidateProjectDeletePath(project);
-        if (_launchedGames.TryGetValue(project.Path, out var pid) && ProcessRunner.IsRunning(pid))
+        if (_launchedApps.TryGetValue(project.Path, out var pid) && ProcessRunner.IsRunning(pid))
             throw new InvalidOperationException(HubStrings.Get("ProjectStillRunning"));
         if (PathEquals(_webPreviewProjectPath, project.Path))
             throw new InvalidOperationException(HubStrings.Get("StopProjectPreviewFirst"));
@@ -1356,11 +1356,11 @@ public sealed partial class HubWorkspace : IDisposable
 
         if (!CheckProjectDirectory(selected)) return;
 
-        // A running game holds its own output directory open, so a rebuild started now would fail in a minute
+        // A running app holds its own output directory open, so a rebuild started now would fail in a minute
         // with a Windows sharing-conflict sentence from inside the compiler. Hub launched that process, so it
         // says which file is really the reason — and says it before asking for a target, not after the user
         // has answered a dialog for nothing.
-        if (_launchedGames.TryGetValue(selected.Path, out var gamePid) && ProcessRunner.IsRunning(gamePid))
+        if (_launchedApps.TryGetValue(selected.Path, out var appPid) && ProcessRunner.IsRunning(appPid))
         {
             await ReportFailureAsync(new InvalidOperationException("ProjectStillRunning"));
             return;
@@ -1470,8 +1470,8 @@ public sealed partial class HubWorkspace : IDisposable
     }
 
     /// <summary>
-    /// Launch the game. This is neither a task nor an operation: no row, no gate, nothing to cancel, no exit
-    /// code to report. The ruling was 「Hub 不做调试器」 — Hub starts the artifact and lets go — so a game left
+    /// Launch the app. This is neither a task nor an operation: no row, no gate, nothing to cancel, no exit
+    /// code to report. The ruling was 「Hub 不做调试器」 — Hub starts the artifact and lets go — so an app left
     /// running for an hour must not grey out a page, hold the exclusive slot, or turn "the user closed the
     /// window" into an error dialog. Two things stay Hub's own failures: the process that never came up, and
     /// the one that died on contact.
@@ -1512,7 +1512,7 @@ public sealed partial class HubWorkspace : IDisposable
                 {
                     UpdateTools(await DetectAsync(CancellationToken.None));
                     var pid = await _projects.LaunchAsync(project, engine);
-                    _launchedGames[project.Path] = pid;
+                    _launchedApps[project.Path] = pid;
                     RecordProjectActivity(project);
                     Log.Write($"{project.Name} launched (pid {pid}).");
                     SetTaskStatus(title, launchToken.Value, StatusPhase.Ready);
@@ -1583,7 +1583,7 @@ public sealed partial class HubWorkspace : IDisposable
                     onCommand: (_, _) => Dispatcher.UIThread.Post(() => RecordProjectActivity(project)));
                 if (result.ExitCode != 0)
                 {
-                    throw new InvalidOperationException($"Game exited with code {result.ExitCode}.");
+                    throw new InvalidOperationException($"Application exited with code {result.ExitCode}.");
                 }
                 launchRequested = true;
             });
@@ -1619,7 +1619,7 @@ public sealed partial class HubWorkspace : IDisposable
     }
 
     /// <summary>
-    /// A game that is gone after three seconds never got going; anything later is the user finishing play,
+    /// An app that is gone after three seconds never got going; anything later is the user closing it,
     /// which is not an event Hub reports. The pid is polled rather than waited on precisely because no handle
     /// is kept: Hub asked for a launch, not for a session.
     /// </summary>
@@ -1631,8 +1631,8 @@ public sealed partial class HubWorkspace : IDisposable
             return;
         }
 
-        _launchedGames.Remove(project.Path);
-        var sentence = string.Format(HubStrings.Get("GameExitedEarly"), project.Name);
+        _launchedApps.Remove(project.Path);
+        var sentence = string.Format(HubStrings.Get("AppExitedEarly"), project.Name);
         Log.Write(sentence);
         if (_displayedTaskToken == owner) SetStatus(sentence, StatusPhase.Error);
         if (!SuppressDialogs)

@@ -1,6 +1,6 @@
 # Axmol v2 LTS vs v3 Architecture and Migration
 
-Use the project's actual engine version, not training assumptions. The current version comes from `<core>/axmolver.h.in` (`core/` in v2, `axmol/` in v3), never from the top heading of `CHANGELOG.md`. Confirm the game's `CMakeLists.txt` and `cmake/modules/AXGameEngineSetup.cmake` select the matched tree before citing APIs.
+Use the project's actual engine version, not training assumptions. The current version comes from `<core>/axmolver.h.in` (`core/` in v2, `axmol/` in v3), never from the top heading of `CHANGELOG.md`. Confirm the project's `CMakeLists.txt` and `cmake/modules/AXGameEngineSetup.cmake` select the matched tree before citing APIs.
 
 Keep lookups narrow and index-first. Call `axmol_api_query` first to locate exact C++ declarations and Lua exports with `file:line`, then `fs_read` only the short line windows needed to confirm signatures or usage. Avoid root-wide `fs_list`/`fs_find`/`fs_grep` sweeps when `axmol_api_query` already identifies the file.
 
@@ -9,7 +9,7 @@ Keep lookups narrow and index-first. Call `axmol_api_query` first to locate exac
 1. **Core layout & includes**
    - v2: `core/` (`core/2d/Node.h`, `core/2d/Scene.h`, `core/2d/Camera.h`, `core/2d/Component.h`, `core/renderer/backend/ProgramManager.h`).
    - v3: `axmol/` (`axmol/scene/Node.h`, `axmol/scene/Scene.h`, `axmol/scene/Camera.h`, `axmol/scene/Component.h`, `axmol/renderer/ProgramManager.h`, `axmol/rhi/`).
-   - Game source assets/resources live in `Content/` in both v2 and v3 (never `Resources/`, which is only a packaged build output directory).
+   - Project source assets/resources live in `Content/` in both v2 and v3 (never `Resources/`, which is only a packaged build output directory).
    - Always use `ax::` and `AX_*` (never legacy `cocos2d::` or `CC_*`). Never wrap `ax::Ref`/`ax::Object` scene-graph nodes in `std::shared_ptr`/`std::unique_ptr`; use `::create()` with `retain()`/`release()` when held outside the scene graph.
    - Standard: v2 targets C++17/C++20; v3 targets C++23.
 

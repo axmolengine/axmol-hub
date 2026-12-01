@@ -1270,7 +1270,7 @@ internal static class AiToolsChecks
             Console.WriteLine("SKIP: no git on PATH — the map's git-sourced branch cannot be shown on this host.");
         }
 
-        // One text-level rule and no more: references are what a manifest states about itself. An Axmol game project is
+        // One text-level rule and no more: references are what a manifest states about itself. An Axmol project is
         // a CMake tree like any other, which is why the generic scanner needs no engine-shaped branch.
         var mapGame = Path.Combine(workspace, "map-game");
         Directory.CreateDirectory(Path.Combine(mapGame, "Classes"));

@@ -139,7 +139,7 @@ public partial class App : Application
     private const string AboutLicenseLabel = "License and Open Source Notices";
 
     private const string AboutTagline =
-        "Axmol Hub is the desktop workspace for Axmol game development: engines, projects, toolchains and an AI "
+        "Axmol Hub is the desktop workspace for Axmol development: engines, projects, toolchains and an AI "
         + "assistant in one place.";
 
     internal static string AboutWebsite =>

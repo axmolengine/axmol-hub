@@ -4,7 +4,7 @@
 
 [English](README.md) | [简体中文](README_CN.md) · [AtomGit 镜像](https://atomgit.com/simdsoft/axmol-hub)
 
-Axmol Hub 是一款支持 Windows、Linux 和 macOS 的桌面应用。你可以用内置的通用 AI 编程助手查看和修改代码、执行命令，也可以管理 Axmol 引擎、项目和工具链，构建 C++ 和 Lua 游戏。
+Axmol Hub 是一款支持 Windows、Linux 和 macOS 的桌面应用。你可以用内置的通用 AI 编程助手查看和修改代码、执行命令，也可以管理 Axmol 引擎、项目和工具链，构建 C++ 和 Lua 游戏与应用。
 
 [![Powered by OrcaRouter](https://img.shields.io/badge/Powered_by-OrcaRouter-2563eb)](https://www.orcarouter.ai/ref/ref_e3b6a1445aa97ab3c359)
 
@@ -52,7 +52,7 @@ Axmol Hub 是一款支持 Windows、Linux 和 macOS 的桌面应用。你可以�
 - **构建与工具链** — 检查并准备开发工具，再通过 Axmol CLI 构建、运行和部署项目。
 - **设置与日志** — 配置模型提供商、语言、目录和编辑器，在应用内查看构建和运行日志。
 
-游戏可面向桌面、Android、WebAssembly 和 Apple 移动平台，具体取决于运行 Hub 的操作系统和所用的引擎版本。对 UWP 和 Xbox 的支持有限。签名和部署到设备都需要相应平台的工具。
+项目可面向桌面、Android、WebAssembly 和 Apple 移动平台，具体取决于运行 Hub 的操作系统和所用的引擎版本。对 UWP 和 Xbox 的支持有限。签名和部署到设备都需要相应平台的工具。
 
 ## 快速开始
 

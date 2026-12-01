@@ -304,9 +304,9 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
 
     /// <summary>
     /// The waiting contract: start the target and answer with a process's exit code. <c>axmolhub-cli run</c>
-    /// uses it because a script piping the verb wants the number the game exited with, and every non-Windows
+    /// uses it because a script piping the verb wants the number the app exited with, and every non-Windows
     /// target uses it because there the command finishing <b>is</b> the answer — a deploy that returned 0 put
-    /// the app on the phone. The shell's 运行 is not in this set: it launches a Windows game with
+    /// the app on the phone. The shell's 运行 is not in this set: it launches a Windows app with
     /// <see cref="LaunchAsync"/> and lets go.
     /// </summary>
     public async Task<ProcessResult> RunAsync(ProjectEntry project, EngineEntry engine, CancellationToken cancellation = default,
@@ -325,7 +325,7 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
     }
 
     /// <summary>
-    /// Validate the artifact, prepare the runtime and hand the game over. Returns the pid of the process Hub
+    /// Validate the artifact, prepare the runtime and hand the app over. Returns the pid of the process Hub
     /// started and does not wait for it: pressing 运行 is not the start of a debugging session, and once the
     /// window is on screen Hub has no answer left to give back. The pid serves the two questions that stay
     /// honest — did it die on contact, and is it still holding the output directory a rebuild wants.
@@ -346,7 +346,7 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
         // artifact directory directly.
         await PrepareRuntime(Path.GetDirectoryName(executable)!, project.Configuration, target.Architecture, cancellation);
         // Launch detached, as if double-clicked: the exe's own AllocConsole gives it a real console with the
-        // log colors a direct launch has, and nothing is piped back — a game's output belongs to its own
+        // log colors a direct launch has, and nothing is piped back — an app's output belongs to its own
         // console or its own log file. FileUtils treats the working directory as the resource root, so Content
         // is stated explicitly and the launch location does not affect resource resolution.
         return runner.StartDetached(executable, Path.Combine(Path.GetDirectoryName(executable)!, "Content"));

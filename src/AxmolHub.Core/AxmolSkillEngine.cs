@@ -170,7 +170,7 @@ public static class AxmolSkillEngine
             var revText = revisionId is not null ? $" (rev {revisionId})" : "";
             var text = $"Matched {(hasEmbedded ? "embedded" : "registered")} candidate: {source.Full}\n"
                 + $"Axmol {headerVersion}{revText}; core: {core}/; project: {projectType}{targetSuffix}.{warning}\n"
-                + "This locates a source by project layout or lock, not by evaluating CMake. Confirm the game's engine setup selects it before citing APIs.";
+                + "This locates a source by project layout or lock, not by evaluating CMake. Confirm the project's engine setup selects it before citing APIs.";
             return new(
                 hasEmbedded ? AxmolEngineStatus.MatchedEmbedded : AxmolEngineStatus.MatchedRegistered,
                 text,
@@ -188,7 +188,7 @@ public static class AxmolSkillEngine
             or InvalidOperationException or KeyNotFoundException or NotSupportedException)
         {
             return new(AxmolEngineStatus.InvalidMetadata,
-                "Missing or invalid project/engine metadata. Select an Axmol game project with a readable lock or .axproj and version header.");
+                "Missing or invalid project/engine metadata. Select an Axmol project with a readable lock or .axproj and version header.");
         }
     }
 
@@ -225,7 +225,7 @@ public static class AxmolSkillEngine
 }
 
 /// <summary>Builds a compact, deterministic Axmol workspace digest injected into Plan/Agent system prompts only when
-/// the active workspace is a recognized Axmol game project or engine checkout.</summary>
+/// the active workspace is a recognized Axmol project or engine checkout.</summary>
 public static class AxmolProjectDigest
 {
     public static string Build(WorkspaceToolScope scope)
@@ -237,8 +237,8 @@ public static class AxmolProjectDigest
             return "";
 
         const string header = "\n\n# Axmol workspace context\n"
-            + "- Cross-platform game code: Axmol is a cross-platform game engine. Keep gameplay, scenes, input, rendering, and asset loading in shared C++/Lua using the project's Axmol APIs. A build target alone does not justify platform-specific code in shared gameplay. For a genuinely platform-specific need, check existing engine and project support first, then isolate any necessary glue in the platform entry point or an adapter. Verify gameplay through real input and rendered output, not a test-only platform bridge.\n"
-            + "- Game builds: read `axmol-build-cmake` via `axmol_skill_read` first. Use `axmol -v` as the only CLI availability check; confirm the project's engine before running `axmol -p <target>` and let 1kiss provision managed dependencies instead of probing individual tools on PATH.\n";
+            + "- Cross-platform Axmol code: Axmol is a cross-platform engine. Keep application logic, scenes, input, rendering, and asset loading in shared C++/Lua using the project's Axmol APIs. A build target alone does not justify platform-specific code in shared logic. For a genuinely platform-specific need, check existing engine and project support first, then isolate any necessary glue in the platform entry point or an adapter. Verify behavior through real input and rendered output, not a test-only platform bridge.\n"
+            + "- Project builds: read `axmol-build-cmake` via `axmol_skill_read` first. Use `axmol -v` as the only CLI availability check; confirm the project's engine before running `axmol -p <target>` and let 1kiss provision managed dependencies instead of probing individual tools on PATH.\n";
 
         if (!resolution.IsMatched)
         {
@@ -265,8 +265,8 @@ public static class AxmolProjectDigest
         return header
             + $"- Source ({kindLabel}): {resolution.EngineRoot}\n"
             + $"- Engine: Axmol {resolution.Version}{rev} — {series}; project: {resolution.ProjectType}{target}.{warning}\n"
-            + "- Project assets: Axmol v2/v3 game projects store source resources/assets in Content/ (not Resources/; Resources/ only appears in packaged build outputs).\n"
-            + "- Version rule: always cite the version from <core>/axmolver.h.in above, never the top heading of CHANGELOG.md. For game projects, still confirm CMakeLists.txt / AXGameEngineSetup.cmake selects this tree.\n"
+            + "- Project assets: Axmol v2/v3 projects store source resources/assets in Content/ (not Resources/; Resources/ only appears in packaged build outputs).\n"
+            + "- Version rule: always cite the version from <core>/axmolver.h.in above, never the top heading of CHANGELOG.md. For Axmol projects, still confirm CMakeLists.txt / AXGameEngineSetup.cmake selects this tree.\n"
             + $"- Workflows: call axmol_skill_read with one of [{AxmolSkillCatalog.DigestList()}] for task-specific v2/v3 rules.\n"
             + "- Fast lookup: call axmol_api_query BEFORE broad fs_grep/fs_find sweeps to locate C++ declarations and Lua bindings with exact file:line, then verify only the short needed windows with fs_read.";
     }

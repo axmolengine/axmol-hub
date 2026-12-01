@@ -27,7 +27,7 @@ The embedded browser uses `Avalonia.Controls.WebView` (MIT) with host-provided e
 
 On Linux, `axmolhub-portal-helper` links at build time against GIO/GLib and PipeWire development headers and at run time against the host's PipeWire client library. It does not bundle PipeWire, the XDG desktop portal or a desktop backend. Those host components remain subject to their own licenses.
 
-Axmol engines, development tools, and SDKs are separate from Hub's bundled application dependencies. Downloads are specified in `manifests/`; their original licenses and notices remain with the downloaded components. MSVC, Windows and Android SDKs, OpenJDK, Gradle, and Apple Xcode/SDKs remain subject to their own terms. Hub's MIT license does not relicense them. Games created with Hub must retain the notices required by their engine and dependencies.
+Axmol engines, development tools, and SDKs are separate from Hub's bundled application dependencies. Downloads are specified in `manifests/`; their original licenses and notices remain with the downloaded components. MSVC, Windows and Android SDKs, OpenJDK, Gradle, and Apple Xcode/SDKs remain subject to their own terms. Hub's MIT license does not relicense them. Applications created with Hub must retain the notices required by their engine and dependencies.
 
 ## Artwork
 

@@ -1,6 +1,6 @@
 namespace AxmolHub.Core;
 
-/// <summary>A directory Hub knows more about than a folder: an Axmol game project registered in Hub, with the
+/// <summary>A directory Hub knows more about than a folder: an Axmol project registered in Hub, with the
 /// engine it was created against and the target it builds for. It is a <b>workspace with attributes</b>, not a
 /// different kind of place, which is why the map reports it as one line on the workspace rather than as its own
 /// subject.</summary>
@@ -9,7 +9,7 @@ public sealed record WorkspaceProject(string Path, string Name, string EngineVer
 
 /// <summary>
 /// What one directory <i>is</i>, in the dozen lines a model needs before it reads any file: whether this is a
-/// workspace Hub also knows as a game project, whether it is a git repository and on what, which build units it
+/// workspace Hub also knows as an Axmol project, whether it is a git repository and on what, which build units it
 /// holds and how they reference each other, what each top-level directory contains, and what the scan did not
 /// look at.
 ///

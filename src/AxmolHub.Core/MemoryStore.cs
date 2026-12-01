@@ -6,9 +6,9 @@ namespace AxmolHub.Core;
 /// Whose memory this is: the directory this session works in, or the user across directories.
 ///
 /// <para>The one is called <b>Workspace</b> rather than Project because in Hub a project is not a different kind
-/// of place — an Axmol game project is a workspace with extra attributes (registered, engine locked, buildable).
+/// of place — an Axmol project is a workspace with extra attributes (registered, engine locked, buildable).
 /// Memory lives in the directory, whoever named it, and a scope named "project" made the model read this tool as
-/// though it wrote into the game project's own records.</para>
+/// though it wrote into the Axmol project's own records.</para>
 /// </summary>
 public enum MemoryScope
 {

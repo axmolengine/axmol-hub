@@ -521,9 +521,9 @@ internal sealed class ShellApprovalsChecks
                 "scope 的两个拼写在闸门上同档，大小写不参与判断，而认不出的拼写一起落到要批那一档");
 
             // The sandbox is a directory the user pointed at. Three lines of Chinese copy called it 工程 — the word
-            // Axmol Hub reserves for a game project registered in Hub — which reads as project-level trust the tier
+            // Axmol Hub reserves for an Axmol project registered in Hub — which reads as project-level trust the tier
             // table does not implement. Asserted on the zh column explicitly: in English the needle would be absent
-            // whatever the code did. The keys that really do mean a game project keep the word, which is why this
+            // whatever the code did. The keys that really do mean an Axmol project keep the word, which is why this
             // names its keys instead of scanning the table.
             Check(!HubTexts.Get("ToolApprovalAutoHint", HubTexts.ChineseLanguage).Contains("工程", StringComparison.Ordinal)
                   && !HubTexts.Get("TrustGrantsHint", HubTexts.ChineseLanguage).Contains("工程", StringComparison.Ordinal)
