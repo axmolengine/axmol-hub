@@ -340,10 +340,19 @@
             <ComboBoxItem Tag="custom" />
           </ComboBox>
 
-          <TextBlock Text="{DynamicResource CustomDownloadSource}" FontWeight="SemiBold"
-                     Margin="0,12,0,0" />
-          <TextBox x:Name="CustomDownloadSourceBox" />
-          <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource CustomDownloadSourceHint}" />
+          <!-- Shown only while Custom is selected; built-in sources need no URL field. -->
+          <StackPanel x:Name="CustomDownloadSourcePanel" Spacing="6" Margin="0,10,0,0" IsVisible="False">
+            <TextBlock Text="{DynamicResource CustomDownloadSource}" FontWeight="SemiBold" />
+            <DockPanel>
+              <Button x:Name="ApplyCustomDownloadSourceButton" DockPanel.Dock="Right"
+                      Classes="compact" Margin="10,0,0,0"
+                      Content="{DynamicResource Apply}" />
+              <TextBox x:Name="CustomDownloadSourceBox" Margin="0"
+                       PlaceholderText="https://mirror.example.com" />
+            </DockPanel>
+            <TextBlock x:Name="CustomDownloadSourceStatus" Classes="muted" TextWrapping="Wrap" IsVisible="False" />
+            <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource CustomDownloadSourceHint}" />
+          </StackPanel>
         </StackPanel>
 
         <!-- ─────────────── Storage and projects ─────────────── -->

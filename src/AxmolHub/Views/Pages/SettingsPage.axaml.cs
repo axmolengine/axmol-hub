@@ -2,6 +2,7 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 // GetLogicalDescendants (not GetVisualDescendants) on purpose: the model section is read for a group that may
 // not be attached to a visual root yet, and the visual walk returns an empty collection in that case — which
@@ -144,8 +145,6 @@ public partial class SettingsPage : UserControl
 
         LanguagePicker.SelectionChanged += (_, _) => OnLanguageChanged();
         ThemePicker.SelectionChanged += (_, _) => OnThemeChanged();
-        // The custom URL is committed on focus loss rather than on every keystroke: each commit
-        // writes the settings file, and "typed half a URL" is not a state worth persisting.
         DownloadSourcePicker.SelectionChanged += (_, _) => OnDownloadSourceChanged();
         ToolApprovalPicker.SelectionChanged += (_, _) => OnToolApprovalChanged();
         DefaultSpeedTierPicker.SelectionChanged += (_, _) => OnDefaultSpeedTierChanged();
@@ -155,7 +154,14 @@ public partial class SettingsPage : UserControl
         RevokeAllTrustedCommandsButton.Click += (_, _) => RevokeAllTrustedCommands();
         RevokeAllTrustedComputerAppsButton.Click += (_, _) => RevokeAllTrustedComputerApps();
         UpdateChannelPicker.SelectionChanged += (_, _) => OnUpdateChannelChanged();
-        CustomDownloadSourceBox.LostFocus += (_, _) => OnCustomDownloadSourceChanged();
+        CustomDownloadSourceBox.TextChanged += (_, _) => OnCustomDownloadSourceTextChanged();
+        CustomDownloadSourceBox.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            e.Handled = true;
+            ApplyCustomDownloadSource();
+        };
+        ApplyCustomDownloadSourceButton.Click += (_, _) => ApplyCustomDownloadSource();
         ChooseDataDirectoryButton.Click += async (_, _) => await ChooseDataDirectoryAsync();
         ChooseProjectDirectoryButton.Click += async (_, _) => await ChooseProjectDirectoryAsync();
         OpenDataFolderButton.Click += (_, _) => _openFolder(_workspace.Store.Root);
@@ -203,6 +209,7 @@ public partial class SettingsPage : UserControl
         };
         DetachedFromVisualTree += (_, _) =>
         {
+            FinalizeDownloadSourceDraft();
             _chat.GitHubPushSignInChanged -= RefreshGitHubPushSignIn;
             UnhookUpdateService();
             UnhookMacSystemPermissions();
@@ -263,6 +270,11 @@ public partial class SettingsPage : UserControl
         if (!IsCategory(key))
         {
             key = DefaultCategory;
+        }
+
+        if (_selectedCategory == "engine" && key != "engine")
+        {
+            FinalizeDownloadSourceDraft();
         }
 
         _selectedCategory = key;
@@ -346,6 +358,8 @@ public partial class SettingsPage : UserControl
             SelectUpdateChannel(HubReleaseInfo.IsPrereleaseBuild ? UpdateChannels.Preview : _preferences.UpdateChannel);
             UpdateChannelPicker.IsEnabled = !HubReleaseInfo.IsPrereleaseBuild;
             CustomDownloadSourceBox.Text = _preferences.CustomDownloadSource ?? "";
+            SetCustomDownloadSourceStatus(false, "");
+            UpdateCustomDownloadSourceUi();
             DataLocation.Text = _workspace.Store.Root;
             DefaultProjectLocation.Text = _preferences.ProjectDirectory ?? HubStrings.Get("NotSelected");
 
@@ -455,42 +469,142 @@ public partial class SettingsPage : UserControl
     }
 
     /// <summary>
-    /// Commits a download-source change. Invalid custom input is refused **before** the preference is
-    /// written, and the UI is reverted: saving "custom" with a URL we can't use would make the next
-    /// install fail with an error the user has no way to connect back to this page.
+    /// Handles download-source selection changes. Built-in sources persist immediately and hide the custom
+    /// URL panel. Selecting <see cref="DownloadSources.CustomId"/> reveals the panel without modal popups or
+    /// snapping back: if a valid custom URL is already present it activates immediately; otherwise persistence
+    /// waits until the user enters a valid URL so an unusable custom source is never written to preferences.
     /// </summary>
     private void OnDownloadSourceChanged()
     {
         if (!_ready) return;
 
         var source = SelectedDownloadSource;
-        var custom = CustomText;
-        // The value must really have changed: Reload re-selects on every refresh, and SelectionChanged
-        // fires for that too (the WPF version's `preferencesReady` gate exists for the same reason).
-        if (source == _preferences.DownloadSource && custom == (_preferences.CustomDownloadSource ?? "")) return;
+        SetCustomDownloadSourceStatus(false, "");
 
-        if (TrySaveDownloadSource(source, custom)) return;
+        if (source == DownloadSources.CustomId)
+        {
+            UpdateCustomDownloadSourceUi();
+            var custom = CustomText;
+            if (DownloadSources.Validate(source, custom) is null)
+            {
+                if (source != _preferences.DownloadSource || custom != (_preferences.CustomDownloadSource ?? ""))
+                {
+                    SaveDownloadSource(source, custom);
+                }
 
-        _ready = false;
-        SelectDownloadSource(_preferences.DownloadSource);
-        _ready = true;
-    }
+                UpdateCustomDownloadSourceUi();
+            }
+            else
+            {
+                Dispatcher.UIThread.Post(() => CustomDownloadSourceBox.Focus());
+            }
 
-    private void OnCustomDownloadSourceChanged()
-    {
-        if (!_ready) return;
+            return;
+        }
 
-        var custom = CustomText;
-        if (custom == (_preferences.CustomDownloadSource ?? "")) return;
-        // While another source is selected the text is just a draft; committing it would save a
-        // preference that isn't in effect yet.
-        if (SelectedDownloadSource != DownloadSources.CustomId) return;
+        if (source != _preferences.DownloadSource)
+        {
+            SaveDownloadSource(source, _preferences.CustomDownloadSource);
+        }
 
-        if (TrySaveDownloadSource(SelectedDownloadSource, custom)) return;
-
+        // Discard any uncommitted custom draft when switching to a built-in source so re-selecting Custom
+        // later restores the last saved URL instead of a half-edited string.
         _ready = false;
         CustomDownloadSourceBox.Text = _preferences.CustomDownloadSource ?? "";
         _ready = true;
+        UpdateCustomDownloadSourceUi();
+    }
+
+    private void OnCustomDownloadSourceTextChanged()
+    {
+        if (!_ready) return;
+        SetCustomDownloadSourceStatus(false, "");
+        UpdateCustomDownloadSourceUi();
+    }
+
+    private void ApplyCustomDownloadSource()
+    {
+        if (!_ready || SelectedDownloadSource != DownloadSources.CustomId) return;
+
+        var custom = CustomText;
+        if (DownloadSources.Validate(DownloadSources.CustomId, custom) is { } problem)
+        {
+            SetCustomDownloadSourceStatus(true, HubStrings.Get(problem));
+            return;
+        }
+
+        var changed = _preferences.DownloadSource != DownloadSources.CustomId
+            || custom != (_preferences.CustomDownloadSource ?? "");
+        if (changed)
+        {
+            SaveDownloadSource(DownloadSources.CustomId, custom);
+        }
+
+        if (CustomDownloadSourceBox.Text != custom)
+        {
+            _ready = false;
+            CustomDownloadSourceBox.Text = custom;
+            _ready = true;
+        }
+
+        UpdateCustomDownloadSourceUi();
+        if (changed)
+        {
+            SetCustomDownloadSourceStatus(false, HubStrings.Get("CustomDownloadSourceSaved"));
+        }
+    }
+
+    /// <summary>
+    /// Reconciles an open custom-source draft when leaving the engine category or closing the settings card:
+    /// a valid draft is saved so nothing the user typed is silently lost; an empty or invalid draft is dropped
+    /// and the controls revert to the active persisted source.
+    /// </summary>
+    private void FinalizeDownloadSourceDraft()
+    {
+        if (_workspace is null || SelectedDownloadSource != DownloadSources.CustomId) return;
+
+        var custom = CustomText;
+        if (DownloadSources.Validate(DownloadSources.CustomId, custom) is null)
+        {
+            if (_preferences.DownloadSource != DownloadSources.CustomId
+                || custom != (_preferences.CustomDownloadSource ?? ""))
+            {
+                SaveDownloadSource(DownloadSources.CustomId, custom);
+            }
+        }
+
+        _ready = false;
+        SelectDownloadSource(_preferences.DownloadSource);
+        CustomDownloadSourceBox.Text = _preferences.CustomDownloadSource ?? "";
+        _ready = true;
+        SetCustomDownloadSourceStatus(false, "");
+        UpdateCustomDownloadSourceUi();
+    }
+
+    private void UpdateCustomDownloadSourceUi()
+    {
+        var isCustom = SelectedDownloadSource == DownloadSources.CustomId;
+        CustomDownloadSourcePanel.IsVisible = isCustom;
+        var pending = isCustom && (_preferences.DownloadSource != DownloadSources.CustomId
+            || CustomText != (_preferences.CustomDownloadSource ?? ""));
+        ApplyCustomDownloadSourceButton.IsEnabled = pending;
+        ApplyCustomDownloadSourceButton.Classes.Set("primary", pending);
+    }
+
+    private void SetCustomDownloadSourceStatus(bool error, string text)
+    {
+        CustomDownloadSourceStatus.Text = text;
+        CustomDownloadSourceStatus.Classes.Set("muted", !error);
+        CustomDownloadSourceStatus.Classes.Set("danger", error);
+        CustomDownloadSourceStatus.IsVisible = text.Length > 0;
+    }
+
+    private void SaveDownloadSource(string source, string? custom)
+    {
+        var trimmed = (custom ?? "").Trim();
+        _preferences.DownloadSource = source;
+        _preferences.CustomDownloadSource = trimmed.Length == 0 ? null : trimmed;
+        _preferencesStore.Save(_preferences);
     }
 
     private string CustomText => (CustomDownloadSourceBox.Text ?? "").Trim();
@@ -943,20 +1057,6 @@ public partial class SettingsPage : UserControl
         internal const string Tool = "trusted-tool-row";
         internal const string Command = "trusted-command-row";
         internal const string ComputerApp = "trusted-computer-app-row";
-    }
-
-    private bool TrySaveDownloadSource(string source, string custom)
-    {
-        if (DownloadSources.Validate(source, custom) is { } problem)
-        {
-            _ = HubDialog.ShowAsync(TopLevel.GetTopLevel(this) as Window, HubStrings.Get("OperationFailed"), HubStrings.Get(problem));
-            return false;
-        }
-
-        _preferences.DownloadSource = source;
-        _preferences.CustomDownloadSource = custom.Length == 0 ? null : custom;
-        _preferencesStore.Save(_preferences);
-        return true;
     }
 
     /// <summary>Copy key for a theme value. Kept next to the values so adding a theme can't leave its label behind.</summary>
