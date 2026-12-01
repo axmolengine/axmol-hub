@@ -90,7 +90,7 @@ Hub 不收集遥测数据，日志只保存在本机。Hub 会向你配置的模
 
 ## 代码签名
 
-官方发布的 macOS `.dmg` 安装镜像已使用 Apple Developer ID 证书（`Simdsoft Limited`）签名并通过 Apple 公证，打开后将 `Axmol Hub.app` 拖入 `Applications` 即可安装。Windows 未签名版本可能显示 SmartScreen 提示。[@halx99](https://github.com/halx99) 负责提交、审阅和批准。
+自 v0.39.7 开始，官方发布的 macOS 版本已使用 Apple Developer ID 证书（`Simdsoft Limited`）签名并通过 Apple 公证；自 v0.39.8 起改为 `.dmg` 镜像分发，打开后将 `Axmol Hub.app` 拖入 `Applications` 即可安装。Windows 未签名版本可能显示 SmartScreen 提示。[@halx99](https://github.com/halx99) 负责提交、审阅和批准。
 
 若使用的是本地构建或未公证的 macOS 测试包且被 Gatekeeper 拦截，可先移除隔离属性：
 

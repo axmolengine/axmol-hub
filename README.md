@@ -88,7 +88,7 @@ No telemetry; logs stay on your machine. Hub contacts configured AI providers fo
 
 ## Code signing
 
-Official macOS `.dmg` releases are signed with an Apple Developer ID certificate (`Simdsoft Limited`) and notarized by Apple; drag `Axmol Hub.app` into `Applications` to install. Windows builds may show a SmartScreen warning unless signed with a commercial certificate. Committer, reviewer, and approver: [@halx99](https://github.com/halx99).
+Official macOS releases are signed with an Apple Developer ID certificate (`Simdsoft Limited`) and notarized by Apple since v0.39.7, and distributed as `.dmg` disk images since v0.39.8 (drag `Axmol Hub.app` into `Applications` to install). Windows builds may show a SmartScreen warning unless signed with a commercial certificate. Committer, reviewer, and approver: [@halx99](https://github.com/halx99).
 
 For local or unsigned macOS builds, if Gatekeeper blocks the downloaded `.dmg` or installed app, remove the quarantine attribute first:
 
