@@ -73,7 +73,8 @@ public sealed class EngineCommandLine(ProcessRunner runner)
             environment: null, cancellation, timeout, overrides: overrides, onLine: onLine).ConfigureAwait(false);
         if (result.ExitCode != 0)
         {
-            throw new InvalidOperationException($"axmol {invocation.SubCommand} failed (exit {result.ExitCode}).\n{result.Error}\n{result.Output}");
+            throw new ProcessFailedException($"axmol {invocation.SubCommand} failed (exit {result.ExitCode}).",
+                result.ExitCode, result.Output, result.Error);
         }
 
         return result;

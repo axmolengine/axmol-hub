@@ -328,7 +328,10 @@ public sealed class AndroidPackageService(ProcessRunner runner, string toolsRoot
         return (project.Configuration == "Release" ? AndroidReleaseSettings.Require(project).ApplicationId : package) + "/" + name;
     }
     private static void RequireSuccess(ProcessResult result, string action)
-    { if (result.ExitCode != 0) throw new InvalidOperationException($"{action} failed (exit {result.ExitCode}).\n{result.Error}\n{result.Output}"); }
+    {
+        if (result.ExitCode != 0)
+            throw new ProcessFailedException($"{action} failed (exit {result.ExitCode}).", result.ExitCode, result.Output, result.Error);
+    }
     private static void WriteChanged(string path, string text)
     { RejectLinks(path); Directory.CreateDirectory(Path.GetDirectoryName(path)!); if (!File.Exists(path) || File.ReadAllText(path) != text) File.WriteAllText(path, text); }
     private static void CopyChanged(string source, string destination)

@@ -6,6 +6,20 @@ namespace AxmolHub.Core;
 public sealed record ProcessResult(int ExitCode, string Output, string Error);
 
 /// <summary>
+/// A child process exited with a non-zero status whose output has already been streamed to the Hub log.
+/// Keeping the message to the short headline avoids writing the full stdout/stderr a second time into the log
+/// and lets the shell open the log drawer directly instead of blocking it with a modal dialog.
+/// Inherits <see cref="InvalidOperationException"/> so existing callers and CLI error paths stay compatible.
+/// </summary>
+public sealed class ProcessFailedException(string message, int exitCode, string output, string error)
+    : InvalidOperationException(message)
+{
+    public int ExitCode { get; } = exitCode;
+    public string Output { get; } = output;
+    public string Error { get; } = error;
+}
+
+/// <summary>
 /// A process that went silent for the whole idle timeout <b>and was ended for it</b> — Hub's own roads
 /// (<see cref="ProcessRunner.AdoptOnIdle"/> false) still answer a stall this way, because the person who started
 /// that build is watching a row with a cancel plate. It stays a <see cref="TimeoutException"/>, so every caller

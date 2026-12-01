@@ -334,6 +334,7 @@ public sealed partial class HubWorkspace : IDisposable
     public string HostShellMethodKey(HostShellMethod method) => _hostShellInstaller.MethodKey(method);
 
     public string LastError { get; private set; } = "";
+    public bool LastFailureInLog { get; private set; }
     /// <summary>Whether Hub's task queue is running a change. Assistant operations are independent: the user
     /// decides whether parallel work conflicts, rather than an application-wide busy flag vetoing it.</summary>
     public bool IsBusy => _tasks.ActiveMutating is not null;
@@ -485,6 +486,7 @@ public sealed partial class HubWorkspace : IDisposable
         }
 
         LastError = "";
+        LastFailureInLog = false;
         await EnqueueTask(identity, titleKey, subject, titleKey, work, TaskQueue.TaskKind.Mutating, listed, retryable);
     }
 
@@ -496,6 +498,7 @@ public sealed partial class HubWorkspace : IDisposable
     private async Task ReportFailureAsync(Exception error, long? taskToken = null, string? taskStatus = null)
     {
         LastError = error.ToString();
+        LastFailureInLog = error is ProcessFailedException;
         // The queue already wrote task failures with a location before notifying the shell.
         if (taskStatus is null) Log.Write(LastError, HubLog.Level.Error);
         var message = taskStatus ?? (HubStrings.Get("ErrorHint") + " " + HubStrings.Get(error.Message.Split('\n')[0]));
@@ -505,7 +508,9 @@ public sealed partial class HubWorkspace : IDisposable
         // In verification mode don't pop up: ExpectedFailure is the norm for this group (e.g.
         // importing an incomplete engine), and a dialog would make the await never return (see
         // SuppressDialogs).
-        if (!SuppressDialogs)
+        // Child-process failures already streamed their output into the log drawer that Failed just
+        // opened, so a modal box would only cover the log and duplicate it.
+        if (!SuppressDialogs && !LastFailureInLog)
         {
             await ShowOperationErrorAsync(error);
         }
@@ -605,7 +610,7 @@ public sealed partial class HubWorkspace : IDisposable
             ProjectDestinationExistsException exists =>
                 HubStrings.Get("ProjectAlreadyExists") + "\n\n" + exists.Destination + "\n\n" + HubStrings.Get("ProjectAlreadyExistsAction"),
             HostShellInstallException shell => HostShellErrorText(shell),
-            _ => HubStrings.Get(error.Message) + "\n\n" + HubStrings.Get("ErrorHint"),
+            _ => HubLog.StripAnsi(HubStrings.Get(error.Message)) + "\n\n" + HubStrings.Get("ErrorHint"),
         };
 
         await HubDialog.ShowAsync(Owner, HubStrings.Get("OperationFailed"), message);
@@ -875,6 +880,7 @@ public sealed partial class HubWorkspace : IDisposable
             // The report the locked action used to give: logged, the drawer open, the typed dialog — not
             // an exception escaping into a button handler that has no catcher.
             LastError = ex.ToString();
+            LastFailureInLog = false;
             Log.Write(LastError, HubLog.Level.Error);
             Failed?.Invoke();
             if (!SuppressDialogs)
@@ -1979,7 +1985,13 @@ public sealed partial class HubWorkspace : IDisposable
             }
 
             // When developer mode is off, setup.ps1 exits 0 but installs nothing — that fake success must be reported as failure.
-            if (!result.Succeeded) throw new InvalidOperationException(result.Describe());
+            if (!result.Succeeded)
+            {
+                if (result.Outcome == SetupOutcome.Failed && result.ExitCode != 0)
+                    throw new ProcessFailedException(result.Describe(), result.ExitCode, result.Output, result.Error);
+                throw new InvalidOperationException(result.Outcome == SetupOutcome.Failed && result.Error.Length > 0
+                    ? result.Error : result.Describe());
+            }
             UpdateTools(await DetectAsync(token));
         });
     }

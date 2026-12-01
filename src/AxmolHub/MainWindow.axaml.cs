@@ -1829,7 +1829,10 @@ public partial class MainWindow : Window
         copy.Click += async (_, _) =>
         {
             menu.Hide();
-            var text = _workspace.LastError.Length == 0 ? ReadRetainedLog() : _workspace.LastError;
+            var retained = ReadRetainedLog();
+            var text = _workspace.LastError.Length == 0 || (_workspace.LastFailureInLog && retained.Length > 0)
+                ? retained
+                : _workspace.LastError;
             var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
             if (clipboard is not null)
             {
@@ -2216,7 +2219,7 @@ public partial class MainWindow : Window
         // cancel reads the queue itself (UpdateTaskSlot), which is the single place that knows whether there
         // is a change to stop. The gate answers a refused press with a sentence instead of grey.
 
-        _workspace.Failed += () => ShowLog(true);
+        _workspace.Failed += () => ShowLog(true, scrollToEnd: true);
         _workspace.OpenWorkspaceRequested = path =>
         {
             if (OpenWorkspaceFolder(path) is { } verdict)
@@ -2936,7 +2939,7 @@ public partial class MainWindow : Window
     /// <summary>Shows/hides the log body and flips the strip chevron. The drain belongs to the body: while nobody
     /// is looking at the drawer a flood costs the UI thread nothing at all, and the retained tail is painted the
     /// moment it opens.</summary>
-    internal void ShowLog(bool show)
+    internal void ShowLog(bool show, bool scrollToEnd = false)
     {
         LogBody.IsVisible = show;
         LogResizeGrip.IsVisible = show;
@@ -2948,12 +2951,30 @@ public partial class MainWindow : Window
             return;
         }
 
-        DrainActivityLog();
+        if (scrollToEnd) _logFollowing = true;
+        var drained = DrainActivityLog();
+        if (scrollToEnd && !drained) ScrollActivityLogToEnd();
         _logDrain.Start();
     }
 
+    private void ScrollActivityLogToEnd()
+    {
+        var refreshVersion = ++_logRefreshVersion;
+        _logRefreshing = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (refreshVersion != _logRefreshVersion) return;
+            if (_logScroll is { } scroll)
+            {
+                scroll.Offset = new Vector(scroll.Offset.X, Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height));
+                scroll.UpdateLayout();
+            }
+            _logRefreshing = false;
+        }, DispatcherPriority.Loaded);
+    }
+
     /// <summary>Paints pending output in one write.</summary>
-    private void DrainActivityLog()
+    private bool DrainActivityLog()
     {
         var area = ActivityLog.TextArea;
         var document = area.Document;
@@ -2966,7 +2987,7 @@ public partial class MainWindow : Window
         lock (_logGate)
         {
             head = _logHead;
-            if (head + _logText.Length == paintedEnd) return;
+            if (head + _logText.Length == paintedEnd) return false;
             // When the drawer has been shut long enough, the entire last painted range may be gone.
             var start = (int)Math.Max(0, paintedEnd - head);
             appended = _logText.ToString(start, _logText.Length - start);
@@ -3007,6 +3028,7 @@ public partial class MainWindow : Window
             }
             _logRefreshing = false;
         }, DispatcherPriority.Loaded);
+        return true;
     }
 
     /// <summary>Drops the retained tail and the painted box together. Only a data-root switch does this: the old

@@ -57,6 +57,8 @@ public sealed partial class HubLog
     [GeneratedRegex(@"\x1B\[[0-9;:]*m")]
     private static partial Regex SgrSequence();
 
+    public static string StripAnsi(string value) => value.Contains('\x1b') ? SgrSequence().Replace(value, "") : value;
+
     // Only explicit diagnostic headers from tools such as Clang, MSBuild, Ninja and CMake count.
     // Both output streams can contain diagnostics, and stderr alone does not make a line an error.
     [GeneratedRegex(@"^(?:(?:[a-z]:)?[^:\r\n]+(?::[0-9]+){0,2}:[ \t]+)?(?:(?<error>fatal error|error)|(?<warning>warning))(?:[ \t]+[a-z]+[0-9]+)?[ \t]*:|^CMake[ \t]+(?:(?<error>Error)|(?<warning>Warning))(?:[ \t(]|:)",
@@ -74,7 +76,7 @@ public sealed partial class HubLog
 
     private void Write(string message, Level? explicitLevel)
     {
-        if (message.Contains('\x1b')) message = SgrSequence().Replace(message, "");
+        message = StripAnsi(message);
         var level = explicitLevel ?? ClassifyDiagnostic(message);
         // Folded at the sink as well as at the source: this is a Hub file, and a log whose newline depends on
         // which host wrote it cannot be read side by side with one written on another.

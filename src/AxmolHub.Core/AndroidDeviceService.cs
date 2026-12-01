@@ -45,7 +45,8 @@ public sealed class AndroidDeviceService(ProcessRunner runner, string sdkRoot)
         runner.Write($"ADB context: ADB_SERVER_SOCKET={Context("ADB_SERVER_SOCKET")}; ANDROID_ADB_SERVER_PORT={Context("ANDROID_ADB_SERVER_PORT")}; HOME={Context("HOME")}; ANDROID_USER_HOME={Context("ANDROID_USER_HOME")}; ADB_VENDOR_KEYS={Context("ADB_VENDOR_KEYS")}");
         // Reuse the inherited server and authorization context, just like the engine's adb commands.
         var result = await runner.RunAsync(Adb, ["devices", "-l"], sdkRoot, environment, cancellation, TimeSpan.FromSeconds(30));
-        if (result.ExitCode != 0) throw new InvalidOperationException("ADB device query failed: " + result.Error + result.Output);
+        if (result.ExitCode != 0)
+            throw new ProcessFailedException($"ADB device query failed (exit {result.ExitCode}).", result.ExitCode, result.Output, result.Error);
         var devices = ParseDevices(result.Output);
         runner.Write($"ADB query succeeded: {devices.Count} device(s), {devices.Count(device => device.State == "device")} authorized and online.");
         return devices;
@@ -58,7 +59,8 @@ public sealed class AndroidDeviceService(ProcessRunner runner, string sdkRoot)
         async Task<ProcessResult> Invoke(params string[] arguments)
         {
             var result = await runner.RunAsync(Adb, ["-s", serial, .. arguments], sdkRoot, environment, cancellation, TimeSpan.FromMinutes(5));
-            if (result.ExitCode != 0) throw new InvalidOperationException("Android device command failed: " + result.Error + result.Output);
+            if (result.ExitCode != 0)
+                throw new ProcessFailedException($"Android device command failed (exit {result.ExitCode}).", result.ExitCode, result.Output, result.Error);
             return result;
         }
         var state = await Invoke("get-state");
