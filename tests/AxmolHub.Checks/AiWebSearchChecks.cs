@@ -250,7 +250,7 @@ internal static class AiWebSearchChecks
     {
         // Preference normalization and persistence round-trip (unknown / retired values fall back to auto).
         if (WebSearchProviders.Normalize(null) != WebSearchProviders.Auto
-            || WebSearchProviders.Normalize("duckduckgo") != WebSearchProviders.Auto
+            || WebSearchProviders.Normalize("unknown-provider") != WebSearchProviders.Auto
             || WebSearchProviders.Normalize("  TAVILY ") != WebSearchProviders.Tavily
             || WebSearchProviders.Normalize("Exa") != WebSearchProviders.Exa
             || WebSearchProviders.Normalize("tinyfish") != WebSearchProviders.TinyFish
@@ -260,7 +260,7 @@ internal static class AiWebSearchChecks
         var prefsPath = Path.Combine(root, "web-search-provider-prefs.json");
         try
         {
-            File.WriteAllText(prefsPath, """{"WebSearchProvider":"duckduckgo"}""");
+            File.WriteAllText(prefsPath, """{"WebSearchProvider":"unknown-provider"}""");
             if (new PreferencesStore(prefsPath).Load().WebSearchProvider != WebSearchProviders.Auto)
                 throw new Exception("An unknown/retired WebSearchProvider did not normalize back to auto.");
             File.WriteAllText(prefsPath, """{"WebSearchProvider":"exa"}""");
