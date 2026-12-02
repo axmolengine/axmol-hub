@@ -262,6 +262,23 @@ public sealed partial class ChatWorkspace : IDisposable
         catch (Exception ex) when (ex is SecretStoreException or IOException or UnauthorizedAccessException) { return false; }
     }
 
+    internal bool HasWebSearchApiKey(string providerId) => _providers.HasWebSearchApiKey(providerId);
+
+    internal void SaveWebSearchApiKey(string providerId, string? apiKey)
+    {
+        _providers.SaveWebSearchApiKey(providerId, apiKey);
+        _execution.ResetLocalWebSearchCooldown(providerId);
+    }
+
+    internal void ClearWebSearchApiKey(string providerId)
+    {
+        _providers.DeleteWebSearchApiKey(providerId);
+        _execution.ResetLocalWebSearchCooldown(providerId);
+    }
+
+    internal void ResetLocalWebSearchCooldown(string? providerId = null)
+        => _execution.ResetLocalWebSearchCooldown(providerId);
+
     internal string? ReadGitHubCloneToken()
     {
         try { return OperatingSystem.IsLinux() ? _gitHubPushSignIn.Read() : null; }

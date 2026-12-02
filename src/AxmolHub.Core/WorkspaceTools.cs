@@ -98,6 +98,8 @@ public sealed record WorkspaceToolScope(
     /// <summary>Read the global search switch per call. Null means no local search host; <see cref="Web"/>
     /// supplies the HTTPS transport independently of the page-fetch switch.</summary>
     public Func<bool>? LocalSearchAllowed { get; init; }
+    /// <summary>Live provider selection, BYOK key lookup, and cooldown router for local web search.</summary>
+    public LocalWebSearchHost? LocalSearch { get; init; }
     /// <summary>Embedded workspace browser host bridge. Null in headless checks without a UI host.</summary>
     public BrowserBridge? Browser { get; init; }
     /// <summary>Returns this call's frozen target only while its application grant remains in force.</summary>
@@ -897,7 +899,7 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         CancellationToken cancellationToken = default)
     {
         var bridge = context.DeepSeekWeb;
-        if (bridge is null) return await SearchLocal(query, cancellationToken).ConfigureAwait(false);
+        if (bridge is null) return await SearchLocal(query, original_question, cancellationToken).ConfigureAwait(false);
         if (!bridge.Allowed()) return "Refused: DeepSeek Search/Fetch API is disabled in Hub settings. Do not retry.";
         var normalized = (query ?? "").Trim();
         if (normalized.Length is < 1 or > 128)
@@ -928,9 +930,9 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         }
     }
 
-    /// <summary>The zero-configuration DuckDuckGo fallback behind <c>web_search</c>. It shares the DeepSeek
-    /// route's switch and query rules, but records no DeepSeek billable API call.</summary>
-    private async Task<string> SearchLocal(string query, CancellationToken cancellationToken)
+    /// <summary>Multi-provider local web search behind <c>web_search</c> (Tavily / Exa with automatic failover).
+    /// Shares the global search switch and query rules, and records no DeepSeek billable API call.</summary>
+    private async Task<string> SearchLocal(string query, string? originalQuestion, CancellationToken cancellationToken)
     {
         if (context.LocalSearchAllowed is not { } allowed || context.Web is not { } web)
             return "Refused: this build has no local search host, so nothing can be sent. Say you could not search; "
@@ -941,9 +943,11 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         var normalized = (query ?? "").Trim();
         if (normalized.Length is < 1 or > 128)
             return "Refused: query must contain 1 to 128 characters. Do not retry with the same query.";
+        var normalizedQuestion = string.IsNullOrWhiteSpace(originalQuestion)
+            ? null : originalQuestion.Trim()[..Math.Min(originalQuestion.Trim().Length, 256)];
         context.Log?.Write("Assistant searching the web locally");
-        return await LocalWebSearch.SearchAsync(web, normalized, context.SensitiveValues,
-            cancellationToken).ConfigureAwait(false);
+        return await LocalWebSearch.SearchAsync(web, normalized, normalizedQuestion, context.LocalSearch,
+            context.SensitiveValues, context.Log, cancellationToken).ConfigureAwait(false);
     }
 
     [Description("Capture one specifically named application window as an image and attach it to this conversation. "

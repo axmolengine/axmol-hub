@@ -211,6 +211,10 @@ public sealed class HubPreferences
     /// default and the same reasoning as <see cref="AllowHostedWebSearch"/>.</summary>
     public bool AllowDeepSeekWebApi { get; set; } = true;
 
+    /// <summary>Selected local web search provider mode (<see cref="WebSearchProviders.Auto"/> or a specific
+    /// provider id such as <see cref="WebSearchProviders.Tavily"/> or <see cref="WebSearchProviders.Exa"/>).</summary>
+    public string WebSearchProvider { get; set; } = WebSearchProviders.Auto;
+
     /// <summary>
     /// Whether a model's own thinking is put on screen. <b>On by default</b>, and deliberately in the same
     /// direction as <see cref="AllowOutboundWebFetch"/>: a reasoning model's chain of thought ships as part of
@@ -247,6 +251,7 @@ public sealed class PreferencesStore(string path)
         // has to come back as "ask", never as "let it through".
         preferences.ToolApprovalMode = ToolApprovalModes.Normalize(preferences.ToolApprovalMode);
         preferences.DefaultSpeedTier = ChatSpeedTiers.Normalize(preferences.DefaultSpeedTier);
+        preferences.WebSearchProvider = WebSearchProviders.Normalize(preferences.WebSearchProvider);
         // The trust list is read with the same care: a hand-edited or newer-Hub file can put anything in it, and
         // the shape rules belong to ToolTrust so the store, the card and the settings page cannot disagree about
         // what a stored grant means. Unknown names are kept rather than dropped — they match no call, and a

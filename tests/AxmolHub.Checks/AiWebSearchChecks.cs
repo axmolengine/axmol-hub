@@ -242,6 +242,210 @@ internal static class AiWebSearchChecks
         }
 
         Console.WriteLine("PASS: the wire recording lands in one folder per launch, and every index line is timestamped.");
+        await RunLocalMultiProviderChecksAsync(root);
         return;
+    }
+
+    private static async Task RunLocalMultiProviderChecksAsync(string root)
+    {
+        // Preference normalization and persistence round-trip (unknown / retired values fall back to auto).
+        if (WebSearchProviders.Normalize(null) != WebSearchProviders.Auto
+            || WebSearchProviders.Normalize("duckduckgo") != WebSearchProviders.Auto
+            || WebSearchProviders.Normalize("  TAVILY ") != WebSearchProviders.Tavily
+            || WebSearchProviders.Normalize("Exa") != WebSearchProviders.Exa)
+            throw new Exception("WebSearchProviders.Normalize did not normalize provider ids as expected.");
+
+        var prefsPath = Path.Combine(root, "web-search-provider-prefs.json");
+        try
+        {
+            File.WriteAllText(prefsPath, """{"WebSearchProvider":"duckduckgo"}""");
+            if (new PreferencesStore(prefsPath).Load().WebSearchProvider != WebSearchProviders.Auto)
+                throw new Exception("An unknown/retired WebSearchProvider did not normalize back to auto.");
+            File.WriteAllText(prefsPath, """{"WebSearchProvider":"exa"}""");
+            if (new PreferencesStore(prefsPath).Load().WebSearchProvider != WebSearchProviders.Exa)
+                throw new Exception("A valid WebSearchProvider did not round-trip through PreferencesStore.");
+        }
+        finally
+        {
+            if (File.Exists(prefsPath)) File.Delete(prefsPath);
+        }
+        Console.WriteLine("PASS: local web search provider preference normalizes unknown values to auto and round-trips valid ids.");
+
+        // BYOK credentials stay in ISecretStore and surface into SensitiveValues for redaction.
+        var secretStore = new MemorySecretStore();
+        var creds = new WebSearchCredentials(secretStore);
+        creds.SaveApiKey(WebSearchProviders.Tavily, "tvly-SECRET-KEY-123");
+        if (!creds.HasApiKey(WebSearchProviders.Tavily)
+            || creds.ReadApiKey(WebSearchProviders.Tavily) != "tvly-SECRET-KEY-123"
+            || !creds.SensitiveValues().Contains("tvly-SECRET-KEY-123", StringComparer.Ordinal))
+            throw new Exception("WebSearchCredentials did not persist or expose saved BYOK API key.");
+        creds.DeleteApiKey(WebSearchProviders.Tavily);
+        if (creds.HasApiKey(WebSearchProviders.Tavily) || creds.SensitiveValues().Count != 0)
+            throw new Exception("WebSearchCredentials did not remove deleted BYOK API key.");
+        Console.WriteLine("PASS: local web search BYOK keys store through ISecretStore and feed SecretRedaction.");
+
+        // Format prints standalone Relevance (Tavily) while keeping Authority+Relevance (DeepSeek) intact.
+        var formatted = LocalWebSearch.Format([
+            new LocalSearchHit("Axmol Docs", "https://axmol.dev/docs", "Engine guide", Site: "axmol.dev", Date: "2026-06-01", Relevance: 0.94),
+            new LocalSearchHit("DeepSeek Hit", "https://example.com/a", "Summary", Authority: 5, Relevance: 0.88),
+        ]);
+        if (!formatted.Contains("Site: axmol.dev", StringComparison.Ordinal)
+            || !formatted.Contains("Date: 2026-06-01", StringComparison.Ordinal)
+            || !formatted.Contains("Relevance: 0.94", StringComparison.Ordinal)
+            || !formatted.Contains("Authority: 5; relevance: 0.88", StringComparison.Ordinal))
+            throw new Exception($"LocalWebSearch.Format did not render expected metadata:\n{formatted}");
+
+        // Scripted zero-network WebBridge.Post for Tavily & Exa protocol + failover + cooldown checks.
+        var now = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+        var router = new LocalWebSearchRouter(clock: () => now);
+        var requests = new List<PostRequest>();
+        var queue = new Queue<Func<PostRequest, FetchResponse>>();
+        var selectedMode = WebSearchProviders.Auto;
+
+        var web = new WebBridge(
+            () => true,
+            (_, _) => throw new InvalidOperationException("Local web search must use POST, not GET."),
+            (post, _) =>
+            {
+                requests.Add(post);
+                if (queue.Count == 0)
+                    throw new InvalidOperationException("Scripted POST queue ran out of responses.");
+                return Task.FromResult(queue.Dequeue()(post));
+            });
+
+        FetchResponse JsonResponse(int status, string json, TimeSpan? retryAfter = null)
+            => new(status, "application/json", null, new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)), retryAfter);
+        FetchResponse SseResponse(int status, string sse)
+            => new(status, "text/event-stream", null, new MemoryStream(System.Text.Encoding.UTF8.GetBytes(sse)));
+
+        var tavilyOk = """
+            {"results":[{"title":"Axmol 3","url":"https://axmol.dev/","content":"Modern C++ game engine","score":0.91,"published_date":"2026-10-01"}]}
+            """;
+        var exaSseOk = "event: message\n"
+            + "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":"
+            + "\"Title: axmolengine/axmol\\nURL: https://github.com/axmolengine/axmol\\nPublished: 2026-11-01\\nAuthor: N/A\\n"
+            + "Highlights:\\nC++23 cross-platform engine.\\nTitle: Not a split because no URL follows\\nStill same hit.\"}]}}\n\n";
+        var exaJsonOk = """
+            {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Title: Exa JSON Hit\nURL: https://example.org/exa\nPublished: N/A\nHighlights:\nClean JSON MCP response."}]}}
+            """;
+
+        WorkspaceTools MakeTools(IReadOnlyList<string>? extraSecrets = null)
+            => new(new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "search-check",
+                extraSecrets ?? creds.SensitiveValues(), null, Web: web)
+            {
+                LocalSearchAllowed = () => true,
+                LocalSearch = new LocalWebSearchHost(() => selectedMode, creds.ReadApiKey, router),
+            });
+
+        // 1) Tavily keyless happy path
+        queue.Enqueue(_ => JsonResponse(200, tavilyOk));
+        var r1 = await MakeTools().SearchWeb("axmol engine");
+        if (requests.Count != 1
+            || requests[0].Target != TavilySearchProvider.Endpoint
+            || requests[0].Headers?.GetValueOrDefault("X-Tavily-Access-Mode") != "keyless"
+            || !r1.Contains("https://axmol.dev/", StringComparison.Ordinal)
+            || !r1.Contains("Relevance: 0.91", StringComparison.Ordinal))
+            throw new Exception($"Tavily keyless search failed:\n{r1}");
+
+        // 2) Tavily HTTP 432 (quota exhausted) -> immediate failover to Exa SSE + cooldown skips Tavily on next call
+        requests.Clear();
+        queue.Enqueue(_ => JsonResponse(432, """{"detail":"plan limit exceeded"}"""));
+        queue.Enqueue(_ => SseResponse(200, exaSseOk));
+        var r2 = await MakeTools().SearchWeb("axmol cmake");
+        if (requests.Count != 2
+            || requests[0].Target != TavilySearchProvider.Endpoint
+            || requests[1].Target != ExaSearchProvider.Endpoint
+            || !requests[1].Body.Contains("web_search_exa", StringComparison.Ordinal)
+            || !r2.Contains("https://github.com/axmolengine/axmol", StringComparison.Ordinal)
+            || !r2.Contains("Date: 2026-11-01", StringComparison.Ordinal)
+            || !r2.Contains("Still same hit.", StringComparison.Ordinal)
+            || !router.IsInCooldown(WebSearchProviders.Tavily))
+            throw new Exception($"Tavily 432 -> Exa SSE failover failed:\n{r2}");
+
+        // Next call while Tavily is cooled down goes straight to Exa (and validates plain application/json MCP response).
+        requests.Clear();
+        queue.Enqueue(_ => JsonResponse(200, exaJsonOk));
+        var r3 = await MakeTools().SearchWeb("axmol lua");
+        if (requests.Count != 1 || requests[0].Target != ExaSearchProvider.Endpoint
+            || !r3.Contains("https://example.org/exa", StringComparison.Ordinal))
+            throw new Exception($"Cooldown did not bypass cooled-down Tavily:\n{r3}");
+
+        // 3) Advance clock past 30m quota cooldown -> Tavily is eligible again; test 429 Retry-After, 402, 403, 500, MCP isError
+        now = now.AddMinutes(31);
+        if (router.IsInCooldown(WebSearchProviders.Tavily))
+            throw new Exception("Tavily cooldown did not expire after 31 minutes.");
+
+        foreach (var status in new[] { 429, 402, 403, 500 })
+        {
+            router.ResetCooldown();
+            requests.Clear();
+            queue.Enqueue(_ => JsonResponse(status, """{"detail":"failed"}""", status == 429 ? TimeSpan.FromMinutes(4) : null));
+            queue.Enqueue(_ => JsonResponse(200, exaJsonOk));
+            var failover = await MakeTools().SearchWeb($"query-{status}");
+            if (requests.Count != 2 || !failover.Contains("https://example.org/exa", StringComparison.Ordinal)
+                || !router.IsInCooldown(WebSearchProviders.Tavily))
+                throw new Exception($"HTTP {status} did not cool down Tavily and fail over to Exa:\n{failover}");
+        }
+
+        // All providers in cooldown -> refuses cleanly without opening a socket.
+        requests.Clear();
+        queue.Enqueue(_ => JsonResponse(200, """{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"Rate limit exceeded (429)"}]}}"""));
+        var bothFailed = await MakeTools().SearchWeb("all-down");
+        if (!bothFailed.StartsWith("Refused:", StringComparison.Ordinal) || !router.IsInCooldown(WebSearchProviders.Exa))
+            throw new Exception($"MCP isError did not trigger refusal and cooldown:\n{bothFailed}");
+        requests.Clear();
+        var allCooling = await MakeTools().SearchWeb("still-cooling");
+        if (requests.Count != 0 || !allCooling.StartsWith("Refused:", StringComparison.Ordinal))
+            throw new Exception($"All-cooldown state still sent a request or failed to refuse:\n{allCooling}");
+
+        // 4) BYOK priority in Auto mode + header verification + secret redaction on error
+        router.ResetCooldown();
+        creds.SaveApiKey(WebSearchProviders.Exa, "exa-BYOK-SECRET-999");
+        requests.Clear();
+        queue.Enqueue(_ => JsonResponse(200, exaJsonOk));
+        var byokFirst = await MakeTools().SearchWeb("byok priority");
+        if (requests.Count != 1
+            || requests[0].Target != ExaSearchProvider.Endpoint
+            || requests[0].Headers?.GetValueOrDefault("x-api-key") != "exa-BYOK-SECRET-999"
+            || !byokFirst.Contains("https://example.org/exa", StringComparison.Ordinal))
+            throw new Exception($"Auto mode did not prioritize BYOK Exa or pass x-api-key:\n{byokFirst}");
+
+        // Explicit Tavily mode with BYOK key sends Bearer header and does NOT fail over to Exa on error; redacts key.
+        selectedMode = WebSearchProviders.Tavily;
+        creds.SaveApiKey(WebSearchProviders.Tavily, "tvly-BYOK-SECRET-777");
+        requests.Clear();
+        queue.Enqueue(_ => throw new HttpRequestException("rejected token tvly-BYOK-SECRET-777"));
+        var explicitFail = await MakeTools().SearchWeb("explicit tavily");
+        if (requests.Count != 1
+            || requests[0].Target != TavilySearchProvider.Endpoint
+            || requests[0].Headers?.GetValueOrDefault("Authorization") != "Bearer tvly-BYOK-SECRET-777"
+            || !explicitFail.StartsWith("Refused:", StringComparison.Ordinal)
+            || explicitFail.Contains("tvly-BYOK-SECRET-777", StringComparison.Ordinal)
+            || !explicitFail.Contains(SecretRedaction.Marker, StringComparison.Ordinal))
+            throw new Exception($"Explicit Tavily mode failed header, isolation, or redaction check:\n{explicitFail}");
+
+        // Tool preview redacts sensitive query tokens and names the selected route.
+        var preview = ToolPreviews.PreviewFor(ToolNames.WebSearch,
+            """{"query":"check tvly-BYOK-SECRET-777"}""",
+            new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "preview",
+                creds.SensitiveValues(), null, Web: web)
+            {
+                LocalSearchAllowed = () => true,
+                LocalSearch = new LocalWebSearchHost(() => WebSearchProviders.Auto, creds.ReadApiKey, router),
+            });
+        if (!preview.Contains("Auto (Tavily → Exa)", StringComparison.Ordinal)
+            || preview.Contains("tvly-BYOK-SECRET-777", StringComparison.Ordinal)
+            || !preview.Contains(SecretRedaction.Marker, StringComparison.Ordinal))
+            throw new Exception($"web_search preview did not show route or redact secrets:\n{preview}");
+
+        Console.WriteLine("PASS: Tavily + Exa keyless/BYOK protocols, SSE/JSON MCP parsing, 429/432/402/403/500 cooldown failover, and redaction all verified.");
+    }
+
+    private sealed class MemorySecretStore : ISecretStore
+    {
+        private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
+        public string? Read(string providerId) => _values.TryGetValue(providerId, out var value) ? value : null;
+        public void Write(string providerId, string key) => _values[providerId] = key;
+        public void Delete(string providerId) => _values.Remove(providerId);
     }
 }

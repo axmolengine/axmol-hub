@@ -22,7 +22,9 @@ internal sealed partial class ChatExecutionCoordinator
     }
 
     private readonly string _dataRoot;
+    private readonly LocalWebSearchRouter _localWebSearchRouter = new();
     internal string? AuthRoot { get; set; }
+    internal void ResetLocalWebSearchCooldown(string? providerId = null) => _localWebSearchRouter.ResetCooldown(providerId);
     internal WorkspaceGuards Guards => WorkspacePaths.GuardsForWorkspace(_dataRoot, EnginesProvider?.Invoke() ?? [], AuthRoot);
     private readonly HashSet<string> _compressingConversations = new(StringComparer.Ordinal);
     internal Func<HubReadOnlySnapshot?>? HubSnapshotProvider { get; set; }
@@ -448,8 +450,13 @@ internal sealed partial class ChatExecutionCoordinator
                 // there, because that is where the grant has to outlive the request.
                 ApplyGrantedFile: path => Sessions.ApplyGrantedFileAsync(conversationId, path))
             {
-                // DuckDuckGo needs no configuration; read the global switch again on each tool call.
+                // Read the global switch, selected provider, and optional BYOK keys on each tool call so Settings
+                // changes take effect immediately without starting a new conversation.
                 LocalSearchAllowed = () => IsWebSearchEnabled(),
+                LocalSearch = new LocalWebSearchHost(
+                    () => PreferencesProvider?.Invoke().WebSearchProvider ?? WebSearchProviders.Auto,
+                    providerId => Providers.ReadWebSearchApiKey(providerId),
+                    _localWebSearchRouter),
                 Browser = BrowserBridgeProvider?.Invoke(),
                 ComputerUse = inputBridge,
                 // A model request can outlive a grant/revoke. Do not freeze an observation object that the

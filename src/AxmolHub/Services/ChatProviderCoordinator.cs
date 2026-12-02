@@ -30,12 +30,14 @@ internal sealed partial class ChatProviderCoordinator
         ProviderSettingsMigration.Import(layout);
         _providers = new ProviderStore(layout.AuthRoot);
         _credentials = new CredentialStore(layout.AuthRoot, _secrets ?? new NoSecretStore());
+        _webSearchCredentials = new WebSearchCredentials(_secrets);
         _modelLists = new ModelListStore(layout.AuthRoot);
     }
 
     private readonly string _authRoot;
     private readonly ProviderStore _providers;
     private readonly CredentialStore _credentials;
+    private readonly WebSearchCredentials _webSearchCredentials;
     internal HttpClient? ModelListTransportOverride => _modelListHttp;
     private readonly ModelListStore _modelLists;
     private readonly ISecretStore? _secrets;
@@ -1271,8 +1273,16 @@ internal sealed partial class ChatProviderCoordinator
     }
 
 
+    internal string? ReadWebSearchApiKey(string providerId) => _webSearchCredentials.ReadApiKey(providerId);
+    internal bool HasWebSearchApiKey(string providerId) => _webSearchCredentials.HasApiKey(providerId);
+    internal void SaveWebSearchApiKey(string providerId, string? apiKey) => _webSearchCredentials.SaveApiKey(providerId, apiKey);
+    internal void DeleteWebSearchApiKey(string providerId) => _webSearchCredentials.DeleteApiKey(providerId);
+
     internal IReadOnlyList<string> SensitiveValues()
-        => [.. _credentialList.Select(credential => credential.Secret).Where(secret => secret is { Length: > 0 })!];
+        => [
+            .. _credentialList.Select(credential => credential.Secret).Where(secret => secret is { Length: > 0 })!,
+            .. _webSearchCredentials.SensitiveValues(),
+        ];
 
     internal async Task<bool> ForgoStreamUsageAsync(string conversationId, ModelProvider provider)
     {

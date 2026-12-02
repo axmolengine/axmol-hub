@@ -189,6 +189,16 @@ public partial class SettingsPage : UserControl
         AskQuestionsCheck.IsCheckedChanged += (_, _) => OnAskQuestionsChanged();
         WebFetchCheck.IsCheckedChanged += (_, _) => OnWebFetchChanged();
         WebSearchCheck.IsCheckedChanged += (_, _) => OnWebSearchChanged();
+        WebSearchProviderPicker.SelectionChanged += (_, _) => OnWebSearchProviderChanged();
+        SaveWebSearchApiKeyButton.Click += (_, _) => ApplyWebSearchApiKey(clear: false);
+        ClearWebSearchApiKeyButton.Click += (_, _) => ApplyWebSearchApiKey(clear: true);
+        WebSearchApiKeyBox.TextChanged += (_, _) => UpdateWebSearchApplyButton();
+        WebSearchApiKeyBox.KeyDown += (_, e) =>
+        {
+            if (e.Key != Avalonia.Input.Key.Enter || !SaveWebSearchApiKeyButton.IsEnabled) return;
+            ApplyWebSearchApiKey(clear: false);
+            e.Handled = true;
+        };
         ShowThinkingCheck.IsCheckedChanged += (_, _) => OnShowThinkingChanged();
         CommitSummaryPrefixesBox.LostFocus += (_, _) => OnCommitSummaryPrefixesChanged();
         GitHubPushSignOutButton.Click += (_, _) =>
@@ -406,6 +416,7 @@ public partial class SettingsPage : UserControl
             LocalizeDownloadSourceItems();
             LocalizeToolApprovalItems();
             LocalizeSpeedTierItems();
+            LocalizeWebSearchProviderItems();
             // The ledger is rebuilt rather than re-bound, for the same reason the provider groups are: every row
             // carries the key its revoke button has to write back, and the empty line is a property of all three
             // lists together.
@@ -447,7 +458,11 @@ public partial class SettingsPage : UserControl
             UpdateSpawnLimitLabel(spawnLimit);
             AskQuestionsCheck.IsChecked = _preferences.AllowAssistantQuestions;
             WebFetchCheck.IsChecked = _preferences.AllowOutboundWebFetch;
-            WebSearchCheck.IsChecked = _preferences.AllowHostedWebSearch || _preferences.AllowDeepSeekWebApi;
+            var webSearchEnabled = _preferences.AllowHostedWebSearch || _preferences.AllowDeepSeekWebApi;
+            WebSearchCheck.IsChecked = webSearchEnabled;
+            WebSearchConfigPanel.IsEnabled = webSearchEnabled;
+            SelectWebSearchProvider(_preferences.WebSearchProvider);
+            UpdateWebSearchProviderUi(clearStatus: true);
             ShowThinkingCheck.IsChecked = _preferences.ShowThinking;
             CommitSummaryPrefixesBox.Text = string.Join(", ", CommitSummary.NormalizePrefixes(_preferences.CommitSummaryPrefixes));
             // Re-render the update card from the last known check: this re-localizes the status line
@@ -1644,11 +1659,129 @@ public partial class SettingsPage : UserControl
     {
         if (!_ready) return;
         var value = WebSearchCheck.IsChecked == true;
+        WebSearchConfigPanel.IsEnabled = value;
         if (value == (_preferences.AllowHostedWebSearch || _preferences.AllowDeepSeekWebApi)
             && _preferences.AllowHostedWebSearch == value && _preferences.AllowDeepSeekWebApi == value) return;
         _preferences.AllowHostedWebSearch = value;
         _preferences.AllowDeepSeekWebApi = value;
         _preferencesStore.Save(_preferences);
+    }
+
+    private void LocalizeWebSearchProviderItems()
+    {
+        foreach (var item in WebSearchProviderPicker.Items)
+        {
+            if (item is ComboBoxItem { Tag: string tag } option && tag == WebSearchProviders.Auto)
+                option.Content = HubStrings.Get("WebSearchProviderAuto");
+        }
+    }
+
+    private string SelectedWebSearchProvider
+        => WebSearchProviderPicker.SelectedItem is ComboBoxItem { Tag: string tag }
+            ? WebSearchProviders.Normalize(tag)
+            : WebSearchProviders.Auto;
+
+    private void SelectWebSearchProvider(string provider)
+    {
+        var normalized = WebSearchProviders.Normalize(provider);
+        var index = 0;
+        foreach (var item in WebSearchProviderPicker.Items)
+        {
+            if (item is ComboBoxItem { Tag: string tag } && tag == normalized)
+            {
+                WebSearchProviderPicker.SelectedIndex = index;
+                return;
+            }
+            index++;
+        }
+        WebSearchProviderPicker.SelectedIndex = 0;
+    }
+
+    private void OnWebSearchProviderChanged()
+    {
+        if (!_ready) return;
+        var selected = SelectedWebSearchProvider;
+        if (!string.Equals(selected, _preferences.WebSearchProvider, StringComparison.Ordinal))
+        {
+            _preferences.WebSearchProvider = selected;
+            _preferencesStore.Save(_preferences);
+            _chat.ResetLocalWebSearchCooldown(selected == WebSearchProviders.Auto ? null : selected);
+        }
+        UpdateWebSearchProviderUi(clearStatus: true);
+    }
+
+    private void UpdateWebSearchProviderUi(bool clearStatus)
+    {
+        var selected = SelectedWebSearchProvider;
+        var isAuto = selected == WebSearchProviders.Auto;
+        WebSearchAutoSummary.IsVisible = isAuto;
+        WebSearchApiKeyPanel.IsVisible = !isAuto;
+        if (clearStatus) SetWebSearchApiKeyStatus(false, "");
+
+        if (isAuto)
+        {
+            var configured = WebSearchProviders.All
+                .Where(p => _chat.HasWebSearchApiKey(p.Id))
+                .Select(p => p.DisplayName).ToArray();
+            WebSearchAutoSummary.Text = configured.Length == 0
+                ? HubStrings.Get("WebSearchAutoSummaryKeyless")
+                : string.Format(HubStrings.Get("WebSearchAutoSummaryWithKeys"), string.Join(", ", configured));
+            return;
+        }
+
+        var displayName = WebSearchProviders.Find(selected)?.DisplayName ?? selected;
+        var hasKey = _chat.HasWebSearchApiKey(selected);
+        var canStore = _chat.CanStoreSecrets;
+
+        WebSearchApiKeyTitle.Text = string.Format(HubStrings.Get("WebSearchApiKeyTitle"), displayName);
+        WebSearchApiKeyState.Text = !canStore
+            ? HubStrings.Get("WebSearchApiKeyStorageUnavailable")
+            : hasKey
+                ? string.Format(HubStrings.Get("WebSearchApiKeyConfigured"), displayName)
+                : HubStrings.Get("WebSearchApiKeyKeyless");
+        WebSearchApiKeyBox.Text = "";
+        WebSearchApiKeyBox.IsEnabled = canStore;
+        ClearWebSearchApiKeyButton.IsVisible = canStore && hasKey;
+        UpdateWebSearchApplyButton();
+    }
+
+    private void UpdateWebSearchApplyButton()
+    {
+        var pending = _chat.CanStoreSecrets && !string.IsNullOrWhiteSpace(WebSearchApiKeyBox.Text);
+        SaveWebSearchApiKeyButton.IsEnabled = pending;
+        SaveWebSearchApiKeyButton.Classes.Set("primary", pending);
+    }
+
+    private void ApplyWebSearchApiKey(bool clear)
+    {
+        if (!_ready || WebSearchProviders.Find(SelectedWebSearchProvider) is not { } info) return;
+        var key = (WebSearchApiKeyBox.Text ?? "").Trim();
+        if (!clear && key.Length == 0) return;
+        if (!clear && !_chat.CanStoreSecrets)
+        {
+            SetWebSearchApiKeyStatus(true, HubStrings.Get("WebSearchApiKeyStorageUnavailable"));
+            return;
+        }
+        try
+        {
+            if (clear) _chat.ClearWebSearchApiKey(info.Id);
+            else _chat.SaveWebSearchApiKey(info.Id, key);
+            UpdateWebSearchProviderUi(clearStatus: false);
+            SetWebSearchApiKeyStatus(false, string.Format(
+                HubStrings.Get(clear ? "WebSearchApiKeyCleared" : "WebSearchApiKeySaved"), info.DisplayName));
+        }
+        catch (Exception ex) when (ex is SecretStoreException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            SetWebSearchApiKeyStatus(true, string.Format(HubStrings.Get("WebSearchApiKeySaveFailed"), ex.Message));
+        }
+    }
+
+    private void SetWebSearchApiKeyStatus(bool error, string text)
+    {
+        WebSearchApiKeyStatus.Text = text;
+        WebSearchApiKeyStatus.Classes.Set("muted", !error);
+        WebSearchApiKeyStatus.Classes.Set("danger", error);
+        WebSearchApiKeyStatus.IsVisible = text.Length > 0;
     }
 
     /// <summary>The one switch on this pane that changes pixels already on screen, so it cannot stop at the file.

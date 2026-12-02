@@ -27,6 +27,7 @@ public static class ToolPreviews
             LegacyFileToolNames.RequestFile => FileGrantPreview(Text(arguments, "path"), scope),
             ToolNames.FsRequestAccess => AccessPreview(arguments, scope, projectPaths),
             ToolNames.CaptureScreen => CapturePreview(arguments, scope),
+            ToolNames.WebSearch => SearchPreview(arguments, scope),
             ToolNames.WebFetch => FetchPreview(arguments, scope),
             ToolNames.BrowserOpen => BrowserOpenPreview(arguments, scope),
             ToolNames.BrowserRead => BrowserReadPreview(arguments),
@@ -364,6 +365,28 @@ public static class ToolPreviews
         => string.IsNullOrWhiteSpace(target)
             ? $"pid {processId}"
             : $"\"{target}\"" + (processId > 0 ? $" · pid {processId}" : "");
+
+    private static string SearchPreview(IReadOnlyDictionary<string, JsonElement> arguments, WorkspaceToolScope scope)
+    {
+        var query = SecretRedaction.Redact(Text(arguments, "query"), scope.SensitiveValues);
+        var shown = query.Length > 0 ? query : "(no query given)";
+        if (scope.DeepSeekWeb is not null)
+        {
+            return scope.DeepSeekWeb.Allowed()
+                ? $"web_search · {shown}\nDeepSeek Search API"
+                : $"web_search · {shown}\nRefused: DeepSeek Search/Fetch API is disabled in Hub settings.";
+        }
+        if (scope.LocalSearchAllowed is not { } allowed || scope.Web?.Post is null)
+            return $"web_search · {shown}\nRefused: this build has no local search host.";
+        if (!allowed())
+            return $"web_search · {shown}\nRefused: web search is turned off in Hub settings (设置 → 允许联网搜索).";
+
+        var mode = WebSearchProviders.Normalize(scope.LocalSearch?.SelectedProvider?.Invoke());
+        var route = mode == WebSearchProviders.Auto
+            ? "Auto (" + string.Join(" → ", WebSearchProviders.All.Select(p => p.DisplayName)) + ")"
+            : WebSearchProviders.Find(mode)?.DisplayName ?? mode;
+        return $"web_search · {shown}\nroute: {route} · scheme: https";
+    }
 
     /// <summary>Where this machine is about to go. The host is the thing a person is deciding about, so it leads the
     /// card with the path and query after it — the query comes because a query is what gets sent, and it is the part

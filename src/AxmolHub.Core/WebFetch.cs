@@ -45,6 +45,18 @@ namespace AxmolHub.Core;
 /// </summary>
 public sealed record FetchRequest(Uri Target, int MaxBytes);
 
+/// <summary>
+/// One bounded HTTPS POST hop made by a built-in search provider. Redirects are never followed, and the host
+/// validates <see cref="WebFetch.IsAllowedTarget"/> before opening a socket.
+/// </summary>
+public sealed record PostRequest(
+    Uri Target,
+    string Body,
+    string ContentType,
+    int MaxBytes,
+    string? Accept = null,
+    IReadOnlyDictionary<string, string>? Headers = null);
+
 /// <summary>What came back from one hop, before anything was followed.</summary>
 /// <param name="Status">The HTTP status the server sent. Meaningful on its own even when the body is what gets
 /// read: a 404 page still carries the text that says which path was wrong.</param>
@@ -55,7 +67,14 @@ public sealed record FetchRequest(Uri Target, int MaxBytes);
 /// refuse half of the redirects that work.</param>
 /// <param name="Body">The response body. <see cref="WebFetch"/> reads at most <see cref="WebFetch.MaxBytes"/> of
 /// it and disposes it, which is the only reason a redirect carrying a megabyte does not leak.</param>
-public sealed record FetchResponse(int Status, string? ContentType, Uri? RedirectLocation, Stream Body);
+/// <param name="RetryAfter">Parsed <c>Retry-After</c> duration when the server sent one (for example on HTTP 429),
+/// or null when absent or unparseable.</param>
+public sealed record FetchResponse(
+    int Status,
+    string? ContentType,
+    Uri? RedirectLocation,
+    Stream Body,
+    TimeSpan? RetryAfter = null);
 
 /// <summary>
 /// The host's side of an outbound fetch: whether this Hub is allowed out, and how to make one request. A record of
@@ -70,7 +89,10 @@ public sealed record FetchResponse(int Status, string? ContentType, Uri? Redirec
 /// <para>Exactly one production construction point exists (<c>ChatWorkspace</c>). A second one is where "did this
 /// call actually go out?" stops having one answer.</para>
 /// </summary>
-public sealed record WebBridge(Func<bool> IsAllowed, Func<FetchRequest, CancellationToken, Task<FetchResponse>> Get);
+public sealed record WebBridge(
+    Func<bool> IsAllowed,
+    Func<FetchRequest, CancellationToken, Task<FetchResponse>> Get,
+    Func<PostRequest, CancellationToken, Task<FetchResponse>>? Post = null);
 
 /// <summary>
 /// Why a fetch is or is not happening, decided before any socket is opened. Kept apart from the fetch itself

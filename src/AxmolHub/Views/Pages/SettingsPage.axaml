@@ -261,6 +261,30 @@
           <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource AllowWebFetchHint}" />
           <CheckBox x:Name="WebSearchCheck" Content="{DynamicResource AllowWebSearch}" Margin="0,12,0,0" />
           <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource AllowWebSearchHint}" />
+          <StackPanel x:Name="WebSearchConfigPanel" Spacing="6" Margin="24,4,0,0">
+            <TextBlock Text="{DynamicResource WebSearchProviderTitle}" FontWeight="SemiBold" />
+            <ComboBox x:Name="WebSearchProviderPicker" Width="240" HorizontalAlignment="Left">
+              <ComboBoxItem Tag="auto" />
+              <ComboBoxItem Tag="tavily" Content="Tavily" />
+              <ComboBoxItem Tag="exa" Content="Exa" />
+            </ComboBox>
+            <TextBlock x:Name="WebSearchAutoSummary" Classes="muted" TextWrapping="Wrap" />
+            <StackPanel x:Name="WebSearchApiKeyPanel" Spacing="6" IsVisible="False">
+              <TextBlock x:Name="WebSearchApiKeyTitle" FontWeight="SemiBold" />
+              <TextBlock x:Name="WebSearchApiKeyState" Classes="muted" TextWrapping="Wrap" />
+              <DockPanel>
+                <Button x:Name="ClearWebSearchApiKeyButton" DockPanel.Dock="Right"
+                        Classes="compact quiet" Margin="8,0,0,0"
+                        Content="{DynamicResource WebSearchApiKeyClear}" IsVisible="False" />
+                <Button x:Name="SaveWebSearchApiKeyButton" DockPanel.Dock="Right"
+                        Classes="compact" Margin="10,0,0,0"
+                        Content="{DynamicResource Apply}" />
+                <TextBox x:Name="WebSearchApiKeyBox" Margin="0" PasswordChar="•"
+                         PlaceholderText="{DynamicResource WebSearchApiKeyPlaceholder}" />
+              </DockPanel>
+              <TextBlock x:Name="WebSearchApiKeyStatus" Classes="muted" TextWrapping="Wrap" IsVisible="False" />
+            </StackPanel>
+          </StackPanel>
 
           <StackPanel x:Name="GitHubPushCredentialsGroup" Spacing="6" IsVisible="False" Margin="0,12,0,0">
             <TextBlock Text="{DynamicResource GitPushCredentialsTitle}" FontSize="13" FontWeight="SemiBold" />
