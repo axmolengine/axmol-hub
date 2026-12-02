@@ -58,10 +58,10 @@ RELEASE PACKAGE INVENTORY
 • Microsoft.Extensions.Logging.Abstractions 10.0.15 — MIT
 • Microsoft.Extensions.Options 10.0.10 — MIT
 • Microsoft.Extensions.Primitives 10.0.15 — MIT
-• Microsoft.IdentityModel.Abstractions 8.23.0 — MIT
-• Microsoft.IdentityModel.JsonWebTokens 8.23.0 — MIT
-• Microsoft.IdentityModel.Logging 8.23.0 — MIT
-• Microsoft.IdentityModel.Tokens 8.23.0 — MIT
+• Microsoft.IdentityModel.Abstractions 8.25.0 — MIT
+• Microsoft.IdentityModel.JsonWebTokens 8.25.0 — MIT
+• Microsoft.IdentityModel.Logging 8.25.0 — MIT
+• Microsoft.IdentityModel.Tokens 8.25.0 — MIT
 • Microsoft.IO.RecyclableMemoryStream 3.0.1 — MIT
 • MimeTypes 2.5.2 — Apache-2.0 (see Google.GenAI.txt)
 • Newtonsoft.Json 13.0.3 — MIT
