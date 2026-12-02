@@ -358,7 +358,7 @@ public partial class ChatSidebar : UserControl
             Margin = new Thickness(bucket.Depth * 10, bucket.Depth == 0 ? 6 : 4, 0, 4),
         };
         row.Classes.Add("group-row");
-        // Every group header wears a full-row hover plate so its left label and right hover actions stay visually tied.
+        // Named workspace rows use this plate to keep their labels and actions visually tied.
         var plate = new Border { Classes = { "group-plate" }, IsHitTestVisible = false };
         Grid.SetColumnSpan(plate, 3);
         row.Children.Add(plate);

@@ -85,17 +85,16 @@
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
     </Style>
 
-    <!-- Group headers keep the shell's expander arrow and transparent toggle template. Every group row gets a
-         full-width hover plate so the left title and right hover actions stay visually connected, while leaving
-         the action buttons independent of the fold target. Foreground goes on the toggle so its content presenter
-         inherits the row's hover brightening.
+    <!-- Group headers keep the shell's expander arrow and transparent toggle template. Only named workspace
+         rows paint a full-width hover plate; root headings keep a transparent background. The action buttons
+         remain independent of the fold target.
          The group's ⋯ deliberately does NOT reuse the "session-menu" class: the list counts those buttons to prove
          every row has an actions menu, and a group wearing the class would be counted as a session. -->
     <Style Selector="Border.group-plate">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="CornerRadius" Value="6" />
     </Style>
-    <Style Selector="Grid.group-row:pointerover Border.group-plate, Grid.group-row.menu-open Border.group-plate">
+    <Style Selector="Grid.workspace-row:pointerover Border.group-plate, Grid.workspace-row.menu-open Border.group-plate">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
     </Style>
     <!-- Root section headings (Workspace / Chats): slightly larger, SemiBold, and muted tertiary tone so they read
