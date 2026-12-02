@@ -898,7 +898,7 @@
         </Transitions>
       </Setter>
     </Style>
-    <Style Selector="Grid.inspector-repo-row:pointerover Grid.git-row-actions, Grid.inspector-repo-row:focus-within Grid.git-row-actions">
+    <Style Selector="Grid.inspector-repo-row:pointerover Grid.git-row-actions, Grid.inspector-repo-row Grid.git-row-actions:focus-within">
       <Setter Property="Opacity" Value="1" />
       <Setter Property="IsHitTestVisible" Value="True" />
     </Style>
