@@ -1,5 +1,7 @@
+using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 
 namespace AxmolHub;
 
@@ -24,6 +26,7 @@ public partial class MainWindow
     /// dictionary is the page cache keyed by navigation destination, and this is no destination — it has no
     /// nav item, no title-bar name, and nothing in <c>NavigateTo</c> that could find it.</summary>
     private SettingsPage? _settings;
+    private Control? _settingsReturnFocus;
 
     /// <summary>Which category the card is on. Held by the shell rather than the page because the two have
     /// different lifetimes: the page is dropped on a data-root switch (its workspace went with the old one)
@@ -88,18 +91,29 @@ public partial class MainWindow
 
     private void OpenArchivedConversation(string conversationId)
     {
-        CloseSettings();
-        NavigateTo("Assistant");
+        CloseSettings(restoreFocus: false);
+        RevealAssistantChat();
         _chat.OpenConversation(conversationId);
     }
 
     /// <summary>Opens the card. <paramref name="category"/> lands it somewhere specific — what a caller that
     /// already knows which group answers its question should say so instead of dropping the reader on the
     /// first row; <c>null</c> reopens on the row they left.</summary>
-    internal void OpenSettings(string? category = null)
+    internal void OpenSettings(string? category = null, string? targetControlName = null)
     {
         if (_relocatingData) return;
-        CloseNewWorkspace();
+        if (!SettingsOverlayHost.IsVisible)
+        {
+            // When launched from the command palette (either via a search result handoff or shortcut),
+            // inherit the palette's original return target so closing settings restores focus to the
+            // underlying shell control rather than the detached search box.
+            _settingsReturnFocus = _globalSearchFocusHandoff
+                ?? (GlobalSearchOverlayHost.IsVisible
+                    ? _globalSearchReturnFocus
+                    : FocusManager?.GetFocusedElement() as Control);
+        }
+        CloseGlobalSearch(restoreFocus: false);
+        CloseNewWorkspace(restoreFocus: false);
         var page = EnsureSettings();
         if (SettingsPage.IsCategory(category))
         {
@@ -115,16 +129,29 @@ public partial class MainWindow
         // Sized before the first arrange so the card never shows up at last time's rect for a frame; the
         // SizeChanged hook covers every resize that happens while it is already up.
         SyncSettingsCardSize();
+        SyncWorkspaceBrowserOverlay();
+        // Clear focus from any underlying composer immediately so Enter cannot send a hidden draft
+        // before the settings content finishes layout, then move focus into the card once loaded.
+        FocusManager?.Focus(null);
+        page.FocusSettingTarget(targetControlName, SettingsCloseButton);
         // Not disabled while an operation runs: the card stays clickable and the press that cannot go through
         // answers with a sentence (HubWorkspace.RefuseIfBusy). A greyed 卸载 used to be the only way this
         // surface said "not now"; the strip says it now.
     }
 
-    internal void CloseSettings()
+    internal void CloseSettings(bool restoreFocus = true)
     {
         if (!SettingsOverlayHost.IsVisible) return;
         SettingsOverlayHost.IsVisible = false;
         SettingsHost.Content = null;
+        SyncWorkspaceBrowserOverlay();
+
+        var target = _settingsReturnFocus;
+        _settingsReturnFocus = null;
+        if (restoreFocus && target is not null && target.IsEffectivelyVisible)
+        {
+            Dispatcher.UIThread.Post(() => target.Focus(), DispatcherPriority.Input);
+        }
     }
 
     /// <summary>The gear's whole action: lift the card, or drop the one it lifted. Toggling is what keeps the
@@ -140,7 +167,7 @@ public partial class MainWindow
 
     private void OnSettingsKeyDown(object? sender, KeyEventArgs e)
     {
-        if (!SettingsOverlayHost.IsVisible) return;
+        if (!SettingsOverlayHost.IsVisible || GlobalSearchOverlayHost.IsVisible) return;
         if (e.Key != Key.Escape) return;
 
         // A ComboBox dropdown is its own top-level, so its Escape never reaches this window's route: the page

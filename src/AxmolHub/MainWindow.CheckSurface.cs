@@ -244,11 +244,13 @@ public partial class MainWindow
     /// flood was coalesced — the honest figure is one per drain, not one per line.</summary>
     internal int ActivityLogWritesForCheck { get; private set; }
     internal string ActivityLogTextForCheck => ReadRetainedLog();
-    internal Button AssistantSearchButtonForCheck => AssistantSearchButton;
     internal Button AssistantNewButtonForCheck => AssistantNewButton;
-    internal bool AssistantActionsRightmostForCheck => NavAssistant.Parent is Grid grid && AssistantSearchButton.Parent == grid && AssistantNewButton.Parent == grid && Grid.GetColumnSpan(NavAssistant) == grid.ColumnDefinitions.Count && Grid.GetColumn(AssistantSearchButton) == grid.ColumnDefinitions.Count - 2 && Grid.GetColumn(AssistantNewButton) == grid.ColumnDefinitions.Count - 1;
-
-    internal void ClickAssistantSearchForCheck() => AssistantSearchButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    internal bool AssistantActionsRightmostForCheck => NavAssistant.Parent is Grid grid && AssistantNewButton.Parent == grid && Grid.GetColumnSpan(NavAssistant) == grid.ColumnDefinitions.Count && Grid.GetColumn(AssistantNewButton) == grid.ColumnDefinitions.Count - 1;
+    internal Button GlobalSearchButtonForCheck => GlobalSearchButton;
+    internal bool GlobalSearchOverlayVisibleForCheck => GlobalSearchOverlayHost.IsVisible;
+    internal Rect GlobalSearchOverlayBoundsForCheck => InClient(GlobalSearchOverlayHost);
+    internal GlobalSearchView? GlobalSearchViewForCheck => _globalSearch;
+    internal void ClickGlobalSearchForCheck() => GlobalSearchButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     internal void ClickAssistantNewForCheck() => AssistantNewButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     // ── Title bar, for the shell self-check ──
     /// <summary>The app draws its own title bar, so a self-check has to be able to read back that the client

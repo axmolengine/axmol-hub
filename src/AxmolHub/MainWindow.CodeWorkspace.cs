@@ -52,7 +52,7 @@ public partial class MainWindow
     }
 
     private void SyncWorkspaceBrowserOverlay()
-        => _workspaceView?.SetBrowserObscured(SettingsOverlayHost.IsVisible || PictureViewerHost.IsVisible || NewWorkspaceOverlayHost.IsVisible || DeleteOverlayHost.IsVisible);
+        => _workspaceView?.SetBrowserObscured(SettingsOverlayHost.IsVisible || PictureViewerHost.IsVisible || NewWorkspaceOverlayHost.IsVisible || GlobalSearchOverlayHost.IsVisible || DeleteOverlayHost.IsVisible);
 
     private void ShowWorkspace()
     {

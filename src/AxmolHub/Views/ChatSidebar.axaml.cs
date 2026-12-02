@@ -23,9 +23,9 @@ namespace AxmolHub;
 /// "AI 助手" navigation item (visible only while the assistant page is shown) and lets the whole
 /// sidebar collapse.
 ///
-/// Owns: the search field (toggled by the navigation magnifier), the grouped conversation rows
-/// and their rename/pin/archive/delete flyout, and the workspace groups those rows are sorted into — each group
-/// with its own fold and actions menu; the Workspace heading offers a unified ＋ menu to add a workspace.
+/// Owns: the grouped conversation rows and their rename/pin/archive/delete flyout, and the workspace groups
+/// those rows are sorted into — each group with its own fold and actions menu; the Workspace heading offers a
+/// unified ＋ menu to add a workspace. Search lives in the shell's global search overlay rather than inline here.
 ///
 /// <para>The list is grouped by the directory a session works in rather than by when it last moved: several
 /// chats about one project are one job, and a sidebar that splits them across "today" and "older" shows a
@@ -111,13 +111,6 @@ public partial class ChatSidebar : UserControl
         _chat.Changed += Reload;
         _chat.RunsChanged += _ => RefreshRunDots();
 
-        // Listen on the Text property rather than TextChanged: in Avalonia 12 a programmatic assignment to
-        // TextBox.Text does not raise TextChanged, so a handler on it would only see real keystrokes.
-        SearchBox.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == TextBox.TextProperty) RefreshConversationList();
-        };
-
         Reload();
     }
 
@@ -125,25 +118,8 @@ public partial class ChatSidebar : UserControl
     public void Reload()
     {
         if (_chat is null) return;
-        SearchBox.PlaceholderText = HubStrings.Get("SearchConversations");
         RefreshConversationList();
     }
-
-    private void ToggleSearch()
-    {
-        var show = !SearchBox.IsVisible;
-        SearchBox.IsVisible = show;
-        if (show)
-        {
-            Dispatcher.UIThread.Post(() => SearchBox.Focus(), DispatcherPriority.Input);
-        }
-        else
-        {
-            SearchBox.Text = "";
-        }
-    }
-
-    internal void ToggleSearchFromNavigation() => ToggleSearch();
 
     internal void StartNewConversationFromNavigation() => _chat.StartOrOpenEmptyConversation();
 
@@ -227,11 +203,10 @@ public partial class ChatSidebar : UserControl
         if (_chat is null) return;
         conversations ??= _chat.Conversations;
         _runsSignature = RunSignature(conversations);
-        var query = (SearchBox.Text ?? "").Trim();
         var activeId = _chat.ActiveConversation?.Id;
         // Spawned child sessions stay out of the left sidebar and are surfaced in the parent's Subagents panel.
         // Archived sessions live under Settings -> Archived sessions so the sidebar stays focused on active work.
-        var live = Matching(conversations.Where(summary => summary.SpawnedBy is null), query);
+        var live = conversations.Where(summary => summary.SpawnedBy is null).ToArray();
 
         StandDownGlyphs(ConversationList);
 
@@ -244,7 +219,7 @@ public partial class ChatSidebar : UserControl
         // ending, never mid-run model/tool writes, so parallel answers do not reshuffle the list) — and grouping a
         // list that is already sorted keeps that order without sorting twice. A pinned session pulls its own
         // workspace to the front of the heading, which is all pinning can mean now there is no separate list for it.
-        var workspaces = WorkspaceBuckets(live, query);
+        var workspaces = WorkspaceBuckets(live);
         rows.Add(new GroupHeaderRow(
             new SessionBucket(SessionGroupKey.Workspaces, HubStrings.Get("GroupWorkspaces"), null, []),
             workspaces.SelectMany(bucket => bucket.Sessions).ToArray()));
@@ -290,9 +265,7 @@ public partial class ChatSidebar : UserControl
         // list (a group exists here only with a session in it or a designation behind it).
         if (live.Length == 0 && workspaces.Count == 0)
         {
-            rows.Add(new EmptyListRow(query.Length == 0
-                ? HubStrings.Get("NoConversations")
-                : HubStrings.Get("NoSearchResults")));
+            rows.Add(new EmptyListRow(HubStrings.Get("NoConversations")));
         }
 
         _sidebarRows = rows;
@@ -306,10 +279,6 @@ public partial class ChatSidebar : UserControl
                                     && !ListIsScrollable;
     }
 
-    private static ConversationSummary[] Matching(IEnumerable<ConversationSummary> summaries, string query)
-        => [.. summaries.Where(summary => query.Length == 0
-                                           || summary.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase))];
-
     /// <summary>
     /// The live sessions split by the directory they work in, in the order they first appear in the list — so a
     /// group is placed by its most recent session rather than by an alphabet that nobody chose. Two spellings of
@@ -318,10 +287,9 @@ public partial class ChatSidebar : UserControl
     ///
     /// <para>A designated workspace with no sessions left joins the list after every group that has work in it,
     /// newest designation first: it cannot be placed by recency (nothing has happened there) and it must never
-    /// outrank a directory that is busy. Search leaves them out entirely — the query asks which <i>conversations</i>
-    /// match, and a group with no conversations can never answer it.</para>
+    /// outrank a directory that is busy.</para>
     /// </summary>
-    private List<SessionBucket> WorkspaceBuckets(ConversationSummary[] live, string query)
+    private List<SessionBucket> WorkspaceBuckets(ConversationSummary[] live)
     {
         // The order the groups are painted in, and where each one's members are. Collected in one pass and read
         // back in the second, so a group's <i>reason for existing</i> (a session named the directory, or somebody
@@ -342,14 +310,11 @@ public partial class ChatSidebar : UserControl
             members.Add(summary);
         }
 
-        if (query.Length == 0)
+        foreach (var root in Enumerable.Reverse(_chat.Workspaces))
         {
-            foreach (var root in Enumerable.Reverse(_chat.Workspaces))
-            {
-                var key = SessionGroupKey.Workspace(root);
-                if (key is null || byKey.ContainsKey(key)) continue;
-                order.Add((key, SessionGroupKey.LabelFor(root), root, Registered: true));
-            }
+            var key = SessionGroupKey.Workspace(root);
+            if (key is null || byKey.ContainsKey(key)) continue;
+            order.Add((key, SessionGroupKey.LabelFor(root), root, Registered: true));
         }
 
         return [.. order.Select(entry => new SessionBucket(entry.Key, entry.Label, entry.Root,

@@ -216,6 +216,7 @@ public partial class MainWindow : Window
         InitializePictureViewer();
         InitializeSettings();
         InitializeNewWorkspace();
+        InitializeGlobalSearch();
         InitializeMacComputerPermissions();
         InitializeChrome();
         WireWorkspace();
@@ -227,13 +228,10 @@ public partial class MainWindow : Window
         NavAssistant.IsCheckedChanged += (_, _) =>
         {
             var assistantSelected = NavAssistant.IsChecked == true;
-            AssistantSearchButton.IsVisible = assistantSelected;
             AssistantNewButton.IsVisible = assistantSelected;
             OnNavigated(NavAssistant, "Assistant");
         };
-        AssistantSearchButton.Click += (_, _) => _chatSidebar!.ToggleSearchFromNavigation();
         AssistantNewButton.Click += (_, _) => _chatSidebar!.StartNewConversationFromNavigation();
-        ToolTip.SetTip(AssistantSearchButton, HubStrings.Get("SearchConversationsTip"));
         ToolTip.SetTip(AssistantNewButton, HubStrings.Get("NewConversationTip"));
 
         // Settings is no longer a nav item and no longer a page: the gear at the bottom of the rail lifts the
@@ -450,8 +448,9 @@ public partial class MainWindow : Window
         // you navigated away from is a picture you can no longer reach the transcript of, and a settings card
         // that outlives a navigation is a scrim sitting over the page the reader just asked for.
         if (PictureViewerHost.IsVisible) ClosePictureViewer();
-        CloseSettings();
-        CloseNewWorkspace();
+        CloseSettings(restoreFocus: false);
+        CloseNewWorkspace(restoreFocus: false);
+        CloseGlobalSearch(restoreFocus: false);
         UpdatePageTitle();
         return page;
     }
@@ -714,8 +713,9 @@ public partial class MainWindow : Window
         // state to lose. This runs ahead of the automation and visibility gates below on purpose: those decide
         // whether to bother the user with a *notification*, and a card that keeps covering the approval has
         // the same problem whether or not anyone is watching the window.
-        CloseSettings();
-        CloseNewWorkspace();
+        CloseSettings(restoreFocus: false);
+        CloseNewWorkspace(restoreFocus: false);
+        CloseGlobalSearch(restoreFocus: false);
 
         if (App.Options.IsAutomation) return;
         if (!SystemAttentionService.ShouldNotifyApproval(
@@ -1590,6 +1590,7 @@ public partial class MainWindow : Window
         InspectorHost.IsEnabled = enabled;
         InspectorExpandContent.IsEnabled = enabled;
         AssistantNewButton.IsEnabled = enabled;
+        GlobalSearchButton.IsEnabled = enabled;
         ConversationTitleZone.IsEnabled = enabled;
     }
 
@@ -1607,8 +1608,9 @@ public partial class MainWindow : Window
         // against the old workspace would keep answering for a data root nobody is looking at. Close it and let
         // the next gear press rebuild it against the new one. The category is the shell's to keep: which row
         // you were reading is a fact about the reader, not about the directory.
-        CloseSettings();
-        CloseNewWorkspace();
+        CloseSettings(restoreFocus: false);
+        CloseNewWorkspace(restoreFocus: false);
+        CloseGlobalSearch(restoreFocus: false);
         _settings = null;
 
         // Old pages hold the old workspace and must be dropped wholesale; the next NavigateTo will
@@ -1751,7 +1753,8 @@ public partial class MainWindow : Window
     {
         view = NavigationViews.Normalize(view);
         if (_preferences.NavigationView == view) return;
-        CloseNewWorkspace();
+        CloseNewWorkspace(restoreFocus: false);
+        CloseGlobalSearch(restoreFocus: false);
         _preferences.NavigationView = view;
         SyncNavigationView();
         if (!NavigationViews.ShowsWorkbench(view) && _currentKey != "Assistant") NavigateTo("Assistant");
@@ -3096,6 +3099,7 @@ public partial class MainWindow : Window
         // stand aside there rather than print under a tab strip.
         var chrome = !_inspectorExpanded;
         NavTitle.IsVisible = chrome;
+        GlobalSearchButton.IsVisible = chrome;
         ConversationTitle.IsVisible = chrome && ConversationTitle.Text is { Length: > 0 };
         TitleZoneDivider.IsVisible = chrome && IsSidebarExpanded;
     }
@@ -3109,6 +3113,7 @@ public partial class MainWindow : Window
         // The settings gear is icon-only, so its tooltip is the only place the name "Settings" appears for it.
         // Set here rather than in ApplyLanguage so it is also in place at construction time.
         ToolTip.SetTip(SettingsButton, HubStrings.Get("Settings"));
+        SyncGlobalSearchChrome();
         SyncNavigationView();
         ToolTip.SetTip(LogActionsButton, HubStrings.Get("LogActions"));
         // Attach to the text box so its selection survives the context menu taking focus.

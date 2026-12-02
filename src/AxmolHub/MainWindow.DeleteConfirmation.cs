@@ -10,9 +10,16 @@ public partial class MainWindow
     internal Task<bool?> ShowDeleteConfirmationAsync(DeleteConfirmation view)
     {
         if (DeleteOverlayHost.IsVisible) return Task.FromResult<bool?>(null);
-        CloseSettings();
-        CloseNewWorkspace();
-        var focus = FocusManager?.GetFocusedElement() as Control;
+        // Preserve the pre-overlay focus target before dismissing any covering layer so closing an overlay
+        // cannot schedule a delayed focus return back into a hidden composer behind this confirmation.
+        var focus = SettingsOverlayHost.IsVisible ? _settingsReturnFocus
+            : NewWorkspaceOverlayHost.IsVisible ? _workspacePickerFocus
+            : GlobalSearchOverlayHost.IsVisible ? _globalSearchReturnFocus
+            : FocusManager?.GetFocusedElement() as Control;
+        CloseSettings(restoreFocus: false);
+        CloseNewWorkspace(restoreFocus: false);
+        CloseGlobalSearch(restoreFocus: false);
+        FocusManager?.Focus(null);
         var completion = new TaskCompletionSource<bool?>(TaskCreationOptions.RunContinuationsAsynchronously);
         DeleteConfirmationHost.Content = view;
         DeleteOverlayHost.IsVisible = true;
@@ -41,7 +48,7 @@ public partial class MainWindow
             DeleteOverlayHost.IsVisible = false;
             DeleteConfirmationHost.Content = null;
             SyncWorkspaceBrowserOverlay();
-            focus?.Focus();
+            if (focus is { IsEffectivelyVisible: true }) focus.Focus();
             completion.TrySetResult(answer);
         }
     }

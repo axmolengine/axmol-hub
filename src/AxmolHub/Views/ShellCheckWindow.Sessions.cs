@@ -601,21 +601,7 @@ internal sealed class ShellSessionsChecks
         shell.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
 
-        // ws-c and ws-d are registered groups with nothing in them now, which makes them the state two rules have to
-        // hold for: a search answers which <i>conversations</i> match, so an empty place is not a result and must not
-        // be painted; and a fold takes a group's content with it, placeholder included.
-        sidebar.SearchForCheck("没有这个标题");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
-        Check(!sidebar.GroupHeaderTagsForCheck().Contains(keyC)
-              && !sidebar.GroupHeaderTagsForCheck().Contains(keyD)
-              && sidebar.GroupPlaceholderForCheck(keyC).Length == 0
-              && sidebar.EmptyListNoticeForCheck == HubStrings.Get("NoSearchResults"),
-            "搜索时空分组不出现，也不带占位行：过滤回答的是会话，不是目录（实际分组："
-            + string.Join(" / ", sidebar.GroupHeaderTagsForCheck()) + "）");
-        sidebar.SearchForCheck("");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        // ws-c and ws-d are registered groups with nothing in them now; folding a group takes its placeholder with it.
         Check(sidebar.GroupHeaderTagsForCheck().Contains(keyC)
               && sidebar.GroupPlaceholderForCheck(keyC) == HubStrings.Get("NoWorkspaceSessions")
               && sidebar.ToggleGroupForCheck(keyC)

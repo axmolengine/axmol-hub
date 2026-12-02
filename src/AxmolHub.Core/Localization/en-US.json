@@ -1470,5 +1470,21 @@
   "AndroidReleaseKeystoreCreated": "Keystore created. Back it up, then verify and save the settings.",
   "EngineReleaseNotInManifestFormat": "Axmol {0} is not an installable release in the manifest.",
   "EngineManageImportedUnsupported": "Only Hub-installed engines can be repaired or uninstalled. Imported folders are preserved.",
-  "EngineUninstallInUse": "Projects still use this engine. Remove them from the list first; project files are preserved."
+  "EngineUninstallInUse": "Projects still use this engine. Remove them from the list first; project files are preserved.",
+  "GlobalSearchTip": "Search Axmol Hub ({0})",
+  "GlobalSearchPlaceholder": "Search chats, settings, projects, or actions…",
+  "GlobalSearchEmpty": "No matching results.",
+  "GlobalSearchGroupChats": "Chats",
+  "GlobalSearchGroupSettings": "Settings",
+  "GlobalSearchGroupWorkspaces": "Workspaces & Projects",
+  "GlobalSearchGroupSuggestions": "Suggestions",
+  "GlobalSearchArchivedBadge": "Archived",
+  "GlobalSearchOpenSettings": "Open settings",
+  "GlobalSearchToggleSidebar": "Toggle sidebar",
+  "GlobalSearchToggleInspector": "Toggle inspector",
+  "GlobalSearchSwitchLightTheme": "Switch to light theme",
+  "GlobalSearchSwitchDarkTheme": "Switch to dark theme",
+  "GlobalSearchCloneRepo": "Clone Git repository…",
+  "GlobalSearchAddFromProjects": "Add workspace from projects…",
+  "GlobalSearchOpenPageFormat": "Go to {0}"
 }

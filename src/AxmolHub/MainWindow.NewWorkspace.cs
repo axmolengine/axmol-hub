@@ -19,8 +19,9 @@ public partial class MainWindow
     {
         if (_pickingWorkspaceFolder) return;
         _pickingWorkspaceFolder = true;
-        CloseNewWorkspace();
-        CloseSettings();
+        CloseGlobalSearch(restoreFocus: false);
+        CloseNewWorkspace(restoreFocus: false);
+        CloseSettings(restoreFocus: false);
         var chat = _chat;
         try
         {
@@ -44,8 +45,9 @@ public partial class MainWindow
     {
         var (_, verdict) = _chat.OpenWorkspaceConversation(path);
         if (verdict is not null) return verdict;
-        CloseNewWorkspace();
-        CloseSettings();
+        CloseGlobalSearch(restoreFocus: false);
+        CloseNewWorkspace(restoreFocus: false);
+        CloseSettings(restoreFocus: false);
         NavigateTo("Assistant");
         BuildWorkspaceContent();
         ShowWorkspace();
@@ -53,7 +55,7 @@ public partial class MainWindow
         return null;
     }
 
-    private void OpenEngineWorkspace(string path)
+    private void OpenWorkspaceWithFeedback(string path)
     {
         try
         {
@@ -65,6 +67,8 @@ public partial class MainWindow
             ShowFeedback(UserFeedback.Warning(ex.Message, "open-workspace"));
         }
     }
+
+    private void OpenEngineWorkspace(string path) => OpenWorkspaceWithFeedback(path);
 
     private void RegisterCreatedWorkspace(ProjectEntry project)
     {
@@ -110,10 +114,11 @@ public partial class MainWindow
     private void OpenNewWorkspace()
     {
         if (NewWorkspaceOverlayHost.IsVisible) return;
-        CloseSettings();
-        _workspacePickerFocus = FocusManager?.GetFocusedElement() as Control;
+        _workspacePickerFocus = _globalSearchFocusHandoff ?? FocusManager?.GetFocusedElement() as Control;
+        CloseGlobalSearch(restoreFocus: false);
+        CloseSettings(restoreFocus: false);
         _newWorkspace = new NewWorkspaceView(_chat, _workspace.State.Projects,
-            OpenWorkspaceFolder, CloseNewWorkspace);
+            OpenWorkspaceFolder, () => CloseNewWorkspace());
         _newWorkspace.LayoutChanged += SyncNewWorkspaceSize;
         NewWorkspaceHost.Content = _newWorkspace;
         NewWorkspaceOverlayHost.IsVisible = true;
@@ -125,14 +130,15 @@ public partial class MainWindow
     private void OpenCloneRepository()
     {
         if (NewWorkspaceOverlayHost.IsVisible) return;
-        CloseSettings();
-        _workspacePickerFocus = FocusManager?.GetFocusedElement() as Control;
+        _workspacePickerFocus = _globalSearchFocusHandoff ?? FocusManager?.GetFocusedElement() as Control;
+        CloseGlobalSearch(restoreFocus: false);
+        CloseSettings(restoreFocus: false);
         _cloneRepository = new CloneRepositoryView(
             _lastCloneParent ?? _workspace.ProjectDirectory,
             _chat.ValidateNewWorkspacePath,
             BrowseCloneParentAsync,
             StartCloneRepository,
-            CloseNewWorkspace);
+            () => CloseNewWorkspace());
         _cloneRepository.LayoutChanged += SyncNewWorkspaceSize;
         NewWorkspaceHost.Content = _cloneRepository;
         NewWorkspaceOverlayHost.IsVisible = true;
@@ -256,7 +262,7 @@ public partial class MainWindow
         return string.IsNullOrWhiteSpace(result.Detail) ? summary : summary + "\n" + result.Detail;
     }
 
-    private void CloseNewWorkspace()
+    private void CloseNewWorkspace(bool restoreFocus = true)
     {
         if (!NewWorkspaceOverlayHost.IsVisible) return;
         NewWorkspaceOverlayHost.IsVisible = false;
@@ -264,13 +270,17 @@ public partial class MainWindow
         _newWorkspace = null;
         _cloneRepository = null;
         SyncWorkspaceBrowserOverlay();
-        _workspacePickerFocus?.Focus();
+        var target = _workspacePickerFocus;
         _workspacePickerFocus = null;
+        if (restoreFocus && target is { IsEffectivelyVisible: true })
+        {
+            target.Focus();
+        }
     }
 
     private void OnNewWorkspaceKeyDown(object? sender, KeyEventArgs e)
     {
-        if (!NewWorkspaceOverlayHost.IsVisible) return;
+        if (!NewWorkspaceOverlayHost.IsVisible || GlobalSearchOverlayHost.IsVisible) return;
         if (e.Key == Key.Escape) { CloseNewWorkspace(); e.Handled = true; }
         else if (e.Key == Key.Enter && FocusManager?.GetFocusedElement() is not Button)
         {

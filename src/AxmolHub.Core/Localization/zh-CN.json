@@ -1470,5 +1470,21 @@
   "AndroidReleaseKeystoreCreated": "密钥库已创建，请备份。点击验证并保存完成设置。",
   "EngineReleaseNotInManifestFormat": "清单里没有 Axmol {0} 这个可安装版本。",
   "EngineManageImportedUnsupported": "导入的外部引擎保持原样，只支持修复或卸载 Hub 安装的引擎。",
-  "EngineUninstallInUse": "仍有项目使用此引擎，请先移出项目列表。项目文件会保留。"
+  "EngineUninstallInUse": "仍有项目使用此引擎，请先移出项目列表。项目文件会保留。",
+  "GlobalSearchTip": "搜索 Axmol Hub ({0})",
+  "GlobalSearchPlaceholder": "搜索对话、设置、项目或操作…",
+  "GlobalSearchEmpty": "没有匹配的结果。",
+  "GlobalSearchGroupChats": "对话",
+  "GlobalSearchGroupSettings": "设置",
+  "GlobalSearchGroupWorkspaces": "工作区与项目",
+  "GlobalSearchGroupSuggestions": "建议",
+  "GlobalSearchArchivedBadge": "已归档",
+  "GlobalSearchOpenSettings": "打开设置",
+  "GlobalSearchToggleSidebar": "切换侧栏",
+  "GlobalSearchToggleInspector": "切换检查器",
+  "GlobalSearchSwitchLightTheme": "切换到浅色外观",
+  "GlobalSearchSwitchDarkTheme": "切换到深色外观",
+  "GlobalSearchCloneRepo": "克隆 Git 仓库…",
+  "GlobalSearchAddFromProjects": "从已有项目添加工作区…",
+  "GlobalSearchOpenPageFormat": "前往{0}"
 }

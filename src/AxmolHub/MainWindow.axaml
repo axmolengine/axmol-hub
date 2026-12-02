@@ -565,6 +565,19 @@
       <Setter Property="ClipToBounds" Value="True" />
       <Setter Property="BoxShadow" Value="{DynamicResource Hub.Shadow.Modal}" />
     </Style>
+    <!-- Separate shadow sibling for the global search palette so 2x RenderTargetBitmap captures keep children visible. -->
+    <Style Selector="Border.global-search-shadow">
+      <Setter Property="Background" Value="{DynamicResource Hub.Surface}" />
+      <Setter Property="CornerRadius" Value="{DynamicResource Hub.Radius.Frame}" />
+      <Setter Property="BoxShadow" Value="{DynamicResource Hub.Shadow.Modal}" />
+    </Style>
+    <Style Selector="Border.global-search-card">
+      <Setter Property="Background" Value="{DynamicResource Hub.Surface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{DynamicResource Hub.Radius.Frame}" />
+      <Setter Property="ClipToBounds" Value="True" />
+    </Style>
     <!-- The category rail. Derived from the sidebar's `RadioButton.nav` and deliberately stripped of it: no icon
          arms (seven text-only rows, so the nav item's Path.icon fill rules have nothing to apply to), and a
          tighter plate, because this rail is 200 pixels inside a card rather than the window's own spine. -->
@@ -1042,7 +1055,7 @@
              *is* the sidebar's border — live through a grip drag, zero while the drawer is shut. That is the whole
              trick behind the hairline below: no coordinate is measured, the bar simply inherits the column's own
              width. -->
-        <Grid x:Name="TitleNavZone" Grid.Column="0" ColumnDefinitions="Auto,Auto,*"
+        <Grid x:Name="TitleNavZone" Grid.Column="0" ColumnDefinitions="Auto,*,Auto,Auto"
               MinWidth="{Binding Width, ElementName=Sidebar}">
           <Button x:Name="SidebarToggle" Grid.Column="0" Classes="titlebar" Margin="4,0,0,0">
             <Path Classes="stroked" Data="{StaticResource Hub.Icon.Panel}"
@@ -1054,13 +1067,20 @@
                exception, and it is one for a reason: a tooltip needs something to hover. -->
           <TextBlock x:Name="NavTitle" Grid.Column="1"
                      FontSize="13" Margin="8,0,0,0" MaxWidth="180"
+                     HorizontalAlignment="Left"
                      IsHitTestVisible="False"
                      TextTrimming="CharacterEllipsis" />
+          <!-- Single shell-wide search trigger: stays reachable even when the sidebar collapses. -->
+          <Button x:Name="GlobalSearchButton" Grid.Column="2" Classes="titlebar"
+                  Margin="4,0,6,0">
+            <Path Classes="stroked" Fill="Transparent" Data="{StaticResource Hub.Icon.Search}"
+                  Width="12" Height="12" Stretch="Uniform" />
+          </Button>
           <!-- The sidebar's right border, continued up through the bar: the same brush, the same one pixel, its right
                edge flush with this cell's so it lands on the very pixel column that border paints — a 300-wide
                sidebar paints its border in [299,300), and this element does too. Hidden while the drawer is shut,
                because then there is no border to continue; SyncTitleZones owns that. -->
-          <Border x:Name="TitleZoneDivider" Grid.Column="2"
+          <Border x:Name="TitleZoneDivider" Grid.Column="3"
                   Width="1" HorizontalAlignment="Right"
                   Background="{Binding #Sidebar.BorderBrush}"
                   IsHitTestVisible="False" IsVisible="False" />
@@ -1283,9 +1303,9 @@
               </StackPanel>
             </RadioButton>
 
-            <Grid x:Name="AssistantNavRow" ColumnDefinitions="*,Auto,Auto">
-              <RadioButton x:Name="NavAssistant" Grid.ColumnSpan="3"
-                           Classes="nav" GroupName="Navigation" Padding="9,10,80,10">
+            <Grid x:Name="AssistantNavRow" ColumnDefinitions="*,Auto">
+              <RadioButton x:Name="NavAssistant" Grid.ColumnSpan="2"
+                           Classes="nav" GroupName="Navigation" Padding="9,10,48,10">
                 <StackPanel Orientation="Horizontal">
                   <Path Classes="icon" Data="{StaticResource Hub.Icon.Assistant}"
                         Width="17" Height="17" Stretch="Uniform"
@@ -1293,12 +1313,7 @@
                   <TextBlock Text="{DynamicResource Assistant}" VerticalAlignment="Center" />
                 </StackPanel>
               </RadioButton>
-              <Button x:Name="AssistantSearchButton" Grid.Column="1" Classes="assistant-action"
-                      Margin="0,0,4,0" IsVisible="False" VerticalAlignment="Center">
-                <Path Data="{StaticResource Hub.Icon.Search}" Width="13" Height="13" Stretch="Uniform"
-                      VerticalAlignment="Center" />
-              </Button>
-              <Button x:Name="AssistantNewButton" Grid.Column="2" Classes="assistant-action"
+              <Button x:Name="AssistantNewButton" Grid.Column="1" Classes="assistant-action"
                       Margin="0,0,18,0" IsVisible="False" VerticalAlignment="Center">
                 <Path Data="{StaticResource Hub.Icon.NewChat}" Width="13" Height="13" Stretch="Uniform"
                       VerticalAlignment="Center" />
@@ -1624,7 +1639,8 @@
      minimum-size window still gets a usable card) and a ceiling (a 5K display does not get a 2,500-pixel
      measure line). The header names the surface once — the page's own 22-pixel title went away with it, because
      a card that says 设置 under a bar that says 设置 is the same word twice. -->
-  <Grid x:Name="SettingsOverlayHost" Grid.Row="1" Margin="0,0,0,28" IsVisible="False" ClipToBounds="True">
+  <Grid x:Name="SettingsOverlayHost" Grid.Row="1" Margin="0,0,0,28" IsVisible="False" ClipToBounds="True"
+        KeyboardNavigation.TabNavigation="Cycle">
     <Border x:Name="SettingsScrim" Classes="settings-scrim" />
     <!-- The card's Width and Height are set in code from this host's own bounds (see SyncSettingsCardSize):
          alignment cannot express "fill the window, but not past a readable measure" — a centered child measures
@@ -1657,6 +1673,16 @@
             HorizontalAlignment="Center" VerticalAlignment="Center">
       <ContentControl x:Name="NewWorkspaceHost" />
     </Border>
+  </Grid>
+  <Grid x:Name="GlobalSearchOverlayHost" Grid.Row="1" Margin="0,0,0,28" IsVisible="False" ClipToBounds="True"
+        KeyboardNavigation.TabNavigation="Cycle">
+    <Border x:Name="GlobalSearchScrim" Classes="settings-scrim" />
+    <Grid x:Name="GlobalSearchCardFrame" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,42,0,0">
+      <Border Classes="global-search-shadow" IsHitTestVisible="False" />
+      <Border x:Name="GlobalSearchCard" Classes="global-search-card">
+        <ContentControl x:Name="GlobalSearchHost" />
+      </Border>
+    </Grid>
   </Grid>
   <Grid x:Name="DeleteOverlayHost" Grid.Row="1" Margin="0,0,0,28" IsVisible="False" ClipToBounds="True">
     <Border Classes="settings-scrim" />

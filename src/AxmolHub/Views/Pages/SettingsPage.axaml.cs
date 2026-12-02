@@ -328,6 +328,44 @@ public partial class SettingsPage : UserControl
         ArchivedScroll.Offset = default;
     }
 
+    internal void FocusSelectedCategory(Control? fallback = null)
+    {
+        var row = _categories.FirstOrDefault(entry => entry.Key == _selectedCategory).Row;
+        if (row is { Focusable: true, IsEffectivelyVisible: true })
+        {
+            row.Focus();
+            return;
+        }
+
+        if (fallback is { Focusable: true, IsEffectivelyVisible: true })
+        {
+            fallback.Focus();
+        }
+    }
+
+    internal void FocusSettingTarget(string? controlName, Control? fallback = null)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsEffectivelyVisible) return;
+            if (!string.IsNullOrWhiteSpace(controlName))
+            {
+                var target = this.FindControl<Control>(controlName);
+                if (target is { IsEffectivelyVisible: true })
+                {
+                    target.BringIntoView();
+                    if (target.Focusable && target.IsEnabled)
+                    {
+                        target.Focus();
+                        return;
+                    }
+                }
+            }
+
+            FocusSelectedCategory(fallback);
+        }, DispatcherPriority.Loaded);
+    }
+
     private void RefreshGitHubPushSignIn()
         => GitHubPushCredentialsGroup.IsVisible = _selectedCategory == "permission" && _chat.HasGitHubPushSignIn();
 

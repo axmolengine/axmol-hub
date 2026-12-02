@@ -198,7 +198,7 @@
                code (RebuildTrustedGrants) because every row must carry its own key for revocation — the same
                reason as ProviderGroupList — and the whole ledger collapses to that one line while all three lists
                are empty, so three empty ledgers stop looking like three settings that failed to render. -->
-          <TextBlock Text="{DynamicResource TrustGrantsTitle}" FontSize="13" FontWeight="SemiBold"
+          <TextBlock x:Name="TrustGrantsTitleLabel" Text="{DynamicResource TrustGrantsTitle}" FontSize="13" FontWeight="SemiBold"
                      Margin="0,12,0,0" ToolTip.Tip="{DynamicResource TrustGrantsHint}" />
           <TextBlock x:Name="TrustGrantsEmptyLine" Classes="muted" TextWrapping="Wrap"
                      Text="{DynamicResource TrustGrantsNone}" />

@@ -19,7 +19,6 @@ using Avalonia.Threading;
 namespace AxmolHub;
 public partial class ChatSidebar : UserControl
 {
-    internal bool SearchBoxVisibleForCheck => SearchBox.IsVisible;
     internal bool UsesVirtualizingPanelForCheck => ConversationList.ItemsPanel?.Build() is VirtualizingStackPanel;
     internal int TotalRowCountForCheck => _sidebarRows.Count;
     internal int RealizedRowCountForCheck
@@ -296,11 +295,6 @@ public partial class ChatSidebar : UserControl
     }
 
     internal string[] SessionMenuTitlesForCheck(string id) => SessionMenuItems(id).Select(item => item.Header?.ToString() ?? "").ToArray();
-    internal void SearchForCheck(string query)
-    {
-        SearchBox.Text = query;
-        RefreshConversationList();
-    }
 
     internal bool OpenConversationForCheck(string id)
     {

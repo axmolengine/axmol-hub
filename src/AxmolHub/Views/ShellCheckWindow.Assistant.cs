@@ -49,18 +49,30 @@ internal sealed class ShellAssistantChecks
         Check(shell.CurrentPage is ChatPanel, "助手页由 ChatPanel 承载（整屏页面而不是右侧抽屉）");
         Check(shell.NavAssistant.IsChecked == true, "助手页同时点亮了左侧导航项");
         Check(shell.AssistantActionsRightmostForCheck
-              && shell.AssistantSearchButtonForCheck.IsVisible
-              && shell.AssistantNewButtonForCheck.IsVisible,
-            "搜索和新建按钮同排靠在助手导航行右侧");
-        Check(ToolTip.GetTip(shell.AssistantSearchButtonForCheck)?.ToString()
-                  == HubStrings.Get("SearchConversationsTip")
-              && ToolTip.GetTip(shell.AssistantNewButtonForCheck)?.ToString()
-                  == HubStrings.Get("NewConversationTip"),
-            "助手导航行的搜索和新建按钮保留各自提示");
-        shell.ClickAssistantSearchForCheck();
-        Check(sidebar.SearchBoxVisibleForCheck, "点击助手导航行搜索按钮展开过滤框");
-        shell.ClickAssistantSearchForCheck();
-        Check(!sidebar.SearchBoxVisibleForCheck, "再次点击搜索按钮收起过滤框");
+              && shell.AssistantNewButtonForCheck.IsVisible
+              && shell.GlobalSearchButtonForCheck.IsVisible,
+            "新建按钮靠在助手导航行右侧，顶栏提供唯一全局搜索入口");
+        Check(ToolTip.GetTip(shell.AssistantNewButtonForCheck)?.ToString()
+                  == HubStrings.Get("NewConversationTip")
+              && (ToolTip.GetTip(shell.GlobalSearchButtonForCheck)?.ToString() ?? "").Length > 0,
+            "助手新建按钮与顶栏全局搜索按钮保留各自提示");
+        shell.ClickGlobalSearchForCheck();
+        shell.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+        Check(shell.GlobalSearchOverlayVisibleForCheck
+              && shell.GlobalSearchOverlayBoundsForCheck.Bottom <= shell.StatusStripBoundsForCheck.Top + 0.5,
+            "点击顶栏搜索按钮打开全局搜索浮层且不遮挡状态栏");
+        shell.GlobalSearchViewForCheck!.SetQuery("theme");
+        var matchedThemeSetting = shell.GlobalSearchViewForCheck.VisibleItems
+            .FirstOrDefault(item => item.Group == GlobalSearchGroupKind.Settings && item.Id == "setting:theme");
+        var openedSettingFromSearch = matchedThemeSetting is not null
+            && shell.GlobalSearchViewForCheck.ExecuteById(matchedThemeSetting.Id);
+        Check(openedSettingFromSearch
+              && !shell.GlobalSearchOverlayVisibleForCheck
+              && shell.SettingsOverlayVisibleForCheck
+              && shell.SettingsSelectedCategoryForCheck == "appearance",
+            "全局搜索可匹配设置项并直达对应设置分类");
+        shell.CloseSettings();
         Check(sidebar.VerticalScrollBarVisibleForCheck && !sidebar.ListIsScrollableForCheck
               && sidebar.IdleScrollThumbVisibleForCheck
               && sidebar.IdleScrollThumbHeightForCheck >= 1
@@ -880,14 +892,20 @@ internal sealed class ShellAssistantChecks
             "每个会话项提供独立的操作菜单（含删除）");
         Check(sidebar.SessionMenuHasAccessibleHitArea(saved.Id),
             "会话菜单按钮具有至少 36x36 的可点击区域");
-        sidebar.SearchForCheck("测试提问");
-        Check(sidebar.ConversationListText.Contains(saved.Title, StringComparison.Ordinal)
-              && !sidebar.ConversationListText.Contains(HubStrings.Get("NewConversation"), StringComparison.Ordinal),
-            "左侧搜索按会话标题过滤列表（实际「" + sidebar.ConversationListText + "」）");
-        Check(sidebar.OpenConversationForCheck(saved.Id)
+        shell.ClickGlobalSearchForCheck();
+        shell.GlobalSearchViewForCheck!.SetQuery("测试提问");
+        var searchChatItems = shell.GlobalSearchViewForCheck.VisibleItems
+            .Where(item => item.Group == GlobalSearchGroupKind.Chats)
+            .ToArray();
+        Check(searchChatItems.Any(item => item.Id == "chat:" + saved.Id)
+              && !searchChatItems.Any(item => item.Title == HubStrings.Get("NewConversation")),
+            "全局搜索按会话标题过滤对话结果（实际 " + string.Join(" / ", searchChatItems.Select(x => x.Title)) + "）");
+        Check(shell.GlobalSearchViewForCheck.ExecuteById("chat:" + saved.Id)
+              && !shell.GlobalSearchOverlayVisibleForCheck
+              && shell.Chat.ActiveConversation?.Id == saved.Id
               && panel.SelectedModelText.Contains(checkModel, StringComparison.Ordinal)
               && panel.BubbleCount == 2,
-            "切换回历史会话后恢复原消息流及其 provider/model");
+            "从全局搜索切回历史会话后恢复原消息流及其 provider/model");
 
         // Deleting the active conversation clears the transcript but leaves other sessions in history.
         shell.Chat.DeleteConversation(saved!.Id);
@@ -895,7 +913,6 @@ internal sealed class ShellAssistantChecks
         Dispatcher.UIThread.RunJobs();
         Check(sidebar.ConversationCount == 1 && panel.BubbleCount == 0,
             "删除当前会话只清除该记录（实际会话 " + sidebar.ConversationCount + "，气泡 " + panel.BubbleCount + "）");
-        sidebar.SearchForCheck("");
         var openedDelete = sidebar.DeleteConversationFromMenuForCheck(second.Id);
         shell.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
