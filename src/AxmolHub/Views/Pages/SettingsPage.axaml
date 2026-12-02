@@ -267,6 +267,8 @@
               <ComboBoxItem Tag="auto" />
               <ComboBoxItem Tag="tavily" Content="Tavily" />
               <ComboBoxItem Tag="exa" Content="Exa" />
+              <ComboBoxItem Tag="tinyfish" Content="TinyFish" />
+              <ComboBoxItem Tag="parallel" Content="Parallel" />
             </ComboBox>
             <TextBlock x:Name="WebSearchAutoSummary" Classes="muted" TextWrapping="Wrap" />
             <StackPanel x:Name="WebSearchApiKeyPanel" Spacing="6" IsVisible="False">

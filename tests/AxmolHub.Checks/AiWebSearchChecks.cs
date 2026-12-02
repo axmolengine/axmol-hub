@@ -252,7 +252,9 @@ internal static class AiWebSearchChecks
         if (WebSearchProviders.Normalize(null) != WebSearchProviders.Auto
             || WebSearchProviders.Normalize("duckduckgo") != WebSearchProviders.Auto
             || WebSearchProviders.Normalize("  TAVILY ") != WebSearchProviders.Tavily
-            || WebSearchProviders.Normalize("Exa") != WebSearchProviders.Exa)
+            || WebSearchProviders.Normalize("Exa") != WebSearchProviders.Exa
+            || WebSearchProviders.Normalize("tinyfish") != WebSearchProviders.TinyFish
+            || WebSearchProviders.Normalize("PARALLEL") != WebSearchProviders.Parallel)
             throw new Exception("WebSearchProviders.Normalize did not normalize provider ids as expected.");
 
         var prefsPath = Path.Combine(root, "web-search-provider-prefs.json");
@@ -387,16 +389,85 @@ internal static class AiWebSearchChecks
                 throw new Exception($"HTTP {status} did not cool down Tavily and fail over to Exa:\n{failover}");
         }
 
-        // All providers in cooldown -> refuses cleanly without opening a socket.
+        // 3b) Full 4-provider chain: Tavily (cooled down) -> Exa MCP isError -> TinyFish keyless -> Parallel keyless
+        var tinyFishOk = """
+            {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"results\":[{\"title\":\"TinyFish Hit\",\"url\":\"https://docs.axmol.dev/tf\",\"snippet\":\"Fast agent search\",\"site_name\":\"docs.axmol.dev\"}]}"}]}}
+            """;
+        var parallelOk = """
+            {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"results\":[{\"title\":\"Parallel Hit\",\"url\":\"https://axmol.dev/parallel\",\"publish_date\":\"2026-11-15\",\"excerpts\":[\"First excerpt.\",\"Second excerpt.\"]}]}"}]}}
+            """;
+
+        string? recordedProvider = null;
+        WorkspaceTools MakeTrackedTools() => new(new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null,
+            "search-check", creds.SensitiveValues(), null, Web: web)
+        {
+            LocalSearchAllowed = () => true,
+            LocalSearch = new LocalWebSearchHost(() => selectedMode, creds.ReadApiKey, router),
+            RecordSearchProvider = name => recordedProvider = name,
+        });
+
+        // Tavily is still in cooldown from 500 above -> Exa fails via MCP isError -> TinyFish succeeds keyless.
         requests.Clear();
         queue.Enqueue(_ => JsonResponse(200, """{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"Rate limit exceeded (429)"}]}}"""));
-        var bothFailed = await MakeTools().SearchWeb("all-down");
-        if (!bothFailed.StartsWith("Refused:", StringComparison.Ordinal) || !router.IsInCooldown(WebSearchProviders.Exa))
-            throw new Exception($"MCP isError did not trigger refusal and cooldown:\n{bothFailed}");
+        queue.Enqueue(_ => JsonResponse(200, tinyFishOk));
+        var tinyFishResult = await MakeTrackedTools().SearchWeb("axmol tinyfish", "Find Axmol docs");
+        if (requests.Count != 2
+            || requests[0].Target != ExaSearchProvider.Endpoint
+            || requests[1].Target != TinyFishSearchProvider.Endpoint
+            || requests[1].Headers?.GetValueOrDefault("X-TinyFish-Access-Mode") != "keyless"
+            || !requests[1].Body.Contains("Find Axmol docs", StringComparison.Ordinal)
+            || !tinyFishResult.Contains("https://docs.axmol.dev/tf", StringComparison.Ordinal)
+            || recordedProvider != "TinyFish"
+            || !router.IsInCooldown(WebSearchProviders.Exa))
+            throw new Exception($"Exa isError -> TinyFish failover failed:\n{tinyFishResult}");
+
+        // TinyFish hits 403 -> Parallel succeeds keyless and joins excerpts[].
         requests.Clear();
-        var allCooling = await MakeTools().SearchWeb("still-cooling");
+        queue.Enqueue(_ => JsonResponse(403, """{"error":"proxy blocked"}"""));
+        queue.Enqueue(_ => JsonResponse(200, parallelOk));
+        var parallelResult = await MakeTrackedTools().SearchWeb("axmol parallel", "Check Axmol releases");
+        if (requests.Count != 2
+            || requests[0].Target != TinyFishSearchProvider.Endpoint
+            || requests[1].Target != ParallelSearchProvider.Endpoint
+            || !requests[1].Body.Contains("Check Axmol releases", StringComparison.Ordinal)
+            || !parallelResult.Contains("https://axmol.dev/parallel", StringComparison.Ordinal)
+            || !parallelResult.Contains("First excerpt.", StringComparison.Ordinal)
+            || !parallelResult.Contains("Date: 2026-11-15", StringComparison.Ordinal)
+            || recordedProvider != "Parallel"
+            || !router.IsInCooldown(WebSearchProviders.TinyFish))
+            throw new Exception($"TinyFish 403 -> Parallel failover failed:\n{parallelResult}");
+
+        // Parallel fails too -> all 4 providers are now in cooldown; next call refuses with zero requests.
+        requests.Clear();
+        queue.Enqueue(_ => JsonResponse(429, """{"error":"rate limited"}"""));
+        var allFailed = await MakeTrackedTools().SearchWeb("all-down");
+        if (!allFailed.StartsWith("Refused:", StringComparison.Ordinal) || !router.IsInCooldown(WebSearchProviders.Parallel))
+            throw new Exception($"All-provider failure did not refuse and cool down Parallel:\n{allFailed}");
+        requests.Clear();
+        var allCooling = await MakeTrackedTools().SearchWeb("still-cooling");
         if (requests.Count != 0 || !allCooling.StartsWith("Refused:", StringComparison.Ordinal))
             throw new Exception($"All-cooldown state still sent a request or failed to refuse:\n{allCooling}");
+
+        // Explicit TinyFish BYOK sends X-API-Key; explicit Parallel BYOK sends x-api-key.
+        router.ResetCooldown();
+        selectedMode = WebSearchProviders.TinyFish;
+        creds.SaveApiKey(WebSearchProviders.TinyFish, "tf-BYOK-SECRET-111");
+        requests.Clear();
+        queue.Enqueue(_ => JsonResponse(200, tinyFishOk));
+        _ = await MakeTrackedTools().SearchWeb("tf byok");
+        if (requests.Count != 1 || requests[0].Headers?.GetValueOrDefault("X-API-Key") != "tf-BYOK-SECRET-111")
+            throw new Exception("TinyFish BYOK did not send X-API-Key header.");
+        creds.DeleteApiKey(WebSearchProviders.TinyFish);
+
+        selectedMode = WebSearchProviders.Parallel;
+        creds.SaveApiKey(WebSearchProviders.Parallel, "par-BYOK-SECRET-222");
+        requests.Clear();
+        queue.Enqueue(_ => JsonResponse(200, parallelOk));
+        _ = await MakeTrackedTools().SearchWeb("parallel byok");
+        if (requests.Count != 1 || requests[0].Headers?.GetValueOrDefault("x-api-key") != "par-BYOK-SECRET-222")
+            throw new Exception("Parallel BYOK did not send x-api-key header.");
+        creds.DeleteApiKey(WebSearchProviders.Parallel);
+        selectedMode = WebSearchProviders.Auto;
 
         // 4) BYOK priority in Auto mode + header verification + secret redaction on error
         router.ResetCooldown();
@@ -433,12 +504,12 @@ internal static class AiWebSearchChecks
                 LocalSearchAllowed = () => true,
                 LocalSearch = new LocalWebSearchHost(() => WebSearchProviders.Auto, creds.ReadApiKey, router),
             });
-        if (!preview.Contains("Auto (Tavily → Exa)", StringComparison.Ordinal)
+        if (!preview.Contains("Auto (Tavily → Exa → TinyFish → Parallel)", StringComparison.Ordinal)
             || preview.Contains("tvly-BYOK-SECRET-777", StringComparison.Ordinal)
             || !preview.Contains(SecretRedaction.Marker, StringComparison.Ordinal))
             throw new Exception($"web_search preview did not show route or redact secrets:\n{preview}");
 
-        Console.WriteLine("PASS: Tavily + Exa keyless/BYOK protocols, SSE/JSON MCP parsing, 429/432/402/403/500 cooldown failover, and redaction all verified.");
+        Console.WriteLine("PASS: Tavily + Exa + TinyFish + Parallel keyless/BYOK protocols, SSE/JSON MCP parsing, 4-provider cooldown failover, and redaction all verified.");
     }
 
     private sealed class MemorySecretStore : ISecretStore

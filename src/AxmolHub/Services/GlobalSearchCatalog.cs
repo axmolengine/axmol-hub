@@ -156,7 +156,7 @@ internal static class GlobalSearchCatalog
         new("setting:web-fetch", "permission", "ToolPermission", "AllowWebFetch", "WebFetchCheck", "Hub.Icon.Globe",
             ["web", "fetch", "url", "http", "network", "网页", "抓取", "联网"]),
         new("setting:web-search", "permission", "ToolPermission", "AllowWebSearch", "WebSearchCheck", "Hub.Icon.Search",
-            ["web", "search", "tavily", "exa", "keyless", "byok", "api key", "internet", "联网", "搜索"]),
+            ["web", "search", "tavily", "exa", "tinyfish", "parallel", "keyless", "byok", "api key", "internet", "联网", "搜索"]),
         new("setting:mac-permissions", "permission", "ToolPermission", "MacSystemPermissionsTitle", "MacSystemPermissionsGroup", "Hub.Icon.PermissionAsk",
             ["macos", "screen", "recording", "accessibility", "notification", "tcc", "屏幕录制", "辅助功能", "通知", "系统权限"],
             MacOsOnly: true),

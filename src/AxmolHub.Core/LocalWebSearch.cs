@@ -35,11 +35,15 @@ public static class WebSearchProviders
     public const string Auto = "auto";
     public const string Tavily = "tavily";
     public const string Exa = "exa";
+    public const string TinyFish = "tinyfish";
+    public const string Parallel = "parallel";
 
     public static IReadOnlyList<WebSearchProviderInfo> All { get; } =
     [
         new(Tavily, "Tavily", "web-search-" + Tavily),
         new(Exa, "Exa", "web-search-" + Exa),
+        new(TinyFish, "TinyFish", "web-search-" + TinyFish),
+        new(Parallel, "Parallel", "web-search-" + Parallel),
     ];
 
     public static string Normalize(string? value)
@@ -102,12 +106,14 @@ public sealed class LocalWebSearchRouter(
     IReadOnlyList<ISearchProvider>? providers = null,
     Func<DateTimeOffset>? clock = null)
 {
-    private static readonly TimeSpan FailoverTimeout = TimeSpan.FromSeconds(12);
-    private static readonly TimeSpan FinalTimeout = TimeSpan.FromSeconds(18);
+    private static readonly TimeSpan FailoverTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan FinalTimeout = TimeSpan.FromSeconds(16);
     private sealed record Cooldown(DateTimeOffset Until, int Streak, string Reason);
 
     private readonly IReadOnlyList<ISearchProvider> _providers =
-        providers is { Count: > 0 } ? providers : [new TavilySearchProvider(), new ExaSearchProvider()];
+        providers is { Count: > 0 }
+            ? providers
+            : [new TavilySearchProvider(), new ExaSearchProvider(), new TinyFishSearchProvider(), new ParallelSearchProvider()];
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly ConcurrentDictionary<string, Cooldown> _cooldowns = new(StringComparer.OrdinalIgnoreCase);
 
