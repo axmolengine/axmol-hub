@@ -449,12 +449,7 @@ public partial class ChatSidebar : UserControl
             };
             menuButton.Classes.Add("group-menu");
             ToolTip.SetTip(menuButton, HubStrings.Get("WorkspaceActions"));
-            menuButton.Click += (_, _) =>
-            {
-                var menu = buildMenu();
-                _openGroupMenu = menu;
-                menu.ShowAt(menuButton);
-            };
+            menuButton.Click += (_, _) => ShowSidebarMenu(menuButton, buildMenu(), row);
             Grid.SetColumn(menuButton, 1);
             row.Children.Add(menuButton);
         }
@@ -492,6 +487,8 @@ public partial class ChatSidebar : UserControl
             // menu titles" and session-menu as "this row has an actions menu", so a ＋ borrowing either would put a
             // button in front of a reader that was never meant to describe it — and leave the ＋ itself unfound.
             newButton.Classes.Add("group-new");
+            if (bucket.Key is SessionGroupKey.Workspaces or SessionGroupKey.Recent)
+                newButton.Classes.Add("root-new");
             ToolTip.SetTip(newButton, HubStrings.Get(newTip));
             if (bucket.Key == SessionGroupKey.Workspaces)
             {
@@ -500,12 +497,7 @@ public partial class ChatSidebar : UserControl
                 {
                     Func<MenuFlyout> buildAddMenu = BuildWorkspaceAddMenu;
                     newButton.Tag = buildAddMenu;
-                    newButton.Click += (_, _) =>
-                    {
-                        var addMenu = buildAddMenu();
-                        _openGroupMenu = addMenu;
-                        addMenu.ShowAt(newButton);
-                    };
+                    newButton.Click += (_, _) => ShowSidebarMenu(newButton, buildAddMenu());
                 }
                 else
                 {
@@ -563,7 +555,7 @@ public partial class ChatSidebar : UserControl
             var open = new MenuItem { Header = HubStrings.Get("GroupNewWorkspaceTip") };
             open.Click += (_, _) =>
             {
-                CloseGroupMenu();
+                CloseSidebarMenu();
                 OpenFolderRequested.Invoke();
             };
             items.Add(open);
@@ -573,7 +565,7 @@ public partial class ChatSidebar : UserControl
             var projects = new MenuItem { Header = HubStrings.Get("WorkspaceFromProjects") };
             projects.Click += (_, _) =>
             {
-                CloseGroupMenu();
+                CloseSidebarMenu();
                 WorkspaceProjectsRequested.Invoke();
             };
             items.Add(projects);
@@ -583,7 +575,7 @@ public partial class ChatSidebar : UserControl
             var clone = new MenuItem { Header = HubStrings.Get("WorkspaceCloneRepository") };
             clone.Click += (_, _) =>
             {
-                CloseGroupMenu();
+                CloseSidebarMenu();
                 CloneRepositoryRequested.Invoke();
             };
             items.Add(clone);
@@ -617,12 +609,12 @@ public partial class ChatSidebar : UserControl
         var items = new List<MenuItem>();
         if (bucket.WorkspaceRoot is not { Length: > 0 } root) return items;
 
-        items.Add(FileRevealMenu.Create(GetOwner, () => root, directory: true, beforeReveal: CloseGroupMenu));
+        items.Add(FileRevealMenu.Create(GetOwner, () => root, directory: true, beforeReveal: CloseSidebarMenu));
 
         var edit = new MenuItem { Header = HubStrings.Get("EditWorkspacePath") };
         edit.Click += async (_, _) =>
         {
-            CloseGroupMenu();
+            CloseSidebarMenu();
             await EditWorkspacePathAsync(root);
         };
         items.Add(edit);
@@ -632,7 +624,7 @@ public partial class ChatSidebar : UserControl
             var archive = new MenuItem { Header = HubStrings.Get("ArchiveWorkspace") };
             archive.Click += async (_, _) =>
             {
-                CloseGroupMenu();
+                CloseSidebarMenu();
                 await ArchiveWorkspaceAsync(bucket);
             };
             items.Add(archive);
@@ -642,7 +634,7 @@ public partial class ChatSidebar : UserControl
         var remove = new MenuItem { Header = HubStrings.Get("RemoveWorkspace") };
         remove.Click += (_, _) =>
         {
-            CloseGroupMenu();
+            CloseSidebarMenu();
             ForgetWorkspace(bucket, root);
         };
         items.Add(remove);
@@ -661,11 +653,43 @@ public partial class ChatSidebar : UserControl
             HubStrings.Get("WorkspaceRemovedFormat"), bucket.Label), "workspace-changed"));
     }
 
-    /// <summary>Menus opened from a group header are the only ones this section shows, so one field is enough to
-    /// hide whichever is open before a dialog takes the window.</summary>
-    private MenuFlyout? _openGroupMenu;
+    private MenuFlyout? _openSidebarMenu;
 
-    private void CloseGroupMenu() => _openGroupMenu?.Hide();
+    private void CloseSidebarMenu() => _openSidebarMenu?.Hide();
+
+    private void ShowSidebarMenu(Button button, MenuFlyout menu, Control? row = null)
+    {
+        CloseSidebarMenu();
+        _openSidebarMenu = menu;
+
+        // Keep the action's visual anchor even while the popup owns pointer and keyboard focus.
+        // The add-workspace menu needs the same lifetime, but no latched hover state.
+        row?.Classes.Add("menu-open");
+        if (row is not null) button.Classes.Add("menu-open");
+        menu.Closed += OnClosed;
+        button.DetachedFromVisualTree += OnDetached;
+
+        try { menu.ShowAt(button); }
+        finally { if (!menu.IsOpen) Clear(); }
+
+        void OnClosed(object? sender, EventArgs e) => Clear();
+
+        void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
+        {
+            // A virtualized row may leave the tree while its menu is open.
+            menu.Hide();
+            Clear();
+        }
+
+        void Clear()
+        {
+            menu.Closed -= OnClosed;
+            button.DetachedFromVisualTree -= OnDetached;
+            row?.Classes.Remove("menu-open");
+            button.Classes.Remove("menu-open");
+            if (ReferenceEquals(_openSidebarMenu, menu)) _openSidebarMenu = null;
+        }
+    }
 
     /// <summary>
     /// Moves a workspace group to where its directory actually is. A typed path rather than a browse dialog: the
@@ -800,7 +824,7 @@ public partial class ChatSidebar : UserControl
         ToolTip.SetTip(menuButton, HubStrings.Get("ConversationActions"));
 
         Func<MenuFlyout> buildMenu = () => BuildSessionMenu(summary, title);
-        menuButton.Click += (_, _) => buildMenu().ShowAt(menuButton);
+        menuButton.Click += (_, _) => ShowSidebarMenu(menuButton, buildMenu(), row);
         menuButton.Tag = buildMenu;
 
         layout.Children.Add(item);

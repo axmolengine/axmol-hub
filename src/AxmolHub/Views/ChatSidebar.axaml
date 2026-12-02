@@ -9,7 +9,7 @@
     <Style Selector="Border.session-row">
       <Setter Property="Background" Value="Transparent" />
     </Style>
-    <Style Selector="Border.session-row:pointerover">
+    <Style Selector="Border.session-row:pointerover, Border.session-row.menu-open">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
     </Style>
     <Style Selector="Border.session-row.active">
@@ -48,7 +48,7 @@
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
       <Setter Property="FontWeight" Value="Normal" />
     </Style>
-    <Style Selector="Border.session-row:pointerover Button.session TextBlock">
+    <Style Selector="Border.session-row:pointerover Button.session TextBlock, Border.session-row.menu-open Button.session TextBlock">
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
     </Style>
     <Style Selector="Button.session.active TextBlock">
@@ -79,7 +79,7 @@
     <Style Selector="Border.session-row:pointerover Button.session-menu">
       <Setter Property="Opacity" Value="1" />
     </Style>
-    <Style Selector="Button.session-menu:pointerover">
+    <Style Selector="Button.session-menu:pointerover, Button.session-menu.menu-open">
       <Setter Property="Opacity" Value="1" />
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
@@ -95,7 +95,7 @@
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="CornerRadius" Value="6" />
     </Style>
-    <Style Selector="Grid.group-row:pointerover Border.group-plate">
+    <Style Selector="Grid.group-row:pointerover Border.group-plate, Grid.group-row.menu-open Border.group-plate">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
     </Style>
     <!-- Root section headings (Workspace / Chats): slightly larger, SemiBold, and muted tertiary tone so they read
@@ -109,14 +109,14 @@
     <Style Selector="ToggleButton.group-toggle TextBlock.group-header">
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
     </Style>
-    <Style Selector="Grid.group-row:pointerover ToggleButton.group-toggle TextBlock.group-header">
+    <Style Selector="Grid.group-row:pointerover ToggleButton.group-toggle TextBlock.group-header, Grid.group-row.menu-open ToggleButton.group-toggle TextBlock.group-header">
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
     </Style>
     <!-- Match the chevron's quiet tone to section labels at rest so the arrow never outshines its heading. -->
     <Style Selector="ToggleButton.group-toggle /template/ Path#Arrow">
       <Setter Property="Fill" Value="{DynamicResource Hub.TextTertiary}" />
     </Style>
-    <Style Selector="Grid.group-row:pointerover ToggleButton.group-toggle /template/ Path#Arrow">
+    <Style Selector="Grid.group-row:pointerover ToggleButton.group-toggle /template/ Path#Arrow, Grid.group-row.menu-open ToggleButton.group-toggle /template/ Path#Arrow">
       <Setter Property="Fill" Value="{DynamicResource Hub.TextSecondary}" />
     </Style>
     <!-- Workspace folders stand out in primary ink + Medium weight above their secondary-ink session rows. -->
@@ -139,7 +139,7 @@
     <Style Selector="Grid.group-row:pointerover Button.group-menu">
       <Setter Property="Opacity" Value="1" />
     </Style>
-    <Style Selector="Button.group-menu:pointerover">
+    <Style Selector="Button.group-menu:pointerover, Button.group-menu.menu-open">
       <Setter Property="Opacity" Value="1" />
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
@@ -147,15 +147,15 @@
     <!-- The ＋ on a group header, at the outer right edge of the row: workspace groups start a session at that
          directory, while the Workspace heading asks for a directory first. It has its own class for the same
          reason the group's ⋯ does — one class family is read as proof that every row has an actions menu, the
-         other as a group's menu titles — so a ＋ wearing either would be read as something it is not. Reveal
-         follows the row: a group header is hover chrome like everything else here. -->
+         other as a group's menu titles — so a ＋ wearing either would be read as something it is not.
+         Root section actions stay visible; individual workspace actions follow the row's hover state. -->
     <Style Selector="Button.group-new Path">
       <Setter Property="Fill" Value="Transparent" />
       <Setter Property="Stroke" Value="{DynamicResource Hub.TextSecondary}" />
       <Setter Property="StrokeThickness" Value="1.6" />
       <Setter Property="StrokeLineCap" Value="Round" />
     </Style>
-    <Style Selector="Grid.group-row:pointerover Button.group-new">
+    <Style Selector="Grid.group-row:pointerover Button.group-new, Button.group-new.root-new">
       <Setter Property="Opacity" Value="1" />
     </Style>
     <Style Selector="Button.group-new:pointerover">
