@@ -122,7 +122,7 @@ public sealed class LocalWebSearchRouter(
     public async Task<string> SearchAsync(
         WebBridge web, string query, string? originalQuestion, string? selectedProvider,
         Func<string, string?>? resolveApiKey, Func<string, string> redact, HubLog? log,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action<string>? onProviderUsed = null)
     {
         var mode = WebSearchProviders.Normalize(selectedProvider);
         if (mode != WebSearchProviders.Auto)
@@ -131,6 +131,7 @@ public sealed class LocalWebSearchRouter(
             if (chosen is null)
                 return $"Refused: local web search provider '{mode}' is not available." + LocalWebSearch.RetryHint;
 
+            onProviderUsed?.Invoke(chosen.DisplayName);
             var outcome = await RunAttemptAsync(chosen, web, query, originalQuestion,
                 resolveApiKey?.Invoke(chosen.Id), FinalTimeout, cancellationToken).ConfigureAwait(false);
             if (outcome.Succeeded) { _cooldowns.TryRemove(chosen.Id, out _); return FormatHits(outcome.Hits); }
@@ -166,7 +167,12 @@ public sealed class LocalWebSearchRouter(
             var hasNext = i + 1 < eligible.Count;
             var outcome = await RunAttemptAsync(provider, web, query, originalQuestion, apiKey,
                 hasNext ? FailoverTimeout : FinalTimeout, cancellationToken).ConfigureAwait(false);
-            if (outcome.Succeeded) { _cooldowns.TryRemove(provider.Id, out _); return FormatHits(outcome.Hits); }
+            if (outcome.Succeeded)
+            {
+                _cooldowns.TryRemove(provider.Id, out _);
+                onProviderUsed?.Invoke(provider.DisplayName);
+                return FormatHits(outcome.Hits);
+            }
 
             var failedAt = _clock();
             var cd = RecordFailure(provider.Id, outcome, failedAt);
@@ -265,7 +271,8 @@ public static class LocalWebSearch
 
     public static async Task<string> SearchAsync(
         WebBridge web, string query, string? originalQuestion, LocalWebSearchHost? host,
-        IReadOnlyList<string> sensitiveValues, HubLog? log, CancellationToken cancellationToken)
+        IReadOnlyList<string> sensitiveValues, HubLog? log, CancellationToken cancellationToken,
+        Action<string>? onProviderUsed = null)
     {
         var preparedSecrets = SecretRedaction.Prepare(sensitiveValues);
         string Redact(string text) => TextEol.ToLf(SecretRedaction.RedactPrepared(text, preparedSecrets));
@@ -276,7 +283,8 @@ public static class LocalWebSearch
         var router = host?.Router ?? new LocalWebSearchRouter();
         var selected = host?.SelectedProvider?.Invoke() ?? WebSearchProviders.Auto;
         var result = await router.SearchAsync(
-            web, query, originalQuestion, selected, host?.ResolveApiKey, Redact, log, cancellationToken)
+            web, query, originalQuestion, selected, host?.ResolveApiKey, Redact, log, cancellationToken,
+            onProviderUsed)
             .ConfigureAwait(false);
         return Redact(result);
     }

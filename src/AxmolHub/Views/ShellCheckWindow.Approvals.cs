@@ -675,10 +675,10 @@ internal sealed class ShellApprovalsChecks
             Check(ChatTools.CreateFor(ChatModes.Ask, ChatToolScope.Empty).Count == 0
                   // Questions and access requests involve the person without enabling workspace mutations.
                   && planTools.Where(tool => tool.Name != AskUserTool.ToolName
-                                            && tool.Name is not (ToolNames.WebSearch or ToolNames.WebFetch or ToolNames.FsRequestAccess))
+                                            && tool.Name is not (ToolNames.WebFetch or ToolNames.FsRequestAccess))
                       .All(tool => ChatTools.RiskOf(tool.Name, null, WorkspaceToolScope.Empty) == ToolRisk.ReadOnly)
                   && planTools.Count(tool => tool.Name is ToolNames.WebSearch or ToolNames.WebFetch) == 2
-                  && ChatTools.RiskOf(ToolNames.WebSearch, null, WorkspaceToolScope.Empty) == ToolRisk.WorkspaceCommand
+                  && ChatTools.RiskOf(ToolNames.WebSearch, null, WorkspaceToolScope.Empty) == ToolRisk.ReadOnly
                   && ChatTools.RiskOf(ToolNames.WebFetch, null, WorkspaceToolScope.Empty) == ToolRisk.WorkspaceCommand
                   && ChatTools.RiskOf(ToolNames.BrowserAct, """{"action":"click","element_ref":1}""", localBrowserScope) == ToolRisk.WorkspaceCommand
                   && ChatTools.RiskOf(ToolNames.BrowserAct, """{"action":"select","element_ref":1,"text":"a"}""", publicBrowserScope) == ToolRisk.SystemCommand
@@ -689,7 +689,7 @@ internal sealed class ShellApprovalsChecks
                   && ChatTools.RiskOf(ToolNames.FsRequestAccess, null, WorkspaceToolScope.Empty) == ToolRisk.SystemCommand
                   && planTools.Any(tool => tool.Name == AskUserTool.ToolName)
                   && ChatTools.RiskOf(AskUserTool.ToolName, null, WorkspaceToolScope.Empty) == ToolRisk.AskUser,
-                "Ask 不给工作区工具；计划给只读工具、提问和一次访问申请，访问申请保持审批风险，本地 search/fetch 走沙箱命令审批档");
+                "Ask 不给工作区工具；计划给只读工具、提问和一次访问申请，web_search 走只读自动执行，本地 web_fetch 走沙箱命令审批档");
 
             // The agent prompt carries the working discipline the tools cannot enforce: verify with the project's
             // own command before claiming a result, and re-run into a file when the output was cut short. It also
@@ -1782,13 +1782,21 @@ internal sealed class ShellApprovalsChecks
             chat.TryEnqueueSend(searchedSession.Id, "问一句就好", null, out _);
             await WaitForIdleAsync(chat);
             var askTools = searchedClient.LastOptions?.Tools;
-            Check(askTools is { Count: 1 }
-                  && askTools[0] is Microsoft.Extensions.AI.HostedWebSearchTool
-                  && askTools[0].Name == ProviderServerTools.WebSearch,
-                "「只问不答」档仍不给 Hub 函数工具，只额外提供已获允许的服务端搜索（实际 "
+            Check(askTools is { Count: > 0 }
+                  && askTools.Any(t => t is Microsoft.Extensions.AI.HostedWebSearchTool && t.Name == ProviderServerTools.WebSearch)
+                  && askTools.All(t => t.Name is ProviderServerTools.WebSearch or ToolNames.WebFetch),
+                "「只问不答」档仍不给本地工作区工具，只额外提供已获允许的联网搜索与网页抓取（实际 "
                 + (askTools is { } asked ? string.Join(",", asked.Select(t => t.Name)) : "无") + "）");
-            chat.SelectMode(ChatModes.Agent);
             wireProvider.ServerTools = [];
+            chat.TryEnqueueSend(searchedSession.Id, "本地联网搜一下", null, out _);
+            await WaitForIdleAsync(chat);
+            var localAskTools = searchedClient.LastOptions?.Tools;
+            Check(localAskTools is { Count: 2 }
+                  && localAskTools.Any(t => t is Microsoft.Extensions.AI.AIFunction && t.Name == ToolNames.WebSearch)
+                  && localAskTools.Any(t => t is Microsoft.Extensions.AI.AIFunction && t.Name == ToolNames.WebFetch),
+                "「只问不答」档在无托管搜索时提供本地 web_search 与 web_fetch 函数工具（实际 "
+                + (localAskTools is { } localAsked ? string.Join(",", localAsked.Select(t => t.Name)) : "无") + "）");
+            chat.SelectMode(ChatModes.Agent);
 
             chat.OpenConversation(readSession.Id);
             panel.Reload();

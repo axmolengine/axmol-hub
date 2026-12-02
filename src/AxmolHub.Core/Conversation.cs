@@ -418,6 +418,10 @@ public sealed record ChatTurn(string Role, string Text, DateTimeOffset At)
     /// <summary>One billable or non-billable DeepSeek Search/Fetch request attached to its tool result.</summary>
     public DeepSeekWebApiCall? WebApiCall { get; init; }
 
+    /// <summary>Display name of the search provider that answered a <c>web_search</c> tool call (for example
+    /// <c>Tavily</c>, <c>Exa</c>, or <c>DeepSeek</c>). Recorded for the transcript row only; never replayed.</summary>
+    public string? SearchProvider { get; init; }
+
     /// <summary>What the command behind this result ended with, when it was a command that ended by itself — the
     /// exit code and how long it ran. Null on every turn that is not a landed <c>run_command</c>, on a result a
     /// person answered instead of a process (a refusal, a skipped question), and on every session file written
@@ -478,7 +482,7 @@ public sealed record ChatTurn(string Role, string Text, DateTimeOffset At)
     /// it into the user-role message that carries the bytes, because a <c>tool</c> message cannot hold an image.</summary>
     public static ChatTurn FunctionResult(string callId, string text, bool failed = false,
         IReadOnlyList<ChatImage>? images = null, ToolRunFacts? facts = null,
-        DeepSeekWebApiCall? webApiCall = null) =>
+        DeepSeekWebApiCall? webApiCall = null, string? searchProvider = null) =>
         new(ChatRoles.Tool, text, DateTimeOffset.Now)
         {
             ToolCallId = callId,
@@ -486,6 +490,7 @@ public sealed record ChatTurn(string Role, string Text, DateTimeOffset At)
             Images = images ?? [],
             ToolFacts = facts,
             WebApiCall = webApiCall,
+            SearchProvider = searchProvider,
         };
 }
 

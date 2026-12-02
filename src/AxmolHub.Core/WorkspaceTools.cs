@@ -100,6 +100,8 @@ public sealed record WorkspaceToolScope(
     public Func<bool>? LocalSearchAllowed { get; init; }
     /// <summary>Live provider selection, BYOK key lookup, and cooldown router for local web search.</summary>
     public LocalWebSearchHost? LocalSearch { get; init; }
+    /// <summary>Records the display name of the search provider that answered the current <c>web_search</c> call.</summary>
+    public Action<string>? RecordSearchProvider { get; init; }
     /// <summary>Embedded workspace browser host bridge. Null in headless checks without a UI host.</summary>
     public BrowserBridge? Browser { get; init; }
     /// <summary>Returns this call's frozen target only while its application grant remains in force.</summary>
@@ -906,6 +908,7 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
             return "Refused: query must contain 1 to 128 characters. Do not retry with the same query.";
         try
         {
+            context.RecordSearchProvider?.Invoke("DeepSeek");
             var response = await bridge.Search(new DeepSeekWebSearchRequest(normalized,
                 OriginalQuestion: string.IsNullOrWhiteSpace(original_question)
                     ? null : original_question.Trim()[..Math.Min(original_question.Trim().Length, 128)]),
@@ -947,7 +950,7 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
             ? null : originalQuestion.Trim()[..Math.Min(originalQuestion.Trim().Length, 256)];
         context.Log?.Write("Assistant searching the web locally");
         return await LocalWebSearch.SearchAsync(web, normalized, normalizedQuestion, context.LocalSearch,
-            context.SensitiveValues, context.Log, cancellationToken).ConfigureAwait(false);
+            context.SensitiveValues, context.Log, cancellationToken, context.RecordSearchProvider).ConfigureAwait(false);
     }
 
     [Description("Capture one specifically named application window as an image and attach it to this conversation. "

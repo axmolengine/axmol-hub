@@ -373,7 +373,8 @@ internal sealed partial class ChatExecutionCoordinator
     }
 
     internal ChatToolScope ScopeFor(string conversationId, ModelProvider? webProvider = null,
-        System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<DeepSeekWebApiCall>>? deepSeekWebCalls = null)
+        System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<DeepSeekWebApiCall>>? deepSeekWebCalls = null,
+        System.Collections.Concurrent.ConcurrentDictionary<string, string>? searchProviders = null)
     {
         var session = Sessions.Registry.Peek(conversationId) ?? Sessions.Registry.Load(conversationId);
         var root = session?.WorkspaceRoot;
@@ -457,6 +458,11 @@ internal sealed partial class ChatExecutionCoordinator
                     () => PreferencesProvider?.Invoke().WebSearchProvider ?? WebSearchProviders.Auto,
                     providerId => Providers.ReadWebSearchApiKey(providerId),
                     _localWebSearchRouter),
+                RecordSearchProvider = providerName =>
+                {
+                    if (searchProviders is not null && ToolInvocation.CallId is { Length: > 0 } callId)
+                        searchProviders[callId] = providerName;
+                },
                 Browser = BrowserBridgeProvider?.Invoke(),
                 ComputerUse = inputBridge,
                 // A model request can outlive a grant/revoke. Do not freeze an observation object that the
@@ -514,7 +520,8 @@ internal sealed partial class ChatExecutionCoordinator
             webProvider?.WebToolsBackend == WebToolBackends.DeepSeekApi
                 && IsWebSearchEnabled()
                 && webProvider.ApiKey is { Length: > 0 },
-            deepSeekWebCalls);
+            deepSeekWebCalls,
+            searchProviders);
     }
 
     internal WorkspaceToolScope WorkspaceOnlyScope(string? root)
@@ -3682,7 +3689,8 @@ internal sealed partial class ChatExecutionCoordinator
         // session — which cannot move inside a round, because only a person moves it.
         var webApiCalls = new System.Collections.Concurrent.ConcurrentDictionary<string,
             System.Collections.Concurrent.ConcurrentQueue<DeepSeekWebApiCall>>(StringComparer.Ordinal);
-        var scope = ScopeFor(conversationId, choice.Provider, webApiCalls);
+        var searchProviders = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        var scope = ScopeFor(conversationId, choice.Provider, webApiCalls, searchProviders);
         var tools = ChatTools.CreateFor(mode, scope);
         // Whether this endpoint gets told it may search for itself. OpenAI OAuth is the one built-in route whose
         // Responses protocol and native search support are known; API keys and compatible gateways still require
@@ -3729,6 +3737,11 @@ internal sealed partial class ChatExecutionCoordinator
             systemPrompt += "\n\nUse web_search for current or external information when it materially improves the answer. "
                 + "Use web_fetch to read a selected public HTTPS result when its summary is not enough. Search and Fetch "
                 + "are billable DeepSeek API calls; avoid duplicate calls and rely on the returned sources.";
+        else if (mode == ChatModes.Ask
+                 && tools.Any(tool => tool is AIFunction && tool.Name is ToolNames.WebSearch or ToolNames.WebFetch))
+            systemPrompt += "\n\nYou may use web_search for current or external information when it materially improves "
+                + "the answer, and web_fetch to read a selected public HTTPS page when needed. These read-only web tools "
+                + "do not grant Hub workspace access or permission to change anything.";
         // The run's corrections ride as a trailing user message, never in the system prompt: a correction request
         // follows an assistant reply, and a history that ends on an assistant message is a prefill that some
         // bridges refuse outright (HTTP 400 "conversation must end with a user message"). The message is built
@@ -3916,8 +3929,11 @@ internal sealed partial class ChatExecutionCoordinator
                 if (info.Name is "web_search" or "web_fetch")
                     if (request.Scope.DeepSeekWebCalls?.TryGetValue(info.Name == "web_search" ? "search" : "fetch", out var calls) == true)
                         calls.TryDequeue(out webApiCall);
+                string? searchProvider = null;
+                if (info.Name == ToolNames.WebSearch)
+                    request.Scope.SearchProviders?.TryRemove(info.CallId, out searchProvider);
                 var turn = ChatTurn.FunctionResult(info.CallId, result, failed, TakeFrames(run.ConversationId, info.CallId),
-                    CommandFacts(run.ConversationId, info.Name, elapsed), webApiCall);
+                    CommandFacts(run.ConversationId, info.Name, elapsed), webApiCall, searchProvider);
                 if (turn.Images.Count > 0) liveFrames[info.CallId] = turn.Images;
                 run.RecordToolCompletion();
                 // The refusal that ended the loop says so in its own first words — the one place that knows

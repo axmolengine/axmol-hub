@@ -21,7 +21,8 @@ internal sealed record ChatToolScope(
     bool PlanTasksEnabled = false,
     bool DeepSeekWebApiMode = false,
     bool DeepSeekWebApiEnabled = false,
-    System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<DeepSeekWebApiCall>>? DeepSeekWebCalls = null)
+    System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<DeepSeekWebApiCall>>? DeepSeekWebCalls = null,
+    System.Collections.Concurrent.ConcurrentDictionary<string, string>? SearchProviders = null)
 {
     public static ChatToolScope Empty { get; } = new(null, WorkspaceToolScope.Empty);
 }

@@ -3319,10 +3319,14 @@ public partial class ChatPanel : UserControl
         // rather than a summary — naming it tells the reader this run was about <c>workspace_map</c> when it was
         // about something else entirely. The names are not lost: they are the rows, and the row order is the
         // order the model asked for them.
+        var firstResult = calls.Count == 1
+            ? turns.FirstOrDefault(t => t.Turn.Role == ChatRoles.Tool
+                && t.Turn.ToolCallId == calls[0].Turn.ToolCallId).Turn
+            : null;
         var text = calls.Count > 1
             ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
                 HubStrings.Get("ActivityGroupToolCountFormat"), calls.Count)
-            : DescribeToolCall(calls[0].Turn);
+            : DescribeToolCall(calls[0].Turn, firstResult);
         var counts = AggregateDiff(calls);
         return (text, counts.Added, counts.Removed, counts.Exact);
     }
@@ -4185,7 +4189,7 @@ public partial class ChatPanel : UserControl
 
         var text = new TextBlock { Classes = { "activity-row-text" } };
         text.Text = call is not null
-            ? DescribeToolCall(call)
+            ? DescribeToolCall(call, result)
             : FirstLine(result.Text);
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
@@ -4274,7 +4278,7 @@ public partial class ChatPanel : UserControl
 
     /// <summary>One tool call, said the way the reference says it: a verb naming the work plus the file or
     /// pattern it touched, so the row is about the action rather than the payload that came back.</summary>
-    private static string DescribeToolCall(ChatTurn call)
+    private static string DescribeToolCall(ChatTurn call, ChatTurn? result = null)
     {
         var name = call.ToolName ?? "";
         var args = call.ToolArguments;
@@ -4303,6 +4307,7 @@ public partial class ChatPanel : UserControl
             ToolNames.RunCommand => PatchText.ForCall(call) is { } patch
                 ? DescribePatch(patch)
                 : HubStrings.Get("ActivityRowRunCommand"),
+            ToolNames.WebSearch => DescribeWebSearch(culture, result),
             // Host and path only: the query is where a token hides, and this line is stored in the transcript.
             ToolNames.WebFetch => string.Format(culture, HubStrings.Get("ActivityRowFetch"),
                 WebFetch.Shown(ArgField(args, "url") ?? "")),
@@ -4314,6 +4319,15 @@ public partial class ChatPanel : UserControl
                 ArgField(args, "action") ?? ""),
             _ => string.Format(culture, HubStrings.Get("ActivityRowGeneric"), name),
         };
+    }
+
+    private static string DescribeWebSearch(System.Globalization.CultureInfo culture, ChatTurn? result)
+    {
+        var label = string.Format(culture, HubStrings.Get("ActivityRowGeneric"), ToolNames.WebSearch);
+        var provider = result?.SearchProvider is { Length: > 0 } recorded
+            ? recorded
+            : result?.WebApiCall is not null ? "DeepSeek" : null;
+        return provider is { Length: > 0 } ? $"{label} · {provider}" : label;
     }
 
     /// <summary>A patch named by what it does: one file by its path, several by the count. The wording is the

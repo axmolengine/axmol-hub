@@ -18,17 +18,39 @@ namespace AxmolHub;
 /// </summary>
 internal static class ChatTools
 {
-    /// <summary>The tools for one request. <c>ask</c> gets only explicitly enabled DeepSeek web tools, which
-    /// read external information without changing the workspace. <c>plan</c> gets the ordinary read-only tools
-    /// and those same optional web tools, plus access requests and questions. Access requests still need
-    /// the person's approval; they do not enable editing or commands in plan mode.</summary>
+    /// <summary>The tools for one request. <c>ask</c> gets only enabled read-only web tools (DeepSeek or local
+    /// search/fetch), which read external information without touching the workspace. <c>plan</c> gets the ordinary
+    /// read-only tools and those same optional web tools, plus access requests and questions. Access requests still
+    /// need the person's approval; they do not enable editing or commands in plan mode.</summary>
     public static IReadOnlyList<AITool> CreateFor(string mode, ChatToolScope scope) => mode switch
     {
-        ChatModes.Ask => DeepSeekWebBodies(scope) ? [.. WebTools(scope)] : [],
+        ChatModes.Ask => [.. AskWebTools(scope)],
         ChatModes.Plan => [.. ReadOnlyTools(scope), .. WebTools(scope), .. AccessTools(scope), .. AskingTools(scope)],
         _ => [.. ReadOnlyTools(scope), .. WebTools(scope), .. AccessTools(scope), .. ActingTools(scope),
               .. AskingTools(scope), .. PlanTaskTools(scope)],
     };
+
+    /// <summary>Enabled web tools for Ask mode: DeepSeek pair when active, otherwise local <c>web_search</c> and
+    /// <c>web_fetch</c> individually gated by their Settings switches and host bridges.</summary>
+    private static IEnumerable<AITool> AskWebTools(ChatToolScope scope)
+    {
+        if (DeepSeekWebBodies(scope))
+        {
+            foreach (var tool in WebTools(scope)) yield return tool;
+            yield break;
+        }
+        var tools = new WorkspaceTools(scope.Workspace);
+        if (scope.Workspace.LocalSearchAllowed?.Invoke() == true && scope.Workspace.Web?.Post is not null)
+            yield return AIFunctionFactory.Create(tools.SearchWeb, Options(ToolNames.WebSearch));
+        if (scope.Workspace.Web is { } web && IsOutboundFetchAllowed(web))
+            yield return AIFunctionFactory.Create(tools.FetchWebPage, Options(ToolNames.WebFetch));
+    }
+
+    private static bool IsOutboundFetchAllowed(WebBridge web)
+    {
+        try { return web.IsAllowed(); }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or ObjectDisposedException) { return false; }
+    }
 
     /// <summary>Whether the DeepSeek bodies are the ones on offer for the web pair: the switch is on <i>and</i> this
     /// workspace holds a bridge to run them. The declaration and fetch-body selection share this condition.</summary>
@@ -89,10 +111,12 @@ internal static class ChatTools
         // Decided by one method rather than an inline ternary, because there are now two things that can make a
         // command cost more than the sandbox tier, and both have to be read from the same place the gate reads.
         ToolNames.RunCommand => RunCommandRisk(scope, argumentsJson, trustedCommands),
-        // Local search and fetching share the sandbox-command tier. DeepSeek search/fetch are read-only
-        // provider API calls; the outbound switch is still checked by every body.
-        ToolNames.WebSearch or ToolNames.WebFetch when scope.DeepSeekWeb is not null => ToolRisk.ReadOnly,
-        ToolNames.WebSearch or ToolNames.WebFetch => ToolRisk.WorkspaceCommand,
+        // Web search is read-only across all routes (DeepSeek, hosted, and local providers) and runs without an
+        // approval card while governed by the global search switch. Local web_fetch stays on the sandbox-command
+        // tier so Ask approval mode confirms arbitrary URL reads.
+        ToolNames.WebSearch => ToolRisk.ReadOnly,
+        ToolNames.WebFetch when scope.DeepSeekWeb is not null => ToolRisk.ReadOnly,
+        ToolNames.WebFetch => ToolRisk.WorkspaceCommand,
         ToolNames.BrowserOpen => ToolRisk.WorkspaceCommand,
         ToolNames.BrowserAct => BrowserActRisk(argumentsJson, scope),
         // Asking for a directory is asking for a place nobody has agreed to yet, so it sits on the tier that always

@@ -180,9 +180,13 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
         // capped against stays the model's own — otherwise switching from ask to agent mode would silently
         // shrink every tool result as well as every turn.
         var window = ContextBudget.For(provider, modelName);
-        // Ask hands an empty list rather than null, so a `??` here would drop the declarations it is carrying
-        // for their schema — the count is what chooses, not the reference.
-        var wireTools = tools is { Count: > 0 } ? tools : declaredTools;
+        // Ask may carry both executable web tools and schema-only declarations from earlier Agent/Plan turns.
+        // Keep both on the wire without duplicates so endpoints can decode prior tool calls while DecideAsync
+        // refuses execution of any non-executable declaration.
+        var executableNames = tools is { Count: > 0 }
+            ? tools.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal)
+            : null;
+        var wireTools = CombineWireTools(tools, declaredTools);
         var schemaTokens = ToolSchemaTokens(wireTools);
         var budget = Math.Max(MinimumConversationBudgetTokens, window.ConversationRoom - schemaTokens);
         var trimmed = ContextTrimmer.Trim(ResolveReplies(history), budget, systemPrompt);
@@ -324,6 +328,7 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
                         {
                             if (!verdicts.TryGetValue(content.CallId, out var member)
                                 || member.Outcome != ToolGateOutcome.Allow
+                                || member.Refusal is not null
                                 || content.CallId == call.CallId
                                 || !safe(member.Call)) continue;
                             // Resolved by name from this request's own declarations. A call the pipeline cannot
@@ -452,6 +457,11 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
             async Task<MemberVerdict> DecideAsync(ToolCallInfo info, IReadOnlyList<ToolCallInfo> batch,
                 FunctionInvocationContext context, CancellationToken token)
             {
+                if (executableNames is not null && !executableNames.Contains(info.Name))
+                    return new MemberVerdict(info, ToolGateOutcome.Allow,
+                        $"Refused: {info.Name} is not available in this mode; it is declared only so prior tool history can be decoded. Do not retry.",
+                        false);
+
                 // Before the gate, not after: a spinning call must not cost a person an approval card, and the
                 // refusal it gets instead is itself the record. With the round cap gone this is the one thing
                 // standing between a long task and an unbounded paid loop — see ToolSpinGuard for the exemptions
@@ -771,6 +781,21 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
                || message.Contains("not entitled", StringComparison.OrdinalIgnoreCase)
                || message.Contains("not supported", StringComparison.OrdinalIgnoreCase)
                || message.Contains("unsupported", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static IReadOnlyList<AITool>? CombineWireTools(
+        IReadOnlyList<AITool>? tools, IReadOnlyList<AITool>? declaredTools)
+    {
+        if (tools is not { Count: > 0 }) return declaredTools;
+        if (declaredTools is not { Count: > 0 }) return tools;
+        var seen = tools.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
+        var combined = new List<AITool>(tools.Count + declaredTools.Count);
+        combined.AddRange(tools);
+        foreach (var declared in declaredTools)
+        {
+            if (seen.Add(declared.Name)) combined.Add(declared);
+        }
+        return combined;
     }
 
     /// <summary>Whether a failure is the provider saying "not now" rather than "not like that".
