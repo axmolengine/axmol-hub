@@ -80,7 +80,8 @@
                       <TextBlock Text="{Binding Engine.Version}" FontWeight="SemiBold" TextWrapping="NoWrap" />
                       <Border Background="{DynamicResource Hub.AccentSoft}" CornerRadius="4" Padding="5,1"
                               VerticalAlignment="Center" IsVisible="{Binding IsDefault}">
-                        <TextBlock Text="{DynamicResource Default}" FontSize="10" TextWrapping="NoWrap" />
+                        <TextBlock Text="{DynamicResource Default}" Foreground="{DynamicResource Hub.TextOnAccent}"
+                                   FontSize="10" TextWrapping="NoWrap" />
                       </Border>
                     </StackPanel>
                   </StackPanel>

@@ -1231,6 +1231,10 @@
     <Style Selector="Button.model-segment-btn:pressed /template/ Border#Frame">
       <Setter Property="Opacity" Value="0.82" />
     </Style>
+    <Style Selector="Grid#ReasoningEffortLabels Button.model-segment-btn.active:pressed /template/ Border#Frame">
+      <!-- Keep white text legible when the accent plate blends with the light track. -->
+      <Setter Property="Opacity" Value="0.94" />
+    </Style>
     <Style Selector="Button.model-segment-btn.active">
       <Setter Property="Background" Value="{DynamicResource Hub.Accent}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.AccentBorder}" />
@@ -1241,6 +1245,14 @@
       <Setter Property="Background" Value="{DynamicResource Hub.AccentSoft}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.AccentSoftBorder}" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextOnAccent}" />
+    </Style>
+    <!-- Set the rendered label's ink explicitly: the global TextBlock style overrides inherited foreground. -->
+    <Style Selector="Grid#ReasoningEffortLabels Button.model-segment-btn.active">
+      <Setter Property="ContentTemplate">
+        <DataTemplate>
+          <TextBlock Text="{ReflectionBinding}" Foreground="{DynamicResource Hub.TextOnAccent}" />
+        </DataTemplate>
+      </Setter>
     </Style>
     <!-- Speed override segments use elevated surface + semantic ink/border to keep AA contrast in both Light and Dark themes. -->
     <Style Selector="Button.model-segment-btn.active.flex">
