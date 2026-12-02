@@ -119,8 +119,8 @@
       },
       "Anthropic": {
         "type": "Transitive",
-        "resolved": "13.14.0",
-        "contentHash": "dphTzq4C8yJg4IhLDQDD0USK5bAiL+TGXHFl3FsebWjl9x5++wtv52fmETBWYQiEf2e2lo8CvwKx47JoF6m1Wg==",
+        "resolved": "13.16.0",
+        "contentHash": "xpSjDuWRS3FFrTJukSC+k4lG6JHxaQ9mxBD2z+4MbQDxByXcXx6ejWfUZ/Di64DztuBd7peP+/4fG5qcJQ9vpg==",
         "dependencies": {
           "Microsoft.Extensions.AI.Abstractions": "10.5.1",
           "System.Net.ServerSentEvents": "10.0.1",
@@ -668,7 +668,7 @@
       "axmolhub.agent": {
         "type": "Project",
         "dependencies": {
-          "Anthropic": "[13.14.0, )",
+          "Anthropic": "[13.16.0, )",
           "AxmolHub.Core": "[1.0.0, )",
           "Google.GenAI": "[2.2.0, )",
           "Microsoft.Extensions.AI": "[11.0.1, )",
