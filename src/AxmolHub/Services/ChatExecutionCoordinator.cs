@@ -3737,11 +3737,21 @@ internal sealed partial class ChatExecutionCoordinator
             systemPrompt += "\n\nUse web_search for current or external information when it materially improves the answer. "
                 + "Use web_fetch to read a selected public HTTPS result when its summary is not enough. Search and Fetch "
                 + "are billable DeepSeek API calls; avoid duplicate calls and rely on the returned sources.";
-        else if (mode == ChatModes.Ask
-                 && tools.Any(tool => tool is AIFunction && tool.Name is ToolNames.WebSearch or ToolNames.WebFetch))
-            systemPrompt += "\n\nYou may use web_search for current or external information when it materially improves "
-                + "the answer, and web_fetch to read a selected public HTTPS page when needed. These read-only web tools "
-                + "do not grant Hub workspace access or permission to change anything.";
+        else if (mode == ChatModes.Ask)
+        {
+            var hasLocalSearch = tools.Any(tool => tool is AIFunction && tool.Name == ToolNames.WebSearch);
+            var hasLocalFetch = tools.Any(tool => tool is AIFunction && tool.Name == ToolNames.WebFetch);
+            if (hasLocalSearch && hasLocalFetch)
+                systemPrompt += "\n\nYou may use web_search for current or external information when it materially improves "
+                    + "the answer, and web_fetch to read a selected public HTTPS page when needed. These read-only web tools "
+                    + "do not grant Hub workspace access or permission to change anything.";
+            else if (hasLocalSearch)
+                systemPrompt += "\n\nYou may use web_search for current or external information when it materially improves "
+                    + "the answer. This read-only web tool does not grant Hub workspace access or permission to change anything.";
+            else if (hasLocalFetch)
+                systemPrompt += "\n\nYou may use web_fetch to read a selected public HTTPS page when needed. This web tool "
+                    + "does not grant Hub workspace access or permission to change anything.";
+        }
         // The run's corrections ride as a trailing user message, never in the system prompt: a correction request
         // follows an assistant reply, and a history that ends on an assistant message is a prefill that some
         // bridges refuse outright (HTTP 400 "conversation must end with a user message"). The message is built

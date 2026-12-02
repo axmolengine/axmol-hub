@@ -336,8 +336,11 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
                             // to do with a name it was never given.
                             if (FunctionNamed(tools, content.Name) is not { } function) continue;
                             token.ThrowIfCancellationRequested();
-                            started[content.CallId] = function
-                                .InvokeAsync(new AIFunctionArguments(content.Arguments), token).AsTask();
+                            // Bind CallId into this sibling's AsyncLocal execution context so concurrent ReadOnly
+                            // calls (such as parallel web_search) still attribute provider metadata to their own row.
+                            using (ToolInvocation.Enter(content.CallId))
+                                started[content.CallId] = function
+                                    .InvokeAsync(new AIFunctionArguments(content.Arguments), token).AsTask();
                         }
                     }
                 }

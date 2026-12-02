@@ -7,7 +7,7 @@ namespace AxmolHub.Core;
 
 /// <summary>
 /// Shared zero-dependency MCP JSON-RPC 2.0 over HTTP helper (supports both <c>application/json</c> and
-/// <c>text/event-stream</c> SSE frames). Used by Exa and future MCP-backed search providers.
+/// <c>text/event-stream</c> SSE frames), shared by Exa, TinyFish, and Parallel.
 /// </summary>
 internal static class McpSearchTransport
 {
@@ -150,46 +150,20 @@ public sealed class TavilySearchProvider : ISearchProvider
             .ConfigureAwait(false);
         if (failure is not null) return failure;
 
-        try
+        return TinyFishSearchProvider.ParseJsonResults(body!, maxResults, DisplayName, item =>
         {
-            using var doc = JsonDocument.Parse(body!);
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("results", out var results)
-                || results.ValueKind != JsonValueKind.Array)
-            {
-                var detail = root.ValueKind == JsonValueKind.Object
-                    && root.TryGetProperty("detail", out var d) && d.ValueKind == JsonValueKind.String
-                    ? d.GetString() : "Tavily response omitted results";
-                return new(false, [], McpSearchTransport.ClassifyMessage(detail), detail);
-            }
-
-            var limit = Math.Clamp(maxResults, 1, LocalWebSearch.MaxResults);
-            var hits = new List<LocalSearchHit>();
-            foreach (var item in results.EnumerateArray())
-            {
-                if (hits.Count >= limit) break;
-                if (item.ValueKind != JsonValueKind.Object) continue;
-                var url = ReadStr(item, "url");
-                if (url is null || !LocalWebSearch.IsResultUrl(url)) continue;
-                double? score = item.TryGetProperty("score", out var s) && s.TryGetDouble(out var v) ? v : null;
-                hits.Add(new LocalSearchHit(
-                    LocalWebSearch.NormalizeTitle(ReadStr(item, "title"), url),
-                    url,
-                    LocalWebSearch.NormalizeSnippet(ReadStr(item, "content")),
-                    Site: LocalWebSearch.SiteFromUrl(url),
-                    Date: LocalWebSearch.NormalizeDate(ReadStr(item, "published_date")),
-                    Relevance: score));
-            }
-            return new(true, hits);
-        }
-        catch (JsonException ex)
-        {
-            return new(false, [], SearchFailureKind.TransientError, $"Tavily returned invalid JSON ({ex.Message})");
-        }
+            var url = TinyFishSearchProvider.ReadJsonStr(item, "url");
+            if (url is null || !LocalWebSearch.IsResultUrl(url)) return null;
+            double? score = item.TryGetProperty("score", out var s) && s.TryGetDouble(out var v) ? v : null;
+            return new LocalSearchHit(
+                LocalWebSearch.NormalizeTitle(TinyFishSearchProvider.ReadJsonStr(item, "title"), url),
+                url,
+                LocalWebSearch.NormalizeSnippet(TinyFishSearchProvider.ReadJsonStr(item, "content")),
+                Site: LocalWebSearch.SiteFromUrl(url),
+                Date: LocalWebSearch.NormalizeDate(TinyFishSearchProvider.ReadJsonStr(item, "published_date")),
+                Relevance: score);
+        });
     }
-
-    private static string? ReadStr(JsonElement obj, string name)
-        => obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()?.Trim() : null;
 }
 
 /// <summary>Exa MCP over HTTP search provider (<c>web_search_exa</c>, keyless or BYOK <c>x-api-key</c>).</summary>
@@ -362,7 +336,14 @@ public sealed class TinyFishSearchProvider : ISearchProvider
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("results", out var results)
                 || results.ValueKind != JsonValueKind.Array)
-                return new(false, [], SearchFailureKind.TransientError, $"{providerName} response omitted results");
+            {
+                var detail = root.ValueKind == JsonValueKind.Object
+                    ? ReadJsonStr(root, "detail") ?? ReadJsonStr(root, "error")
+                    : null;
+                return detail is { Length: > 0 }
+                    ? new(false, [], McpSearchTransport.ClassifyMessage(detail), detail)
+                    : new(false, [], SearchFailureKind.TransientError, $"{providerName} response omitted results");
+            }
 
             var limit = Math.Clamp(maxResults, 1, LocalWebSearch.MaxResults);
             var hits = new List<LocalSearchHit>();

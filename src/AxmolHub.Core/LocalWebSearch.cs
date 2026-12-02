@@ -264,7 +264,7 @@ public sealed class LocalWebSearchRouter(
         => span.TotalMinutes >= 1 ? $"{Math.Ceiling(span.TotalMinutes):0}m" : $"{Math.Ceiling(Math.Max(span.TotalSeconds, 0)):0}s";
 }
 
-/// <summary>Structured multi-provider local web search over bounded HTTPS POST endpoints (Tavily, Exa).</summary>
+/// <summary>Structured multi-provider local web search over bounded HTTPS POST endpoints (Tavily, Exa, TinyFish, Parallel).</summary>
 public static class LocalWebSearch
 {
     public const int MaxResults = 8;
