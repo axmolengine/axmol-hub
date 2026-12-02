@@ -867,8 +867,8 @@ internal sealed class ShellLayoutChecks
             "再打开联网搜索总开关会把两个旧偏好一起写回开启状态");
 
         var projectLocation = NamedDescendant<TextBox>(settings, "DefaultProjectLocation")?.Text;
-        Check(projectLocation == HubTexts.Get("NotSelected", HubStrings.Language),
-            "未设置默认项目目录时显示「尚未选择」（实际 " + projectLocation + "）");
+        Check(projectLocation == Path.Combine(shell.Workspace.Store.Root, "projects"),
+            "未设置默认项目目录时显示实际默认路径（实际 " + projectLocation + "）");
 
         var defaultEngine = NamedDescendant<TextBlock>(settings, "DefaultEngine")?.Text;
         Check(defaultEngine is { Length: > 0 } && defaultEngine.Contains("2.11.5", StringComparison.Ordinal)

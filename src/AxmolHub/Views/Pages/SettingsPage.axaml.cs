@@ -422,7 +422,7 @@ public partial class SettingsPage : UserControl
             SetCustomDownloadSourceStatus(false, "");
             UpdateCustomDownloadSourceUi();
             DataLocation.Text = _workspace.Store.Root;
-            DefaultProjectLocation.Text = _preferences.ProjectDirectory ?? HubStrings.Get("NotSelected");
+            DefaultProjectLocation.Text = _workspace.ProjectDirectory;
 
             var state = _workspace.State;
             var engine = state.Engines.FirstOrDefault(candidate => candidate.Path == state.DefaultEnginePath);
