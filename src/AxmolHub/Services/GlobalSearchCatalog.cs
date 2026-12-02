@@ -131,7 +131,7 @@ internal static class GlobalSearchCatalog
             ["appearance", "language", "theme", "外观", "语言", "主题"]),
         new("setting:language", "appearance", "SettingsCatAppearance", "Language", "LanguagePicker", "Hub.Icon.Globe",
             ["language", "locale", "i18n", "english", "chinese", "语言", "中文", "英文"]),
-        new("setting:theme", "appearance", "SettingsCatAppearance", "Appearance", "ThemePicker", "Hub.Icon.Sun",
+        new("setting:theme", "appearance", "SettingsCatAppearance", "Theme", "ThemePicker", "Hub.Icon.Sun",
             ["theme", "dark", "light", "system", "appearance", "color", "主题", "深色", "浅色", "外观"]),
         new("setting:thinking", "appearance", "SettingsCatAppearance", "ShowThinking", "ShowThinkingCheck", "Hub.Icon.Assistant",
             ["thinking", "reasoning", "thought", "chat display", "思考", "推理", "过程"]),

@@ -83,14 +83,14 @@
                       HorizontalAlignment="Left" />
           </StackPanel>
 
-          <!-- Appearance: the three-state theme picker (follow system / light / dark). Unlike the language
+          <!-- Theme: the three-state picker (follow system / light / dark). Unlike the language
                names, these three labels are localized; how they get their text is noted on the ComboBox. -->
           <StackPanel>
             <!-- The rule between two sections of one group. A 1px filled Border rather than a
                  BorderThickness on the section itself, because the section is a StackPanel with no box of its
                  own and a thickness there would grow its bounds. -->
             <Border Height="1" Background="{DynamicResource Hub.BorderSubtle}" Margin="0,0,0,20" />
-            <TextBlock Text="{DynamicResource Appearance}" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Text="{DynamicResource Theme}" FontSize="16" FontWeight="SemiBold" />
             <TextBlock Classes="muted" Margin="0,7,0,0" TextWrapping="Wrap"
                        Text="{DynamicResource ThemeHint}" />
             <!-- The value lives on Tag, exactly like the language picker: the index ↔ value mapping
