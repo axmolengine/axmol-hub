@@ -275,33 +275,45 @@ public partial class MainWindow
 
     private void OpenConversationFromGlobalSearch(string conversationId)
     {
-        using var _ = BeginNavigationHistoryBatch();
+        using var batch = BeginNavigationHistoryBatch();
+        if (!TryOpenConversationWithFeedback(conversationId)) return;
         RevealAssistantChat();
-        _chat.OpenConversation(conversationId);
+        batch.Commit();
     }
 
     private void OpenConversationAtTurnFromGlobalSearch(string conversationId, int turnSourceIndex, bool isArchived)
     {
-        using var _ = BeginNavigationHistoryBatch(allowArchived: isArchived);
-        RevealAssistantChat();
+        using var batch = BeginNavigationHistoryBatch(allowArchived: isArchived);
         if (_chat.ActiveConversation?.Id == conversationId)
         {
+            RevealAssistantChat();
             // Already viewing this conversation: scroll directly without calling OpenConversation(),
             // which would trigger a redundant RenderMessages() and restore the old viewport anchor.
             _chatPanel?.ScrollToTurn(conversationId, turnSourceIndex);
+            batch.Commit();
             return;
         }
-        // Register the pending jump before OpenConversation triggers RenderMessages so switching conversations
+        // Register the pending jump before TryOpenConversation triggers RenderMessages so switching conversations
         // lands directly on the matched turn instead of briefly following the tail.
+        var panelExisted = _chatPanel is not null;
         _chatPanel?.ScrollToTurn(conversationId, turnSourceIndex);
-        _chat.OpenConversation(conversationId);
+        if (!TryOpenConversationWithFeedback(conversationId))
+        {
+            _chatPanel?.ClearPendingTurnJump(conversationId);
+            return;
+        }
+        RevealAssistantChat();
+        if (!panelExisted)
+            _chatPanel?.ScrollToTurn(conversationId, turnSourceIndex);
+        batch.Commit();
     }
 
     private void StartNewConversationFromGlobal()
     {
-        using var _ = BeginNavigationHistoryBatch();
-        RevealAssistantChat();
+        using var batch = BeginNavigationHistoryBatch();
         _chat.StartOrOpenEmptyConversation();
+        RevealAssistantChat();
+        batch.Commit();
     }
 
     private void ToggleThemeFromGlobalSearch()

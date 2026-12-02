@@ -29,6 +29,12 @@ internal sealed class ConversationRegistry(ConversationStore store)
 
     public IReadOnlyList<ConversationSummary> List() => store.List();
 
+    /// <summary>Whether <paramref name="id"/> is currently mid-deletion and cannot be opened.</summary>
+    public bool IsUnavailable(string id)
+    {
+        lock (_maintenance) return _unavailable.Contains(id);
+    }
+
     /// <summary>The cached instance, or <c>null</c> when this shell has never opened the session.</summary>
     public Conversation? Peek(string id)
     {

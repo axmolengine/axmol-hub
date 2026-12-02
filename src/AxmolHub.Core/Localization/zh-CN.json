@@ -1502,5 +1502,6 @@
   "GlobalSearchSearching": "正在检索…",
   "GlobalSearchNoWorkspaceForFiles": "当前会话未关联工作区，选择一个工作区或打开文件夹即可搜索其中的文件。",
   "NavigateBackTip": "后退 ({0})",
-  "NavigateForwardTip": "前进 ({0})"
+  "NavigateForwardTip": "前进 ({0})",
+  "ConversationLoadFailed": "无法打开此会话：会话文件已损坏或不可读。"
 }

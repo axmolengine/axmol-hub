@@ -45,7 +45,15 @@ public sealed partial class ChatWorkspace : IDisposable
     internal Func<IReadOnlyList<EngineEntry>>? EnginesProvider { get => _execution.EnginesProvider; set => _execution.EnginesProvider = value; }
     /// <summary>Hub's activity log. Command output goes through it in full, so a result truncated for the model
     /// can still name a file where nothing was lost.</summary>
-    internal Func<HubLog?>? LogProvider { get => _execution.LogProvider; set => _execution.LogProvider = value; }
+    internal Func<HubLog?>? LogProvider
+    {
+        get => _execution.LogProvider;
+        set
+        {
+            _execution.LogProvider = value;
+            _sessions.FlushStartupDiagnostics();
+        }
+    }
 
     /// <summary>Raised when the provider or conversation lists change and the panel should repaint.</summary>
     public event Action? Changed { add => _execution.Changed += value; remove => _execution.Changed -= value; }
@@ -223,8 +231,8 @@ public sealed partial class ChatWorkspace : IDisposable
     /// <summary>What a session is called, for a surface that has to name a session other than the one on screen —
     /// a peer message says who wrote it. Null when the session is gone, which the view words for itself.</summary>
     public string? SessionTitleFor(string conversationId) => _sessions.SessionTitleFor(conversationId);
-    internal bool CanNavigateToConversation(string conversationId, bool allowArchived)
-        => _sessions.CanNavigateToConversation(conversationId, allowArchived);
+    internal Func<string, bool, bool> CreateNavigationConversationValidator()
+        => _sessions.CreateNavigationConversationValidator();
     /// <summary>What the composer's chip reads out: the root of the session on screen, or the one picked while
     /// nothing was on screen. Unlike the permission mode there is no app-wide default to fall back on — a
     /// sandbox is a fact about one job, not a preference.</summary>
@@ -706,6 +714,7 @@ public sealed partial class ChatWorkspace : IDisposable
     internal SessionOpenMeasurement? CurrentSessionOpen { get => _sessions.CurrentSessionOpen; }
 
     public Conversation? OpenConversation(string id) => _sessions.OpenConversation(id);
+    internal ConversationOpenResult TryOpenConversation(string id) => _sessions.TryOpenConversation(id);
     /// <summary>Resolves a plan review card. Approval feeds the exact reviewed plan back as a user instruction and
     /// starts it in Agent mode, optionally as a goal; revision leaves the composer ready for a new Plan-mode request.</summary>
     internal bool TryResolvePlanApproval(string conversationId, int turnIndex, string decision, out string? refusalKey,

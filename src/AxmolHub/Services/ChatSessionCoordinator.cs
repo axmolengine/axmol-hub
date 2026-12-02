@@ -1,9 +1,22 @@
+using System.Text.Json;
 using static AxmolHub.ChatProviderCoordinator;
 using static AxmolHub.ChatExecutionCoordinator;
 using AxmolHub.Core;
 using static AxmolHub.ChatWorkspace;
 
 namespace AxmolHub;
+internal enum ConversationOpenStatus
+{
+    Opened,
+    NotFound,
+    Corrupted,
+}
+
+internal readonly record struct ConversationOpenResult(
+    ConversationOpenStatus Status,
+    Conversation? Conversation,
+    string? Error = null);
+
 /// <summary>Owns the durable session registry, workspace membership and current selection.</summary>
 internal sealed partial class ChatSessionCoordinator
 {
@@ -17,7 +30,16 @@ internal sealed partial class ChatSessionCoordinator
         _sessions = new ConversationRegistry(store);
         _searchIndex = new ConversationSearchIndex(dataRoot, store);
         foreach (var summary in _sessions.List().Where(summary => summary.SpawnedState is SpawnedSessionStates.Queued or SpawnedSessionStates.Running))
-            _sessions.TryUpdate(summary.Id, child => child.SpawnedState = SpawnedSessionStates.Interrupted);
+        {
+            try
+            {
+                _sessions.TryUpdate(summary.Id, child => child.SpawnedState = SpawnedSessionStates.Interrupted);
+            }
+            catch (Exception ex) when (IsCorruptOrUnreadableSession(ex))
+            {
+                _startupDiagnostics.Add($"Skipped unreadable session {summary.Id} during startup recovery: {ex.Message}");
+            }
+        }
         _workspaces = new WorkspaceStore(dataRoot);
         _workspaces.SeedFrom(_sessions.List().Select(summary => summary.WorkspaceRoot));
     }
@@ -25,6 +47,16 @@ internal sealed partial class ChatSessionCoordinator
     private readonly string _dataRoot;
     private readonly ConversationRegistry _sessions;
     private readonly ConversationSearchIndex _searchIndex;
+    private readonly List<string> _startupDiagnostics = [];
+
+    internal void FlushStartupDiagnostics()
+    {
+        if (_startupDiagnostics.Count == 0 || Execution?.LogProvider?.Invoke() is not { } log)
+            return;
+        foreach (var line in _startupDiagnostics)
+            log.Write(line);
+        _startupDiagnostics.Clear();
+    }
     internal ConversationRegistry Registry => _sessions;
     internal Conversation? Active => _active;
     internal string? SelectedApprovalMode { get => _selectedApprovalMode; set => _selectedApprovalMode = value; }
@@ -196,23 +228,51 @@ internal sealed partial class ChatSessionCoordinator
         return true;
     }
 
+    private Conversation? TryLoadReadable(string conversationId)
+    {
+        try
+        {
+            return _sessions.Load(conversationId);
+        }
+        catch (Exception ex) when (IsCorruptOrUnreadableSession(ex))
+        {
+            Execution.LogProvider?.Invoke()?.Write($"Failed to read conversation {conversationId}: {ex.Message}");
+            return null;
+        }
+    }
+
     internal string RoutingFor(string conversationId)
-        => ChatRouting.Normalize((_sessions.Peek(conversationId) ?? _sessions.Load(conversationId))?.Routing);
+        => ChatRouting.Normalize(TryLoadReadable(conversationId)?.Routing);
     internal string ActiveRouting => ChatRouting.Normalize(_active?.Routing ?? _selectedRouting);
 
     internal string? WorkspaceRootFor(string conversationId)
-        => (_sessions.Peek(conversationId) ?? _sessions.Load(conversationId))?.WorkspaceRoot;
+        => TryLoadReadable(conversationId)?.WorkspaceRoot;
     internal string? SessionTitleFor(string conversationId)
-        => (_sessions.Peek(conversationId) ?? _sessions.Load(conversationId))?.Title;
+        => TryLoadReadable(conversationId)?.Title;
 
-    internal bool CanNavigateToConversation(string conversationId, bool allowArchived)
+    /// <summary>
+    /// Creates a per-scan reachability predicate so history lookups check the in-memory registry first
+    /// and copy the session index at most once even when multiple entries miss the cache.
+    /// </summary>
+    internal Func<string, bool, bool> CreateNavigationConversationValidator()
     {
-        if (string.IsNullOrWhiteSpace(conversationId)) return false;
-        if (_sessions.Peek(conversationId) is { } cached)
-            return allowArchived || !cached.Archived;
-        var summary = _sessions.List().FirstOrDefault(
-            item => string.Equals(item.Id, conversationId, StringComparison.Ordinal));
-        return summary is not null && (allowArchived || !summary.Archived);
+        Dictionary<string, bool>? archivedById = null;
+        return (conversationId, allowArchived) =>
+        {
+            if (string.IsNullOrWhiteSpace(conversationId) || _sessions.IsUnavailable(conversationId))
+                return false;
+            if (_sessions.Peek(conversationId) is { } cached)
+                return allowArchived || !cached.Archived;
+
+            if (archivedById is null)
+            {
+                var summaries = _sessions.List();
+                archivedById = new Dictionary<string, bool>(summaries.Count, StringComparer.Ordinal);
+                foreach (var summary in summaries)
+                    archivedById[summary.Id] = summary.Archived;
+            }
+            return archivedById.TryGetValue(conversationId, out var archived) && (allowArchived || !archived);
+        };
     }
     internal string? ActiveWorkspaceRoot => _active is { } session ? WorkspaceRootFor(session.Id) : _selectedWorkspaceRoot;
     internal IReadOnlyList<string> Workspaces => _workspaces.Roots;
@@ -280,9 +340,13 @@ internal sealed partial class ChatSessionCoordinator
     }
 
     internal bool SetWorkspaceRoot(string conversationId, string? path)
+        => SetWorkspaceRoot(conversationId, path, promoteDefaultAskToAgent: true);
+
+    private bool SetWorkspaceRoot(string conversationId, string? path, bool promoteDefaultAskToAgent)
     {
         var normalized = string.IsNullOrWhiteSpace(path) ? null : Path.GetFullPath(path);
-        var switchDefaultAskToAgent = _active?.Id == conversationId && normalized is not null
+        var switchDefaultAskToAgent = promoteDefaultAskToAgent
+            && _active?.Id == conversationId && normalized is not null
             && _active.Mode == ChatModes.Ask && !_selectedModeExplicit;
         if (!_sessions.TryUpdate(conversationId, opened =>
             {
@@ -494,34 +558,34 @@ internal sealed partial class ChatSessionCoordinator
         return conversation;
     }
 
-    private ConversationSummary? FindEmptyDraft(string? workspaceRoot)
+    private Conversation? TryOpenFirstEmptyDraft(string? workspaceRoot)
     {
         var wanted = SessionGroupKey.Workspace(workspaceRoot);
-        return _sessions.List()
-            .Where(summary => summary.MessageCount == 0 && !summary.Archived)
-            .Where(summary => SessionGroupKey.Workspace(summary.WorkspaceRoot) is not { } at || at == wanted)
+        bool MatchesRoot(string? root) => string.IsNullOrWhiteSpace(root)
+            || (wanted is not null && SessionGroupKey.Workspace(root) == wanted);
+        var drafts = _sessions.List()
+            .Where(summary => !summary.Archived && summary.MessageCount == 0 && MatchesRoot(summary.WorkspaceRoot))
             // Prefer this directory's draft over a newer, unclaimed chat so reopening stays idempotent.
             .OrderByDescending(summary => SessionGroupKey.Workspace(summary.WorkspaceRoot) == wanted)
-            .ThenByDescending(summary => summary.UpdatedAt)
-            .FirstOrDefault();
+            .ThenByDescending(summary => summary.UpdatedAt);
+        return OpenFirstMatching(drafts, session => !session.Archived && session.Messages.Count == 0
+            && MatchesRoot(session.WorkspaceRoot));
     }
 
-    private Conversation OpenDraft(ConversationSummary draft)
+    private Conversation? OpenFirstMatching(IEnumerable<ConversationSummary> candidates, Predicate<Conversation> matches)
     {
-        var conversation = _sessions.Load(draft.Id)
-            ?? throw new InvalidOperationException("Conversation index listed an id that no longer exists.");
-        _active = conversation;
-        _selectedMode = NormalizeMode(conversation.Mode);
-        NormalizeSessionReasoningEffort(conversation);
-        _selectedRouting = ChatRouting.Normalize(conversation.Routing);
-        Execution.Changed?.Invoke();
-        return conversation;
+        foreach (var candidate in candidates)
+        {
+            var result = OpenConversationCore(candidate.Id, preserveActiveOnMiss: true, matches: matches);
+            if (result.Conversation is { } opened) return opened;
+        }
+        return null;
     }
 
     /// <summary>New chat from anywhere with no directory to name: it keeps whatever workspace the selection already
     /// carries.</summary>
     internal Conversation StartOrOpenEmptyConversation()
-        => FindEmptyDraft(null) is { } draft ? OpenDraft(draft) : StartConversation();
+        => TryOpenFirstEmptyDraft(null) ?? StartConversation();
 
     /// <summary>
     /// A draft in a directory <see cref="StartOrOpenEmptyConversationInWorkspace"/> has already validated — the only
@@ -533,16 +597,23 @@ internal sealed partial class ChatSessionCoordinator
     {
         // The draft this group already owns if it has one, otherwise an unclaimed one, otherwise a new session:
         // two workspaces ＋ in a row get two drafts, because the second click may not move the first group.
-        var draft = FindEmptyDraft(workspaceRoot);
-        var conversation = draft is not null ? OpenDraft(draft) : StartConversation();
+        var reopened = TryOpenFirstEmptyDraft(workspaceRoot);
+        var conversation = reopened ?? StartConversation();
         if (conversation.Messages.Count > 0) return conversation;
+        if (reopened is not null
+            && SessionGroupKey.Workspace(reopened.WorkspaceRoot) == SessionGroupKey.Workspace(workspaceRoot))
+        {
+            RegisterWorkspace(workspaceRoot);
+            return reopened;
+        }
         // SetWorkspaceRoot normalizes and persists through the registry, and treats blank as "no directory" — so
         // the group's own spelling is passed straight through rather than second-guessed here.
-        SetWorkspaceRoot(conversation.Id, workspaceRoot);
+        // Leave a reused empty draft's chosen mode alone; only a newly created workspace draft defaults to Agent.
+        SetWorkspaceRoot(conversation.Id, workspaceRoot, promoteDefaultAskToAgent: reopened is null);
         // StartConversation cannot see this target yet when invoked from a workspace group's ＋: it creates the
         // session before this method attaches the group root. Apply the workspace default after attachment, but
         // leave an existing empty draft's chosen mode alone.
-        if (draft is null && !string.IsNullOrWhiteSpace(workspaceRoot))
+        if (reopened is null && !string.IsNullOrWhiteSpace(workspaceRoot))
         {
             conversation.Mode = ChatModes.Agent;
             _selectedMode = ChatModes.Agent;
@@ -575,27 +646,64 @@ internal sealed partial class ChatSessionCoordinator
         if (verdict is not null) return (null, verdict);
         RememberWorkspaceConversation();
         var key = SessionGroupKey.Workspace(full)!;
-        var candidates = _sessions.List().Where(summary => !summary.Archived
-            && SessionGroupKey.Workspace(summary.WorkspaceRoot) == key).ToArray();
-        var recent = candidates.FirstOrDefault(summary => summary.Id == _workspaceConversations.GetValueOrDefault(key))
-            ?? candidates.OrderByDescending(summary => summary.UpdatedAt).FirstOrDefault();
-        if (recent is null) return (StartDraftIn(full), null);
-        return (_active?.Id == recent.Id ? _active : OpenConversation(recent.Id), null);
+        var rememberedId = _workspaceConversations.GetValueOrDefault(key);
+        var orderedCandidates = _sessions.List()
+            .Where(summary => !summary.Archived && SessionGroupKey.Workspace(summary.WorkspaceRoot) == key)
+            .OrderByDescending(summary => string.Equals(summary.Id, rememberedId, StringComparison.Ordinal))
+            .ThenByDescending(summary => summary.UpdatedAt);
+
+        var opened = OpenFirstMatching(orderedCandidates, session => !session.Archived
+            && SessionGroupKey.Workspace(session.WorkspaceRoot) == key);
+        return (opened ?? StartDraftIn(full), null);
     }
 
     internal (double Milliseconds, bool CameFromCache) LastSessionLoad { get; private set; }
     internal SessionOpenMeasurement? CurrentSessionOpen { get; private set; }
 
     internal Conversation? OpenConversation(string id)
+        => OpenConversationCore(id, preserveActiveOnMiss: false).Conversation;
+
+    /// <summary>
+    /// Opens <paramref name="id"/> only if it can be loaded; leaves the active conversation and UI state
+    /// untouched when the target is missing, mid-deletion, or corrupted on disk.
+    /// </summary>
+    internal ConversationOpenResult TryOpenConversation(string id)
+        => OpenConversationCore(id, preserveActiveOnMiss: true);
+
+    private static bool IsCorruptOrUnreadableSession(Exception ex)
+        => ex is JsonException or NotSupportedException or IOException or UnauthorizedAccessException;
+
+    private ConversationOpenResult OpenConversationCore(string id, bool preserveActiveOnMiss, Predicate<Conversation>? matches = null)
     {
-        RememberWorkspaceConversation();
         var measurement = new SessionOpenMeasurement(id, "OpenConversation");
-        CurrentSessionOpen = measurement;
         // The registry hands back the one instance, so opening a session that is streaming does not swap in a
         // copy that a later write would silently replace.
-        var cachedBefore = _sessions.Peek(id)is not null;
+        var cachedBefore = !_sessions.IsUnavailable(id) && _sessions.Peek(id) is not null;
         var readClock = System.Diagnostics.Stopwatch.StartNew();
-        _active = _sessions.Load(id);
+        Conversation? loaded;
+        try
+        {
+            loaded = _sessions.Load(id);
+        }
+        catch (Exception ex) when (preserveActiveOnMiss && IsCorruptOrUnreadableSession(ex))
+        {
+            Execution.LogProvider?.Invoke()?.Write($"Failed to read conversation {id}: {ex.Message}");
+            return new(ConversationOpenStatus.Corrupted, null, ex.Message);
+        }
+
+        if (loaded is null && preserveActiveOnMiss)
+            return new(ConversationOpenStatus.NotFound, null);
+        if (matches is not null && loaded is not null)
+        {
+            // The index ranks candidates. Only the session itself can confirm it is still eligible.
+            // Check before changing the active chat or marking any approval as seen.
+            if (!matches(loaded)) return new(ConversationOpenStatus.NotFound, null);
+            if (ReferenceEquals(_active, loaded)) return new(ConversationOpenStatus.Opened, loaded);
+        }
+
+        RememberWorkspaceConversation();
+        CurrentSessionOpen = measurement;
+        _active = loaded;
         LastSessionLoad = (readClock.Elapsed.TotalMilliseconds, cachedBefore);
         measurement.LoadMs = LastSessionLoad.Milliseconds;
         measurement.Cached = cachedBefore;
@@ -639,7 +747,9 @@ internal sealed partial class ChatSessionCoordinator
         if (_active is { Goal: { Length: > 0 } } goalThread && NormalizeMode(goalThread.Mode) == ChatModes.Agent
             && Execution.RunFor(goalThread.Id) is null)
             Execution.RestoreGoal(goalThread.Id);
-        return _active;
+        return _active is not null
+            ? new(ConversationOpenStatus.Opened, _active)
+            : new(ConversationOpenStatus.NotFound, null);
     }
 
     internal bool TryResolvePlanApproval(string conversationId, int turnIndex, string decision, out string? refusalKey,
@@ -741,27 +851,39 @@ internal sealed partial class ChatSessionCoordinator
     {
         if (!_searchIndex.Remove(id))
             Execution.LogProvider?.Invoke()?.Write("Session deleted, but search cache cleanup failed. The next search will retry.");
+        CloseIfActive(id);
+        try { PruneUnreferencedChanges(); }
+        catch (Exception ex) when (IsCorruptOrUnreadableSession(ex))
+        {
+            Execution.LogProvider?.Invoke()?.Write($"Session deleted; revision cleanup deferred: {ex.Message}");
+        }
+        Execution.Changed?.Invoke();
+    }
+
+    private void PruneUnreferencedChanges()
+    {
         var referenced = new HashSet<string>(StringComparer.Ordinal);
         var liveConversations = new HashSet<string>(StringComparer.Ordinal);
         foreach (var summary in _sessions.List())
         {
-            if (summary.Id == id) continue;
+            if (TryLoadReadable(summary.Id) is not { } conversation) return;
             liveConversations.Add(summary.Id);
-            var conversation = _sessions.Peek(summary.Id) ?? _sessions.Load(summary.Id);
-            if (conversation is null) continue;
             foreach (var turn in conversation.Messages)
             {
                 if (turn.ChangeId is { Length: > 0 } changeId) referenced.Add(changeId);
                 if (turn.UndoRevisionId is { Length: > 0 } undoId) referenced.Add(undoId);
                 if (turn.ManagementBatchId is { Length: > 0 } batchId) referenced.Add(batchId);
-                foreach (var reference in turn.ChangeRefs) referenced.Add(reference.RevisionId);
+                foreach (var reference in turn.ChangeRefs)
+                {
+                    if (reference?.RevisionId is not { Length: > 0 } revisionId) return;
+                    referenced.Add(revisionId);
+                }
             }
             foreach (var changeId in conversation.ChangeHistoryIds)
                 if (changeId is { Length: > 0 }) referenced.Add(changeId);
         }
-        ChatChangeStore.PruneSession(_dataRoot, liveConversations, referenced);
-        CloseIfActive(id);
-        Execution.Changed?.Invoke();
+        if (_sessions.Store.AllSessionFilesAccountedFor(liveConversations))
+            ChatChangeStore.PruneSession(_dataRoot, liveConversations, referenced);
     }
 
     private void CloseIfActive(string id)
@@ -776,14 +898,14 @@ internal sealed partial class ChatSessionCoordinator
     {
         var trimmed = title.Trim();
         if (trimmed.Length == 0) return false;
-        if (!_sessions.TryUpdate(conversationId, conversation => conversation.Title = trimmed)) return false;
+        if (!TryUpdateReadable(conversationId, conversation => conversation.Title = trimmed, "rename")) return false;
         Execution.Changed?.Invoke();
         return true;
     }
 
     internal bool SetPinned(string conversationId, bool pinned)
     {
-        if (!_sessions.TryUpdate(conversationId, conversation => conversation.Pinned = pinned)) return false;
+        if (!TryUpdateReadable(conversationId, conversation => conversation.Pinned = pinned, "pin")) return false;
         Execution.Changed?.Invoke();
         return true;
     }
@@ -794,7 +916,7 @@ internal sealed partial class ChatSessionCoordinator
         // reply nobody will read, and stopping it is what makes the wake queue and the run registry agree with
         // the list on screen.
         if (archived) Execution.StopRunFor(conversationId);
-        if (!_sessions.TryUpdate(conversationId, conversation => conversation.Archived = archived)) return false;
+        if (!TryUpdateReadable(conversationId, conversation => conversation.Archived = archived, "archive")) return false;
         if (archived) CloseIfActive(conversationId);
         Execution.Changed?.Invoke();
         return true;
@@ -812,6 +934,19 @@ internal sealed partial class ChatSessionCoordinator
             .ToArray();
     }
 
+    private bool TryUpdateReadable(string id, Action<Conversation> change, string context)
+    {
+        try
+        {
+            return _sessions.TryUpdate(id, change);
+        }
+        catch (Exception ex) when (IsCorruptOrUnreadableSession(ex))
+        {
+            Execution.LogProvider?.Invoke()?.Write($"Skipped unreadable session {id} during {context}: {ex.Message}");
+            return false;
+        }
+    }
+
     internal int ArchiveSessions(IEnumerable<string> conversationIds, bool archived)
     {
         var targets = new HashSet<string>(conversationIds, StringComparer.Ordinal);
@@ -823,7 +958,7 @@ internal sealed partial class ChatSessionCoordinator
             if (!targets.Contains(summary.Id)) continue;
             if (summary.Archived == archived) continue;
             if (archived) Execution.StopRunFor(summary.Id);
-            if (!_sessions.TryUpdate(summary.Id, conversation => conversation.Archived = archived)) continue;
+            if (!TryUpdateReadable(summary.Id, conversation => conversation.Archived = archived, "archive")) continue;
             if (archived) CloseIfActive(summary.Id);
             changed++;
         }
@@ -841,7 +976,7 @@ internal sealed partial class ChatSessionCoordinator
         foreach (var summary in _sessions.List())
         {
             if (!summary.Archived) continue;
-            if (_sessions.TryUpdate(summary.Id, conversation => conversation.Archived = false)) restored++;
+            if (TryUpdateReadable(summary.Id, conversation => conversation.Archived = false, "restore")) restored++;
         }
 
         if (restored > 0) Execution.Changed?.Invoke();
@@ -859,7 +994,7 @@ internal sealed partial class ChatSessionCoordinator
         foreach (var summary in _sessions.List())
         {
             if (SessionGroupKey.Workspace(summary.WorkspaceRoot) != key) continue;
-            if (_sessions.TryUpdate(summary.Id, conversation => conversation.WorkspaceRoot = full)) moved++;
+            if (TryUpdateReadable(summary.Id, conversation => conversation.WorkspaceRoot = full, "workspace repoint")) moved++;
         }
 
         // A directory picked while nothing was on screen is the same place under its old spelling. Left alone,

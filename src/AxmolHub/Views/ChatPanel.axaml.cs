@@ -396,11 +396,11 @@ public partial class ChatPanel : UserControl
         };
         ForkNotice.Click += (_, _) =>
         {
-            if (ForkNotice.Tag is string sourceId) _chat.OpenConversation(sourceId);
+            if (ForkNotice.Tag is string sourceId) TryOpenConversation(sourceId);
         };
         SpawnedParentNotice.Click += (_, _) =>
         {
-            if (SpawnedParentNotice.Tag is string parentId) _chat.OpenConversation(parentId);
+            if (SpawnedParentNotice.Tag is string parentId) TryOpenConversation(parentId);
         };
         ModeIndicatorButton.Click += (_, _) =>
         {

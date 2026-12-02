@@ -1502,5 +1502,6 @@
   "GlobalSearchSearching": "Searching…",
   "GlobalSearchNoWorkspaceForFiles": "No workspace is attached to the current session. Select a workspace or open a folder to search its files.",
   "NavigateBackTip": "Go Back ({0})",
-  "NavigateForwardTip": "Go Forward ({0})"
+  "NavigateForwardTip": "Go Forward ({0})",
+  "ConversationLoadFailed": "Could not open this session because its file is corrupted or unreadable."
 }

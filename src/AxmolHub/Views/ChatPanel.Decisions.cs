@@ -197,7 +197,7 @@ public partial class ChatPanel
                 };
                 ToolTip.SetTip(openBtn, HubStrings.Get("SubagentOpenTip"));
                 var childId = child.Id;
-                openBtn.Click += (_, _) => _chat.OpenConversation(childId);
+                openBtn.Click += (_, _) => TryOpenConversation(childId);
                 Grid.SetColumn(openBtn, 1);
                 rowGrid.Children.Add(openBtn);
 
@@ -648,6 +648,16 @@ public partial class ChatPanel
     /// streamed token — the column comes back on the plan. The handler is one assignment and nothing else: it
     /// fires from inside <c>Reload</c>, and a repaint that repainted would be a loop.</summary>
     internal Action<string>? InspectorTabFollowed { get; set; }
+
+    private void TryOpenConversation(string conversationId)
+    {
+        if (_chat.TryOpenConversation(conversationId).Status == ConversationOpenStatus.Corrupted)
+        {
+            StatusMessage?.Invoke(UserFeedback.Warning(
+                HubStrings.Get("ConversationLoadFailed"),
+                "open-conversation-corrupted"));
+        }
+    }
 
     /// <summary>The transcript shape the open column was last painted from: which conversation, how many turns.
     /// A turn count rather than a token count, because everything the pane shows is a turn — a plan body, one row

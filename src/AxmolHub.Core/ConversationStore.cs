@@ -27,7 +27,7 @@ public sealed class ConversationStore(string root)
 
     private string SessionsDirectory => Path.Combine(root, "ai", "sessions");
     private string IndexPath => Path.Combine(SessionsDirectory, "index.json");
-    private string ConversationPath(string id) => Path.Combine(SessionsDirectory, SanitizeId(id) + ".json");
+    private string ConversationPath(string id) => Path.Combine(SessionsDirectory, RequireSessionId(id) + ".json");
 
     /// <summary>The on-disk JSON file for a conversation, including before it has been saved.</summary>
     public string SessionFilePath(string id) => ConversationPath(id);
@@ -36,7 +36,7 @@ public sealed class ConversationStore(string root)
     /// Images stay out of the session file because that file is rewritten on every message and replayed into
     /// every later request, and a megabyte of PNG re-encoded as JSON escapes each time is not a transcript, it is
     /// a tarball.</summary>
-    private string ImageDirectory(string id) => Path.Combine(SessionsDirectory, SanitizeId(id));
+    private string ImageDirectory(string id) => Path.Combine(SessionsDirectory, RequireSessionId(id));
 
     /// <summary>The directory one session's attachments live in, whether or not it has any yet. Exposed because
     /// "the pictures went away with the session" is a fact about the disk, and a check that reads it has to be
@@ -149,7 +149,7 @@ public sealed class ConversationStore(string root)
                 var bytes = File.ReadAllBytes(IndexPath);
                 var after = new FileInfo(IndexPath);
                 var rows = JsonSerializer.Deserialize<SessionIndexFile>(bytes, Json)?.Sessions;
-                if (rows is null)
+                if (rows is null || !HasValidHeaders(rows))
                 {
                     _cachedIndex = null;
                     _cachedIndexStamp = default;
@@ -241,14 +241,12 @@ public sealed class ConversationStore(string root)
     /// re-check it and one of them would eventually forget.</para></summary>
     public Conversation? Load(string id)
     {
-        var path = ConversationPath(id);
-        if (!File.Exists(path)) return null;
-        var conversation = Read(path);
-        if (conversation is not null)
-        {
-            NormalizeGrants(conversation);
-            if (conversation.MigrateRetiredFsTools() > 0) Save(conversation);
-        }
+        if (!IsSessionId(id)) return null;
+        Conversation conversation;
+        try { conversation = Read(ConversationPath(id)); }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+        NormalizeGrants(conversation);
+        if (conversation.MigrateRetiredFsTools() > 0) Save(conversation);
         return conversation;
     }
 
@@ -260,8 +258,25 @@ public sealed class ConversationStore(string root)
     /// nothing — the file is UTF-8 and the parser reads that form natively. The contract is otherwise identical
     /// (same options, same result), which is why the difference is only visible in a profile.</para>
     /// </summary>
-    private static Conversation? Read(string path)
-        => JsonSerializer.Deserialize<Conversation>(File.ReadAllBytes(path), Json);
+    private static Conversation Read(string path)
+    {
+        var conversation = JsonSerializer.Deserialize<Conversation>(File.ReadAllBytes(path), Json)
+            ?? throw new JsonException("Conversation file deserialized to null.");
+        var fileId = Path.GetFileNameWithoutExtension(path);
+        if (!IsSessionId(conversation.Id) || !string.Equals(conversation.Id, fileId, StringComparison.Ordinal))
+            throw new JsonException($"Conversation file id '{fileId}' does not match a valid body id.");
+        if (conversation.Messages is null)
+            throw new JsonException("Conversation file is missing its Messages list.");
+        for (var i = 0; i < conversation.Messages.Count; i++)
+        {
+            if (conversation.Messages[i] is not { Role: not null, Text: not null })
+                throw new JsonException($"Conversation file contains an invalid turn at index {i}.");
+        }
+        conversation.Title ??= "";
+        conversation.ContextSummary ??= "";
+        conversation.ChangeHistoryIds ??= [];
+        return conversation;
+    }
 
     /// <summary>
     /// The session file's own text, before anything is deserialized. For the self-check only, and it exists
@@ -280,8 +295,9 @@ public sealed class ConversationStore(string root)
     /// the cap or kept a spelling that no longer resolves cannot reach the disk from any caller.</summary>
     public void Save(Conversation conversation)
     {
+        var path = ConversationPath(conversation.Id);
         NormalizeGrants(conversation);
-        StateStore.WriteJson(ConversationPath(conversation.Id), conversation);
+        StateStore.WriteJson(path, conversation);
         lock (_indexGate)
         {
             var index = List();
@@ -309,7 +325,7 @@ public sealed class ConversationStore(string root)
         FileOperationResult result;
         if (useRecycleBin)
         {
-            var bundle = Path.Combine(root, "ai", "deleted-sessions", SanitizeId(id) + "-" + Guid.NewGuid().ToString("N"));
+            var bundle = Path.Combine(root, "ai", "deleted-sessions", id + "-" + Guid.NewGuid().ToString("N"));
             var staged = new List<(string Source, string Destination)>();
             Directory.CreateDirectory(bundle);
             try
@@ -369,6 +385,17 @@ public sealed class ConversationStore(string root)
         return result;
     }
 
+    private IEnumerable<string> EnumerateSessionFiles() => Directory.EnumerateFiles(SessionsDirectory, "*.json")
+        .Where(file => !Path.GetFileName(file).Equals("index.json", StringComparison.OrdinalIgnoreCase));
+
+    // Rebuilding intentionally omits unreadable sessions from the picker. That omission must never
+    // authorize deleting revisions they may still reference, including revisions owned by another session.
+    internal bool AllSessionFilesAccountedFor(IReadOnlySet<string> readIds)
+    {
+        try { return EnumerateSessionFiles().All(file => readIds.Contains(Path.GetFileNameWithoutExtension(file))); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     private List<ConversationSummary> RebuildIndex()
     {
         lock (_indexGate)
@@ -376,15 +403,16 @@ public sealed class ConversationStore(string root)
             var summaries = new List<ConversationSummary>();
             if (Directory.Exists(SessionsDirectory))
             {
-                foreach (var file in Directory.EnumerateFiles(SessionsDirectory, "*.json"))
+                foreach (var file in EnumerateSessionFiles())
                 {
-                    if (Path.GetFileName(file).Equals("index.json", StringComparison.OrdinalIgnoreCase)) continue;
                     try
                     {
-                        var conversation = Read(file);
-                        if (conversation is not null) summaries.Add(ConversationSummary.From(conversation));
+                        summaries.Add(ConversationSummary.From(Read(file)));
                     }
-                    catch (JsonException) { /* A corrupt session file is skipped, not fatal — the rest still load. */ }
+                    catch (Exception ex) when (ex is JsonException or NotSupportedException or IOException or UnauthorizedAccessException)
+                    {
+                        /* A corrupt or unreadable session file is skipped, not fatal — the rest still load. */
+                    }
                 }
             }
 
@@ -426,18 +454,20 @@ public sealed class ConversationStore(string root)
     private sealed class SessionIndexFile
     {
         public int Schema { get; set; } = 1;
-        public List<ConversationSummary> Sessions { get; set; } = [];
+        public List<ConversationSummary>? Sessions { get; set; }
     }
 
-    /// <summary>
-    /// Ids are GUIDs generated by <see cref="Conversation.Create"/>, but they arrive from filenames and UI
-    /// callers alike — anything outside <c>[A-Za-z0-9_-]</c> is dropped so a hostile id cannot escape the
-    /// sessions directory (path traversal).
-    /// </summary>
-    private static string SanitizeId(string id)
+    private static bool HasValidHeaders(List<ConversationSummary> rows)
     {
-        var clean = new string([.. id.Where(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')]);
-        if (clean.Length == 0) throw new ArgumentException("Conversation id is empty.", nameof(id));
-        return clean;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return rows.All(row => row is not null && IsSessionId(row.Id) && row.Title is not null && seen.Add(row.Id));
     }
+
+    // Keep legacy filename-safe IDs, but never strip characters to turn one ID into another session's name.
+    private static bool IsSessionId(string? id) => !string.IsNullOrEmpty(id)
+        && !id.Equals("index", StringComparison.OrdinalIgnoreCase)
+        && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    private static string RequireSessionId(string id) => IsSessionId(id) ? id
+        : throw new ArgumentException("Invalid conversation id.", nameof(id));
 }

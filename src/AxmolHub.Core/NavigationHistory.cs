@@ -8,20 +8,23 @@ namespace AxmolHub.Core;
 public readonly record struct NavigationLocation(
     string PageKey,
     string? ConversationId = null,
-    bool AllowArchived = false)
+    bool AllowArchived = false,
+    bool AllowWhenPageHidden = false)
 {
     public bool IsAssistant => string.Equals(PageKey, "Assistant", StringComparison.Ordinal);
 
     public static NavigationLocation ForPage(
         string pageKey,
         string? conversationId = null,
-        bool allowArchived = false)
+        bool allowArchived = false,
+        bool allowWhenPageHidden = false)
         => string.Equals(pageKey, "Assistant", StringComparison.Ordinal)
             ? new(
                 "Assistant",
                 string.IsNullOrEmpty(conversationId) ? null : conversationId,
-                allowArchived && !string.IsNullOrEmpty(conversationId))
-            : new(pageKey, null, false);
+                allowArchived && !string.IsNullOrEmpty(conversationId),
+                allowWhenPageHidden)
+            : new(pageKey, null, false, allowWhenPageHidden);
 
     public bool SameTarget(NavigationLocation other)
         => string.Equals(PageKey, other.PageKey, StringComparison.Ordinal)
@@ -61,12 +64,17 @@ public sealed class NavigationHistory
         if (string.IsNullOrWhiteSpace(location.PageKey))
             return false;
 
-        location = NavigationLocation.ForPage(location.PageKey, location.ConversationId, location.AllowArchived);
+        location = NavigationLocation.ForPage(
+            location.PageKey,
+            location.ConversationId,
+            location.AllowArchived,
+            location.AllowWhenPageHidden);
 
         if (_index >= 0 && _entries[_index].SameTarget(location))
         {
-            if (location.AllowArchived && !_entries[_index].AllowArchived)
-                _entries[_index] = location;
+            var merged = MergeFlags(_entries[_index], location);
+            if (merged != _entries[_index])
+                _entries[_index] = merged;
             return false;
         }
 
@@ -81,8 +89,7 @@ public sealed class NavigationHistory
             TruncateForward();
             if (_index > 0 && _entries[_index - 1].SameTarget(location))
             {
-                if (location.AllowArchived && !_entries[_index - 1].AllowArchived)
-                    _entries[_index - 1] = location;
+                _entries[_index - 1] = MergeFlags(_entries[_index - 1], location);
                 _entries.RemoveAt(_index);
                 _index--;
             }
@@ -136,6 +143,13 @@ public sealed class NavigationHistory
         _entries.Clear();
         _index = -1;
     }
+
+    private static NavigationLocation MergeFlags(NavigationLocation existing, NavigationLocation incoming)
+        => existing with
+        {
+            AllowArchived = existing.AllowArchived || incoming.AllowArchived,
+            AllowWhenPageHidden = existing.AllowWhenPageHidden || incoming.AllowWhenPageHidden,
+        };
 
     private void TruncateForward()
     {

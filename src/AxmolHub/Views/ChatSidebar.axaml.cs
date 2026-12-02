@@ -812,7 +812,15 @@ public partial class ChatSidebar : UserControl
         item.Classes.Add("session");
         if (summary.Id == activeId) item.Classes.Add("active");
         item.Tag = summary.Id;
-        item.Click += (_, _) => _chat.OpenConversation(summary.Id);
+        item.Click += (_, _) =>
+        {
+            if (_chat.TryOpenConversation(summary.Id).Status == ConversationOpenStatus.Corrupted)
+            {
+                StatusReporter?.Invoke(UserFeedback.Warning(
+                    HubStrings.Get("ConversationLoadFailed"),
+                    "open-conversation-corrupted"));
+            }
+        };
         var menuButton = new Button
         {
             Content = HubActionIcon.More(),

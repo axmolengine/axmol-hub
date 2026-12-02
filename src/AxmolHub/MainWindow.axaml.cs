@@ -435,6 +435,8 @@ public partial class MainWindow : Window
             _pages[name] = page;
         }
 
+        var enteredAssistant = !string.Equals(_currentKey, "Assistant", StringComparison.Ordinal)
+                               && string.Equals(name, "Assistant", StringComparison.Ordinal);
         _currentKey = name;
         PageHost.Content = page;
         SyncNavigation(name);
@@ -444,7 +446,7 @@ public partial class MainWindow : Window
         ChatSidebarHost.IsVisible = name == "Assistant";
         // The inspector belongs to the assistant too, and a picture left open over a page you navigated away
         // from is a picture you can no longer reach the transcript of — so navigating closes it.
-        SyncInspectorForPage();
+        SyncInspectorForPage(enteredAssistant);
         // Both window-level layers are answers about the page underneath them: a picture left open over a page
         // you navigated away from is a picture you can no longer reach the transcript of, and a settings card
         // that outlives a navigation is a scrim sitting over the page the reader just asked for.
@@ -815,10 +817,12 @@ public partial class MainWindow : Window
         // ordinary raise, long after the notification it belonged to.
         _attention.ClearActivationTarget();
         var diagnostic = string.Equals(conversationId, _attentionDiagnosticConversationId, StringComparison.Ordinal);
-        using (BeginNavigationHistoryBatch())
+        using (var batch = BeginNavigationHistoryBatch())
         {
-            if (!diagnostic && _chat.OpenConversation(conversationId) is null) return;
+            if (!diagnostic && !TryOpenConversationWithFeedback(conversationId)) return;
+            RestoreInspector();
             NavigateTo("Assistant");
+            batch.Commit();
         }
         if (OperatingSystem.IsLinux()) ShowForActivation(_linuxStateBeforeMinimize);
         else LeaveMaximizedForActivation();
@@ -1597,7 +1601,7 @@ public partial class MainWindow : Window
         AssistantNewButton.IsEnabled = enabled;
         GlobalSearchButton.IsEnabled = enabled;
         ConversationTitleZone.IsEnabled = enabled;
-        SyncNavigationHistoryChrome();
+        SyncNavigationHistoryButtons();
     }
 
     private void ReplaceWorkspace(HubWorkspace next)
@@ -1768,7 +1772,7 @@ public partial class MainWindow : Window
         SyncNavigationView();
         if (!NavigationViews.ShowsWorkbench(view) && _currentKey != "Assistant") NavigateTo("Assistant");
         else if (!NavigationViews.ShowsAssistant(view) && _currentKey == "Assistant") NavigateTo("Projects");
-        SyncNavigationHistoryChrome();
+        SyncNavigationHistoryButtons();
         _preferencesStore.Save(_preferences);
     }
 

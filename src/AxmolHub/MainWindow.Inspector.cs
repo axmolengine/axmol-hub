@@ -319,11 +319,15 @@ public partial class MainWindow
 
     /// <summary>Called from <see cref="NavigateTo"/>: the inspector follows the assistant page on and off, and
     /// so does its lifted state — a pane that outlived the page it belongs to would be a surface with no
-    /// conversation behind it, covering the settings page.</summary>
-    private void SyncInspectorForPage()
+    /// conversation behind it, covering the settings page. When re-entering <c>Assistant</c> from another page
+    /// with an already-built pane, refresh its workspace context because any conversation switch that occurred
+    /// while off-page skipped <see cref="RefreshInspector"/>.</summary>
+    private void SyncInspectorForPage(bool enteredAssistant)
     {
         if (_currentKey != "Assistant") RestoreInspector();
+        var hadPane = InspectorPane is not null;
         SetInspectorColumnVisible();
+        if (enteredAssistant && hadPane) RefreshInspector();
     }
 
     /// <summary>Lifts the pane over the shell, or brings it back down. The title bar's arrow and the drawer it

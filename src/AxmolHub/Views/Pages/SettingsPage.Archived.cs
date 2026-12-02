@@ -292,7 +292,7 @@ public partial class SettingsPage
         openButton.Click += (_, _) =>
         {
             if (_openConversation is not null) _openConversation(summary.Id);
-            else _chat.OpenConversation(summary.Id);
+            else _chat.TryOpenConversation(summary.Id);
         };
         grid.Children.Add(openButton);
 

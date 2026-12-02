@@ -160,20 +160,49 @@ internal static class AiSessionsChecks
         store.Delete("legacy-no-provenance");
         store.Delete(branch.Id);
         Console.WriteLine("PASS: branch provenance round-trips, and pre-branch session files still load.");
-        // A hostile id may not escape the sessions directory.
-        var escaped = false;
+        // An invalid key must neither escape the directory nor alias an existing session.
         try
         {
-            store.Delete("../../evil");
+            store.Delete("../" + conversation.Id);
+            throw new Exception("Deletion accepted an invalid session id.");
         }
-        catch (ArgumentException)
-        {
-            escaped = true;
-        }
+        catch (ArgumentException) { }
+        if (store.Load(conversation.Id + " ") is not null)
+            throw new Exception("An invalid session id opened another session.");
+        Console.WriteLine("PASS: invalid session ids cannot address another file.");
 
-        if (!escaped && File.Exists(Path.Combine(root, "evil.json")))
-            throw new Exception("Conversation id escaped the sessions directory.");
-        Console.WriteLine("PASS: ConversationStore sanitizes ids (no path traversal).");
+        // A session file whose body id disagrees with its filename must be rejected as corrupted before any
+        // migration or write-back can overwrite the real session owning that body id.
+        var sessionsDir = Path.Combine(root, "ai", "sessions");
+        var spoofedFile = Path.Combine(sessionsDir, "spoofed-id.json");
+        var nullMessagesFile = Path.Combine(sessionsDir, "null-messages.json");
+        try
+        {
+            var original = File.ReadAllBytes(store.SessionFilePath(conversation.Id));
+            File.WriteAllText(spoofedFile,
+                $$"""{"Id":"{{conversation.Id}}","AutoApprovedTools":["file_write"],"Messages":[]}""");
+            var rejectedMismatch = false;
+            try { _ = store.Load("spoofed-id"); }
+            catch (JsonException) { rejectedMismatch = true; }
+            if (!rejectedMismatch)
+                throw new Exception("Loading a session whose body id disagrees with its filename should fail.");
+            if (!File.ReadAllBytes(store.SessionFilePath(conversation.Id)).AsSpan().SequenceEqual(original))
+                throw new Exception("Migrating the mismatched session touched another conversation.");
+
+            // A damaged index must recover the picker, not declare unreadable sessions safe to prune.
+            File.WriteAllText(nullMessagesFile, """{"Id":"null-messages","Messages":null}""");
+            File.WriteAllText(Path.Combine(sessionsDir, "index.json"), """{"Sessions":[null]}""");
+            var rebuiltIds = store.List().Select(row => row.Id).ToArray();
+            if (rebuiltIds.Count(id => id == conversation.Id) != 1 || rebuiltIds.Contains("null-messages")
+                || rebuiltIds.Contains("spoofed-id") || store.AllSessionFilesAccountedFor(rebuiltIds.ToHashSet(StringComparer.Ordinal)))
+                throw new Exception("An incomplete index must recover healthy sessions without authorizing cleanup.");
+        }
+        finally
+        {
+            if (File.Exists(spoofedFile)) File.Delete(spoofedFile);
+            if (File.Exists(nullMessagesFile)) File.Delete(nullMessagesFile);
+        }
+        Console.WriteLine("PASS: ConversationStore rejects mismatched ids and skips structurally corrupt files on index rebuild.");
         // A second reader still has this transcript in memory when another instance deletes it.
         var searchReader = new ConversationSearchIndex(root, store);
         await searchReader.WarmAsync(store.List());

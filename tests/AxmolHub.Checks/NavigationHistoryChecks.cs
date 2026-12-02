@@ -7,7 +7,9 @@ internal static class NavigationHistoryChecks
         CheckBasicRoundTripAndBranchTruncation();
         CheckEmptyAssistantCoalescing();
         CheckDynamicInvalidSkippingAndDeduplication();
+        CheckCurrentInvalidPreservesForwardBranch();
         CheckArchivedAccessRule();
+        CheckHiddenPageViewOverride();
         CheckTryApplyRollbackAndFallback();
         CheckCapacityBound();
         Console.WriteLine("Navigation history checks passed.");
@@ -101,6 +103,76 @@ internal static class NavigationHistoryChecks
         showWorkbench = false;
         Assert(!history.CanGoBack(IsValid) && !history.CanGoForward(IsValid),
             "Workbench pages hidden by the active navigation view must be skipped.");
+    }
+
+    private static void CheckCurrentInvalidPreservesForwardBranch()
+    {
+        var history = new NavigationHistory();
+        var liveSessions = new HashSet<string>(StringComparer.Ordinal) { "s1", "s2", "s3" };
+
+        bool IsValid(NavigationLocation loc)
+            => !loc.IsAssistant || loc.ConversationId is null || liveSessions.Contains(loc.ConversationId);
+
+        history.Record(NavigationLocation.ForPage("Assistant", "s1"));
+        history.Record(NavigationLocation.ForPage("Assistant", "s2"));
+        history.Record(NavigationLocation.ForPage("Assistant", "s3"));
+
+        Assert(history.TryGoBack(IsValid, out var target) && target.ConversationId == "s2",
+            "Back from s3 should land on s2.");
+
+        // Archiving or deleting s2 invalidates the current entry without recording a new destination,
+        // so both Back (s1) and Forward (s3) remain reachable.
+        liveSessions.Remove("s2");
+        Assert(history.CanGoBack(IsValid) && history.CanGoForward(IsValid),
+            "Invalidating the current session must preserve both back and forward history.");
+        Assert(history.TryGoForward(IsValid, out target) && target.ConversationId == "s3",
+            "Forward from invalidated s2 should land on s3.");
+        Assert(history.TryGoBack(IsValid, out target) && target.ConversationId == "s1",
+            "Back from s3 should skip invalidated s2 and land on s1.");
+    }
+
+    private static void CheckHiddenPageViewOverride()
+    {
+        // Direction 1: Workbench mode explicitly opening a workspace on Assistant.
+        var history = new NavigationHistory();
+        var showWorkbench = true;
+        var showAssistant = false;
+
+        bool IsValid(NavigationLocation loc)
+        {
+            var visible = loc.IsAssistant ? showAssistant : showWorkbench;
+            return visible || loc.AllowWhenPageHidden;
+        }
+
+        history.Record(NavigationLocation.ForPage("Projects"));
+        history.Record(NavigationLocation.ForPage("Assistant", "ws-1", allowWhenPageHidden: true));
+        history.Record(NavigationLocation.ForPage("Assistant", "chat-1", allowWhenPageHidden: false));
+
+        // Under Workbench mode, Back from chat-1 lands on ws-1 (explicitly opened in Workbench), then Projects.
+        Assert(history.TryGoBack(IsValid, out var target) && target.ConversationId == "ws-1",
+            "Workspace explicitly opened under Workbench mode remains reachable.");
+        Assert(history.TryGoBack(IsValid, out target) && target.PageKey == "Projects",
+            "Back from Workbench workspace should return to Projects.");
+        Assert(history.TryGoForward(IsValid, out target) && target.ConversationId == "ws-1",
+            "Forward from Projects should return to the Workbench workspace.");
+        Assert(!history.CanGoForward(IsValid),
+            "Ordinary Assistant sessions without AllowWhenPageHidden remain unreachable in Workbench mode.");
+
+        // Direction 2: General AI mode explicitly opening Installs via an engine install deeplink.
+        history.Clear();
+        showWorkbench = false;
+        showAssistant = true;
+
+        history.Record(NavigationLocation.ForPage("Projects", allowWhenPageHidden: false));
+        history.Record(NavigationLocation.ForPage("Assistant", "chat-2"));
+        history.Record(NavigationLocation.ForPage("Installs", allowWhenPageHidden: true));
+
+        Assert(history.TryGoBack(IsValid, out target) && target.ConversationId == "chat-2",
+            "Back from deeplinked Installs in General AI mode should return to chat-2.");
+        Assert(!history.CanGoBack(IsValid),
+            "Ordinary Workbench pages visited before switching to General AI remain unreachable.");
+        Assert(history.TryGoForward(IsValid, out target) && target.PageKey == "Installs",
+            "Forward from chat-2 should return to the deeplinked Installs page.");
     }
 
     private static void CheckArchivedAccessRule()

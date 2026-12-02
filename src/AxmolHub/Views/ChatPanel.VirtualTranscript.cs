@@ -94,6 +94,15 @@ public partial class ChatPanel
         }
     }
 
+    internal void ClearPendingTurnJump(string conversationId)
+    {
+        if (_pendingTurnJump is { } pending
+            && string.Equals(pending.Session, conversationId, StringComparison.Ordinal))
+        {
+            _pendingTurnJump = null;
+        }
+    }
+
     private void InitializeVirtualTranscript()
     {
         MessageScroller.DetachedFromVisualTree += (_, _) => DisarmTranscriptRepair();

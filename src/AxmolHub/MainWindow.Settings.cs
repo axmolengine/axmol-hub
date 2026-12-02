@@ -92,9 +92,10 @@ public partial class MainWindow
     private void OpenArchivedConversation(string conversationId)
     {
         CloseSettings(restoreFocus: false);
-        using var _ = BeginNavigationHistoryBatch(allowArchived: true);
+        using var batch = BeginNavigationHistoryBatch(allowArchived: true);
+        if (!TryOpenConversationWithFeedback(conversationId)) return;
         RevealAssistantChat();
-        _chat.OpenConversation(conversationId);
+        batch.Commit();
     }
 
     /// <summary>Opens the card. <paramref name="category"/> lands it somewhere specific — what a caller that
