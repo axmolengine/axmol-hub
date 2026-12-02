@@ -1500,5 +1500,7 @@
   "GlobalSearchShowMoreFilesFormat": "Show {0} more…",
   "GlobalSearchFileLimitHintFormat": "Showing the first {0} matches. Refine your query to narrow results.",
   "GlobalSearchSearching": "Searching…",
-  "GlobalSearchNoWorkspaceForFiles": "No workspace is attached to the current session. Select a workspace or open a folder to search its files."
+  "GlobalSearchNoWorkspaceForFiles": "No workspace is attached to the current session. Select a workspace or open a folder to search its files.",
+  "NavigateBackTip": "Go Back ({0})",
+  "NavigateForwardTip": "Go Forward ({0})"
 }

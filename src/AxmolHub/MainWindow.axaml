@@ -254,19 +254,17 @@
     </Style>
 
     <!-- ==================== Title bar ====================
-         All three of the bar's own buttons — the ☰ drawer, the ▯ drawer, and the ⤢ that lifts the review pane
-         over the window — are drawn one step smaller than the log chevron they otherwise share a shape with: they
-         sit in a 32px bar next to the platform's own caption buttons, and a 32px plate there reads as a fourth
-         window control rather than as a drawer. 3.75px of padding around a 12px glyph keeps the plate at 19.5px,
-         which is 0.75 of the 26px square the rest of the shell uses for a quiet icon button. Padding and glyph
-         size are one size and cannot be changed apart: the self-check asserts the plate is 19.5 and that the two
-         drawers are the same as each other. -->
+         The bar's icon buttons sit in a 32px strip beside the platform caption buttons and 24px workspace tabs.
+         A fixed 24x24 plate keeps every title-bar icon hover square identical (4px vertical breathing room
+         top/bottom) even when individual glyphs use slightly different optical boxes (12px vs 14px). -->
     <Style Selector="Button.titlebar">
       <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Padding" Value="3.75" />
-      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="6" />
       <Setter Property="HorizontalAlignment" Value="Center" />
       <Setter Property="VerticalAlignment" Value="Center" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -283,6 +281,12 @@
     </Style>
     <Style Selector="Button.titlebar:pointerover Path.stroked">
       <Setter Property="Stroke" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <Style Selector="Button.titlebar:disabled">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.titlebar:disabled Path.stroked">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextTertiary}" />
     </Style>
 
     <!-- The three window controls are real buttons wired in code (MainWindow.InitializeTitleBar). Their styles
@@ -1070,12 +1074,20 @@
                      HorizontalAlignment="Left"
                      IsHitTestVisible="False"
                      TextTrimming="CharacterEllipsis" />
-          <!-- Single shell-wide search trigger: stays reachable even when the sidebar collapses. -->
-          <Button x:Name="GlobalSearchButton" Grid.Column="2" Classes="titlebar"
-                  Margin="4,0,6,0">
-            <Path Classes="stroked" Fill="Transparent" Data="{StaticResource Hub.Icon.Search}"
-                  Width="12" Height="12" Stretch="Uniform" />
-          </Button>
+          <!-- Shell-wide back/forward history controls for pages and conversations.
+               Authored 1:1 in a 14x14 box with Stretch="None" so shorter arrowhead wings stay
+               vertically centered inside the 24x24 titlebar hover plate. -->
+          <StackPanel x:Name="HistoryNavControls" Grid.Column="2" Orientation="Horizontal"
+                      Spacing="2" Margin="4,0,6,0" VerticalAlignment="Center">
+            <Button x:Name="NavigateBackButton" Classes="titlebar" IsEnabled="False">
+              <Path Classes="stroked" Fill="Transparent" Data="M12.5 7H1.5 M5.7 2.8L1.5 7L5.7 11.2"
+                    Width="14" Height="14" Stretch="None" />
+            </Button>
+            <Button x:Name="NavigateForwardButton" Classes="titlebar" IsEnabled="False">
+              <Path Classes="stroked" Fill="Transparent" Data="M1.5 7H12.5 M8.3 2.8L12.5 7L8.3 11.2"
+                    Width="14" Height="14" Stretch="None" />
+            </Button>
+          </StackPanel>
           <!-- The sidebar's right border, continued up through the bar: the same brush, the same one pixel, its right
                edge flush with this cell's so it lands on the very pixel column that border paints — a 300-wide
                sidebar paints its border in [299,300), and this element does too. Hidden while the drawer is shut,
@@ -1242,39 +1254,47 @@
           </StackPanel>
 
           <StackPanel DockPanel.Dock="Top">
-            <!-- The brand and view picker share one quiet press surface. The mark and product name lead;
-                 the selected view and version sit together beneath the title, not as a separate nav row. -->
-            <Button x:Name="NavigationViewButton" Classes="navigation-view" Margin="0,0,0,12">
-              <Grid x:Name="BrandHeader" ColumnDefinitions="18,*" RowDefinitions="Auto,Auto"
-                    ColumnSpacing="7" RowSpacing="2">
-                <Image x:Name="BrandLogo" Grid.Column="0" Grid.Row="0"
-                       Source="{StaticResource Hub.Image.Brand}"
-                       Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center" />
-                <StackPanel Grid.Column="1" Grid.Row="0" Orientation="Horizontal" Spacing="7"
+            <!-- The brand and view picker share one quiet press surface, paired with the global search trigger
+                 aligned to the right edge of the brand title row. The selected view and version sit together
+                 beneath the title, not as a separate nav row. -->
+            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+              <Button x:Name="NavigationViewButton" Grid.Column="0" Classes="navigation-view">
+                <Grid x:Name="BrandHeader" ColumnDefinitions="18,*" RowDefinitions="Auto,Auto"
+                      ColumnSpacing="7" RowSpacing="2">
+                  <Image x:Name="BrandLogo" Grid.Column="0" Grid.Row="0"
+                         Source="{StaticResource Hub.Image.Brand}"
+                         Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Grid.Row="0" Orientation="Horizontal" Spacing="7"
+                              VerticalAlignment="Center">
+                    <TextBlock x:Name="BrandTitle" Text="Axmol Hub" FontSize="14" FontWeight="SemiBold" />
+                    <Border x:Name="PreviewBadge" IsVisible="False"
+                            Background="{DynamicResource Hub.PreviewBadgeBackground}"
+                            BorderBrush="{DynamicResource Hub.PreviewBadgeBorder}"
+                            BorderThickness="1" CornerRadius="999" Padding="6,1.5"
                             VerticalAlignment="Center">
-                  <TextBlock x:Name="BrandTitle" Text="Axmol Hub" FontSize="14" FontWeight="SemiBold" />
-                  <Border x:Name="PreviewBadge" IsVisible="False"
-                          Background="{DynamicResource Hub.PreviewBadgeBackground}"
-                          BorderBrush="{DynamicResource Hub.PreviewBadgeBorder}"
-                          BorderThickness="1" CornerRadius="999" Padding="6,1.5"
-                          VerticalAlignment="Center">
-                    <TextBlock Text="Preview" Foreground="{DynamicResource Hub.PreviewBadgeForeground}"
-                               FontSize="9.5" FontWeight="Medium" />
-                  </Border>
-                  <Path Data="M0 0L4 4L8 0" Width="8" Height="4"
-                        Stretch="None" Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
-                        StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
-                        VerticalAlignment="Center" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Grid.Row="1" Orientation="Horizontal" Spacing="5">
-                  <TextBlock x:Name="NavigationViewLabel" FontSize="10"
-                             Foreground="{DynamicResource Hub.TextSecondary}" />
-                  <TextBlock Text="·" FontSize="10" Foreground="{DynamicResource Hub.TextSecondary}" />
-                  <TextBlock x:Name="BrandVersion" FontSize="10"
-                             Foreground="{DynamicResource Hub.TextSecondary}" />
-                </StackPanel>
-              </Grid>
-            </Button>
+                      <TextBlock Text="Preview" Foreground="{DynamicResource Hub.PreviewBadgeForeground}"
+                                 FontSize="9.5" FontWeight="Medium" />
+                    </Border>
+                    <Path Data="M0 0L4 4L8 0" Width="8" Height="4"
+                          Stretch="None" Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
+                          StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
+                          VerticalAlignment="Center" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Grid.Row="1" Orientation="Horizontal" Spacing="5">
+                    <TextBlock x:Name="NavigationViewLabel" FontSize="10"
+                               Foreground="{DynamicResource Hub.TextSecondary}" />
+                    <TextBlock Text="·" FontSize="10" Foreground="{DynamicResource Hub.TextSecondary}" />
+                    <TextBlock x:Name="BrandVersion" FontSize="10"
+                               Foreground="{DynamicResource Hub.TextSecondary}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button x:Name="GlobalSearchButton" Grid.Column="1" Classes="assistant-action"
+                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4,1,0,0">
+                <Path Fill="Transparent" Data="{StaticResource Hub.Icon.Search}"
+                      Width="14" Height="14" Stretch="Uniform" />
+              </Button>
+            </Grid>
 
             <RadioButton x:Name="NavProjects" Classes="nav" GroupName="Navigation">
               <StackPanel Orientation="Horizontal">

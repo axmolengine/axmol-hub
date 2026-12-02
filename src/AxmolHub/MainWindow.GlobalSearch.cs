@@ -275,12 +275,14 @@ public partial class MainWindow
 
     private void OpenConversationFromGlobalSearch(string conversationId)
     {
+        using var _ = BeginNavigationHistoryBatch();
         RevealAssistantChat();
         _chat.OpenConversation(conversationId);
     }
 
     private void OpenConversationAtTurnFromGlobalSearch(string conversationId, int turnSourceIndex, bool isArchived)
     {
+        using var _ = BeginNavigationHistoryBatch(allowArchived: isArchived);
         RevealAssistantChat();
         if (_chat.ActiveConversation?.Id == conversationId)
         {
@@ -297,6 +299,7 @@ public partial class MainWindow
 
     private void StartNewConversationFromGlobal()
     {
+        using var _ = BeginNavigationHistoryBatch();
         RevealAssistantChat();
         _chat.StartOrOpenEmptyConversation();
     }

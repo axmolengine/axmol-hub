@@ -50,12 +50,16 @@ internal sealed class ShellAssistantChecks
         Check(shell.NavAssistant.IsChecked == true, "助手页同时点亮了左侧导航项");
         Check(shell.AssistantActionsRightmostForCheck
               && shell.AssistantNewButtonForCheck.IsVisible
-              && shell.GlobalSearchButtonForCheck.IsVisible,
-            "新建按钮靠在助手导航行右侧，顶栏提供唯一全局搜索入口");
+              && shell.GlobalSearchButtonForCheck.IsVisible
+              && shell.NavigateBackButtonForCheck.IsVisible
+              && shell.NavigateForwardButtonForCheck.IsVisible,
+            "新建按钮靠在助手导航行右侧，侧栏品牌行提供全局搜索入口，顶栏导航区提供前进/后退按钮");
         Check(ToolTip.GetTip(shell.AssistantNewButtonForCheck)?.ToString()
                   == HubStrings.Get("NewConversationTip")
-              && (ToolTip.GetTip(shell.GlobalSearchButtonForCheck)?.ToString() ?? "").Length > 0,
-            "助手新建按钮与顶栏全局搜索按钮保留各自提示");
+              && (ToolTip.GetTip(shell.GlobalSearchButtonForCheck)?.ToString() ?? "").Length > 0
+              && (ToolTip.GetTip(shell.NavigateBackButtonForCheck)?.ToString() ?? "").Length > 0
+              && (ToolTip.GetTip(shell.NavigateForwardButtonForCheck)?.ToString() ?? "").Length > 0,
+            "助手新建、全局搜索与顶栏前进/后退按钮保留各自提示");
         shell.ClickGlobalSearchForCheck();
         shell.UpdateLayout();
         Dispatcher.UIThread.RunJobs();

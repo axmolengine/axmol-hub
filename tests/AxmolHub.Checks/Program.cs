@@ -145,6 +145,12 @@ internal static class Program
             return;
         }
 
+        if (args.Contains("--check-navigation-history"))
+        {
+            await NavigationHistoryChecks.RunAsync();
+            return;
+        }
+
         if (args.Contains("--check-release-receipt"))
         {
             await ReleaseReceiptChecks.RunAsync(root, args);

@@ -247,6 +247,8 @@ public partial class MainWindow
     internal Button AssistantNewButtonForCheck => AssistantNewButton;
     internal bool AssistantActionsRightmostForCheck => NavAssistant.Parent is Grid grid && AssistantNewButton.Parent == grid && Grid.GetColumnSpan(NavAssistant) == grid.ColumnDefinitions.Count && Grid.GetColumn(AssistantNewButton) == grid.ColumnDefinitions.Count - 1;
     internal Button GlobalSearchButtonForCheck => GlobalSearchButton;
+    internal Button NavigateBackButtonForCheck => NavigateBackButton;
+    internal Button NavigateForwardButtonForCheck => NavigateForwardButton;
     internal bool GlobalSearchOverlayVisibleForCheck => GlobalSearchOverlayHost.IsVisible;
     internal Rect GlobalSearchOverlayBoundsForCheck => InClient(GlobalSearchOverlayHost);
     internal GlobalSearchView? GlobalSearchViewForCheck => _globalSearch;

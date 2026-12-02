@@ -1500,5 +1500,7 @@
   "GlobalSearchShowMoreFilesFormat": "显示其余 {0} 个文件…",
   "GlobalSearchFileLimitHintFormat": "仅显示前 {0} 项，请继续输入以缩小范围。",
   "GlobalSearchSearching": "正在检索…",
-  "GlobalSearchNoWorkspaceForFiles": "当前会话未关联工作区，选择一个工作区或打开文件夹即可搜索其中的文件。"
+  "GlobalSearchNoWorkspaceForFiles": "当前会话未关联工作区，选择一个工作区或打开文件夹即可搜索其中的文件。",
+  "NavigateBackTip": "后退 ({0})",
+  "NavigateForwardTip": "前进 ({0})"
 }

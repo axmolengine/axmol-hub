@@ -43,6 +43,7 @@ public partial class MainWindow
 
     internal WorkspacePathVerdict? OpenWorkspaceFolder(string path)
     {
+        using var _ = BeginNavigationHistoryBatch();
         var (_, verdict) = _chat.OpenWorkspaceConversation(path);
         if (verdict is not null) return verdict;
         CloseGlobalSearch(restoreFocus: false);

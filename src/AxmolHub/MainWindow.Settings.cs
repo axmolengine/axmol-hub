@@ -92,6 +92,7 @@ public partial class MainWindow
     private void OpenArchivedConversation(string conversationId)
     {
         CloseSettings(restoreFocus: false);
+        using var _ = BeginNavigationHistoryBatch(allowArchived: true);
         RevealAssistantChat();
         _chat.OpenConversation(conversationId);
     }

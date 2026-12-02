@@ -217,6 +217,7 @@ public partial class MainWindow : Window
         InitializeSettings();
         InitializeNewWorkspace();
         InitializeGlobalSearch();
+        InitializeNavigationHistory();
         InitializeMacComputerPermissions();
         InitializeChrome();
         WireWorkspace();
@@ -452,6 +453,7 @@ public partial class MainWindow : Window
         CloseNewWorkspace(restoreFocus: false);
         CloseGlobalSearch(restoreFocus: false);
         UpdatePageTitle();
+        RecordCurrentNavigationLocation();
         return page;
     }
 
@@ -799,6 +801,7 @@ public partial class MainWindow : Window
         }
         if (NavTitle is null) return;
         UpdatePageTitle();
+        OnChatNavigationStateChanged();
     }
 
     private void NotificationActivated(string conversationId)
@@ -812,9 +815,11 @@ public partial class MainWindow : Window
         // ordinary raise, long after the notification it belonged to.
         _attention.ClearActivationTarget();
         var diagnostic = string.Equals(conversationId, _attentionDiagnosticConversationId, StringComparison.Ordinal);
-        if (!diagnostic && _chat.OpenConversation(conversationId) is null) return;
-
-        NavigateTo("Assistant");
+        using (BeginNavigationHistoryBatch())
+        {
+            if (!diagnostic && _chat.OpenConversation(conversationId) is null) return;
+            NavigateTo("Assistant");
+        }
         if (OperatingSystem.IsLinux()) ShowForActivation(_linuxStateBeforeMinimize);
         else LeaveMaximizedForActivation();
         Activate();
@@ -1592,6 +1597,7 @@ public partial class MainWindow : Window
         AssistantNewButton.IsEnabled = enabled;
         GlobalSearchButton.IsEnabled = enabled;
         ConversationTitleZone.IsEnabled = enabled;
+        SyncNavigationHistoryChrome();
     }
 
     private void ReplaceWorkspace(HubWorkspace next)
@@ -1651,6 +1657,7 @@ public partial class MainWindow : Window
         ShowLog(false);
 
         InitializeChrome();
+        ResetNavigationHistory();
         NavigateTo(_currentKey);
     }
 
@@ -1761,6 +1768,7 @@ public partial class MainWindow : Window
         SyncNavigationView();
         if (!NavigationViews.ShowsWorkbench(view) && _currentKey != "Assistant") NavigateTo("Assistant");
         else if (!NavigationViews.ShowsAssistant(view) && _currentKey == "Assistant") NavigateTo("Projects");
+        SyncNavigationHistoryChrome();
         _preferencesStore.Save(_preferences);
     }
 
@@ -3101,7 +3109,7 @@ public partial class MainWindow : Window
         // stand aside there rather than print under a tab strip.
         var chrome = !_inspectorExpanded;
         NavTitle.IsVisible = chrome;
-        GlobalSearchButton.IsVisible = chrome;
+        HistoryNavControls.IsVisible = chrome;
         ConversationTitle.IsVisible = chrome && ConversationTitle.Text is { Length: > 0 };
         TitleZoneDivider.IsVisible = chrome && IsSidebarExpanded;
     }
@@ -3116,6 +3124,7 @@ public partial class MainWindow : Window
         // Set here rather than in ApplyLanguage so it is also in place at construction time.
         ToolTip.SetTip(SettingsButton, HubStrings.Get("Settings"));
         SyncGlobalSearchChrome();
+        SyncNavigationHistoryChrome();
         SyncNavigationView();
         ToolTip.SetTip(LogActionsButton, HubStrings.Get("LogActions"));
         // Attach to the text box so its selection survives the context menu taking focus.

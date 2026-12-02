@@ -204,6 +204,16 @@ internal sealed partial class ChatSessionCoordinator
         => (_sessions.Peek(conversationId) ?? _sessions.Load(conversationId))?.WorkspaceRoot;
     internal string? SessionTitleFor(string conversationId)
         => (_sessions.Peek(conversationId) ?? _sessions.Load(conversationId))?.Title;
+
+    internal bool CanNavigateToConversation(string conversationId, bool allowArchived)
+    {
+        if (string.IsNullOrWhiteSpace(conversationId)) return false;
+        if (_sessions.Peek(conversationId) is { } cached)
+            return allowArchived || !cached.Archived;
+        var summary = _sessions.List().FirstOrDefault(
+            item => string.Equals(item.Id, conversationId, StringComparison.Ordinal));
+        return summary is not null && (allowArchived || !summary.Archived);
+    }
     internal string? ActiveWorkspaceRoot => _active is { } session ? WorkspaceRootFor(session.Id) : _selectedWorkspaceRoot;
     internal IReadOnlyList<string> Workspaces => _workspaces.Roots;
 
