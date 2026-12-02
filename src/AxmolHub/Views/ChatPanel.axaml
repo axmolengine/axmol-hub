@@ -43,16 +43,31 @@
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
     </Style>
-    <!-- The in-place message editor replaces the bubble's own text, so it has to disappear into the pill:
-         no frame, no background, no minimum height of its own. Its ink is the body's for the same reason —
-         editing a message must not brighten the words being edited. -->
+    <!-- The in-place message editor sits inside an inline composer card matching the bottom InputBox. -->
     <Style Selector="TextBox.message-edit">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Padding" Value="0" />
-      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Padding" Value="2,0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="MinHeight" Value="48" />
+      <Setter Property="MaxHeight" Value="200" />
+      <Setter Property="FontSize" Value="13.5" />
       <Setter Property="VerticalContentAlignment" Value="Top" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextBody}" />
+    </Style>
+    <Style Selector="Border.composer.inline-composer">
+      <Setter Property="Background" Value="{DynamicResource Hub.Surface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderFocus}" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Padding" Value="14,12,12,10" />
+    </Style>
+    <Style Selector="StackPanel.inline-edit-dimmed">
+      <Setter Property="Opacity" Value="0.35" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector="Border.composer.inline-edit-dimmed, Border.composer-shadow.inline-edit-dimmed">
+      <Setter Property="Opacity" Value="0.38" />
     </Style>
 
     <!-- The fork provenance line: muted text that is also the way back to the source session. -->
@@ -1617,6 +1632,40 @@
     <Style Selector="Button.send Path.send-stop">
       <Setter Property="Fill" Value="{DynamicResource Hub.TextOnAccent}" />
     </Style>
+    <!-- Circular cancel/confirm buttons inside the inline edit composer, compact to sit cleanly beside the 30px chips. -->
+    <Style Selector="Button.inline-edit-cancel">
+      <Setter Property="Width" Value="28" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="MinWidth" Value="28" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.send.inline-edit-confirm">
+      <Setter Property="Width" Value="28" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="MinWidth" Value="28" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="CornerRadius" Value="14" />
+    </Style>
+    <Style Selector="Button.inline-edit-cancel Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextSecondary}" />
+    </Style>
+    <Style Selector="Button.inline-edit-cancel:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderFocus}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <Style Selector="Button.inline-edit-cancel:pointerover Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
   </UserControl.Styles>
 
   <Grid RowDefinitions="*,Auto">
@@ -1720,7 +1769,7 @@
               ClipToBounds="True" HorizontalAlignment="Stretch" Margin="0,0,0,6"
               Background="{DynamicResource Hub.SurfaceAlt}"
               BorderBrush="{DynamicResource Hub.Border}" BorderThickness="1" CornerRadius="8" />
-      <Border Grid.Row="7" Classes="composer-shadow" IsHitTestVisible="False"
+      <Border x:Name="ComposerShadow" Grid.Row="7" Classes="composer-shadow" IsHitTestVisible="False"
               CornerRadius="14" HorizontalAlignment="Stretch" MaxWidth="820"
               Margin="0,6,0,0" />
       <Border x:Name="ComposerFrame" Classes="composer" Grid.Row="7"

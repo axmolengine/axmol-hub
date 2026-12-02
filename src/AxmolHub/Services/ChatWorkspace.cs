@@ -866,6 +866,8 @@ public sealed partial class ChatWorkspace : IDisposable
     /// from the transcript, so the question the previous attempt never answered goes back on the wire once, as the
     /// turn it already was, rather than as a second copy of what the person said. That is also why this cannot
     /// repeat a message — it is the same message, asked again.</summary>
+    public string? ContinuationRefusalKey(string conversationId, int? editIndex = null, bool? isGoalOverride = null)
+        => _execution.ContinuationRefusalKey(conversationId, editIndex, isGoalOverride);
     public bool TryEnqueueContinuation(string conversationId, out string? refusalKey, string? unansweredReason = null) => _execution.TryEnqueueContinuation(conversationId, out refusalKey, unansweredReason);
     /// <summary>Steers a reply already in flight: the text waits on the run and is answered at the next point the
     /// conversation can take a new instruction — after the tool result that is on its way back, or at the end of
@@ -1056,7 +1058,19 @@ public sealed partial class ChatWorkspace : IDisposable
     /// the moment the question changes. Streaming is a separate call (<see cref = "TryEnqueueContinuation"/>) so
     /// the view can repaint the shortened history before the new reply starts arriving.
     /// </summary>
-    public bool EditAndResend(string conversationId, int index, string text) => _execution.EditAndResend(conversationId, index, text);
+    public bool EditAndResend(
+        string conversationId,
+        int index,
+        string text,
+        bool? isGoal = null,
+        string? appendedContext = null,
+        IReadOnlyList<byte[]>? addedPictures = null,
+        IReadOnlyList<ChatImage>? keptPictures = null,
+        bool replacePictures = false,
+        int? expectedMessageCount = null,
+        string? expectedLastTurnId = null)
+        => _execution.EditAndResend(conversationId, index, text, isGoal, appendedContext, addedPictures, keptPictures,
+            replacePictures, expectedMessageCount, expectedLastTurnId);
     /// <summary>Drops the trailing assistant turn (if any) so the last user turn can be answered again.</summary>
     public bool Regenerate(string conversationId) => _execution.Regenerate(conversationId);
 

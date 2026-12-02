@@ -1987,15 +1987,18 @@ public partial class ChatPanel : UserControl
         return row is not null && row.GetLogicalDescendants().OfType<Button>().Any(button => button.Classes.Contains("message-action") && (string.Equals(button.Tag?.ToString(), textKey, StringComparison.Ordinal) || string.Equals(button.Content?.ToString(), HubStrings.Get(textKey), StringComparison.Ordinal)));
     }
 
-    internal bool BubbleHasIconAction(int visibleIndex, string textKey) => MessageRows.ElementAtOrDefault(visibleIndex)?.GetLogicalDescendants().OfType<Button>().Any(button => button.Classes.Contains("message-action-icon") && string.Equals(button.Tag?.ToString(), textKey, StringComparison.Ordinal)) == true;
+    private static bool IsBubbleActionButton(Button button)
+        => button.Classes.Contains("message-action-icon") || button.Classes.Contains("inline-edit-action");
+
+    internal bool BubbleHasIconAction(int visibleIndex, string textKey) => MessageRows.ElementAtOrDefault(visibleIndex)?.GetLogicalDescendants().OfType<Button>().Any(button => IsBubbleActionButton(button) && string.Equals(button.Tag?.ToString(), textKey, StringComparison.Ordinal)) == true;
     /// <summary>How many icon actions one bubble offers. Counted rather than sampled, because a button that
     /// quietly comes back is exactly the regression this row has already had once.</summary>
-    internal int BubbleIconActionCount(int visibleIndex) => MessageRows.ElementAtOrDefault(visibleIndex)?.GetLogicalDescendants().OfType<Button>().Count(button => button.Classes.Contains("message-action-icon")) ?? -1;
+    internal int BubbleIconActionCount(int visibleIndex) => MessageRows.ElementAtOrDefault(visibleIndex)?.GetLogicalDescendants().OfType<Button>().Count(IsBubbleActionButton) ?? -1;
     /// <summary>Rendered width of one icon action, so a plate that quietly grows back is caught.</summary>
     /// <summary>Raises one icon action by its string key, exactly as a click would.</summary>
     internal bool ClickBubbleAction(int visibleIndex, string textKey)
     {
-        if (MessageRows.ElementAtOrDefault(visibleIndex)?.GetLogicalDescendants().OfType<Button>().FirstOrDefault(button => button.Classes.Contains("message-action-icon") && string.Equals(button.Tag?.ToString(), textKey, StringComparison.Ordinal))is not { } button)
+        if (MessageRows.ElementAtOrDefault(visibleIndex)?.GetLogicalDescendants().OfType<Button>().FirstOrDefault(button => IsBubbleActionButton(button) && string.Equals(button.Tag?.ToString(), textKey, StringComparison.Ordinal)) is not { } button)
             return false;
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         return true;

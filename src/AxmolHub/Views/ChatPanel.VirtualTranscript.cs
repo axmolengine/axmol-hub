@@ -53,6 +53,7 @@ public partial class ChatPanel
         public bool Last { get; init; }
         public bool Thinking { get; init; }
         public bool InGroup { get; init; }
+        public bool Archived { get; init; }
         public string? GoalStamp { get; init; }
         public string? GroupKey { get; init; }
         public List<(int Index, ChatTurn Turn, string? ToolName)>? GroupTurns { get; set; }
@@ -63,7 +64,7 @@ public partial class ChatPanel
         public bool Same(VirtualTranscriptItem other) => Key == other.Key && Session == other.Session
             && Kind == other.Kind && Equals(Turn, other.Turn) && Equals(Call, other.Call)
             && ToolName == other.ToolName && Markdown == other.Markdown && Last == other.Last
-            && GoalStamp == other.GoalStamp
+            && Archived == other.Archived && GoalStamp == other.GoalStamp
             && Thinking == other.Thinking && InGroup == other.InGroup && (Kind == "group" || GroupStamp == other.GroupStamp)
             && ReferenceEquals(Special, other.Special);
     }
@@ -74,7 +75,7 @@ public partial class ChatPanel
         _virtualParked = new();
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Conversation, HashSet<long>> _promotedByConversation = new();
     private HashSet<long> _promotedTranscriptKeys = [];
-    private readonly Dictionary<(string Session, long Key), string> _inlineDrafts = new();
+    private readonly Dictionary<(string Session, long Key), InlineEditDraft> _inlineDrafts = new();
     private readonly Dictionary<TranscriptItemKey, (VirtualTranscriptItem Item, StackPanel Host)> _interactionRows = new();
     private TranscriptItemKey? _selectionPinnedKey;
     private readonly List<(SelectableTextBlock Block, int Start, int End)> _pinnedTextSelection = [];
@@ -146,7 +147,16 @@ public partial class ChatPanel
             _selectionPinnedKey = null;
             _pinnedTextSelection.Clear();
             foreach (var key in _interactionRows.Keys.ToArray())
-                if (!_interactionRows[key].Host.IsKeyboardFocusWithin) _interactionRows.Remove(key);
+            {
+                if (_interactionRows[key].Host.IsKeyboardFocusWithin) continue;
+                var entry = _interactionRows[key];
+                _interactionRows.Remove(key);
+                if (_activeInlineEdit is { } active && entry.Item.Session == active.SessionId
+                    && entry.Item.Key.Occurrence == active.OccurrenceKey)
+                {
+                    SuspendActiveInlineEdit();
+                }
+            }
         }, Avalonia.Interactivity.RoutingStrategies.Bubble, true);
         MessageScroller.SizeChanged += (_, _) =>
         {
@@ -247,6 +257,21 @@ public partial class ChatPanel
         host.Width = double.IsNaN(MessageColumn.Width) ? 780 : MessageColumn.Width;
         if (host.Children.Count == 0) PaintVirtualTranscriptItem(item, host);
         _realizedTranscript[item.Key] = (item, host);
+        ApplyInlineEditDimming(item, host);
+        if (item.Turn?.Role == ChatRoles.User && _activeInlineEdit is null
+            && _inlineDrafts.ContainsKey((item.Session, item.Key.Occurrence)))
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_activeInlineEdit is null
+                    && _renderedConversationId == item.Session
+                    && _inlineDrafts.ContainsKey((item.Session, item.Key.Occurrence))
+                    && _projection is not null && _projection.TryResolve(item.Key.Occurrence, out var current)
+                    && host.Children.OfType<Border>().FirstOrDefault(child => child.Classes.Contains("message-row")) is { } messageRow
+                    && !messageRow.Classes.Contains("inline-editing"))
+                    BeginInlineEdit(current, messageRow);
+            }, DispatcherPriority.Loaded);
+        }
         // A pinned interaction retains its original handlers along with its control tree.
         if (retainedInteraction) return host;
         host.AttachedToVisualTree += (_, _) =>
@@ -415,6 +440,9 @@ public partial class ChatPanel
             _tailFollowMisses = 0;
             _repairFailures = 0;
             _lastReadingOrdinal = -1;
+            // Suspend before parking so the parked row returns to a normal bubble; its draft stays in
+            // _inlineDrafts and re-opens cleanly with synced toolbar and dimming if the user returns.
+            SuspendActiveInlineEdit();
             ParkVirtualTranscript();
             _realizedTranscript.Clear();
             _pendingMarkdownRows.Clear();
@@ -462,6 +490,7 @@ public partial class ChatPanel
                 if (entry is TranscriptMessage message)
                     items.Add(new() { Key = Key(message.SourceIndex, "message"), Session = conversation.Id,
                         Source = message.SourceIndex, Turn = conversation.Messages[message.SourceIndex], Markdown = message.Markdown,
+                        Archived = conversation.Archived,
                         GoalStamp = conversation.Messages[message.SourceIndex].IsGoal
                             ? $"{conversation.GoalTurnAt:O}:{conversation.GoalState}" : null,
                         Last = message.SourceIndex == conversation.Messages.Count - 1, Thinking = _chat.ShowThinking });
@@ -500,6 +529,7 @@ public partial class ChatPanel
                         var call = turn.ToolCallId is { } id ? calls.GetValueOrDefault(id) : null;
                         items.Add(new() { Key = Key(row.SourceIndex, kind), Session = conversation.Id,
                             Source = row.SourceIndex, Turn = turn, Call = call, ToolName = row.ToolName, Markdown = row.Markdown,
+                            Archived = kind == "message" && conversation.Archived,
                             InGroup = true, GroupKey = piece.Folded ? groupKey : null, Thinking = _chat.ShowThinking,
                             Last = row.SourceIndex == conversation.Messages.Count - 1 });
                     }
@@ -517,6 +547,7 @@ public partial class ChatPanel
         var itemsMs = phase.Elapsed.TotalMilliseconds;
         phase.Restart();
         ReconcileTranscriptItems(items);
+        RefreshInlineEditDimming();
         VirtualWorkForCheck = (projectionMs, itemsMs, phase.Elapsed.TotalMilliseconds);
         if (switched)
         {
@@ -556,6 +587,7 @@ public partial class ChatPanel
         var items = _transcriptItems.Where(item => item.Special is null || item.Key == "fork").ToList();
         AddVirtualTails(items);
         ReconcileTranscriptItems(items);
+        RefreshInlineEditDimming();
     }
 
     private void ReconcileTranscriptItems(List<VirtualTranscriptItem> incoming)
@@ -587,7 +619,23 @@ public partial class ChatPanel
         while (suffix < incoming.Count - prefix && suffix < _transcriptItems.Count - prefix
             && ReferenceEquals(incoming[^(suffix + 1)], _transcriptItems[^(suffix + 1)])) suffix++;
         var removed = _transcriptItems.Count - prefix - suffix;
-        if (removed > 0) _transcriptItems.RemoveRange(prefix, removed);
+        if (removed > 0)
+        {
+            if (_activeInlineEdit is { } active && active.SessionId == _renderedConversationId)
+            {
+                for (var i = prefix; i < prefix + removed; i++)
+                {
+                    var replacing = _transcriptItems[i];
+                    if (replacing.Session == active.SessionId && replacing.Key.Occurrence == active.OccurrenceKey
+                        && replacing.Turn is not null)
+                    {
+                        SuspendActiveInlineEdit();
+                        break;
+                    }
+                }
+            }
+            _transcriptItems.RemoveRange(prefix, removed);
+        }
         var added = incoming.Count - prefix - suffix;
         if (added > 0) _transcriptItems.InsertRange(prefix, incoming.GetRange(prefix, added));
     }

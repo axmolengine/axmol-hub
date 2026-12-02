@@ -1319,6 +1319,12 @@ internal sealed partial class ChatExecutionCoordinator
             return false;
         }
 
+        if ((Sessions.Registry.Peek(conversationId) ?? Sessions.Registry.Load(conversationId)) is { Archived: true })
+        {
+            refusalKey = "ChatSessionArchived";
+            return false;
+        }
+
         var existing = Sessions.Registry.Peek(conversationId) ?? Sessions.Registry.Load(conversationId);
         var pendingToken = PendingPlanToken(existing);
         if (expectedPlanToken is not null && expectedPlanToken != pendingToken)
@@ -1360,8 +1366,14 @@ internal sealed partial class ChatExecutionCoordinator
         }
 
         var appended = false;
+        var archived = false;
         if (!Sessions.Registry.TryUpdate(conversationId, opened =>
             {
+                if (opened.Archived)
+                {
+                    archived = true;
+                    return;
+                }
                 // Validate again under the session gate. A refused attachment or a stale review must never
                 // consume the decision and leave the person with neither a pending plan nor a sent message.
                 if (PendingPlanToken(opened) != pendingToken) return;
@@ -1398,7 +1410,7 @@ internal sealed partial class ChatExecutionCoordinator
         }
         if (!appended)
         {
-            refusalKey = "ChatPlanChanged";
+            refusalKey = archived ? "ChatSessionArchived" : "ChatPlanChanged";
             return false;
         }
 
@@ -1418,35 +1430,62 @@ internal sealed partial class ChatExecutionCoordinator
         return stored;
     }
 
+    internal string? ContinuationRefusalKey(string conversationId, int? editIndex = null, bool? isGoalOverride = null)
+    {
+        if (_compressingConversations.Contains(conversationId)) return "ChatContextCompressing";
+        if (Providers.ResolvedModel(conversationId, out var refusalKey) is null) return refusalKey;
+        if (IsRunning(conversationId)) return "ChatSessionBusy";
+        if (_runs.Count >= MaxConcurrentRuns) return "ChatParallelLimit";
+        var session = Sessions.Registry.Peek(conversationId) ?? Sessions.Registry.Load(conversationId);
+        if (session is null) return "ChatSessionMissing";
+        if (session.Archived) return "ChatSessionArchived";
+        if (editIndex is { } index && GoalEditRefusalKey(session, index, isGoalOverride) is { } goalRefusal)
+            return goalRefusal;
+        return null;
+    }
+
+    private static bool TruncatesCurrentGoal(Conversation conversation, int index)
+    {
+        for (var i = index; i < conversation.Messages.Count; i++)
+        {
+            var candidate = conversation.Messages[i];
+            if (!candidate.IsGoal) continue;
+            if (conversation.GoalTurnAt is not { } goalAt || candidate.At == goalAt)
+                return true;
+        }
+        return false;
+    }
+
+    private string? GoalEditRefusalKey(Conversation conversation, int index, bool? isGoalOverride)
+    {
+        if (index < 0 || index >= conversation.Messages.Count) return null;
+        var effectiveGoal = isGoalOverride ?? conversation.Messages[index].IsGoal;
+        if (effectiveGoal) return null;
+        if (conversation.Goal is not { Length: > 0 } || conversation.GoalState == ChatGoalStates.Complete) return null;
+        if (TruncatesCurrentGoal(conversation, index)) return null;
+        if (conversation.GoalState is (ChatGoalStates.Paused or ChatGoalStates.Blocked)) return null;
+        if (conversation.GoalState == ChatGoalStates.BudgetLimited) return "ChatGoalBudgetLimited";
+        if (conversation.GoalState == ChatGoalStates.Waiting)
+        {
+            if (conversation.GoalWakeAt is { } at && at > DateTimeOffset.UtcNow) return "ChatGoalWaiting";
+            if (conversation.GoalWakeAt is null
+                && (conversation.GoalWaitingFor.Count > 0
+                    || conversation.Messages.Take(index).Any(turn =>
+                        turn.ApprovalState == ChatApprovalStates.Pending
+                        || turn.PlanApprovalState == PlanApprovalStates.Pending)))
+                return "ChatGoalWaiting";
+        }
+        else if (conversation.GoalState != ChatGoalStates.Active) return "ChatGoalPaused";
+
+        // A waiting goal that loses its last blocker must still have budget to start again.
+        return GoalPolicyFor(conversation).CanRequest(conversation, 1) ? null : "ChatGoalBudgetLimited";
+    }
+
     internal bool TryEnqueueContinuation(string conversationId, out string? refusalKey,
         string? unansweredReason = null)
     {
-        refusalKey = null;
-        if (_compressingConversations.Contains(conversationId))
-        {
-            refusalKey = "ChatContextCompressing";
-            return false;
-        }
-
-        if (Providers.ResolvedModel(conversationId, out refusalKey) is null) return false;
-
-        if (IsRunning(conversationId))
-        {
-            refusalKey = "ChatSessionBusy";
-            return false;
-        }
-
-        if (_runs.Count >= MaxConcurrentRuns)
-        {
-            refusalKey = "ChatParallelLimit";
-            return false;
-        }
-
-        if (Sessions.Registry.Load(conversationId) is null)
-        {
-            refusalKey = "ChatSessionMissing";
-            return false;
-        }
+        refusalKey = ContinuationRefusalKey(conversationId);
+        if (refusalKey is not null) return false;
 
         StartRun(conversationId, unansweredReason);
         return true;
@@ -2851,37 +2890,114 @@ internal sealed partial class ChatExecutionCoordinator
                 HubStrings.Get("ChatReviewUndonePartialFormat"), undo.Restored, refused);
     }
 
-    internal bool EditAndResend(string conversationId, int index, string text)
+    internal bool EditAndResend(
+        string conversationId,
+        int index,
+        string text,
+        bool? isGoal = null,
+        string? appendedContext = null,
+        IReadOnlyList<byte[]>? addedPictures = null,
+        IReadOnlyList<ChatImage>? keptPictures = null,
+        bool replacePictures = false,
+        int? expectedMessageCount = null,
+        string? expectedLastTurnId = null)
     {
         if (_compressingConversations.Contains(conversationId)) return false;
-        if (Sessions.Registry.Peek(conversationId) is not { } conversation) return false;
+        if (Sessions.Registry.Peek(conversationId) is not { } conversation || conversation.Archived) return false;
         if (index < 0 || index >= conversation.Messages.Count) return false;
+        if (expectedMessageCount is { } expectedCount
+            && (conversation.Messages.Count != expectedCount
+                || (expectedCount > 0 && expectedLastTurnId is { } expectedId
+                    && !string.Equals(conversation.Messages[^1].Id, expectedId, StringComparison.Ordinal))))
+            return false;
 
-        return Sessions.Registry.TryUpdate(conversationId, opened =>
+        var existingCount = replacePictures ? (keptPictures?.Count ?? 0) : 0;
+        for (var i = 0; i < addedPictures?.Count; i++)
         {
-            var attachedContext = opened.Messages[index].AttachedContext;
-            var images = opened.Messages[index].Images;
+            if (ChatImageFormat.Admit(addedPictures[i], existingCount + i) != ChatImageVerdict.Accepted)
+                return false;
+        }
+
+        var updated = false;
+        if (!Sessions.Registry.TryUpdate(conversationId, opened =>
+        {
+            if (opened.Archived || index < 0 || index >= opened.Messages.Count) return;
+            if (expectedMessageCount is { } count
+                && (opened.Messages.Count != count
+                    || (count > 0 && expectedLastTurnId is { } lastId
+                        && !string.Equals(opened.Messages[^1].Id, lastId, StringComparison.Ordinal))))
+                return;
+            if (GoalEditRefusalKey(opened, index, isGoal) is not null) return;
+
+            var original = opened.Messages[index];
+            var summaryCount = SummaryMessageCount(opened);
+            var truncatedCurrentGoal = TruncatesCurrentGoal(opened, index);
+            var attachedContext = appendedContext is { Length: > 0 }
+                ? original.AttachedContext is { Length: > 0 } existing
+                    ? existing + "\n\n" + appendedContext
+                    : appendedContext
+                : original.AttachedContext;
+            var images = replacePictures
+                ? StorePictures(conversationId, addedPictures, keptPictures) ?? []
+                : original.Images;
             // The plan an approval instruction refers to travels with it. A person editing that sentence is
             // changing what they asked for, not withdrawing the document they approved, and an instruction whose
             // plan silently went missing would reach the model as exactly that: a command to implement nothing.
-            var plan = opened.Messages[index].Plan;
+            var plan = original.Plan;
+            var replyToId = original.ReplyToId;
+            var injectedFrom = original.InjectedFrom;
+            var goal = isGoal ?? original.IsGoal;
             opened.Messages.RemoveRange(index, opened.Messages.Count - index);
-            if (index < SummaryMessageCount(opened))
+            if (index < summaryCount)
             {
                 opened.ContextSummary = "";
                 opened.ContextSummaryThroughMessageCount = 0;
             }
-            opened.Append(ChatTurn.User(text, attachedContext, images) with { Plan = plan });
-        });
+            if (opened.ContextElidedThroughMessageCount > index)
+                opened.ContextElidedThroughMessageCount = index;
+
+            var userTurn = ChatTurn.User(text, attachedContext, images, injectedFrom, goal) with
+            {
+                Plan = plan,
+                ReplyToId = replyToId,
+            };
+            if (userTurn.IsGoal)
+            {
+                InitializeGoal(opened, userTurn);
+            }
+            else if (truncatedCurrentGoal)
+            {
+                ResetGoal(opened);
+                opened.Goal = null;
+                opened.GoalState = null;
+                opened.GoalTurnAt = null;
+            }
+            else if (opened.GoalState == ChatGoalStates.Active)
+            {
+                opened.GoalEmptyRunCount = opened.GoalNoProgressRequests = 0;
+                opened.GoalStopReason = null;
+            }
+            opened.Append(userTurn);
+            updated = true;
+        })) return false;
+        return updated;
     }
 
     internal bool Regenerate(string conversationId)
-        => !_compressingConversations.Contains(conversationId)
-           && Sessions.Registry.TryUpdate(conversationId, opened =>
+    {
+        if (_compressingConversations.Contains(conversationId)) return false;
+        if ((Sessions.Registry.Peek(conversationId) ?? Sessions.Registry.Load(conversationId)) is { Archived: true })
+            return false;
+        var regenerated = false;
+        if (!Sessions.Registry.TryUpdate(conversationId, opened =>
         {
+            if (opened.Archived) return;
             if (opened.Messages.Count > 0 && opened.Messages[^1].Role == ChatRoles.Assistant)
                 opened.Messages.RemoveAt(opened.Messages.Count - 1);
-        });
+            regenerated = true;
+        })) return false;
+        return regenerated;
+    }
     internal void StartRun(string conversationId, string? unansweredReason = null, bool goalContinuation = false)
     {
         if (_disposed || IsRunning(conversationId)) return;

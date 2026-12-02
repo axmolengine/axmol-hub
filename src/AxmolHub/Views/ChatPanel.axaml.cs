@@ -373,7 +373,8 @@ public partial class ChatPanel : UserControl
             StatusMessage?.Invoke(UserFeedback.Warning(message, "speed-tier-fallback"));
         };
         TurnChangesPill.Click += (_, _) => OpenTurnReview(_chat.ActiveConversation);
-        ModelPicker.Click += (_, _) => ShowModelSettings();
+        InitializeComposerChoices();
+        ModelPicker.Click += (_, _) => ShowModelSettings(ModelPicker);
         ModelSettingsPopup.PlacementTarget = ModelPicker;
         ModelSettingsPopup.Placement = PlacementMode.TopEdgeAlignedRight;
         AutoReasoningSwitch.IsCheckedChanged += (_, _) =>
@@ -392,7 +393,7 @@ public partial class ChatPanel : UserControl
         OpenModelMenuButton.Click += (_, _) =>
         {
             ModelSettingsPopup.IsOpen = false;
-            ShowModelMenu();
+            ShowModelMenu(_modelMenuAnchor);
         };
         ForkNotice.Click += (_, _) =>
         {
@@ -402,14 +403,7 @@ public partial class ChatPanel : UserControl
         {
             if (SpawnedParentNotice.Tag is string parentId) TryOpenConversation(parentId);
         };
-        ModeIndicatorButton.Click += (_, _) =>
-        {
-            if (GoalDraftSelectedForActiveConversation)
-                ClearGoalDraftSelection();
-            else if (_chat.ActiveMode is ChatModes.Ask or ChatModes.Plan)
-                _chat.SelectMode(ChatModes.Agent);
-            RefreshComposerChoices();
-        };
+        ModeIndicatorButton.Click += (_, _) => ResetComposerMode();
         ContextButton.Click += (_, _) => ShowContextMenu();
         ContextPopup.PlacementTarget = ContextButton;
         ContextPopup.Placement = PlacementMode.TopEdgeAlignedRight;
@@ -471,10 +465,7 @@ public partial class ChatPanel : UserControl
         };
         InputBox.GotFocus += (_, _) => SetComposerFocus(true);
         InputBox.LostFocus += (_, _) => SetComposerFocus(false);
-        // The clipboard verbs a text box is expected to have on right-click. Avalonia's TextBox has none of its
-        // own, so without this the box a person writes in has no right-click at all — while the transcript beside
-        // it does.
-        SelectionMenu.AttachTextBox(InputBox);
+        AttachComposerGestures(_bottomTarget!);
 
         // KeyDown is registered for both tunnel and bubble. Subscribe on the tunnel: it runs before the
         // TextBox's own Enter handling, which (with AcceptsReturn=true) inserts a newline and marks the
@@ -489,19 +480,6 @@ public partial class ChatPanel : UserControl
             // strip), so without this the key would read as an ordinary send of nothing.
             if (SteerConfirmHost.IsVisible) CommitSteer();
             else _ = SendAsync();
-        }, RoutingStrategies.Tunnel);
-
-        // Ctrl+V is claimed here rather than left to the box, and the text paste is then asked for by name: a
-        // clipboard holding a screenshot has to become a chip, and a clipboard holding text has to keep pasting
-        // text. Reading the clipboard is async, so the alternative — peek and decide — would either drop the
-        // picture or paste the file path a copied image also carries.
-        InputBox.AddHandler(InputElement.KeyDownEvent, async (_, e) =>
-        {
-            if (e.Key != Key.V) return;
-            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Meta)) return;
-            e.Handled = true;
-            var epoch = _composerEpoch;
-            if (!await TryPastePictureAsync() && epoch == _composerEpoch) InputBox.Paste();
         }, RoutingStrategies.Tunnel);
 
         // Up walks back through what has already been sent. A caret in a multi-line draft keeps its own Up.
@@ -520,21 +498,6 @@ public partial class ChatPanel : UserControl
             }
         }, RoutingStrategies.Tunnel);
 
-        // Dropping a capture onto the composer is how a picture arrives while the answer is still being written.
-        // The frame is the target rather than the whole page, so a drop beside it does nothing at all.
-        DragDrop.SetAllowDrop(ComposerFrame, true);
-        DragDrop.AddDragOverHandler(ComposerFrame, (_, e) =>
-        {
-            // Both halves matter. `None` is what stops the shell from offering a drop this page cannot use, and
-            // the ring is what tells the person *here* before they let go — a target that looks identical to the
-            // rest of the window is a target nobody finds.
-            var carries = DragCarriesFiles(e);
-            e.DragEffects = carries ? DragDropEffects.Copy : DragDropEffects.None;
-            ComposerFrame.Classes.Set("drag-over", carries);
-        });
-        DragDrop.AddDragLeaveHandler(ComposerFrame, (_, _) => ComposerFrame.Classes.Remove("drag-over"));
-        DragDrop.AddDropHandler(ComposerFrame, OnComposerDrop);
-
         // Escape answers the thing on top, and the order is written in exactly one place per layer: the window
         // closes its picture viewer first, then puts an expanded inspector back in its column (both of those
         // handlers live in MainWindow, above this one), then a decision on the card above the composer is answered,
@@ -544,6 +507,12 @@ public partial class ChatPanel : UserControl
         {
             if (TryChooseQuestionOptionByKey(e)) return;
             if (e.Key != Key.Escape) return;
+            if (_activeInlineEdit is { } activeEdit && activeEdit.Row.IsKeyboardFocusWithin)
+            {
+                activeEdit.Close();
+                e.Handled = true;
+                return;
+            }
             if (DecisionHost.IsVisible)
             {
                 if (e.Source is TextBox box)
@@ -593,9 +562,14 @@ public partial class ChatPanel : UserControl
         var reloadStarted = measurement?.ElapsedMs ?? 0;
         _openReusedRows = false;
 
+        var archived = _chat.ActiveConversation?.Archived == true;
         CapturePlanDraftTarget();
-        InputBox.PlaceholderText = HubStrings.Get(ChatWorkspace.PendingPlanToken(_chat.ActiveConversation) is not null
-            ? "ChatPlanFeedbackPlaceholder" : "InputPlaceholder");
+        InputBox.IsReadOnly = archived;
+        AddContextButton.IsEnabled = !archived;
+        InputBox.PlaceholderText = HubStrings.Get(archived
+            ? "ChatSessionArchived"
+            : ChatWorkspace.PendingPlanToken(_chat.ActiveConversation) is not null
+                ? "ChatPlanFeedbackPlaceholder" : "InputPlaceholder");
         GreetingLabel.Text = HubStrings.Get("AssistantGreeting");
         GreetingSubtitle.Text = HubStrings.Get("AssistantGreetingSubtitle");
         RenderSuggestions();
@@ -749,46 +723,16 @@ public partial class ChatPanel : UserControl
 
     private void RefreshModelPicker()
     {
-        var choices = _chat.AvailableChatModels.ToArray();
-        var selected = _chat.SelectedChatModel is { } active
-            ? choices.FirstOrDefault(choice =>
-                choice.Provider.Id == active.Provider.Id
-                && string.Equals(choice.ModelName, active.ModelName, StringComparison.OrdinalIgnoreCase))
-            : null;
-        SelectedModelLabel.Text = selected?.ModelName ?? HubStrings.Get("NoAvailableChatModels");
-        var supportsReasoning = selected is not null
-            && ModelCatalog.SupportsReasoningEffort(selected.Provider, selected.ModelName);
-        var routed = supportsReasoning && _chat.ActiveRouting == ChatRouting.Auto;
-        var route = routed && _chat.ActiveConversation is { } session
-            ? _chat.LastRouteFor(session.Id)
-            : null;
-        var displayedEffort = _chat.ActiveReasoningEffort;
-        SelectedReasoningLabel.IsVisible = supportsReasoning;
-        SelectedReasoningLabel.Text = !supportsReasoning ? ""
-            : routed ? HubStrings.Get("ChatRoutingAutoChip")
-            : ReasoningChoiceLabel(displayedEffort);
-        ToolTip.SetTip(SelectedReasoningLabel, routed
-            ? route is { } chosen
-                ? $"{chosen.Model} · {ReasoningEffortLabel(chosen.Effort)} — {chosen.Reason}"
-                : HubStrings.Get("ChatRoutingAuto")
-            : null);
-        var speedTier = _chat.ActiveSpeedTier;
-        var showSpeedBadge = selected is not null && speedTier != ChatSpeedTiers.Default;
-        SelectedSpeedBadge.IsVisible = showSpeedBadge;
-        SelectedSpeedBadge.Classes.Set("flex", speedTier == ChatSpeedTiers.Flex);
-        SelectedSpeedBadge.Classes.Set("fast", speedTier == ChatSpeedTiers.Fast);
-        SelectedSpeedBadge.Classes.Set("ultrafast", speedTier == ChatSpeedTiers.Ultrafast);
-        SelectedSpeedLabel.Text = showSpeedBadge ? HubStrings.Get(SpeedTierLabelKey(speedTier)) : "";
-        ToolTip.SetTip(SelectedSpeedBadge, showSpeedBadge ? HubStrings.Get(SpeedTierHintKey(speedTier)) : null);
-        ModelPicker.IsEnabled = choices.Length > 0;
-        ToolTip.SetTip(ModelPicker, selected is null
-            ? HubStrings.Get("NoAvailableChatModels")
-            : selected.Provider.Name + " · " + selected.ModelName);
+        if (_bottomChoices is { } bottom) ApplyModelPicker(bottom);
+        if (_activeInlineEdit is { } inline) ApplyModelPicker(inline.Choices);
         UpdateModelSettingsPopup();
     }
 
-    private void ShowModelSettings()
+    private void ShowModelSettings(Control? anchor = null)
     {
+        var target = anchor ?? ModelPicker;
+        _modelMenuAnchor = target;
+        ModelSettingsPopup.PlacementTarget = target;
         UpdateModelSettingsPopup();
         ModelSettingsPopup.IsOpen = true;
     }
@@ -922,28 +866,8 @@ public partial class ChatPanel : UserControl
         RefreshModelPicker();
         // A goal chip is a one-message draft choice, not the session's Agent mode. It is consumed only after a
         // successful send and follows the conversation currently being composed in; a session switch drops it.
-        var mode = _chat.ActiveMode;
-        var goalSelected = GoalDraftSelectedForActiveConversation && mode == ChatModes.Agent;
-        ModeIndicatorButton.IsVisible = goalSelected || mode is ChatModes.Ask or ChatModes.Plan;
-        var indicatorMode = goalSelected ? ChatModes.Agent : mode;
-        ModeIndicatorIcon.Data = ThemeGeometry(ComposerModeIconKey(indicatorMode));
-        ModeIndicatorLabel.Text = HubStrings.Get(goalSelected ? "ChatModeGoal" : mode switch
-        {
-            ChatModes.Ask => "ChatModeAsk",
-            _ => "ChatModePlan",
-        });
-        ToolTip.SetTip(ModeIndicatorButton, goalSelected
-            ? HubStrings.Get("ChatGoalDraftResetHint")
-            : mode is ChatModes.Ask or ChatModes.Plan ? HubStrings.Get("ChatModeResetHint") : null);
-        // The chip names the *effective* mode, not the one someone clicked: a session that merely follows a
-        // permissive default is in it, and reading back the override would call that mode safe. With no session
-        // on screen yet it names the mode the first one starts under, because before the first message is the
-        // moment to decide how much to allow.
-        var permission = _chat.ActiveApprovalMode;
-        PermissionChipIcon.Data = ThemeGeometry(ToolApprovalIconKey(permission));
-        PermissionChipLabel.Text = HubStrings.Get(ToolApprovalModeKey(permission));
-        PermissionChip.Classes.Set("danger", permission == ToolApprovalModes.Full);
-        ToolTip.SetTip(PermissionChip, HubStrings.Get(ToolApprovalModeHintKey(permission)));
+        if (_bottomChoices is { } bottom) ApplyComposerChoices(bottom);
+        if (_activeInlineEdit is { } inline) ApplyComposerChoices(inline.Choices);
         // The picker reads out the directory itself rather than a label for it: "which folder may this assistant
         // write to" has one answer and the folder name is it. When nothing is bound it says so, because that is
         // the state where every file tool refuses and the reason is still one click away.
@@ -1867,8 +1791,9 @@ public partial class ChatPanel : UserControl
         return true;
     }
 
-    private MenuFlyout BuildComposerMenu()
+    private MenuFlyout BuildComposerMenu(ComposerTarget? target = null)
     {
+        var t = ResolveComposerTarget(target);
         var menu = new MenuFlyout();
         foreach (var (mode, key) in new[]
                  {
@@ -1898,11 +1823,13 @@ public partial class ChatPanel : UserControl
                 }
                 else if (ticks)
                 {
+                    if (_activeInlineEdit is { } active) active.Draft.GoalExplicitlyCleared = true;
                     ClearGoalDraftSelection();
                     _chat.SelectMode(ChatModes.Agent);
                 }
                 else
                 {
+                    if (_activeInlineEdit is { } active) active.Draft.GoalExplicitlyCleared = false;
                     _goalDraftSelected = true;
                     _goalDraftConversationId = _chat.ActiveConversation?.Id;
                     _chat.SelectMode(ChatModes.Agent);
@@ -1918,15 +1845,15 @@ public partial class ChatPanel : UserControl
         // session on the way in and writes the session on the way out, so the tick cannot disagree with the
         // conversation it belongs to — which is the failure this menu's mode rows used to have.
         var addFolder = new MenuItem { Header = HubStrings.Get("ChatAddLocalFolder") };
-        addFolder.Click += async (_, _) => await AddLocalFolderAsync();
+        addFolder.Click += async (_, _) => await AddLocalFolderAsync(t);
         menu.Items.Add(addFolder);
 
         var addFile = new MenuItem { Header = HubStrings.Get("ChatAddLocalFile") };
-        addFile.Click += async (_, _) => await AddLocalFileAsync();
+        addFile.Click += async (_, _) => await AddLocalFileAsync(t);
         menu.Items.Add(addFile);
 
         var addPicture = new MenuItem { Header = HubStrings.Get("ChatAddImage") };
-        addPicture.Click += async (_, _) => await AddLocalPictureAsync();
+        addPicture.Click += async (_, _) => await AddLocalPictureAsync(t);
         menu.Items.Add(addPicture);
 
         foreach (var kind in new[] { ScreenshotKind.Region, ScreenshotKind.Window })
@@ -1939,7 +1866,7 @@ public partial class ChatPanel : UserControl
             capture.Click += async (_, _) =>
             {
                 menu.Hide();
-                await AddScreenshotAsync(kind);
+                await AddScreenshotAsync(kind, t);
             };
             menu.Items.Add(capture);
         }
@@ -1956,7 +1883,7 @@ public partial class ChatPanel : UserControl
             projectItem.Click += (_, _) =>
             {
                 if (projectItem.Tag is ChatWorkspace.HubProjectSummary selected)
-                    AddProjectAttachment(selected);
+                    AddProjectAttachment(selected, t);
             };
             addProject.Items.Add(projectItem);
         }
@@ -2017,9 +1944,9 @@ public partial class ChatPanel : UserControl
         _ => "Hub.Icon.ChatModeGoal",
     };
 
-    private void ShowModelMenu()
+    private void ShowModelMenu(Control? anchor = null)
     {
-        BuildModelMenu().ShowAt(ModelPicker);
+        ShowMenu(BuildModelMenu(), anchor ?? ModelPicker);
     }
 
     private MenuFlyout BuildModelMenu()
@@ -2066,13 +1993,14 @@ public partial class ChatPanel : UserControl
         return separator >= 0 ? label[(separator + 1)..].Trim() : label;
     }
 
-    private async Task AddLocalFolderAsync()
+    private async Task AddLocalFolderAsync(ComposerTarget? target = null)
     {
         var owner = TopLevel.GetTopLevel(this);
         if (owner is null) return;
+        var t = ResolveComposerTarget(target);
         var epoch = _composerEpoch;
         var result = await Pickers.PickFolderAsync(owner, HubStrings.Get("ChatPickFolderTitle"));
-        if (epoch != _composerEpoch) return;
+        if (epoch != _composerEpoch || !t.IsCurrent()) return;
         if (result.Outcome == PickOutcome.Cancelled) return;
         if (result.Outcome == PickOutcome.NotLocal)
         {
@@ -2084,19 +2012,20 @@ public partial class ChatPanel : UserControl
         AddContextAttachment(new ContextAttachment(
             "folder",
             System.IO.Path.GetFileName(path.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar)),
-            path));
+            path), t);
     }
 
     /// <summary>One file as context — the same channel a folder goes down, for the case where the person knows
     /// exactly which file they mean. This is where a vector document enters: its markup is what a model can be
     /// handed, and the picture admission refuses it by its header.</summary>
-    private async Task AddLocalFileAsync()
+    private async Task AddLocalFileAsync(ComposerTarget? target = null)
     {
         var owner = TopLevel.GetTopLevel(this);
         if (owner is null) return;
+        var t = ResolveComposerTarget(target);
         var epoch = _composerEpoch;
         var result = await Pickers.PickFileAsync(owner, HubStrings.Get("ChatPickFileTitle"));
-        if (epoch != _composerEpoch) return;
+        if (epoch != _composerEpoch || !t.IsCurrent()) return;
         if (result.Outcome == PickOutcome.Cancelled) return;
         if (result.Outcome == PickOutcome.NotLocal)
         {
@@ -2104,13 +2033,13 @@ public partial class ChatPanel : UserControl
             return;
         }
 
-        AddFileAttachment(result.Path!);
+        AddFileAttachment(result.Path!, t);
     }
 
     /// <summary>Offers one file to the text channel, and says which rule refused it when one does: "that is not
     /// text" and "that is too large" are different fixes, and a notice that only says no gets the same file
     /// offered again. The answer is also what lets the drop path fall through to the picture refusal.</summary>
-    private bool AddFileAttachment(string path)
+    private bool AddFileAttachment(string path, ComposerTarget? target = null)
     {
         var verdict = ChatContextReader.AdmitFile(path);
         if (verdict != ChatContextReader.FileAttachmentVerdict.Accepted)
@@ -2119,7 +2048,7 @@ public partial class ChatPanel : UserControl
             return false;
         }
 
-        AddContextAttachment(new ContextAttachment("file", System.IO.Path.GetFileName(path), path));
+        AddContextAttachment(new ContextAttachment("file", System.IO.Path.GetFileName(path), path), target);
         return true;
     }
 
@@ -2131,7 +2060,7 @@ public partial class ChatPanel : UserControl
         _ => HubStrings.Get("ChatFileNotText"),
     };
 
-    private void AddProjectAttachment(ChatWorkspace.HubProjectSummary project)
+    private void AddProjectAttachment(ChatWorkspace.HubProjectSummary project, ComposerTarget? target = null)
     {
         var details = string.Format(
             System.Globalization.CultureInfo.CurrentCulture,
@@ -2140,26 +2069,35 @@ public partial class ChatPanel : UserControl
             project.Platform,
             project.Configuration,
             project.BuildStatus);
-        AddContextAttachment(new ContextAttachment("project", project.Name, project.Path, details));
+        AddContextAttachment(new ContextAttachment("project", project.Name, project.Path, details), target);
     }
 
-    private void AddContextAttachment(ContextAttachment attachment)
+    private void AddContextAttachment(ContextAttachment attachment, ComposerTarget? target = null)
     {
-        if (_contextAttachments.Any(existing =>
+        var t = ResolveComposerTarget(target);
+        var attachments = t.Attachments();
+        if (attachments.Any(existing =>
                 string.Equals(existing.Path, attachment.Path,
                     OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
             return;
-        _contextAttachments.Add(attachment);
-        RenderContextAttachments();
-        UpdateContextRing();
+        attachments.Add(attachment);
+        RenderContextAttachments(t);
+        t.OnAttachmentsChanged();
     }
 
-    private void RenderContextAttachments()
+    private void RenderContextAttachments(ComposerTarget? target = null)
     {
-        if (!_restoringComposer) _composerDraft.Revision++;
-        CapturePlanDraftTarget();
-        ContextAttachmentPanel.Children.Clear();
-        foreach (var attachment in _contextAttachments)
+        var t = ResolveComposerTarget(target);
+        if (t.IsBottom)
+        {
+            if (!_restoringComposer) _composerDraft.Revision++;
+            CapturePlanDraftTarget();
+        }
+        var panel = t.AttachmentPanel;
+        var attachments = t.Attachments();
+        var pictures = t.Pictures();
+        panel.Children.Clear();
+        foreach (var attachment in attachments)
         {
             var label = new TextBlock
             {
@@ -2176,9 +2114,9 @@ public partial class ChatPanel : UserControl
             {
                 if (remove.Tag is ContextAttachment selected)
                 {
-                    _contextAttachments.Remove(selected);
-                    RenderContextAttachments();
-                    UpdateContextRing();
+                    t.Attachments().Remove(selected);
+                    RenderContextAttachments(t);
+                    t.OnAttachmentsChanged();
                 }
             };
             var chip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
@@ -2187,10 +2125,10 @@ public partial class ChatPanel : UserControl
             chip.Children.Add(remove);
             var border = new Border { Child = chip };
             border.Classes.Add("context-attachment");
-            ContextAttachmentPanel.Children.Add(border);
+            panel.Children.Add(border);
         }
 
-        foreach (var picture in _pendingPictures)
+        foreach (var picture in pictures)
         {
             var remove = new Button { Content = "×", Tag = picture };
             remove.Classes.Add("context-attachment-remove");
@@ -2198,9 +2136,9 @@ public partial class ChatPanel : UserControl
             {
                 if (remove.Tag is PendingPicture selected)
                 {
-                    _pendingPictures.Remove(selected);
-                    RenderContextAttachments();
-                    UpdateSendState();
+                    t.Pictures().Remove(selected);
+                    RenderContextAttachments(t);
+                    t.OnPicturesChanged();
                 }
             };
 
@@ -2208,7 +2146,7 @@ public partial class ChatPanel : UserControl
             // whether this is the capture they meant has to see it. Bytes rather than a path because nothing of
             // this draft has reached the disk yet.
             var chip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-            var thumb = TryOpenBitmap(picture.Bytes);
+            var thumb = picture.Bytes.Length > 0 ? TryOpenBitmap(picture.Bytes) : null;
             Control face = thumb is null
                 ? new TextBlock { Classes = { "muted" }, Text = picture.Name, MaxWidth = 120 }
                 : new Button
@@ -2229,18 +2167,19 @@ public partial class ChatPanel : UserControl
                 // this is the moment before the message goes out — the only one where "that is the wrong window"
                 // is still cheap to act on. The draft's pictures are their own set: they have not been sent, so
                 // paging from one into the transcript's would page into pictures this message does not have.
-                var index = _pendingPictures.IndexOf(picture);
-                opener.Click += (_, _) => ShowPictureViewer?.Invoke(DraftPictureSet(), index < 0 ? 0 : index);
+                var index = pictures.IndexOf(picture);
+                opener.Click += (_, _) => ShowPictureViewer?.Invoke(DraftPictureSet(t.Pictures()), index < 0 ? 0 : index);
             }
             chip.Children.Add(face);
             chip.Children.Add(remove);
             var frame = new Border { Child = chip };
             frame.Classes.Add("context-attachment");
-            ToolTip.SetTip(frame, $"{picture.Name} · {picture.Bytes.LongLength} bytes");
-            ContextAttachmentPanel.Children.Add(frame);
+            var byteCount = picture.Bytes.Length > 0 ? picture.Bytes.LongLength : picture.ReusedAttachment?.Bytes ?? 0;
+            ToolTip.SetTip(frame, $"{picture.Name} · {byteCount} bytes");
+            panel.Children.Add(frame);
         }
 
-        ContextAttachmentPanel.IsVisible = _contextAttachments.Count > 0 || _pendingPictures.Count > 0;
+        panel.IsVisible = attachments.Count > 0 || pictures.Count > 0;
     }
 
     private static string ContextAttachmentPrefix(ContextAttachment attachment) => attachment.Kind switch
@@ -2285,10 +2224,11 @@ public partial class ChatPanel : UserControl
         }
     }
 
-    private Task<string?> ReadAttachmentContextAsync()
+    private Task<string?> ReadAttachmentContextAsync(IReadOnlyList<ContextAttachment>? source = null)
     {
-        if (_contextAttachments.Count == 0) return Task.FromResult<string?>(null);
-        var attachments = _contextAttachments.ToArray();
+        var list = source ?? _contextAttachments;
+        if (list.Count == 0) return Task.FromResult<string?>(null);
+        var attachments = list.ToArray();
         // The window is read here rather than inside the task: the attachment is priced against what the model
         // can actually hold, and a pool thread must not reach the workspace.
         var windowTokens = _chat?.SelectedChatModel is { } selected
@@ -2317,25 +2257,28 @@ public partial class ChatPanel : UserControl
     /// admitted by, and the notice names which one fired: "capture a smaller region" and "attach fewer at once"
     /// are different fixes, and a notice that only says "no" gets the same file picked again.</summary>
     private void AddPendingPicture(byte[] bytes, string name, ChatImage? reusedAttachment = null,
-        string? sourceConversationId = null)
+        string? sourceConversationId = null, ComposerTarget? target = null)
     {
-        var verdict = ChatImageFormat.Admit(bytes, _pendingPictures.Count);
+        var t = ResolveComposerTarget(target);
+        var pictures = t.Pictures();
+        var verdict = ChatImageFormat.Admit(bytes, pictures.Count);
         if (verdict != ChatImageVerdict.Accepted)
         {
             AppendNotice(ImageNotice(verdict), danger: true);
             return;
         }
 
-        _pendingPictures.Add(new PendingPicture(bytes, name, reusedAttachment, sourceConversationId));
-        RenderContextAttachments();
-        UpdateSendState();
+        pictures.Add(new PendingPicture(bytes, name, reusedAttachment, sourceConversationId));
+        RenderContextAttachments(t);
+        t.OnPicturesChanged();
     }
 
     /// <summary>Same admission for a picture that arrives as a file — picked, dropped, or copied from Explorer.
     /// The size is checked before the bytes are read, so dropping a folder of raw captures cannot freeze the
     /// window on a gigabyte Hub was going to refuse anyway.</summary>
-    private void AddPictureFromPath(string path)
+    private void AddPictureFromPath(string path, ComposerTarget? target = null)
     {
+        var t = ResolveComposerTarget(target);
         byte[]? bytes;
         ChatImageVerdict verdict;
         try
@@ -2359,7 +2302,7 @@ public partial class ChatPanel : UserControl
             if (verdict == ChatImageVerdict.Unrecognized
                 && ChatContextReader.AdmitFile(path) != ChatContextReader.FileAttachmentVerdict.Unreadable)
             {
-                AddFileAttachment(path);
+                AddFileAttachment(path, t);
                 return;
             }
 
@@ -2367,7 +2310,7 @@ public partial class ChatPanel : UserControl
             return;
         }
 
-        AddPendingPicture(bytes, System.IO.Path.GetFileName(path));
+        AddPendingPicture(bytes, System.IO.Path.GetFileName(path), target: t);
     }
 
     private static string ImageNotice(ChatImageVerdict verdict) => verdict switch
@@ -2400,13 +2343,14 @@ public partial class ChatPanel : UserControl
         _ => HubStrings.Get(refusalKey ?? "ChatFailed"),
     };
 
-    private async Task AddLocalPictureAsync()
+    private async Task AddLocalPictureAsync(ComposerTarget? target = null)
     {
         var owner = TopLevel.GetTopLevel(this);
         if (owner is null) return;
+        var t = ResolveComposerTarget(target);
         var epoch = _composerEpoch;
         var result = await Pickers.PickFileAsync(owner, HubStrings.Get("ChatPickImageTitle"), PictureFileTypes);
-        if (epoch != _composerEpoch) return;
+        if (epoch != _composerEpoch || !t.IsCurrent()) return;
         if (result.Outcome == PickOutcome.NotLocal)
         {
             AppendNotice(HubStrings.Get("ChatImageNotLocal"), danger: true);
@@ -2414,7 +2358,7 @@ public partial class ChatPanel : UserControl
         }
 
         if (result.Outcome != PickOutcome.Picked || result.Path is not { } path) return;
-        AddPictureFromPath(path);
+        AddPictureFromPath(path, t);
     }
 
     /// <summary>The picker's filter is a courtesy, not a rule: what a picture *is* stays a decision about the
@@ -2430,9 +2374,10 @@ public partial class ChatPanel : UserControl
     /// <summary>Ctrl+V in the composer: a picture on the clipboard becomes a chip, and everything else keeps
     /// being the text paste the box already does. Claiming the keystroke only once there is a picture to take is
     /// what keeps an ordinary paste working — a paste handler that eats text is a worse bug than no paste.</summary>
-    private async Task<bool> TryPastePictureAsync()
+    private async Task<bool> TryPastePictureAsync(ComposerTarget? target = null)
     {
         if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return false;
+        var t = ResolveComposerTarget(target);
         var epoch = _composerEpoch;
         IAsyncDataTransfer? transfer;
         try
@@ -2444,21 +2389,22 @@ public partial class ChatPanel : UserControl
             return false;
         }
 
-        return epoch != _composerEpoch || await TakeClipboardAsync(transfer);
+        return epoch != _composerEpoch || !t.IsCurrent() || await TakeClipboardAsync(transfer, t);
     }
 
     /// <summary>The paste's one decision: did a picture get taken, or should the box paste text as it always
     /// has? Split out because it is the half a check can be handed a payload for.</summary>
-    private async Task<bool> TakeClipboardAsync(IAsyncDataTransfer? transfer)
+    private async Task<bool> TakeClipboardAsync(IAsyncDataTransfer? transfer, ComposerTarget? target = null)
     {
         if (transfer is null) return false;
+        var t = ResolveComposerTarget(target);
         var epoch = _composerEpoch;
         foreach (var item in transfer.Items)
         {
             if (!item.Formats.Contains(ChatMessageClipboard.Format)
                 || await item.TryGetRawAsync(ChatMessageClipboard.Format) is not byte[] raw
                 || ChatMessageClipboard.TryDeserialize(raw) is not { } payload) continue;
-            if (epoch != _composerEpoch) return true;
+            if (epoch != _composerEpoch || !t.IsCurrent()) return true;
             var currentId = _chat.ViewedConversationId;
             foreach (var image in payload.Images)
             {
@@ -2467,20 +2413,20 @@ public partial class ChatPanel : UserControl
                     && ReadPictureBytes(path) is { } stored
                     && stored.AsSpan().SequenceEqual(image.Bytes);
                 if (sameSession)
-                    AddPendingPicture(image.Bytes, image.Attachment.File, image.Attachment, payload.ConversationId);
+                    AddPendingPicture(image.Bytes, image.Attachment.File, image.Attachment, payload.ConversationId, t);
                 else
-                    AddPendingPicture(image.Bytes, image.Attachment.File);
+                    AddPendingPicture(image.Bytes, image.Attachment.File, target: t);
             }
             if (payload.Text.Length > 0)
             {
-                var existing = InputBox.Text ?? "";
-                InputBox.Text = existing.Length == 0 ? payload.Text : existing + Environment.NewLine + payload.Text;
-                InputBox.CaretIndex = InputBox.Text.Length;
-                UpdateSendState();
+                var existing = t.Editor.Text ?? "";
+                t.Editor.Text = existing.Length == 0 ? payload.Text : existing + Environment.NewLine + payload.Text;
+                t.Editor.CaretIndex = t.Editor.Text.Length;
+                t.OnPicturesChanged();
             }
             return true;
         }
-        return epoch != _composerEpoch || await TakePicturesAsync(transfer) > 0;
+        return epoch != _composerEpoch || !t.IsCurrent() || await TakePicturesAsync(transfer, t) > 0;
     }
 
     /// <summary>
@@ -2488,8 +2434,9 @@ public partial class ChatPanel : UserControl
     /// A screenshot arrives as a bitmap with no file name, a copied file arrives as a storage item, and a copy
     /// from some applications arrives as both — the loop takes what is a picture and leaves the rest alone.
     /// </summary>
-    private async Task<int> TakePicturesAsync(IAsyncDataTransfer transfer)
+    private async Task<int> TakePicturesAsync(IAsyncDataTransfer transfer, ComposerTarget? target = null)
     {
+        var t = ResolveComposerTarget(target);
         var taken = 0;
         var epoch = _composerEpoch;
         foreach (var item in transfer.Items)
@@ -2497,15 +2444,15 @@ public partial class ChatPanel : UserControl
             if (item.Formats.Contains(DataFormat.Bitmap)
                 && await item.TryGetRawAsync(DataFormat.Bitmap) is Bitmap bitmap)
             {
-                if (epoch != _composerEpoch) return Math.Max(taken, 1);
-                AddPendingPicture(EncodePng(bitmap), HubStrings.Get("ChatPastedImageName"));
+                if (epoch != _composerEpoch || !t.IsCurrent()) return Math.Max(taken, 1);
+                AddPendingPicture(EncodePng(bitmap), HubStrings.Get("ChatPastedImageName"), target: t);
                 taken++;
             }
             else if (item.Formats.Contains(DataFormat.File)
                      && await item.TryGetRawAsync(DataFormat.File) is { } raw)
             {
-                if (epoch != _composerEpoch) return Math.Max(taken, 1);
-                foreach (var path in LocalPathsOf(raw)) AddPictureFromPath(path);
+                if (epoch != _composerEpoch || !t.IsCurrent()) return Math.Max(taken, 1);
+                foreach (var path in LocalPathsOf(raw)) AddPictureFromPath(path, t);
                 taken++;
             }
         }
@@ -2542,27 +2489,27 @@ public partial class ChatPanel : UserControl
     private static bool DragCarriesFiles(DragEventArgs e)
         => e.DataTransfer.Items.Any(item => item.Formats.Contains(DataFormat.File));
 
-    private void OnComposerDrop(object? sender, DragEventArgs e)
+    private void OnComposerDrop(ComposerTarget target, DragEventArgs e)
     {
         // The ring is cleared whatever the drop carried: a leave does not necessarily follow a drop, so a ring
         // that only comes off on DragLeave would stay lit for the rest of the session.
-        ComposerFrame.Classes.Remove("drag-over");
-        if (!DragCarriesFiles(e)) return;
+        target.Frame.Classes.Remove("drag-over");
+        if (!target.IsCurrent() || !DragCarriesFiles(e)) return;
         e.Handled = true;
         foreach (var item in e.DataTransfer.Items)
             if (item.TryGetRaw(DataFormat.File) is { } raw)
-                foreach (var path in LocalPathsOf(raw)) AddPictureFromPath(path);
+                foreach (var path in LocalPathsOf(raw)) AddPictureFromPath(path, target);
     }
 
     /// <summary>The bytes of every picture waiting in the composer, in chip order, or null when there are none —
     /// the shape the send and steer paths take so an empty draft stays exactly the request it was before.</summary>
-    private IReadOnlyList<byte[]>? PendingPictureBytes()
-        => _pendingPictures.Where(picture => picture.ReusedAttachment is null
+    private IReadOnlyList<byte[]>? PendingPictureBytes(IReadOnlyList<PendingPicture>? source = null)
+        => (source ?? _pendingPictures).Where(picture => picture.ReusedAttachment is null
                 || picture.SourceConversationId != _chat.ViewedConversationId)
             .Select(picture => picture.Bytes).ToArray() is { Length: > 0 } fresh ? fresh : null;
 
-    private IReadOnlyList<ChatImage>? PendingReusedPictures()
-        => _pendingPictures.Where(picture => picture.ReusedAttachment is not null
+    private IReadOnlyList<ChatImage>? PendingReusedPictures(IReadOnlyList<PendingPicture>? source = null)
+        => (source ?? _pendingPictures).Where(picture => picture.ReusedAttachment is not null
                 && picture.SourceConversationId == _chat.ViewedConversationId)
             .Select(picture => picture.ReusedAttachment!).ToArray() is { Length: > 0 } reused ? reused : null;
 
@@ -2691,12 +2638,16 @@ public partial class ChatPanel : UserControl
 
     /// <summary>The composer's unsent pictures as their own set: they have not reached the disk, and paging
     /// from a draft into the transcript would page into pictures this message does not carry.</summary>
-    private IReadOnlyList<PictureRef> DraftPictureSet()
-        => _pendingPictures.Select((picture, index) => new PictureRef(
-            Key: $"draft#{index}",
-            Caption: $"{picture.Name} · {picture.Bytes.LongLength} bytes",
-            Bytes: picture.Bytes.LongLength,
-            Load: () => picture.Bytes)).ToList();
+    private IReadOnlyList<PictureRef> DraftPictureSet(IReadOnlyList<PendingPicture>? source = null)
+        => (source ?? _pendingPictures).Select((picture, index) =>
+        {
+            var byteCount = picture.Bytes.Length > 0 ? picture.Bytes.LongLength : picture.ReusedAttachment?.Bytes ?? 0;
+            return new PictureRef(
+                Key: $"draft#{index}",
+                Caption: $"{picture.Name} · {byteCount} bytes",
+                Bytes: byteCount,
+                Load: () => picture.Bytes.Length > 0 ? picture.Bytes : null);
+        }).ToList();
 
     /// <summary>The stored bytes of one attached picture, or null when they are no longer readable — which the
     /// viewer answers by saying so in the caption row rather than drawing an empty frame.</summary>
@@ -2994,44 +2945,14 @@ public partial class ChatPanel : UserControl
     {
         var fromUser = turn.Role == ChatRoles.User;
         var body = new StackPanel { Spacing = 8 };
-        if (turn.ReplyToId is { Length: > 0 } replyId
-            && _chat.ActiveConversation is { } activeConversation
-            && activeConversation.Id == conversationId
-            && activeConversation.Messages.FirstOrDefault(candidate => candidate.Id == replyId) is { } cited)
-        {
-            var speaker = cited.Role == ChatRoles.User ? HubStrings.Get("ReplyUser") : HubStrings.Get("ReplyAssistant");
-            body.Children.Add(new Border
-            {
-                Classes = { "reply-quote" },
-                Child = new StackPanel
-                {
-                    Spacing = 2,
-                    Children =
-                    {
-                        new TextBlock { Classes = { "reply-speaker" }, Text = speaker },
-                        new TextBlock { Text = cited.Text, TextWrapping = TextWrapping.Wrap, MaxHeight = 54 },
-                    },
-                },
-            });
-        }
+        if (BuildReplyQuoteControl(conversationId, turn) is { } quote)
+            body.Children.Add(quote);
 
         // Whose words these are is not optional information: a peer session's message would otherwise read as
         // something the user typed. The stored turn carries the source's id, so the title is looked up here — and
         // a session deleted since still gets a line rather than no label at all.
-        if (turn.InjectedFrom is { Length: > 0 } peer)
-        {
-            var name = _chat.SessionTitleFor(peer);
-            var origin = new TextBlock
-            {
-                Classes = { "muted", "peer-origin" },
-                Text = name is { Length: > 0 } titled
-                    ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                        HubStrings.Get("ChatPeerOriginFormat"), titled)
-                    : HubStrings.Get("ChatPeerOriginGone"),
-            };
-            ToolTip.SetTip(origin, peer);
+        if (BuildPeerOriginControl(turn) is { } origin)
             body.Children.Add(origin);
-        }
 
         // The machine half of a tool exchange is not prose. What came back is a JSON array, a directory listing,
         // or a compiler's stderr, and painting it in the assistant's own face makes the transcript read as though
@@ -4501,29 +4422,6 @@ public partial class ChatPanel : UserControl
         });
     }
 
-    private static Button CloseActionButton(Action onClick)
-    {
-        var glyph = new TextBlock
-        {
-            Text = "×",
-            FontSize = 15,
-            Width = 15,
-            Height = 18,
-            TextAlignment = TextAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        // The app's own UI stack rather than a bare "Segoe UI": this glyph has to come from a font that is there
-        // on every host, and the stack is the one place that decision is written down.
-        glyph.Bind(TextBlock.FontFamilyProperty, new DynamicResourceExtension("Hub.Font.Ui"));
-        glyph.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextSecondary"));
-        var button = new Button { Content = glyph, Tag = "Cancel" };
-        button.Classes.Add("message-action");
-        button.Classes.Add("message-action-icon");
-        ToolTip.SetTip(button, HubStrings.Get("Cancel"));
-        button.Click += (_, _) => onClick();
-        return button;
-    }
-
     /// <summary>The decided call, still in the record and no longer actionable: what became of it is the only
     /// thing worth the space — and, for a write, the one exit it has while a copy is left behind it.</summary>
     private Control BuildCallRecord(string conversationId, string callId, ChatTurn turn, int index)
@@ -4689,24 +4587,21 @@ public partial class ChatPanel : UserControl
             column.Children.Add(body);
         }
 
+        var row = new Border { ClipToBounds = true, Child = column };
+        row.Classes.Add("message-row");
+        row.Classes.Add(fromUser ? "user-row" : "assistant-msg");
+
         if (index is { } messageIndex)
         {
-            var actions = BuildActionBar(messageIndex, role, text, isLast, at, body, isGoal);
+            var actions = BuildActionBar(messageIndex, role, text, isLast, at, row, isGoal);
             actions.HorizontalAlignment = fromUser ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             column.Children.Add(actions);
         }
 
-        // One container type for both row kinds. The hover-reveal rules in the markup key on
-        // Border.message-row, and having two container types meant writing every reveal twice; a user row is
-        // now a Border whose child column right-aligns the pill, which is all the Grid ever added.
-        // MessageRows selects by the message-row class rather than by type, so nothing downstream notices.
-        var row = new Border { ClipToBounds = true, Child = column };
-        row.Classes.Add("message-row");
-        row.Classes.Add(fromUser ? "user-row" : "assistant-msg");
         return row;
     }
 
-    private Control BuildActionBar(int index, string role, string text, bool isLast, DateTimeOffset? at, StackPanel body,
+    private Control BuildActionBar(int index, string role, string text, bool isLast, DateTimeOffset? at, Border row,
         bool isGoal = false)
     {
         var actionSession = _chat.ViewedConversationId;
@@ -4738,7 +4633,8 @@ public partial class ChatPanel : UserControl
         if (role == ChatRoles.User && at is { } timestamp)
             bar.Children.Add(BuildMessageTimestamp(timestamp));
 
-        if (_chat.ActiveConversation is { } replyConversation && replyConversation.Id == actionSession
+        var archived = _chat.ActiveConversation is { Id: var activeId, Archived: true } && activeId == actionSession;
+        if (!archived && _chat.ActiveConversation is { } replyConversation && replyConversation.Id == actionSession
             && index < replyConversation.Messages.Count
             && replyConversation.Messages[index] is { Text.Length: > 0, ToolCallId: null, PlanApprovalState: null } replyTurn
             && replyTurn.Role is ChatRoles.User or ChatRoles.Assistant)
@@ -4759,37 +4655,29 @@ public partial class ChatPanel : UserControl
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(4, 0, 0, 0),
                 });
-            bar.Children.Add(IconActionButton("EditMessage", "Hub.Icon.Edit", () => { if (CurrentIndex() is var current && current >= 0) BeginInlineEdit(current, body, bar); }));
+            if (!archived)
+                bar.Children.Add(IconActionButton("EditMessage", "Hub.Icon.Edit", () => { if (CurrentIndex() is var current && current >= 0) BeginInlineEdit(current, row); }));
             // A question that never got an answer is otherwise stuck: the notice that explained the failure is
             // not written to the transcript, and resubmitting the same text is refused as an unchanged edit. The
             // same ↻ that re-answers a reply re-asks this one, because Regenerate drops nothing when the
             // trailing turn is the question. It stops being the trailing turn the moment an answer lands, so
             // the button leaves on its own.
-            if (isLast && ViewedRun is null)
+            if (!archived && isLast && ViewedRun is null)
                 bar.Children.Add(IconActionButton("RetryMessage", "Hub.Icon.Refresh", RegenerateCurrent));
         }
         else
         {
             bar.Children.Add(CopyMessageActionButton(CopyCurrentAsync));
-            if (isLast)
+            if (!archived && isLast)
                 bar.Children.Add(IconActionButton("RegenerateMessage", "Hub.Icon.Refresh", RegenerateCurrent));
             bar.Children.Add(IconActionButton("BranchFromHere", "Hub.Icon.Branch", () => { if (CurrentIndex() is var current && current >= 0) BranchFromHere(current); }));
-            if (isLast && role == ChatRoles.Assistant && actionSession is not null)
+            if (!archived && isLast && role == ChatRoles.Assistant && actionSession is not null)
                 AddGitShortcuts(bar, actionSession, CurrentIndex);
         }
 
         if (role == ChatRoles.Assistant && at is { } assistantTimestamp)
             bar.Children.Add(BuildMessageTimestamp(assistantTimestamp));
 
-        if (role == ChatRoles.User && actionSession is not null && _inlineDrafts.ContainsKey((actionSession, actionKey)))
-        {
-            bar.AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(() =>
-            {
-                if (_inlineDrafts.ContainsKey((actionSession, actionKey)) && CurrentIndex() is var current && current >= 0
-                    && body.Children.FirstOrDefault() is not TextBox)
-                    BeginInlineEdit(current, body, bar);
-            }, DispatcherPriority.Loaded);
-        }
         return bar;
     }
 
@@ -5170,7 +5058,8 @@ public partial class ChatPanel : UserControl
         // tooltip too: while a reply is streaming, sending this means steering it rather than stopping it.
         var saysSomething = hasText || hasPicture;
         // A steer already waiting is spent: the button must not offer a second one before the first is taken.
-        SendButton.IsEnabled = ViewedRun?.HasQueuedSteer != true && (streaming || saysSomething);
+        var archived = _chat.ActiveConversation?.Archived == true;
+        SendButton.IsEnabled = !archived && ViewedRun?.HasQueuedSteer != true && (streaming || saysSomething);
         SendButton.Content = BuildSendIcon(streaming && !saysSomething);
         ToolTip.SetTip(SendButton, HubStrings.Get(streaming
             ? saysSomething ? "ChatSteer" : "Stop"
@@ -5212,6 +5101,7 @@ public partial class ChatPanel : UserControl
     /// thing being typed into.</summary>
     private void SetComposerFocus(bool focused)
     {
+        if (focused) CancelActiveInlineEdit();
         ComposerFrame.Classes.Set("focused", focused);
         // Leaving the composer is the point where re-arranging the column is safe again, so the reply the
         // deferred ticks held back paints here (and the timer resumes on its own once focus is gone).
@@ -5447,108 +5337,6 @@ public partial class ChatPanel : UserControl
     {
         if (_chat.ActiveConversation is not { } conversation || IsViewedStreaming) return;
         _chat.BranchFrom(conversation.Id, index);
-    }
-
-    /// <summary>
-    /// Puts a user message back into an editable box where it stands, and swaps the row's hover actions for
-    /// cancel and confirm so both exits are visible instead of something to remember. Enter commits,
-    /// Shift+Enter adds a line, Escape or a click anywhere outside abandons the edit.
-    ///
-    /// Committing drops everything after this turn. That used to be gated by a confirmation dialog that only
-    /// appeared once the retyping was already done; the edit icon's tooltip carries the consequence now, at
-    /// the moment the edit is chosen instead.
-    /// </summary>
-    private void BeginInlineEdit(int index, StackPanel body, StackPanel bar)
-    {
-        if (IsViewedStreaming || body.Children.FirstOrDefault() is not TextBlock original) return;
-
-        var editSession = _chat.ViewedConversationId;
-        var editKey = _projection!.KeyAt(index);
-        var untouched = original.Text ?? "";
-        var draftId = (editSession!, editKey);
-        var normalActions = bar.Children.ToList();
-        var closed = false;
-        var editor = new TextBox
-        {
-            Text = _inlineDrafts.GetValueOrDefault(draftId) ?? untouched,
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = original.FontSize,
-        };
-        editor.Classes.Add("message-edit");
-        _inlineDrafts[draftId] = editor.Text ?? "";
-        editor.PropertyChanged += (_, change) =>
-        {
-            if (!closed && change.Property == TextBox.TextProperty) _inlineDrafts[draftId] = editor.Text ?? "";
-        };
-
-        void Close()
-        {
-            if (closed) return;
-            closed = true;
-            _inlineDrafts.Remove(draftId);
-            body.Children.Remove(editor);
-            body.Children.Insert(0, original);
-            bar.Children.Clear();
-            foreach (var action in normalActions) bar.Children.Add(action);
-        }
-
-        void Commit()
-        {
-            if (closed) return;
-            var edited = (editor.Text ?? "").Trim();
-            var conversation = _chat.ActiveConversation;
-            if (edited.Length == 0 || edited == untouched
-                || IsViewedStreaming || conversation is null || conversation.Id != editSession || _projection is null
-                || !_projection.TryResolve(editKey, out var currentIndex)
-                || !_chat.EditAndResend(conversation.Id, currentIndex, edited))
-            {
-                Close();
-                return;
-            }
-
-            // The rebuild throws this whole subtree away, so there is nothing left to restore.
-            closed = true;
-            _inlineDrafts.Remove(draftId);
-            ForceRebuildMessages();
-            if (!_chat.TryEnqueueContinuation(conversation.Id, out var refusalKey))
-                AppendNotice(HubStrings.Get(refusalKey ?? "ChatFailed"), danger: true);
-        }
-
-        body.Children.Remove(original);
-        body.Children.Insert(0, editor);
-        bar.Children.Clear();
-        bar.Children.Add(CloseActionButton(Close));
-        bar.Children.Add(IconActionButton("ConfirmEdit", "Hub.Icon.Tick", Commit));
-        editor.Focus();
-        editor.CaretIndex = editor.Text?.Length ?? 0;
-
-        // Registered on the tunnel for the same reason the composer is: a TextBox with AcceptsReturn marks
-        // Enter handled in order to insert a newline, so a plain subscriber never sees the key.
-        editor.AddHandler(InputElement.KeyDownEvent, (_, e) =>
-        {
-            if (e.Key == Key.Escape)
-            {
-                e.Handled = true;
-                Close();
-            }
-            else if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-            {
-                e.Handled = true;
-                Commit();
-            }
-        }, RoutingStrategies.Tunnel);
-
-        // Clicking away abandons the edit — but not when focus only moved to this editor's own two buttons,
-        // which have to be allowed to receive the click, and not when the window itself lost focus, which
-        // would discard a draft nobody meant to drop.
-        editor.LostFocus += (_, e) =>
-        {
-            if (e.NewFocusedElement is not Visual next || ReferenceEquals(next, editor)) return;
-            if (next.GetLogicalAncestors().Any(ancestor
-                    => ReferenceEquals(ancestor, bar) || ReferenceEquals(ancestor, body))) return;
-            Close();
-        };
     }
 
     /// <summary>
