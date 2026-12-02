@@ -82,6 +82,17 @@ public partial class ChatPanel
     private int _virtualRealizations;
     private long _transcriptGeneration;
     private TranscriptSnapshot? _virtualSnapshot;
+    private (string Session, int SourceIndex)? _pendingTurnJump;
+
+    internal void ScrollToTurn(string conversationId, int sourceIndex)
+    {
+        if (string.IsNullOrEmpty(conversationId) || sourceIndex < 0) return;
+        _pendingTurnJump = (conversationId, sourceIndex);
+        if (_renderedConversationId == conversationId)
+        {
+            ApplyPendingTurnJump();
+        }
+    }
 
     private void InitializeVirtualTranscript()
     {
@@ -381,8 +392,9 @@ public partial class ChatPanel
         if (_chat is null) return;
         var conversation = _chat.ActiveConversation;
         var switched = _renderedConversationId != conversation?.Id;
-        var anchor = switched ? null : CaptureTranscriptAnchor();
-        var following = switched || _stickToBottom;
+        var hasPendingJump = _pendingTurnJump is { } pendingJump && pendingJump.Session == conversation?.Id;
+        var anchor = switched || hasPendingJump ? null : CaptureTranscriptAnchor();
+        var following = !hasPendingJump && (switched || _stickToBottom);
         if (switched)
         {
             if (_heldItems is not null)
@@ -390,7 +402,7 @@ public partial class ChatPanel
                 _discardTranscriptDrag = true;
                 EndTranscriptThumbDrag(restorePosition: false, flush: false);
             }
-            _pendingTailFollow = true;
+            _pendingTailFollow = !hasPendingJump;
             _tailFollowMisses = 0;
             _repairFailures = 0;
             _lastReadingOrdinal = -1;
@@ -507,7 +519,8 @@ public partial class ChatPanel
         }
         EmptyState.IsVisible = conversation is null || items.Count == 0;
         _stickToBottom = following;
-        if (following) ScrollToEndIfSticky();
+        if (hasPendingJump) ApplyPendingTurnJump();
+        else if (following) ScrollToEndIfSticky();
         else RestoreTranscriptAnchor(anchor);
         // A reconcile that removed every realized row (a compaction, a fold, a streaming tail swap) leaves the
         // viewport uncovered until something asks for a layout. Ask here, once per render, rather than waiting
@@ -655,4 +668,61 @@ public partial class ChatPanel
         Dispatcher.UIThread.Post(AlignBottom, DispatcherPriority.Loaded);
     }
 
+    private void ApplyPendingTurnJump()
+    {
+        if (_pendingTurnJump is not { } target || target.Session != _renderedConversationId) return;
+        _pendingTurnJump = null;
+        if (_transcriptItems.Count == 0) return;
+
+        VirtualTranscriptItem? match = null;
+        foreach (var item in _transcriptItems)
+        {
+            if (item.Source == target.SourceIndex && item.Kind == "message")
+            {
+                match = item;
+                break;
+            }
+        }
+        match ??= _transcriptItems.FirstOrDefault(item => item.Source == target.SourceIndex);
+        match ??= _transcriptItems.FirstOrDefault(item =>
+            item.Kind == "group" && item.GroupTurns?.Any(turn => turn.Index == target.SourceIndex) == true);
+        match ??= _transcriptItems
+            .Where(item => item.Source >= 0)
+            .OrderBy(item => Math.Abs(item.Source - target.SourceIndex))
+            .FirstOrDefault();
+        if (match is null) return;
+
+        _stickToBottom = false;
+        _pendingTailFollow = false;
+        var generation = ++_transcriptGeneration;
+        var targetKey = match.Key;
+        var targetOrdinal = match.Ordinal;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (generation != _transcriptGeneration || _renderedConversationId != target.Session
+                || targetOrdinal < 0 || targetOrdinal >= _transcriptItems.Count) return;
+
+            _lastReadingOrdinal = targetOrdinal;
+            _repairFailures = 0;
+            _programmaticScroll = true;
+            try
+            {
+                MessageFlow.ScrollIntoView(targetOrdinal);
+                MessageFlow.UpdateLayout();
+                if (_realizedTranscript.TryGetValue(targetKey, out var row)
+                    && row.Host.TranslatePoint(default, MessageScroller) is { } point)
+                {
+                    var desiredTop = Math.Min(96, MessageScroller.Viewport.Height * 0.22);
+                    MessageScroller.Offset = MessageScroller.Offset.WithY(
+                        Math.Max(0, MessageScroller.Offset.Y + point.Y - desiredTop));
+                }
+            }
+            finally
+            {
+                _programmaticScroll = false;
+            }
+            UpdateScrollAffordance();
+        }, DispatcherPriority.Loaded);
+    }
 }

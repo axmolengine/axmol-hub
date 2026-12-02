@@ -1611,6 +1611,8 @@ public partial class MainWindow : Window
         CloseSettings(restoreFocus: false);
         CloseNewWorkspace(restoreFocus: false);
         CloseGlobalSearch(restoreFocus: false);
+        _recentWorkspaceFiles.Clear();
+        _paletteFileCatalog = null;
         _settings = null;
 
         // Old pages hold the old workspace and must be dropped wholesale; the next NavigateTo will

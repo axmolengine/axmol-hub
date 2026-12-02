@@ -132,6 +132,16 @@ public sealed partial class ChatWorkspace : IDisposable
     /// </summary>
     public IReadOnlyList<ConversationSummary> ArchivedConversations { get => _sessions.ArchivedConversations; }
 
+    public Task WarmSearchIndexAsync(CancellationToken cancellationToken = default)
+        => _sessions.WarmSearchIndexAsync(cancellationToken);
+
+    public Task<IReadOnlyList<ConversationContentMatch>> SearchConversationContentAsync(
+        string query,
+        IReadOnlySet<string>? excludeIds = null,
+        int maxResults = 24,
+        CancellationToken cancellationToken = default)
+        => _sessions.SearchConversationContentAsync(query, excludeIds, maxResults, cancellationToken);
+
     public bool SelectMode(string mode) => _sessions.SelectMode(mode);
     /// <summary>Whether the assistant may ask the user to resolve a choice, shared across conversations.</summary>
     public bool ActiveAskUserEnabled { get => _sessions.ActiveAskUserEnabled; }

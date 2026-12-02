@@ -174,8 +174,16 @@ internal static class AiSessionsChecks
         if (!escaped && File.Exists(Path.Combine(root, "evil.json")))
             throw new Exception("Conversation id escaped the sessions directory.");
         Console.WriteLine("PASS: ConversationStore sanitizes ids (no path traversal).");
-        // Deletion removes both the file and the index entry.
+        // A second reader still has this transcript in memory when another instance deletes it.
+        var searchReader = new ConversationSearchIndex(root, store);
+        await searchReader.WarmAsync(store.List());
+        var cacheFile = Path.Combine(root, "ai", "search-index.bin");
+        var marker = Encoding.UTF8.GetBytes(conversation.Messages[1].Text);
+        bool CacheContainsDeletedText() => File.Exists(cacheFile) && File.ReadAllBytes(cacheFile).AsSpan().IndexOf(marker) >= 0;
+        if (!CacheContainsDeletedText()) throw new Exception("Search retention fixture was not cached.");
         store.Delete(conversation.Id);
+        if (!new ConversationSearchIndex(root, store).Remove(conversation.Id) || CacheContainsDeletedText())
+            throw new Exception("Deleted transcript text survived in the search cache.");
         if (store.Load(conversation.Id)is not null)
             throw new Exception("Deleted conversation still loads.");
         if (store.List().Any(summary => summary.Id == conversation.Id))
@@ -187,6 +195,9 @@ internal static class AiSessionsChecks
         older.UpdatedAt = DateTimeOffset.Now.AddHours(-1);
         older.EngagedAt = older.UpdatedAt;
         store.Save(older);
+        // The set of live IDs changed, but its size did not. Publishing from the old reader must stay safe.
+        await searchReader.WarmAsync(store.List());
+        if (CacheContainsDeletedText()) throw new Exception("A second search index restored deleted text.");
         var newer = Conversation.Create("orcarouter");
         newer.Append(ChatTurn.User("newer"));
         store.Save(newer);

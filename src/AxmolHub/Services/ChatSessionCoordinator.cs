@@ -13,7 +13,9 @@ internal sealed partial class ChatSessionCoordinator
     internal ChatSessionCoordinator(string dataRoot)
     {
         _dataRoot = dataRoot;
-        _sessions = new ConversationRegistry(new ConversationStore(dataRoot));
+        var store = new ConversationStore(dataRoot);
+        _sessions = new ConversationRegistry(store);
+        _searchIndex = new ConversationSearchIndex(dataRoot, store);
         foreach (var summary in _sessions.List().Where(summary => summary.SpawnedState is SpawnedSessionStates.Queued or SpawnedSessionStates.Running))
             _sessions.TryUpdate(summary.Id, child => child.SpawnedState = SpawnedSessionStates.Interrupted);
         _workspaces = new WorkspaceStore(dataRoot);
@@ -22,6 +24,7 @@ internal sealed partial class ChatSessionCoordinator
 
     private readonly string _dataRoot;
     private readonly ConversationRegistry _sessions;
+    private readonly ConversationSearchIndex _searchIndex;
     internal ConversationRegistry Registry => _sessions;
     internal Conversation? Active => _active;
     internal string? SelectedApprovalMode { get => _selectedApprovalMode; set => _selectedApprovalMode = value; }
@@ -53,6 +56,27 @@ internal sealed partial class ChatSessionCoordinator
         => [.. _sessions.List().Where(summary => IsListed(summary) && !summary.Archived)];
     internal IReadOnlyList<ConversationSummary> ArchivedConversations
         => [.. _sessions.List().Where(summary => summary.Archived)];
+
+    internal Task WarmSearchIndexAsync(CancellationToken cancellationToken = default)
+        => _searchIndex.WarmAsync(AllSearchableSummaries(), cancellationToken);
+
+    internal Task<IReadOnlyList<ConversationContentMatch>> SearchConversationContentAsync(
+        string query,
+        IReadOnlySet<string>? excludeIds = null,
+        int maxResults = 24,
+        CancellationToken cancellationToken = default)
+        => _searchIndex.SearchAsync(query, AllSearchableSummaries(), excludeIds, maxResults, cancellationToken);
+
+    private IReadOnlyList<ConversationSummary> AllSearchableSummaries()
+    {
+        var active = Conversations;
+        var archived = ArchivedConversations;
+        if (archived.Count == 0) return active;
+        var combined = new List<ConversationSummary>(active.Count + archived.Count);
+        combined.AddRange(active);
+        combined.AddRange(archived);
+        return combined;
+    }
 
     internal bool SelectMode(string mode)
     {
@@ -705,6 +729,8 @@ internal sealed partial class ChatSessionCoordinator
 
     private void CompleteConversationDeletion(string id)
     {
+        if (!_searchIndex.Remove(id))
+            Execution.LogProvider?.Invoke()?.Write("Session deleted, but search cache cleanup failed. The next search will retry.");
         var referenced = new HashSet<string>(StringComparer.Ordinal);
         var liveConversations = new HashSet<string>(StringComparer.Ordinal);
         foreach (var summary in _sessions.List())

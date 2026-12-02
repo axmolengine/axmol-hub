@@ -4,21 +4,76 @@
              x:Class="AxmolHub.GlobalSearchView"
              ClipToBounds="True">
   <UserControl.Styles>
+    <Style Selector="Button.scope-pill">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="Height" Value="26" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="Padding" Value="10,0,8,0" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="Frame"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter Name="PART_ContentPresenter"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalContentAlignment="Center"
+                              VerticalContentAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.scope-pill TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+    </Style>
+    <Style Selector="Button.scope-pill:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+    </Style>
+    <Style Selector="Button.scope-pill:pointerover /template/ Border#Frame">
+      <Setter Property="Opacity" Value="1" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.scope-pill:pointerover TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <Style Selector="Button.scope-pill:pointerover Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+
     <Style Selector="TextBox#SearchBox">
       <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="FontSize" Value="14" />
-      <Setter Property="Padding" Value="16,13" />
-      <Setter Property="MinHeight" Value="46" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="Padding" Value="8,0,14,0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Height" Value="46" />
+      <Setter Property="VerticalAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
     </Style>
-    <Style Selector="TextBox#SearchBox:pointerover /template/ Border#PART_BorderElement">
+    <Style Selector="TextBox#SearchBox:pointerover /template/ Border#Frame">
       <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
     </Style>
-    <Style Selector="TextBox#SearchBox:focus /template/ Border#PART_BorderElement">
+    <Style Selector="TextBox#SearchBox:focus /template/ Border#Frame">
       <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
     </Style>
 
@@ -77,6 +132,10 @@
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
+    <Style Selector="Button.palette-row TextBlock.palette-snippet">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
+    </Style>
     <Style Selector="Button.palette-row Path.palette-icon">
       <Setter Property="Fill" Value="Transparent" />
       <Setter Property="Stroke" Value="{DynamicResource Hub.TextSecondary}" />
@@ -91,9 +150,20 @@
 
   <Grid RowDefinitions="Auto,*" ClipToBounds="True">
     <Border Grid.Row="0" BorderBrush="{DynamicResource Hub.BorderSubtle}" BorderThickness="0,0,0,1">
-      <TextBox x:Name="SearchBox"
-               PlaceholderText="{DynamicResource GlobalSearchPlaceholder}"
-               PlaceholderForeground="{DynamicResource Hub.TextTertiary}" />
+      <Grid ColumnDefinitions="Auto,*" Height="46" Margin="12,0,0,0">
+        <Button x:Name="ScopePillButton" Grid.Column="0" Classes="scope-pill" Margin="0,0,2,0">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <TextBlock x:Name="ScopePillLabel" VerticalAlignment="Center" />
+            <Path Data="{StaticResource Hub.Icon.Caret}" Width="8" Height="4.5" Stretch="Uniform"
+                  Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
+                  StrokeThickness="1.4" StrokeLineCap="Round" StrokeJoin="Round"
+                  VerticalAlignment="Center" Margin="0,1,0,0" />
+          </StackPanel>
+        </Button>
+        <TextBox x:Name="SearchBox" Grid.Column="1"
+                 PlaceholderText="{DynamicResource GlobalSearchPlaceholder}"
+                 PlaceholderForeground="{DynamicResource Hub.TextTertiary}" />
+      </Grid>
     </Border>
 
     <Grid Grid.Row="1" ClipToBounds="True">
@@ -108,6 +178,8 @@
                  IsVisible="False"
                  HorizontalAlignment="Center"
                  VerticalAlignment="Center"
+                 TextWrapping="Wrap"
+                 TextAlignment="Center"
                  Margin="24" />
     </Grid>
   </Grid>

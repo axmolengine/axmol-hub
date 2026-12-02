@@ -26,6 +26,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
         internal string? Root { get; } = root;
         internal WorkspaceFileTree Tree { get; } = tree;
         internal List<Document> Documents { get; } = [];
+        internal List<string> RecentFiles { get; } = [];
         internal List<WorkspaceBrowserView> Browsers { get; } = [];
         internal HashSet<string> Tools { get; } = ["plan", "repo"];
         internal string? Selected { get; set; } = "plan";
@@ -315,6 +316,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
             }
         }
         _state.Selected = existing.Path;
+        RecordRecent(_state, existing.Path);
         if (!_state.ManuallyHidden && Bounds.Width >= 640) _state.TreeVisible = true;
         _state.Tree.Reveal(path);
         Render();
@@ -346,10 +348,49 @@ internal sealed class WorkspaceView : Grid, IDisposable
     {
         if (_state?.Documents.Find(document => WorkspaceFileTree.WorkspacePathComparer.Equals(document.Path, path)) is not { } document) return false;
         _state.Selected = document.Path;
+        RecordRecent(_state, document.Path);
         _state.Tree.Reveal(document.Path);
         Render();
         OpenRequested?.Invoke();
         return true;
+    }
+
+    internal IReadOnlyList<string> GetRecentFilePaths(string root)
+    {
+        var key = Path.GetFullPath(Path.TrimEndingDirectorySeparator(root));
+        if (!_states.TryGetValue(key, out var state)) return [];
+        var result = new List<string>(state.RecentFiles.Count + state.Documents.Count);
+        foreach (var path in state.RecentFiles)
+        {
+            if (!result.Contains(path, WorkspaceFileTree.WorkspacePathComparer)) result.Add(path);
+        }
+        foreach (var doc in state.Documents)
+        {
+            if (!result.Contains(doc.Path, WorkspaceFileTree.WorkspacePathComparer)) result.Add(doc.Path);
+        }
+        return result;
+    }
+
+    internal void RecordRecentFile(string root, string path)
+    {
+        var key = Path.GetFullPath(Path.TrimEndingDirectorySeparator(root));
+        if (_states.TryGetValue(key, out var state)) RecordRecent(state, path);
+    }
+
+    internal Task<IReadOnlyList<WorkspaceDirectoryEntry>>? TryGetCatalogFilesAsync(string root, CancellationToken cancellationToken)
+    {
+        var key = Path.GetFullPath(Path.TrimEndingDirectorySeparator(root));
+        if (_states.TryGetValue(key, out var state))
+            return state.Tree.GetFilesSnapshotAsync(cancellationToken);
+        return null;
+    }
+
+    private static void RecordRecent(State state, string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        state.RecentFiles.RemoveAll(existing => WorkspaceFileTree.WorkspacePathComparer.Equals(existing, path));
+        state.RecentFiles.Insert(0, path);
+        if (state.RecentFiles.Count > 30) state.RecentFiles.RemoveRange(30, state.RecentFiles.Count - 30);
     }
 
     internal void GoToPosition(string path, int? line, int? column)

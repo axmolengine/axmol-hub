@@ -134,9 +134,12 @@ public sealed class StateStore(string root, string? indexRoot = null)
         return store;
     }
 
-    internal IDisposable LockIndex()
+    internal IDisposable LockIndex() => LockFile(StatePath);
+
+    // Use the target file's identity so unrelated state files do not block each other.
+    internal static IDisposable LockFile(string absolutePath)
     {
-        var identity = OperatingSystem.IsWindows() ? StatePath.ToUpperInvariant() : StatePath;
+        var identity = OperatingSystem.IsWindows() ? absolutePath.ToUpperInvariant() : absolutePath;
         var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity)));
         var gate = new Mutex(false, "AxmolHubState-" + key);
         try

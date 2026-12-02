@@ -26,7 +26,7 @@ public partial class MainWindow
 
     private void InitializeGlobalSearch()
     {
-        GlobalSearchButton.Click += (_, _) => ToggleGlobalSearch();
+        GlobalSearchButton.Click += (_, _) => ToggleGlobalSearch(GlobalSearchScope.All);
         GlobalSearchScrim.PointerPressed += (_, e) =>
         {
             CloseGlobalSearch();
@@ -55,7 +55,7 @@ public partial class MainWindow
         _globalSearch?.Refresh();
     }
 
-    internal void OpenGlobalSearch()
+    internal void OpenGlobalSearch(GlobalSearchScope initialScope = GlobalSearchScope.All)
     {
         // Do not discard an active workspace-picker or clone-repository form, confirmation dialog, or lightbox.
         if (_relocatingData
@@ -67,7 +67,7 @@ public partial class MainWindow
         }
         if (GlobalSearchOverlayHost.IsVisible)
         {
-            _globalSearch?.FocusInput();
+            _globalSearch?.SetScope(initialScope);
             return;
         }
 
@@ -76,8 +76,15 @@ public partial class MainWindow
             : FocusManager?.GetFocusedElement() as Control;
         CloseSettings(restoreFocus: false);
 
+        // Pre-warm the incremental conversation content index and active workspace file catalog
+        // in the background while the user is typing their first characters.
+        _ = WarmSearchSourcesAsync();
+
         _globalSearch = new GlobalSearchView(
-            QueryGlobalSearch,
+            initialScope,
+            QueryGlobalSearchSync,
+            QueryGlobalSearchAsync,
+            () => _chat.ActiveWorkspaceRoot,
             () => CloseGlobalSearch(restoreFocus: true),
             ExecuteGlobalSearchAction);
         GlobalSearchHost.Content = _globalSearch;
@@ -87,6 +94,18 @@ public partial class MainWindow
         FocusManager?.Focus(null);
         _globalSearch.FocusInput();
         Dispatcher.UIThread.Post(() => _globalSearch?.FocusInput(), DispatcherPriority.Loaded);
+    }
+
+    private async Task WarmSearchSourcesAsync()
+    {
+        try
+        {
+            await _chat.WarmSearchIndexAsync();
+        }
+        catch (Exception)
+        {
+            // Background warmup is best-effort; foreground searches handle errors independently.
+        }
     }
 
     private void ExecuteGlobalSearchAction(Action action)
@@ -107,6 +126,7 @@ public partial class MainWindow
     internal void CloseGlobalSearch(bool restoreFocus = true)
     {
         if (!GlobalSearchOverlayHost.IsVisible) return;
+        _globalSearch?.CancelPending();
         GlobalSearchOverlayHost.IsVisible = false;
         GlobalSearchHost.Content = null;
         _globalSearch = null;
@@ -120,24 +140,44 @@ public partial class MainWindow
         }
     }
 
-    private void ToggleGlobalSearch()
+    private void ToggleGlobalSearch(GlobalSearchScope targetScope = GlobalSearchScope.All)
     {
-        if (GlobalSearchOverlayHost.IsVisible) CloseGlobalSearch();
-        else OpenGlobalSearch();
+        if (GlobalSearchOverlayHost.IsVisible)
+        {
+            if (_globalSearch is not null && _globalSearch.Scope != targetScope)
+            {
+                _globalSearch.SetScope(targetScope);
+                return;
+            }
+            CloseGlobalSearch();
+        }
+        else
+        {
+            OpenGlobalSearch(targetScope);
+        }
     }
 
-    private IReadOnlyList<GlobalSearchGroup> QueryGlobalSearch(string query)
+    private GlobalSearchCatalog.Context BuildGlobalSearchContext()
     {
-        var context = new GlobalSearchCatalog.Context(
+        var activeRoot = _chat.ActiveWorkspaceRoot;
+        var recentFiles = activeRoot is { Length: > 0 }
+            ? GetRecentWorkspaceFiles(activeRoot)
+            : Array.Empty<string>();
+
+        return new GlobalSearchCatalog.Context(
             Chat: _chat,
             Workspace: _workspace,
             Preferences: _preferences,
             CurrentPageKey: _currentKey,
+            ActiveWorkspaceRoot: activeRoot,
+            RecentWorkspaceFiles: recentFiles,
             IsDarkTheme: ActualThemeVariant == ThemeVariant.Dark,
             CanToggleInspector: _currentKey == "Assistant",
             OpenConversation: OpenConversationFromGlobalSearch,
+            OpenConversationAtTurn: OpenConversationAtTurnFromGlobalSearch,
             OpenArchivedConversation: OpenArchivedConversation,
             OpenWorkspaceFolder: OpenWorkspaceWithFeedback,
+            OpenWorkspaceFileOrPreview: OpenWorkspaceFileOrPreview,
             StartNewConversation: StartNewConversationFromGlobal,
             PickWorkspaceFolder: () => _ = OpenWorkspaceFolderAsync(),
             OpenNewWorkspaceFromProjects: OpenNewWorkspace,
@@ -148,8 +188,82 @@ public partial class MainWindow
             ToggleSidebar: () => SetSidebarExpanded(!IsSidebarExpanded),
             ToggleInspector: ToggleInspectorColumn,
             CheckForUpdates: () => _ = CheckForUpdatesFromMenuAsync());
+    }
 
-        return GlobalSearchCatalog.Query(context, query);
+    private GlobalSearchSyncResult QueryGlobalSearchSync(
+        GlobalSearchScope scope,
+        string query,
+        int fileExpansionLevel)
+        => GlobalSearchCatalog.QuerySync(BuildGlobalSearchContext(), scope, query, fileExpansionLevel);
+
+    private async Task<GlobalSearchAsyncResult> QueryGlobalSearchAsync(
+        GlobalSearchScope scope,
+        string query,
+        GlobalSearchSyncResult syncResult,
+        int fileExpansionLevel,
+        Action expandFilesInPlace,
+        Action switchToFilesScopeInPlace,
+        CancellationToken cancellationToken)
+    {
+        var context = BuildGlobalSearchContext();
+        var contentLimit = scope == GlobalSearchScope.Chats ? 40 : 8;
+
+        Task<IReadOnlyList<ConversationContentMatch>>? contentTask = syncResult.NeedsContentSearch
+            ? _chat.SearchConversationContentAsync(query, syncResult.MatchedChatIds, contentLimit, cancellationToken)
+            : null;
+
+        Task<GlobalSearchCatalog.FileSearchPlan>? filePlanTask = null;
+        if (syncResult.NeedsFileSearch && context.ActiveWorkspaceRoot is { Length: > 0 } root)
+        {
+            var recentFiles = context.RecentWorkspaceFiles;
+            var catalogFilesTask = GetWorkspaceFilesForPaletteAsync(root, cancellationToken);
+            // Run relative-path computation and fuzzy ranking off the UI thread with full cancellation support.
+            filePlanTask = RankWorkspaceFilesAsync(
+                catalogFilesTask, scope, root, query, recentFiles, fileExpansionLevel, cancellationToken);
+        }
+
+        if (contentTask is not null && filePlanTask is not null)
+        {
+            await Task.WhenAll(contentTask, filePlanTask);
+        }
+
+        GlobalSearchGroup? contentGroup = null;
+        if (contentTask is not null)
+        {
+            var matches = await contentTask;
+            contentGroup = GlobalSearchCatalog.BuildContentGroup(context, matches);
+        }
+
+        IReadOnlyList<GlobalSearchGroup> fileGroups = [];
+        string? footerHint = null;
+        if (filePlanTask is not null)
+        {
+            var plan = await filePlanTask;
+            (fileGroups, footerHint) = GlobalSearchCatalog.BuildFileGroups(
+                context,
+                scope,
+                plan,
+                expandFilesInPlace,
+                switchToFilesScopeInPlace);
+        }
+
+        return new GlobalSearchAsyncResult(contentGroup, fileGroups, footerHint);
+    }
+
+    private static async Task<GlobalSearchCatalog.FileSearchPlan> RankWorkspaceFilesAsync(
+        Task<IReadOnlyList<WorkspaceDirectoryEntry>> filesTask,
+        GlobalSearchScope scope,
+        string root,
+        string query,
+        IReadOnlyList<string> recentFiles,
+        int fileExpansionLevel,
+        CancellationToken cancellationToken)
+    {
+        var allFiles = await filesTask.ConfigureAwait(false);
+        return await Task.Run(
+            () => GlobalSearchCatalog.ComputeFileSearch(
+                scope, root, query, recentFiles, allFiles, fileExpansionLevel, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
     }
 
     private void RevealAssistantChat()
@@ -162,6 +276,22 @@ public partial class MainWindow
     private void OpenConversationFromGlobalSearch(string conversationId)
     {
         RevealAssistantChat();
+        _chat.OpenConversation(conversationId);
+    }
+
+    private void OpenConversationAtTurnFromGlobalSearch(string conversationId, int turnSourceIndex, bool isArchived)
+    {
+        RevealAssistantChat();
+        if (_chat.ActiveConversation?.Id == conversationId)
+        {
+            // Already viewing this conversation: scroll directly without calling OpenConversation(),
+            // which would trigger a redundant RenderMessages() and restore the old viewport anchor.
+            _chatPanel?.ScrollToTurn(conversationId, turnSourceIndex);
+            return;
+        }
+        // Register the pending jump before OpenConversation triggers RenderMessages so switching conversations
+        // lands directly on the matched turn instead of briefly following the tail.
+        _chatPanel?.ScrollToTurn(conversationId, turnSourceIndex);
         _chat.OpenConversation(conversationId);
     }
 
@@ -186,6 +316,7 @@ public partial class MainWindow
         {
             if (e.Key == Key.Escape)
             {
+                if (_globalSearch?.HasOpenDropDown == true) return;
                 CloseGlobalSearch();
                 e.Handled = true;
                 return;
@@ -193,7 +324,7 @@ public partial class MainWindow
 
             if (e.Key == Key.Tab)
             {
-                _globalSearch?.FocusInput();
+                _globalSearch?.CycleScope(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : +1);
                 e.Handled = true;
                 return;
             }
@@ -209,7 +340,15 @@ public partial class MainWindow
             case Key.K:
                 if (!NewWorkspaceOverlayHost.IsVisible)
                 {
-                    ToggleGlobalSearch();
+                    ToggleGlobalSearch(GlobalSearchScope.All);
+                    e.Handled = true;
+                }
+                break;
+
+            case Key.P:
+                if (!NewWorkspaceOverlayHost.IsVisible)
+                {
+                    ToggleGlobalSearch(GlobalSearchScope.Files);
                     e.Handled = true;
                 }
                 break;

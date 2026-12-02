@@ -35,6 +35,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
     private string? _browseSelected;
     private bool _searching;
     private bool _active;
+    private bool _disposed;
     private int _generation;
 
     internal static StringComparer WorkspacePathComparer => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
@@ -194,6 +195,31 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
     {
         InvalidateCatalog();
         return RefreshRowsAsync();
+    }
+
+    internal async Task<IReadOnlyList<WorkspaceDirectoryEntry>> GetFilesSnapshotAsync(CancellationToken cancellationToken)
+    {
+        if (_root is not { Length: > 0 }) return [];
+        // A watcher invalidates the catalog, not the palette query. Retry just this source once;
+        // under sustained churn an empty file group still lets the query publish its message hits.
+        for (var attempt = 0; attempt < 2 && !_disposed; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureSearchWatcher();
+            var loading = CatalogAsync();
+            var lifetime = _catalogCancellation!.Token;
+            try
+            {
+                var catalog = await loading.WaitAsync(cancellationToken);
+                lifetime.ThrowIfCancellationRequested();
+                if (catalog.Error is not null) return [];
+                var files = await catalog.FilesAsync(lifetime).WaitAsync(cancellationToken);
+                lifetime.ThrowIfCancellationRequested();
+                return files;
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
+        }
+        return [];
     }
 
     private async Task RefreshRowsAsync()
@@ -379,7 +405,13 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
     }
     private void QueueRefresh() => Dispatcher.UIThread.Post(() =>
     {
-        if (!_active) return;
+        if (!_active)
+        {
+            // Separate catalog invalidation from visible tree repainting so the command palette
+            // always sees newly created, deleted, or renamed files even while the tree pane is closed.
+            InvalidateCatalog();
+            return;
+        }
         _refreshTimer.Stop();
         _refreshTimer.Start();
     });
@@ -564,7 +596,17 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         foreach (var watcher in _watchers.Values) watcher.Dispose();
         _watchers.Clear();
     }
-    public void Dispose() { SetActive(false); StopWatchers(); }
+    public void Dispose()
+    {
+        _disposed = true;
+        if (_active) SetActive(false);
+        else
+        {
+            // A palette snapshot can also own a catalog and watcher on an inactive tree.
+            InvalidateCatalog();
+            StopWatchers();
+        }
+    }
     internal Button CloseButtonForCheck => _close;
     internal TextBox FilterForCheck => _filter;
     internal string? SelectedForCheck => _selected;

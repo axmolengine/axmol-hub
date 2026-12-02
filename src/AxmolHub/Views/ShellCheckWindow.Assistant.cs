@@ -900,12 +900,21 @@ internal sealed class ShellAssistantChecks
         Check(searchChatItems.Any(item => item.Id == "chat:" + saved.Id)
               && !searchChatItems.Any(item => item.Title == HubStrings.Get("NewConversation")),
             "全局搜索按会话标题过滤对话结果（实际 " + string.Join(" / ", searchChatItems.Select(x => x.Title)) + "）");
-        Check(shell.GlobalSearchViewForCheck.ExecuteById("chat:" + saved.Id)
+        // Verify asynchronous full-text message search matches body text absent from the title.
+        shell.GlobalSearchViewForCheck.SetQuery(scriptedReply);
+        await shell.GlobalSearchViewForCheck.PendingAsyncSearchForCheck;
+        Dispatcher.UIThread.RunJobs();
+        var bodyMatch = shell.GlobalSearchViewForCheck.VisibleItems
+            .FirstOrDefault(item => item.Group == GlobalSearchGroupKind.Messages && item.Id.StartsWith("msg:" + saved.Id + ":", StringComparison.Ordinal));
+        Check(bodyMatch is not null
+              && !string.IsNullOrWhiteSpace(bodyMatch.Snippet)
+              && bodyMatch.SnippetHighlights is { Count: > 0 }
+              && shell.GlobalSearchViewForCheck.ExecuteById(bodyMatch.Id)
               && !shell.GlobalSearchOverlayVisibleForCheck
               && shell.Chat.ActiveConversation?.Id == saved.Id
               && panel.SelectedModelText.Contains(checkModel, StringComparison.Ordinal)
               && panel.BubbleCount == 2,
-            "从全局搜索切回历史会话后恢复原消息流及其 provider/model");
+            "全局搜索按会话正文命中并高亮摘要，选中后切回历史会话恢复原消息流");
 
         // Deleting the active conversation clears the transcript but leaves other sessions in history.
         shell.Chat.DeleteConversation(saved!.Id);

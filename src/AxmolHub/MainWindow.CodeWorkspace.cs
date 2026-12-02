@@ -7,6 +7,12 @@ namespace AxmolHub;
 public partial class MainWindow
 {
     private WorkspaceView? _workspaceView;
+    private readonly Dictionary<string, List<string>> _recentWorkspaceFiles = new(StringComparer.Ordinal);
+    private (string CanonicalRoot, string ScopeKey, Task<WorkspaceFileCatalog> CatalogTask, DateTime BuiltUtc)? _paletteFileCatalog;
+
+    private static readonly HashSet<string> PreviewableImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+        { ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico" };
+    private const long MaxWorkspacePreviewImageBytes = 32 * 1024 * 1024;
 
     internal bool WorkspaceHasDirtyBuffers => _workspaceView?.HasDirtyBuffers == true;
     internal bool WorkspaceDocumentVisibleForCheck => _workspaceView?.DocumentSelectedForCheck == true;
@@ -25,9 +31,7 @@ public partial class MainWindow
             _workspaceView.ToolRequested += tab => _inspectorTab = tab;
             _workspaceView.FileRequested += path =>
             {
-                var id = _chat.ActiveConversation?.Id ?? "";
-                var root = _chat.ActiveWorkspaceRoot;
-                var error = CodeFileWindow.ShowEditor(this, path, () => _chat.EditorScopeFor(id, root), RefreshInspector);
+                var error = OpenWorkspaceFile(path);
                 if (error is not null) _ = HubDialog.ShowAsync(this, HubStrings.Get("WorkspaceFiles"), HubStrings.Get(error));
             };
             _workspaceView.OpenRequested += ShowWorkspace;
@@ -71,7 +75,127 @@ public partial class MainWindow
     {
         var id = _chat.ActiveConversation?.Id ?? "";
         var root = _chat.ActiveWorkspaceRoot;
-        return CodeFileWindow.ShowEditor(this, path, () => _chat.EditorScopeFor(id, root), RefreshInspector);
+        var error = CodeFileWindow.ShowEditor(this, path, () => _chat.EditorScopeFor(id, root), RefreshInspector);
+        if (error is null && root is { Length: > 0 }) RecordWorkspaceRecentFile(root, path);
+        return error;
+    }
+
+    internal static bool IsPreviewableImagePath(string path)
+        => PreviewableImageExtensions.Contains(Path.GetExtension(path));
+
+    private void RecordWorkspaceRecentFile(string root, string path)
+    {
+        var canonical = WorkspacePaths.CanonicalRoot(root) ?? root;
+        if (!_recentWorkspaceFiles.TryGetValue(canonical, out var list))
+            list = _recentWorkspaceFiles[canonical] = [];
+        list.RemoveAll(existing => WorkspaceFileTree.WorkspacePathComparer.Equals(existing, path));
+        list.Insert(0, path);
+        if (list.Count > 30) list.RemoveRange(30, list.Count - 30);
+        _workspaceView?.RecordRecentFile(root, path);
+    }
+
+    internal IReadOnlyList<string> GetRecentWorkspaceFiles(string root)
+    {
+        var result = new List<string>();
+        var canonical = WorkspacePaths.CanonicalRoot(root) ?? root;
+        if (_recentWorkspaceFiles.TryGetValue(canonical, out var remembered))
+        {
+            foreach (var path in remembered)
+            {
+                if (File.Exists(path) && !result.Contains(path, WorkspaceFileTree.WorkspacePathComparer))
+                    result.Add(path);
+            }
+        }
+        if (_workspaceView is not null)
+        {
+            foreach (var path in _workspaceView.GetRecentFilePaths(root))
+            {
+                if (File.Exists(path) && !result.Contains(path, WorkspaceFileTree.WorkspacePathComparer))
+                    result.Add(path);
+            }
+        }
+        return result;
+    }
+
+    internal async Task<IReadOnlyList<WorkspaceDirectoryEntry>> GetWorkspaceFilesForPaletteAsync(
+        string root, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(root)) return [];
+        if (_workspaceView?.TryGetCatalogFilesAsync(root, cancellationToken) is { } sharedTask)
+            return await sharedTask;
+
+        var id = _chat.ActiveConversation?.Id ?? "";
+        var scope = _chat.EditorScopeFor(id, root);
+        var canonical = WorkspacePaths.CanonicalRoot(root) ?? root;
+        var scopeKey = System.Text.Json.JsonSerializer.Serialize(new { scope.Sandbox, scope.Guards });
+        var now = DateTime.UtcNow;
+
+        Task<WorkspaceFileCatalog> catalogTask;
+        if (_paletteFileCatalog is { } cached
+            && string.Equals(cached.CanonicalRoot, canonical, StringComparison.Ordinal)
+            && string.Equals(cached.ScopeKey, scopeKey, StringComparison.Ordinal)
+            && !cached.CatalogTask.IsFaulted
+            && !cached.CatalogTask.IsCanceled
+            && now - cached.BuiltUtc < TimeSpan.FromSeconds(20))
+        {
+            catalogTask = cached.CatalogTask;
+        }
+        else
+        {
+            catalogTask = Task.Run(() => WorkspaceFileCatalog.CreateAsync(scope, root, CancellationToken.None));
+            _paletteFileCatalog = (canonical, scopeKey, catalogTask, now);
+        }
+
+        var catalog = await catalogTask.WaitAsync(cancellationToken);
+        if (catalog.Error is not null) return [];
+        return await catalog.FilesAsync(CancellationToken.None).WaitAsync(cancellationToken);
+    }
+
+    internal void OpenWorkspaceFileOrPreview(string path)
+    {
+        var id = _chat.ActiveConversation?.Id ?? "";
+        var root = _chat.ActiveWorkspaceRoot;
+        var scope = _chat.EditorScopeFor(id, root);
+        var read = WorkspacePaths.ResolveRead(scope.Sandbox, path, scope.Guards);
+        if (!read.IsAllowed || !File.Exists(read.Full))
+        {
+            ShowFeedback(UserFeedback.Warning(HubStrings.Get("InspectorOpenFileUnavailable"), "open-workspace-file"));
+            return;
+        }
+
+        if (IsPreviewableImagePath(read.Full))
+        {
+            try
+            {
+                var info = new FileInfo(read.Full);
+                if (info.Length <= 0 || info.Length > MaxWorkspacePreviewImageBytes)
+                {
+                    ShowFeedback(UserFeedback.Warning(HubStrings.Get("InspectorOpenFileUnavailable"), "open-workspace-file"));
+                    return;
+                }
+                var fullPath = read.Full;
+                if (root is { Length: > 0 }) RecordWorkspaceRecentFile(root, fullPath);
+                var picture = new PictureRef(
+                    fullPath,
+                    Path.GetFileName(fullPath),
+                    info.Length,
+                    () => File.Exists(fullPath) ? File.ReadAllBytes(fullPath) : null);
+                OpenPictureViewer([picture], 0);
+                return;
+            }
+            catch (Exception ex)
+            {
+                ShowFeedback(UserFeedback.Warning(ex.Message, "open-workspace-file"));
+                return;
+            }
+        }
+
+        NavigateTo("Assistant");
+        var error = OpenWorkspaceFile(read.Full);
+        if (error is not null)
+        {
+            ShowFeedback(UserFeedback.Warning(HubStrings.Get(error), "open-workspace-file"));
+        }
     }
 
     internal bool SelectWorkspaceDocument(string path)

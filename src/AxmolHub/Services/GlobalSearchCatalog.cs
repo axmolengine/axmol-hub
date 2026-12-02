@@ -3,9 +3,19 @@ using AxmolHub.Core;
 
 namespace AxmolHub;
 
+internal enum GlobalSearchScope
+{
+    All,
+    Files,
+    Chats,
+}
+
 internal enum GlobalSearchGroupKind
 {
     Chats,
+    Messages,
+    RecentFiles,
+    Files,
     Settings,
     Workspaces,
     Suggestions,
@@ -31,35 +41,69 @@ internal sealed record GlobalSearchItem(
     string[] Keywords,
     bool ShowWhenEmpty,
     int BasePriority,
-    Action Execute);
+    Action Execute,
+    string? Snippet = null,
+    IReadOnlyList<TextMatchSpan>? SnippetHighlights = null,
+    bool KeepOpenOnExecute = false);
 
 internal sealed record GlobalSearchGroup(
     GlobalSearchGroupKind Kind,
     string Label,
     IReadOnlyList<GlobalSearchItem> Items);
 
+internal sealed record GlobalSearchSyncResult(
+    IReadOnlyList<GlobalSearchGroup> Groups,
+    IReadOnlySet<string> MatchedChatIds,
+    bool NeedsContentSearch,
+    bool NeedsFileSearch,
+    string? BannerHint,
+    string? EmptyHintOverride);
+
 /// <summary>
-/// Builds and ranks results for the shell-wide command palette and search overlay.
-/// Keeps matching pure and memory-only (no transcript disk reads) so keystrokes stay instant.
+/// Builds and ranks results for the shell-wide command palette and universal search overlay.
+/// Phase 1 (<see cref="QuerySync"/>) stays pure and memory-only so keystrokes render instantaneously;
+/// Phase 2 helpers format asynchronous conversation-content and workspace-file matches.
 /// </summary>
 internal static class GlobalSearchCatalog
 {
     private const int EmptyQueryChatLimit = 6;
+    private const int EmptyChatsScopeLimit = 20;
     private const int FilteredChatLimit = 30;
+    private const int FilteredChatsScopeLimit = 40;
+    private const int AllScopeFileLimit = 6;
+    private const int FilesPageBase = 50;
+    private const int FilesPageStep = 150;
+    private const int FilesHardCap = 500;
+    private const int RecentFilesEmptyLimit = 8;
     private const int FilteredSettingsLimit = 16;
     private const int FilteredWorkspacesLimit = 16;
     private const int FilteredSuggestionsLimit = 16;
+
+    internal sealed record FileSearchPlan(
+        IReadOnlyList<WorkspaceRankedFileMatch> RecentMatches,
+        IReadOnlyList<WorkspaceRankedFileMatch> FileMatches,
+        int TotalRemainingCount,
+        int AppliedLimit,
+        bool CollapsedUnderRecent,
+        bool HitHardCap);
+
+    internal static int FileLimitForLevel(int expansionLevel)
+        => Math.Min(FilesHardCap, FilesPageBase + Math.Max(0, expansionLevel) * FilesPageStep);
 
     internal sealed record Context(
         ChatWorkspace Chat,
         HubWorkspace Workspace,
         HubPreferences Preferences,
         string CurrentPageKey,
+        string? ActiveWorkspaceRoot,
+        IReadOnlyList<string> RecentWorkspaceFiles,
         bool IsDarkTheme,
         bool CanToggleInspector,
         Action<string> OpenConversation,
+        Action<string, int, bool> OpenConversationAtTurn,
         Action<string> OpenArchivedConversation,
         Action<string> OpenWorkspaceFolder,
+        Action<string> OpenWorkspaceFileOrPreview,
         Action StartNewConversation,
         Action PickWorkspaceFolder,
         Action OpenNewWorkspaceFromProjects,
@@ -142,7 +186,29 @@ internal static class GlobalSearchCatalog
     internal static string PrimaryShortcut(string key)
         => OperatingSystem.IsMacOS() ? "⌘" + key : "Ctrl+" + key;
 
-    internal static IReadOnlyList<GlobalSearchGroup> Query(Context context, string rawQuery)
+    internal static string ScopeLabel(GlobalSearchScope scope) => scope switch
+    {
+        GlobalSearchScope.Files => HubStrings.Get("GlobalSearchScopeFiles"),
+        GlobalSearchScope.Chats => HubStrings.Get("GlobalSearchScopeChats"),
+        _ => HubStrings.Get("GlobalSearchScopeAll"),
+    };
+
+    internal static string PlaceholderFor(GlobalSearchScope scope, string? activeWorkspaceRoot) => scope switch
+    {
+        GlobalSearchScope.Files when !string.IsNullOrWhiteSpace(activeWorkspaceRoot)
+            => string.Format(CultureInfo.CurrentCulture,
+                HubStrings.Get("GlobalSearchPlaceholderFilesFormat"),
+                SessionGroupKey.LabelFor(activeWorkspaceRoot)),
+        GlobalSearchScope.Files => HubStrings.Get("GlobalSearchPlaceholderFilesNoWorkspace"),
+        GlobalSearchScope.Chats => HubStrings.Get("GlobalSearchPlaceholderChats"),
+        _ => HubStrings.Get("GlobalSearchPlaceholder"),
+    };
+
+    internal static GlobalSearchSyncResult QuerySync(
+        Context context,
+        GlobalSearchScope scope,
+        string rawQuery,
+        int fileExpansionLevel = 0)
     {
         var query = (rawQuery ?? "").Trim();
         var tokens = query.Length == 0
@@ -150,15 +216,130 @@ internal static class GlobalSearchCatalog
             : query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         var groups = new List<GlobalSearchGroup>(4);
+        var matchedChatIds = new HashSet<string>(StringComparer.Ordinal);
+        var hasWorkspace = !string.IsNullOrWhiteSpace(context.ActiveWorkspaceRoot);
 
-        var chats = FilterAndRank(BuildChatItems(context, includeArchived: tokens.Length > 0), tokens,
+        if (scope == GlobalSearchScope.Files)
+        {
+            if (!hasWorkspace)
+            {
+                var banner = HubStrings.Get("GlobalSearchNoWorkspaceForFiles");
+                var workspaces = BuildWorkspaceItems(context, showWhenEmpty: true);
+                var matchedWorkspaces = FilterAndRank(workspaces, tokens, tokens.Length == 0 ? 8 : FilteredWorkspacesLimit);
+                if (matchedWorkspaces.Count > 0)
+                {
+                    groups.Add(new GlobalSearchGroup(
+                        GlobalSearchGroupKind.Workspaces,
+                        HubStrings.Get("GlobalSearchGroupWorkspaces"),
+                        matchedWorkspaces));
+                }
+
+                if (NavigationViews.ShowsAssistant(context.Preferences.NavigationView))
+                {
+                    var navView = NavigationViews.Normalize(context.Preferences.NavigationView);
+                    var folderActions = new List<GlobalSearchItem>
+                    {
+                        new(
+                            Id: "action:open-folder",
+                            Group: GlobalSearchGroupKind.Suggestions,
+                            Visual: GlobalSearchVisualKind.Icon,
+                            IconKey: "Hub.Icon.Folder",
+                            Title: HubStrings.Get("GroupNewWorkspaceTip"),
+                            SecondaryText: null,
+                            ShortcutHint: PrimaryShortcut("O"),
+                            Keywords: ["open folder", "workspace", "folder", "打开文件夹", "工作区"],
+                            ShowWhenEmpty: true,
+                            BasePriority: 0,
+                            Execute: context.PickWorkspaceFolder),
+                    };
+                    if (navView == NavigationViews.WorkbenchPlus)
+                    {
+                        folderActions.Add(new GlobalSearchItem(
+                            Id: "action:add-from-projects",
+                            Group: GlobalSearchGroupKind.Suggestions,
+                            Visual: GlobalSearchVisualKind.Icon,
+                            IconKey: "Hub.Icon.Projects",
+                            Title: HubStrings.Get("GlobalSearchAddFromProjects"),
+                            SecondaryText: null,
+                            ShortcutHint: null,
+                            Keywords: ["add workspace", "project", "从项目添加", "工作区"],
+                            ShowWhenEmpty: true,
+                            BasePriority: 1,
+                            Execute: context.OpenNewWorkspaceFromProjects));
+                    }
+
+                    var matchedActions = FilterAndRank(folderActions, tokens, 4);
+                    if (matchedActions.Count > 0)
+                    {
+                        groups.Add(new GlobalSearchGroup(
+                            GlobalSearchGroupKind.Suggestions,
+                            HubStrings.Get("GlobalSearchGroupSuggestions"),
+                            matchedActions));
+                    }
+                }
+
+                return new GlobalSearchSyncResult(
+                    groups,
+                    matchedChatIds,
+                    NeedsContentSearch: false,
+                    NeedsFileSearch: false,
+                    BannerHint: banner,
+                    EmptyHintOverride: tokens.Length == 0 ? banner : null);
+            }
+
+            if (tokens.Length == 0 && context.RecentWorkspaceFiles.Count > 0)
+            {
+                var recentItems = BuildRecentFileItems(context, context.ActiveWorkspaceRoot!, fileExpansionLevel > 0 ? 30 : RecentFilesEmptyLimit);
+                if (recentItems.Count > 0)
+                {
+                    groups.Add(new GlobalSearchGroup(
+                        GlobalSearchGroupKind.RecentFiles,
+                        HubStrings.Get("GlobalSearchGroupRecentFiles"),
+                        recentItems));
+                }
+            }
+
+            return new GlobalSearchSyncResult(
+                groups,
+                matchedChatIds,
+                NeedsContentSearch: false,
+                NeedsFileSearch: true,
+                BannerHint: null,
+                EmptyHintOverride: null);
+        }
+
+        if (scope == GlobalSearchScope.Chats)
+        {
+            var chatLimit = tokens.Length == 0 ? EmptyChatsScopeLimit : FilteredChatsScopeLimit;
+            var chats = FilterAndRank(BuildChatItems(context, includeArchived: tokens.Length > 0), tokens, chatLimit);
+            if (chats.Count > 0)
+            {
+                groups.Add(new GlobalSearchGroup(
+                    GlobalSearchGroupKind.Chats,
+                    HubStrings.Get("GlobalSearchGroupChats"),
+                    chats));
+                CollectChatIds(chats, matchedChatIds);
+            }
+
+            return new GlobalSearchSyncResult(
+                groups,
+                matchedChatIds,
+                NeedsContentSearch: ConversationSearchIndex.ShouldSearchContent(query),
+                NeedsFileSearch: false,
+                BannerHint: null,
+                EmptyHintOverride: null);
+        }
+
+        // GlobalSearchScope.All
+        var allChats = FilterAndRank(BuildChatItems(context, includeArchived: tokens.Length > 0), tokens,
             tokens.Length == 0 ? EmptyQueryChatLimit : FilteredChatLimit);
-        if (chats.Count > 0)
+        if (allChats.Count > 0)
         {
             groups.Add(new GlobalSearchGroup(
                 GlobalSearchGroupKind.Chats,
                 HubStrings.Get("GlobalSearchGroupChats"),
-                chats));
+                allChats));
+            CollectChatIds(allChats, matchedChatIds);
         }
 
         if (tokens.Length == 0)
@@ -172,7 +353,13 @@ internal static class GlobalSearchCatalog
                     suggestions));
             }
 
-            return groups;
+            return new GlobalSearchSyncResult(
+                groups,
+                matchedChatIds,
+                NeedsContentSearch: false,
+                NeedsFileSearch: false,
+                BannerHint: null,
+                EmptyHintOverride: null);
         }
 
         var settings = FilterAndRank(BuildSettingItems(context), tokens, FilteredSettingsLimit);
@@ -184,13 +371,13 @@ internal static class GlobalSearchCatalog
                 settings));
         }
 
-        var workspaces = FilterAndRank(BuildWorkspaceItems(context), tokens, FilteredWorkspacesLimit);
-        if (workspaces.Count > 0)
+        var workspacesAll = FilterAndRank(BuildWorkspaceItems(context), tokens, FilteredWorkspacesLimit);
+        if (workspacesAll.Count > 0)
         {
             groups.Add(new GlobalSearchGroup(
                 GlobalSearchGroupKind.Workspaces,
                 HubStrings.Get("GlobalSearchGroupWorkspaces"),
-                workspaces));
+                workspacesAll));
         }
 
         var filteredSuggestions = FilterAndRank(BuildSuggestionItems(context), tokens, FilteredSuggestionsLimit);
@@ -202,7 +389,375 @@ internal static class GlobalSearchCatalog
                 filteredSuggestions));
         }
 
-        return groups;
+        return new GlobalSearchSyncResult(
+            groups,
+            matchedChatIds,
+            NeedsContentSearch: ConversationSearchIndex.ShouldSearchContent(query),
+            NeedsFileSearch: hasWorkspace,
+            BannerHint: null,
+            EmptyHintOverride: null);
+    }
+
+    internal static GlobalSearchGroup? BuildContentGroup(
+        Context context,
+        IReadOnlyList<ConversationContentMatch> matches)
+    {
+        if (matches.Count == 0) return null;
+
+        var activeById = context.Chat.Conversations
+            .Where(s => s.SpawnedBy is null)
+            .ToDictionary(s => s.Id, StringComparer.Ordinal);
+        var archivedById = context.Chat.ArchivedConversations
+            .Where(s => s.SpawnedBy is null)
+            .ToDictionary(s => s.Id, StringComparer.Ordinal);
+        var archivedBadge = HubStrings.Get("GlobalSearchArchivedBadge");
+
+        var items = new List<GlobalSearchItem>(matches.Count);
+        var priority = 0;
+
+        foreach (var match in matches)
+        {
+            var isArchived = false;
+            if (!activeById.TryGetValue(match.ConversationId, out var summary))
+            {
+                if (!archivedById.TryGetValue(match.ConversationId, out summary)) continue;
+                isArchived = true;
+            }
+
+            var workspaceLabel = string.IsNullOrWhiteSpace(summary.WorkspaceRoot)
+                ? null
+                : SessionGroupKey.LabelFor(summary.WorkspaceRoot);
+            var secondary = isArchived
+                ? (string.IsNullOrWhiteSpace(workspaceLabel) ? archivedBadge : workspaceLabel + " · " + archivedBadge)
+                : workspaceLabel;
+            var visual = isArchived
+                ? GlobalSearchVisualKind.ChatArchived
+                : summary.PendingApprovals > 0
+                    ? GlobalSearchVisualKind.ChatPendingApproval
+                    : context.Chat.IsRunning(summary.Id) || context.Chat.IsWakeQueued(summary.Id)
+                        ? GlobalSearchVisualKind.ChatRunning
+                        : GlobalSearchVisualKind.ChatIdle;
+
+            var convId = summary.Id;
+            var turnIndex = match.TurnSourceIndex;
+            var archivedFlag = isArchived;
+            items.Add(new GlobalSearchItem(
+                Id: "msg:" + convId + ":" + turnIndex,
+                Group: GlobalSearchGroupKind.Messages,
+                Visual: visual,
+                IconKey: null,
+                Title: summary.Title.Length > 0 ? summary.Title : HubStrings.Get("NewConversation"),
+                SecondaryText: secondary,
+                ShortcutHint: null,
+                Keywords: [],
+                ShowWhenEmpty: false,
+                BasePriority: priority++,
+                Execute: () => context.OpenConversationAtTurn(convId, turnIndex, archivedFlag),
+                Snippet: match.Snippet,
+                SnippetHighlights: match.Highlights));
+        }
+
+        return items.Count == 0
+            ? null
+            : new GlobalSearchGroup(
+                GlobalSearchGroupKind.Messages,
+                HubStrings.Get("GlobalSearchGroupMessages"),
+                items);
+    }
+
+    /// <summary>
+    /// Runs workspace file filtering, relative-path computation, and fuzzy ranking off the UI thread
+    /// while honoring cancellation so large repositories never stall typing or Escape.
+    /// </summary>
+    internal static FileSearchPlan ComputeFileSearch(
+        GlobalSearchScope scope,
+        string root,
+        string rawQuery,
+        IReadOnlyList<string> recentWorkspaceFiles,
+        IReadOnlyList<WorkspaceDirectoryEntry> allFiles,
+        int fileExpansionLevel,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(root) || allFiles.Count == 0)
+            return new FileSearchPlan([], [], 0, 0, false, false);
+
+        var query = (rawQuery ?? "").Trim();
+        if (scope == GlobalSearchScope.Files && query.Length == 0)
+        {
+            var recentLimit = fileExpansionLevel > 0 ? 30 : RecentFilesEmptyLimit;
+            var recentMatches = new List<WorkspaceRankedFileMatch>(Math.Min(recentLimit, recentWorkspaceFiles.Count));
+            var recentPaths = new HashSet<string>(WorkspaceFileTree.WorkspacePathComparer);
+            foreach (var path in recentWorkspaceFiles)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (recentMatches.Count >= recentLimit) break;
+                if (string.IsNullOrWhiteSpace(path)) continue;
+                var name = Path.GetFileName(path);
+                if (name.Length == 0 || !recentPaths.Add(path)) continue;
+                var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
+                var slash = rel.LastIndexOf('/');
+                recentMatches.Add(new WorkspaceRankedFileMatch(name, path, rel, slash > 0 ? rel[..slash] : "", 0));
+            }
+
+            var remaining = new List<WorkspaceDirectoryEntry>(allFiles.Count);
+            for (var i = 0; i < allFiles.Count; i++)
+            {
+                if ((i & 63) == 0) cancellationToken.ThrowIfCancellationRequested();
+                if (!recentPaths.Contains(allFiles[i].Path)) remaining.Add(allFiles[i]);
+            }
+
+            if (remaining.Count == 0)
+                return new FileSearchPlan(recentMatches, [], 0, 0, false, false);
+
+            // Empty Files view with recent files starts collapsed to "Recent Files + Show N more..."
+            // until the user clicks expand (level 1 -> 50, level 2 -> 200, level 3 -> 350, level 4 -> 500).
+            if (fileExpansionLevel == 0 && recentMatches.Count > 0)
+            {
+                return new FileSearchPlan(recentMatches, [], remaining.Count, 0, CollapsedUnderRecent: true, HitHardCap: false);
+            }
+
+            var effectiveLevel = recentMatches.Count > 0 ? Math.Max(0, fileExpansionLevel - 1) : fileExpansionLevel;
+            var limit = FileLimitForLevel(effectiveLevel);
+            var take = Math.Min(limit, remaining.Count);
+            var fileMatches = new WorkspaceRankedFileMatch[take];
+            for (var i = 0; i < take; i++)
+            {
+                if ((i & 63) == 0) cancellationToken.ThrowIfCancellationRequested();
+                var entry = remaining[i];
+                var rel = Path.GetRelativePath(root, entry.Path).Replace('\\', '/');
+                var slash = rel.LastIndexOf('/');
+                fileMatches[i] = new WorkspaceRankedFileMatch(entry.Name, entry.Path, rel, slash > 0 ? rel[..slash] : "", 0);
+            }
+
+            return new FileSearchPlan(
+                recentMatches,
+                fileMatches,
+                remaining.Count,
+                limit,
+                CollapsedUnderRecent: false,
+                HitHardCap: limit >= FilesHardCap && remaining.Count > take);
+        }
+
+        var searchLimit = scope == GlobalSearchScope.All
+            ? AllScopeFileLimit
+            : FileLimitForLevel(fileExpansionLevel);
+        var ranked = WorkspaceFileCatalog.SearchRanked(allFiles, root, query, cancellationToken, searchLimit);
+        return new FileSearchPlan(
+            [],
+            ranked.Matches,
+            ranked.TotalMatches,
+            searchLimit,
+            CollapsedUnderRecent: false,
+            HitHardCap: scope == GlobalSearchScope.Files && searchLimit >= FilesHardCap && ranked.TotalMatches > ranked.Matches.Count);
+    }
+
+    internal static (IReadOnlyList<GlobalSearchGroup> Groups, string? FooterHint) BuildFileGroups(
+        Context context,
+        GlobalSearchScope scope,
+        FileSearchPlan plan,
+        Action expandMoreAction,
+        Action switchToFilesScopeAction)
+    {
+        var groups = new List<GlobalSearchGroup>(2);
+
+        if (plan.RecentMatches.Count > 0)
+        {
+            var recentItems = new List<GlobalSearchItem>(plan.RecentMatches.Count);
+            for (var i = 0; i < plan.RecentMatches.Count; i++)
+            {
+                var match = plan.RecentMatches[i];
+                recentItems.Add(BuildFileItem(context, match.Name, match.FullPath, match.DirectoryLabel, i, GlobalSearchGroupKind.RecentFiles));
+            }
+            groups.Add(new GlobalSearchGroup(
+                GlobalSearchGroupKind.RecentFiles,
+                HubStrings.Get("GlobalSearchGroupRecentFiles"),
+                recentItems));
+        }
+
+        if (plan.CollapsedUnderRecent && plan.TotalRemainingCount > 0)
+        {
+            groups.Add(new GlobalSearchGroup(
+                GlobalSearchGroupKind.Files,
+                "",
+                [
+                    new GlobalSearchItem(
+                        Id: "action:files-show-more",
+                        Group: GlobalSearchGroupKind.Files,
+                        Visual: GlobalSearchVisualKind.Icon,
+                        IconKey: "Hub.Icon.Folder",
+                        Title: string.Format(CultureInfo.CurrentCulture,
+                            HubStrings.Get("GlobalSearchShowMoreFilesFormat"), plan.TotalRemainingCount),
+                        SecondaryText: null,
+                        ShortcutHint: null,
+                        Keywords: [],
+                        ShowWhenEmpty: true,
+                        BasePriority: 0,
+                        Execute: expandMoreAction,
+                        KeepOpenOnExecute: true),
+                ]));
+            return (groups, null);
+        }
+
+        if (plan.FileMatches.Count == 0) return (groups, null);
+
+        var items = new List<GlobalSearchItem>(plan.FileMatches.Count + 1);
+        for (var i = 0; i < plan.FileMatches.Count; i++)
+        {
+            var match = plan.FileMatches[i];
+            items.Add(BuildFileItem(context, match.Name, match.FullPath, match.DirectoryLabel, i));
+        }
+
+        string? footerHint = null;
+        var overflow = plan.TotalRemainingCount - plan.FileMatches.Count;
+        if (overflow > 0)
+        {
+            if (scope == GlobalSearchScope.All)
+            {
+                items.Add(new GlobalSearchItem(
+                    Id: "action:switch-to-files",
+                    Group: GlobalSearchGroupKind.Files,
+                    Visual: GlobalSearchVisualKind.Icon,
+                    IconKey: "Hub.Icon.Folder",
+                    Title: string.Format(CultureInfo.CurrentCulture,
+                        HubStrings.Get("GlobalSearchShowMoreFilesFormat"), overflow),
+                    SecondaryText: null,
+                    ShortcutHint: PrimaryShortcut("P"),
+                    Keywords: [],
+                    ShowWhenEmpty: false,
+                    BasePriority: items.Count,
+                    Execute: switchToFilesScopeAction,
+                    KeepOpenOnExecute: true));
+            }
+            else if (!plan.HitHardCap)
+            {
+                items.Add(new GlobalSearchItem(
+                    Id: "action:files-show-more",
+                    Group: GlobalSearchGroupKind.Files,
+                    Visual: GlobalSearchVisualKind.Icon,
+                    IconKey: "Hub.Icon.Folder",
+                    Title: string.Format(CultureInfo.CurrentCulture,
+                        HubStrings.Get("GlobalSearchShowMoreFilesFormat"), overflow),
+                    SecondaryText: null,
+                    ShortcutHint: null,
+                    Keywords: [],
+                    ShowWhenEmpty: true,
+                    BasePriority: items.Count,
+                    Execute: expandMoreAction,
+                    KeepOpenOnExecute: true));
+            }
+            else
+            {
+                // At the hard cap, show a quiet refine-query hint instead of a dead "Show more" button.
+                footerHint = string.Format(
+                    CultureInfo.CurrentCulture,
+                    HubStrings.Get("GlobalSearchFileLimitHintFormat"),
+                    plan.AppliedLimit);
+            }
+        }
+
+        groups.Add(new GlobalSearchGroup(
+            GlobalSearchGroupKind.Files,
+            HubStrings.Get("GlobalSearchGroupFiles"),
+            items));
+        return (groups, footerHint);
+    }
+
+    internal static IReadOnlyList<GlobalSearchGroup> MergeGroups(
+        IReadOnlyList<GlobalSearchGroup> syncGroups,
+        GlobalSearchGroup? contentGroup,
+        IReadOnlyList<GlobalSearchGroup> fileGroups)
+    {
+        var byKind = new Dictionary<GlobalSearchGroupKind, List<GlobalSearchGroup>>();
+
+        void Add(GlobalSearchGroup group)
+        {
+            if (group.Items.Count == 0) return;
+            if (!byKind.TryGetValue(group.Kind, out var list))
+                list = byKind[group.Kind] = [];
+            list.Add(group);
+        }
+
+        foreach (var g in syncGroups) Add(g);
+        if (contentGroup is not null) Add(contentGroup);
+        if (fileGroups.Count > 0)
+        {
+            // Async file groups supersede the preliminary RecentFiles sync snapshot so there is no duplication.
+            byKind.Remove(GlobalSearchGroupKind.RecentFiles);
+            byKind.Remove(GlobalSearchGroupKind.Files);
+            foreach (var g in fileGroups) Add(g);
+        }
+
+        GlobalSearchGroupKind[] order =
+        [
+            GlobalSearchGroupKind.Chats,
+            GlobalSearchGroupKind.Messages,
+            GlobalSearchGroupKind.RecentFiles,
+            GlobalSearchGroupKind.Files,
+            GlobalSearchGroupKind.Settings,
+            GlobalSearchGroupKind.Workspaces,
+            GlobalSearchGroupKind.Suggestions,
+        ];
+
+        var merged = new List<GlobalSearchGroup>();
+        foreach (var kind in order)
+        {
+            if (byKind.TryGetValue(kind, out var list)) merged.AddRange(list);
+        }
+
+        return merged;
+    }
+
+    private static List<GlobalSearchItem> BuildRecentFileItems(Context context, string root, int limit)
+    {
+        var items = new List<GlobalSearchItem>();
+        var priority = 0;
+        foreach (var path in context.RecentWorkspaceFiles)
+        {
+            if (items.Count >= limit) break;
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            var name = Path.GetFileName(path);
+            if (name.Length == 0) continue;
+            var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
+            var slash = rel.LastIndexOf('/');
+            var dir = slash > 0 ? rel[..slash] : "";
+            items.Add(BuildFileItem(context, name, path, dir, priority++, GlobalSearchGroupKind.RecentFiles));
+        }
+        return items;
+    }
+
+    private static GlobalSearchItem BuildFileItem(
+        Context context,
+        string name,
+        string fullPath,
+        string directoryLabel,
+        int priority,
+        GlobalSearchGroupKind group = GlobalSearchGroupKind.Files)
+    {
+        var filePath = fullPath;
+        var iconKey = MainWindow.IsPreviewableImagePath(filePath) ? "Hub.Icon.Image" : "Hub.Icon.File";
+        return new GlobalSearchItem(
+            Id: "file:" + filePath,
+            Group: group,
+            Visual: GlobalSearchVisualKind.Icon,
+            IconKey: iconKey,
+            Title: name,
+            SecondaryText: directoryLabel.Length > 0 ? directoryLabel : null,
+            ShortcutHint: null,
+            Keywords: [],
+            ShowWhenEmpty: true,
+            BasePriority: priority,
+            Execute: () => context.OpenWorkspaceFileOrPreview(filePath));
+    }
+
+    private static void CollectChatIds(IReadOnlyList<GlobalSearchItem> items, HashSet<string> target)
+    {
+        foreach (var item in items)
+        {
+            if (item.Id.StartsWith("chat:", StringComparison.Ordinal))
+                target.Add(item.Id["chat:".Length..]);
+            else if (item.Id.StartsWith("archived-chat:", StringComparison.Ordinal))
+                target.Add(item.Id["archived-chat:".Length..]);
+        }
     }
 
     private static List<GlobalSearchItem> BuildChatItems(Context context, bool includeArchived)
@@ -323,7 +878,7 @@ internal static class GlobalSearchCatalog
         return items;
     }
 
-    private static List<GlobalSearchItem> BuildWorkspaceItems(Context context)
+    private static List<GlobalSearchItem> BuildWorkspaceItems(Context context, bool showWhenEmpty = false)
     {
         var items = new List<GlobalSearchItem>();
         // CanonicalRoot already folds case on Windows only and preserves case on case-sensitive filesystems.
@@ -347,7 +902,7 @@ internal static class GlobalSearchCatalog
                 SecondaryText: CompactPath(path),
                 ShortcutHint: null,
                 Keywords: [path, "workspace", "folder", "工作区", "目录"],
-                ShowWhenEmpty: false,
+                ShowWhenEmpty: showWhenEmpty,
                 BasePriority: priority++,
                 Execute: () => context.OpenWorkspaceFolder(path)));
         }
@@ -384,7 +939,7 @@ internal static class GlobalSearchCatalog
                 SecondaryText: CompactPath(projectPath),
                 ShortcutHint: null,
                 Keywords: [projectPath, "project", "axmol", "项目"],
-                ShowWhenEmpty: false,
+                ShowWhenEmpty: showWhenEmpty,
                 BasePriority: priority++,
                 Execute: () => context.OpenWorkspaceFolder(projectPath)));
         }
@@ -407,10 +962,10 @@ internal static class GlobalSearchCatalog
                 Group: GlobalSearchGroupKind.Suggestions,
                 Visual: GlobalSearchVisualKind.Icon,
                 IconKey: "Hub.Icon.NewChat",
-                Title: HubStrings.Get("NewConversation"),
+                Title: HubStrings.Get("GroupNewSessionTip"),
                 SecondaryText: null,
                 ShortcutHint: PrimaryShortcut("N"),
-                Keywords: ["new chat", "new conversation", "chat", "新建对话", "新聊天", "新建会话"],
+                Keywords: ["new chat", "new session", "new conversation", "chat", "新建会话", "新建对话", "新聊天"],
                 ShowWhenEmpty: true,
                 BasePriority: priority++,
                 Execute: context.StartNewConversation));
