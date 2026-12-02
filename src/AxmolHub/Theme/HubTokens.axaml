@@ -40,6 +40,10 @@
       </LinearGradientBrush>
       <SolidColorBrush x:Key="Hub.SurfaceSelected" Color="#333A47" />
       <SolidColorBrush x:Key="Hub.PopupSurface" Color="#232730" />
+      <!-- Tooltips float over every plane (sidebar, page, cards, menus), so they sit one step above
+           Hub.Surface on the same cool-slate hue axis with a crisp hairline rim. -->
+      <SolidColorBrush x:Key="Hub.TooltipSurface" Color="#2A2F3A" />
+      <SolidColorBrush x:Key="Hub.TooltipBorder" Color="#2CFFFFFF" />
 
       <SolidColorBrush x:Key="Hub.Border" Color="#24FFFFFF" />
       <SolidColorBrush x:Key="Hub.BorderSubtle" Color="#16FFFFFF" />
@@ -222,6 +226,8 @@
       </LinearGradientBrush>
       <SolidColorBrush x:Key="Hub.SurfaceSelected" Color="#D9E4F7" />
       <SolidColorBrush x:Key="Hub.PopupSurface" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="Hub.TooltipSurface" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="Hub.TooltipBorder" Color="#24182436" />
 
       <SolidColorBrush x:Key="Hub.Border" Color="#21182436" />
       <SolidColorBrush x:Key="Hub.BorderSubtle" Color="#14182436" />

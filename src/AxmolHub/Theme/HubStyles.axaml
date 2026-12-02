@@ -592,6 +592,21 @@
     <Setter Property="CornerRadius" Value="10" />
     <Setter Property="Padding" Value="4" />
   </Style>
+
+  <!-- Floating tooltips aligned with Hub's cool-slate palette across Dark and Light themes.
+       Font metrics are pinned here so hovering a bold heading or small badge never alters tooltip typography. -->
+  <Style Selector="ToolTip">
+    <Setter Property="FontFamily" Value="{StaticResource Hub.Font.Ui}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+    <Setter Property="Background" Value="{DynamicResource Hub.TooltipSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.TooltipBorder}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="MaxWidth" Value="360" />
+  </Style>
   <Style Selector="MenuItem">
     <Setter Property="CornerRadius" Value="6" />
     <Setter Property="Margin" Value="0,1" />
