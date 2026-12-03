@@ -3,8 +3,9 @@
 #     commit is verified only, never packaged).
 #   - verify: the three-platform matrix that checks the code is correct (compile, host detection, CLI
 #     contract, download contract); it runs on every commit.
-#   - package-*: four platforms, each running vpk pack on its own native runner (packaging cannot be
-#     cross-built); only a release-marker commit or a manual trigger reaches them.
+#   - package-*: six platform targets (win/osx/linux x64 & arm64), each running vpk pack on its own
+#     native runner (packaging cannot be cross-built); only a release-marker commit or a manual
+#     trigger reaches them.
 # Whether a release is published is decided by dist.yml from the commit message and the run result
 # (the same split as axslcc's build.yml + dist.yml).
 name: Build
@@ -135,8 +136,8 @@ jobs:
           key: nuget-${{ matrix.rid }}-${{ hashFiles('**/*.csproj') }}
           restore-keys: nuget-${{ matrix.rid }}-
 
-      # There is no solution file in this repo: the projects build independently, one csproj per
-      # invocation.
+      # Build each project independently by csproj so CI covers Core, CLI, and App cleanly across all
+      # hosts.
       - name: Build Core
         run: dotnet build src/AxmolHub.Core/AxmolHub.Core.csproj -c ${{ env.CONFIGURATION }}
 
@@ -238,8 +239,7 @@ jobs:
       # which CI never really provides (see docs/ci.md §2.2). So the App's headless self-check fills
       # that cell: it returns before Avalonia starts, needs no X11, and runs the production entry point
       # SecretStoreFactory.Create(), not a second, test-only implementation.
-      # On macOS "no backend on this platform yet" is a PASS branch (Keychain is deliberately deferred;
-      # the matrix should not go red for it).
+      # On macOS, Keychain is implemented in MacKeychainSecretStore and exercised on the host runner.
       - name: Verify secret store on this host
         shell: bash
         run: |
