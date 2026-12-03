@@ -41,7 +41,7 @@ internal static class PublicReleaseSourceSelfCheck
             failures.Add(rid);
         }
 
-        string[] rids = ["osx-arm64", "osx-x64", "win-x64", "win-arm64", "linux-x64"];
+        string[] rids = ["osx-arm64", "osx-x64", "win-x64", "win-arm64", "linux-x64", "linux-arm64"];
         foreach (var rid in rids)
         {
             var requests = new List<string>();
