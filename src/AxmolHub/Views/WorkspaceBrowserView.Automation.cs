@@ -62,15 +62,11 @@ internal sealed partial class WorkspaceBrowserView
 
     private async Task InstallConsoleHookAsync()
     {
+        // On macOS, MacWebViewNavigationBridge injects ConsoleHookScript at document start via WKUserScript.
+        // This idempotent call remains the fallback for Windows/Linux and pages loaded before attachment.
         if (_disposed || _message.IsVisible || _web is not { } web) return;
-        try
-        {
-            await InvokeScriptStringAsync(web, ConsoleHookScript);
-        }
-        catch (Exception)
-        {
-            // Console hook is best-effort; never disrupt normal browsing if a page blocks execution.
-        }
+        try { await InvokeScriptStringAsync(web, ConsoleHookScript); }
+        catch (Exception) { /* Console hook is best-effort; never disrupt normal browsing. */ }
     }
 
     internal static async Task<string?> InvokeScriptStringAsync(NativeWebView web, string script)
@@ -96,29 +92,11 @@ internal sealed partial class WorkspaceBrowserView
             _localDirectories.Add(folder);
         }
 
-        _requested = uri;
-        SetAddressText(uri.AbsoluteUri);
-        _loading = true;
-        _lastErrorKey = null;
-        _lastErrorDetail = null;
-        var version = ++_navigationVersion;
-        ResetMetadata();
         var waiter = new TaskCompletionSource<NavigationOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _navigationWaiter = waiter;
+        if (!BeginNavigation(uri, out var version, waiter))
+            return new BrowserOpenResult(false, TabId, _committedUri?.AbsoluteUri, null,
+                _lastErrorDetail ?? HubStrings.Get(_lastErrorKey ?? MissingRuntimeKey()), RequestedUrl: uri.AbsoluteUri);
 
-        if (!EnsureWebView())
-        {
-            _loading = false;
-            var initError = _lastErrorDetail ?? HubStrings.Get(_lastErrorKey ?? MissingRuntimeKey());
-            CompleteNavigationWaiter(false, null, initError);
-            SyncNavigation();
-            return new BrowserOpenResult(false, TabId, _committedUri?.AbsoluteUri, null, initError,
-                RequestedUrl: uri.AbsoluteUri);
-        }
-
-        _message.IsVisible = false;
-        _web!.IsVisible = _active;
-        SyncNavigation();
         Log("assistant navigation requested");
         _ = NavigatePageAsync(uri, version);
 
@@ -126,47 +104,25 @@ internal sealed partial class WorkspaceBrowserView
         if (!completed)
         {
             var (actualUrl, readyState, actualTitle) = await ProbeActualStateAsync(_web, cancellationToken);
-            return new BrowserOpenResult(
-                Ok: false,
-                TabId: TabId,
-                Url: actualUrl ?? _committedUri?.AbsoluteUri,
-                Title: actualTitle ?? _pageTitle,
-                Error: _lastErrorDetail ?? $"No navigation completion after {(int)timeout.TotalSeconds}s.",
-                TimedOut: true,
-                RequestedUrl: uri.AbsoluteUri,
-                ReadyState: readyState,
-                Loading: Loading);
+            return new BrowserOpenResult(false, TabId, actualUrl ?? _committedUri?.AbsoluteUri, actualTitle ?? _pageTitle,
+                _lastErrorDetail ?? $"No navigation completion after {(int)timeout.TotalSeconds}s.", TimedOut: true,
+                RequestedUrl: uri.AbsoluteUri, ReadyState: readyState, Loading: Loading);
         }
         if (!outcome.Success)
         {
             var message = _disposed
                 ? "The browser tab was closed during navigation."
                 : outcome.Error ?? _lastErrorDetail ?? HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed");
-            return new BrowserOpenResult(
-                Ok: false,
-                TabId: TabId,
-                Url: _committedUri?.AbsoluteUri,
-                Title: _pageTitle,
-                Error: message,
-                TimedOut: false,
-                RequestedUrl: uri.AbsoluteUri,
-                Loading: false);
+            return new BrowserOpenResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, message,
+                RequestedUrl: uri.AbsoluteUri, Loading: false);
         }
 
         await InstallConsoleHookAsync();
         await RefreshMetadataAsync();
         var consoleOutput = await ReadConsoleOnlyAsync();
-        return new BrowserOpenResult(
-            Ok: true,
-            TabId: TabId,
-            Url: _committedUri?.AbsoluteUri ?? outcome.Request?.AbsoluteUri ?? uri.AbsoluteUri,
-            Title: _pageTitle,
-            Error: null,
-            TimedOut: false,
-            ConsoleOutput: consoleOutput,
-            RequestedUrl: uri.AbsoluteUri,
-            ReadyState: "complete",
-            Loading: false);
+        return new BrowserOpenResult(true, TabId, _committedUri?.AbsoluteUri ?? outcome.Request?.AbsoluteUri ?? uri.AbsoluteUri,
+            _pageTitle, null, TimedOut: false, ConsoleOutput: consoleOutput,
+            RequestedUrl: uri.AbsoluteUri, ReadyState: "complete", Loading: false);
     }
 
     private async Task<(string? Url, string? ReadyState, string? Title)> ProbeActualStateAsync(

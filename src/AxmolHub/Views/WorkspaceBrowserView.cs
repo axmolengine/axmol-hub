@@ -266,19 +266,32 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
             // Only the address bar can open a new local directory. Page links and popups cannot.
             _localDirectories.Add(folder);
         }
+        if (!BeginNavigation(uri, out var version)) return;
+        Log("navigation requested");
+        _ = NavigatePageAsync(uri, version);
+    }
+
+    private bool BeginNavigation(Uri uri, out int version, TaskCompletionSource<NavigationOutcome>? waiter = null)
+    {
         _requested = uri;
         SetAddressText(uri.AbsoluteUri);
         _loading = true;
         _lastErrorKey = null;
         _lastErrorDetail = null;
-        var version = ++_navigationVersion;
+        version = ++_navigationVersion;
         ResetMetadata();
-        if (!EnsureWebView()) { _loading = false; SyncNavigation(); return; }
+        _navigationWaiter = waiter;
+        if (!EnsureWebView())
+        {
+            _loading = false;
+            CompleteNavigationWaiter(false, null, _lastErrorDetail ?? HubStrings.Get(_lastErrorKey ?? MissingRuntimeKey()));
+            SyncNavigation();
+            return false;
+        }
         _message.IsVisible = false;
         _web!.IsVisible = _active;
         SyncNavigation();
-        Log("navigation requested");
-        _ = NavigatePageAsync(uri, version);
+        return true;
     }
 
     private async Task NavigatePageAsync(Uri uri, int version)

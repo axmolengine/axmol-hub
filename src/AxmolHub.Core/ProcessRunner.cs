@@ -252,14 +252,60 @@ public sealed class ProcessRunner(Action<string> log)
     /// one bufferful can be outstanding at the moment the process exits.</summary>
     public static readonly TimeSpan ExitDrainGrace = TimeSpan.FromSeconds(5);
 
-    /// <summary>Ends a stopped process: kill the tree, wait for it, report whether it died. The checks replace
-    /// this to hand back a process that survives its own kill, because "the tool never comes back" is the failure
-    /// the bounds above exist for, and no real process can be made unkillable on purpose.</summary>
-    public Func<Process, bool> StopProcess { get; init; } = static process =>
+    internal static bool StopTree(Process process)
     {
         if (!process.HasExited) process.Kill(entireProcessTree: true);
         return process.WaitForExit((int)KillGrace.TotalMilliseconds);
-    };
+    }
+
+    internal static async Task<ProcessStartInfo> CreateStartInfoAsync(string executable, IEnumerable<string> arguments,
+        string workingDirectory, IReadOnlyDictionary<string, string>? environment = null,
+        IReadOnlyDictionary<string, string>? overrides = null, IReadOnlyList<string>? unsetEnvironment = null,
+        CancellationToken cancellation = default)
+    {
+        // Only an inherited environment gets the recovered Unix shell PATH and non-secret variables.
+        // Explicit overrides and complete isolated environments remain authoritative.
+        if (environment is null && !OperatingSystem.IsWindows())
+            await HostEnvironment.EnsureAsync(cancellation).ConfigureAwait(false);
+        var start = new ProcessStartInfo(executable)
+        {
+            WorkingDirectory = workingDirectory, UseShellExecute = false,
+            RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
+            // Never inherit Hub's stdin. Close the pipe even when there is no input, so an unexpected prompt sees EOF.
+            RedirectStandardInput = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        if (environment is null && !OperatingSystem.IsWindows()) HostEnvironment.ApplyTo(start.Environment);
+        if (environment != null)
+        {
+            // A passed environment is the complete environment; implicitly inheriting dev-machine paths like DXSDK_DIR is forbidden.
+            start.Environment.Clear();
+            foreach (var entry in environment) start.Environment[entry.Key] = entry.Value;
+        }
+        // overrides apply on top of "the baseline chosen above": when environment is null the baseline is the
+        // inherited parent environment, so only one or two variables (e.g. ANDROID_SERIAL) need change without
+        // rebuilding the whole environment.
+        if (overrides != null)
+            foreach (var entry in overrides) start.Environment[entry.Key] = entry.Value;
+        if (unsetEnvironment is not null)
+            foreach (var key in unsetEnvironment) start.Environment.Remove(key);
+        // On Unix Process.Start resolves bare names using the parent's PATH, not StartInfo.Environment.
+        // Resolve explicitly on macOS and Linux so command discovery and the child use the same PATH, and an isolated
+        // environment cannot accidentally execute a tool from Hub's inherited PATH.
+        if (!OperatingSystem.IsWindows() && !executable.Contains(Path.DirectorySeparatorChar))
+        {
+            start.Environment.TryGetValue("PATH", out var childPath);
+            start.FileName = CommandShells.Resolve(executable, childPath)
+                ?? throw new System.ComponentModel.Win32Exception(2, $"Executable '{executable}' was not found in the child process PATH.");
+        }
+        return start;
+    }
+
+    /// <summary>Ends a stopped process: kill the tree, wait for it, report whether it died. The checks replace
+    /// this to hand back a process that survives its own kill, because "the tool never comes back" is the failure
+    /// the bounds above exist for, and no real process can be made unkillable on purpose.</summary>
+    public Func<Process, bool> StopProcess { get; init; } = StopTree;
 
     /// <summary>What a stall is allowed to do. False (every Hub-initiated build, install and download) keeps the
     /// original rule: silence past the timeout ends the process, because the person who started it is watching a row
@@ -291,45 +337,8 @@ public sealed class ProcessRunner(Action<string> log)
         Action<string>? onLine = null, RawStdoutCapture? rawStdout = null, string? standardInput = null,
         IReadOnlyList<string>? unsetEnvironment = null)
     {
-        // Only an inherited environment gets the recovered Unix shell PATH and non-secret variables.
-        // Explicit overrides and complete isolated environments remain authoritative.
-        if (environment is null && !OperatingSystem.IsWindows())
-            await HostEnvironment.EnsureAsync(cancellation).ConfigureAwait(false);
-        var start = new ProcessStartInfo(executable)
-        {
-            WorkingDirectory = workingDirectory, UseShellExecute = false,
-            RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
-            // Never inherit Hub's stdin. Close the pipe even when there is no input, so an unexpected prompt sees EOF.
-            RedirectStandardInput = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
-        };
-        foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        if (environment is null && !OperatingSystem.IsWindows()) HostEnvironment.ApplyTo(start.Environment);
-        if (environment != null)
-        {
-            // A passed environment is the complete environment; implicitly inheriting dev-machine paths like DXSDK_DIR is forbidden.
-            start.Environment.Clear();
-            foreach (var entry in environment) start.Environment[entry.Key] = entry.Value;
-        }
-
-        // overrides apply on top of "the baseline chosen above": when environment is null the baseline is the
-        // inherited parent environment, so only one or two variables (e.g. ANDROID_SERIAL) need change without
-        // rebuilding the whole environment.
-        if (overrides != null)
-        {
-            foreach (var entry in overrides) start.Environment[entry.Key] = entry.Value;
-        }
-        if (unsetEnvironment is not null)
-            foreach (var key in unsetEnvironment) start.Environment.Remove(key);
-        // On Unix Process.Start resolves bare names using the parent's PATH, not StartInfo.Environment.
-        // Resolve explicitly on macOS and Linux so command discovery and the child use the same PATH, and an isolated
-        // environment cannot accidentally execute a tool from Hub's inherited PATH.
-        if (!OperatingSystem.IsWindows() && !executable.Contains(Path.DirectorySeparatorChar))
-        {
-            start.Environment.TryGetValue("PATH", out var childPath);
-            start.FileName = CommandShells.Resolve(executable, childPath)
-                ?? throw new System.ComponentModel.Win32Exception(2, $"Executable '{executable}' was not found in the child process PATH.");
-        }
+        var start = await CreateStartInfoAsync(executable, arguments, workingDirectory,
+            environment, overrides, unsetEnvironment, cancellation).ConfigureAwait(false);
         // One rule, in SecretRedaction, shared with the fetch tool and the approval card. The prepared list is
         // hoisted because this redactor runs per output line, and rebuilding it there would make the cost of a
         // long build log depend on how many credentials the user has stored.

@@ -464,12 +464,7 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
     }
 
     private async Task<string> StartBackgroundCommandAsync(
-        string command,
-        string cwd,
-        int timeoutSeconds,
-        int readyPort,
-        string? readyPattern,
-        CancellationToken cancellationToken)
+        string command, string cwd, int timeoutSeconds, int readyPort, string? readyPattern, CancellationToken cancellationToken)
     {
         if (context.BackgroundProcesses is not { } manager)
             return "Refused: managed background processes are not available in this host.";
@@ -477,47 +472,30 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         var waitSeconds = timeoutSeconds == DefaultCommandTimeoutSeconds
             ? BackgroundProcessManager.DefaultReadyTimeoutSeconds
             : Math.Clamp(timeoutSeconds, 1, BackgroundProcessManager.MaxReadyTimeoutSeconds);
-        var engineOverrides = HostEnvironment.WorkspaceEngineOverrides(AxmolSkillEngine.ResolveEngineRoot(context));
-
-        var result = await manager.StartAsync(
-            new BackgroundProcessStartRequest(
-                WorkspaceRoot: context.WorkspaceRoot,
-                WorkingDirectory: cwd,
-                Command: command,
-                ReadyPort: readyPort,
-                ReadyPattern: readyPattern,
-                ReadyTimeout: TimeSpan.FromSeconds(waitSeconds),
-                SensitiveValues: context.SensitiveValues,
-                EnvironmentOverrides: engineOverrides,
-                OnLine: line => context.RecordCommandOutput?.Invoke(line),
-                Log: line => context.Log?.Write(line)),
+        var result = await manager.StartAsync(new BackgroundStartRequest(
+            context.WorkspaceRoot, cwd, command, readyPort, readyPattern, TimeSpan.FromSeconds(waitSeconds),
+            context.SensitiveValues, HostEnvironment.WorkspaceEngineOverrides(AxmolSkillEngine.ResolveEngineRoot(context)),
+            line => context.RecordCommandOutput?.Invoke(line), line => context.Log?.Write(line)),
             cancellationToken).ConfigureAwait(false);
 
-        var shell = CommandShells.ForCurrent();
-        var header = $"shell: {shell.Label} · cwd: {cwd}";
+        var header = $"shell: {CommandShells.ForCurrent().Label} · cwd: {cwd}";
         if (!result.Ok)
         {
             if (result.ExitCode is { } code) context.RecordCommandExit?.Invoke(code);
-            var sb = new StringBuilder();
-            sb.Append($"Tool failed: {result.Error ?? "background process failed to start."}").Append(Lf)
-              .Append(header);
-            if (!string.IsNullOrWhiteSpace(result.ProcessId)) sb.Append(" · process_id: ").Append(result.ProcessId);
-            if (result.ExitCode is { } c) sb.Append(" · exit: ").Append(c);
-            if (!string.IsNullOrWhiteSpace(result.Output)) sb.Append(Lf).Append(result.Output);
-            return SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues);
+            var tail = string.IsNullOrWhiteSpace(result.Output) ? "" : $"{Lf}{result.Output}";
+            return SecretRedaction.Redact(TextEol.ToLf(
+                $"Tool failed: {result.Error ?? "background process failed to start."}{Lf}{header}"
+                + (result.ProcessId is { Length: > 0 } id ? $" · process_id: {id}" : "")
+                + (result.ExitCode is { } c ? $" · exit: {c}" : "") + tail), context.SensitiveValues);
         }
 
-        var ok = new StringBuilder();
-        ok.Append("Started background process ").Append(result.ProcessId);
-        if (result.Pid is { } pid) ok.Append(" (pid ").Append(pid).Append(')');
-        if (!string.IsNullOrWhiteSpace(result.ReadyReason)) ok.Append(" · ").Append(result.ReadyReason);
-        ok.Append(Lf).Append(header);
-        if (!string.IsNullOrWhiteSpace(result.Output))
-            ok.Append(Lf).Append(result.Output);
-        else
-            ok.Append(Lf).Append("(no output yet)");
-        ok.Append(Lf).Append("Use background_process(action='logs'|'stop', process_id='").Append(result.ProcessId).Append("') to inspect or stop it.");
-        return SecretRedaction.Redact(TextEol.ToLf(ok.ToString()), context.SensitiveValues);
+        var pidText = result.Pid is { } pid ? $" (pid {pid})" : "";
+        var reasonText = string.IsNullOrWhiteSpace(result.ReadyReason) ? "" : $" · {result.ReadyReason}";
+        var body = string.IsNullOrWhiteSpace(result.Output) ? "(no output yet)" : result.Output;
+        return SecretRedaction.Redact(TextEol.ToLf(
+            $"Started background process {result.ProcessId}{pidText}{reasonText}{Lf}{header}{Lf}{body}{Lf}"
+            + $"Use background_process(action='logs'|'stop', process_id='{result.ProcessId}') to inspect or stop it."),
+            context.SensitiveValues);
     }
 
     [Description("Inspect or stop managed background processes started in this workspace with run_command(background=true). "
@@ -533,66 +511,31 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         if (context.BackgroundProcesses is not { } manager)
             return Task.FromResult("Refused: managed background processes are not available in this host.");
 
+        static string StatusOf(BackgroundProcessInfo p)
+            => $"{p.ProcessId}{(p.Pid is { } pid ? $" (pid {pid})" : "")} [{(p.Running ? "running" : $"exited ({p.ExitCode?.ToString() ?? "?"})")}]";
+
         var verb = (action ?? "").Trim().ToLowerInvariant();
-        switch (verb)
+        var id = string.IsNullOrWhiteSpace(process_id) ? null : process_id.Trim();
+        string reply = verb switch
         {
-            case "list":
-                {
-                    var items = manager.List(context.WorkspaceRoot);
-                    if (items.Count == 0)
-                        return Task.FromResult("No managed background processes exist in this workspace.");
-                    var sb = new StringBuilder();
-                    sb.Append($"Managed background processes ({items.Count}):");
-                    foreach (var p in items)
-                    {
-                        var status = p.Running ? "running" : $"exited ({p.ExitCode?.ToString() ?? "?"})";
-                        var cmd = p.Command.Length <= 120 ? p.Command : p.Command[..120] + "…";
-                        sb.Append(Lf).Append("- ").Append(p.ProcessId);
-                        if (p.Pid is { } pid) sb.Append($" (pid {pid})");
-                        sb.Append(" [").Append(status).Append(']');
-                        if (p.ReadyPort is { } port) sb.Append($" · port {port}");
-                        sb.Append(" · ").Append(cmd);
-                    }
-                    return Task.FromResult(SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues));
-                }
-
-            case "logs":
-                {
-                    if (string.IsNullOrWhiteSpace(process_id))
-                        return Task.FromResult("Refused: background_process 'logs' requires process_id.");
-                    var res = manager.ReadLogs(context.WorkspaceRoot, process_id.Trim(), tail_lines);
-                    if (!res.Ok)
-                        return Task.FromResult(SecretRedaction.Redact($"Refused: {res.Error}", context.SensitiveValues));
-                    var status = res.Running ? "running" : $"exited ({res.ExitCode?.ToString() ?? "?"})";
-                    var sb = new StringBuilder();
-                    sb.Append(res.ProcessId);
-                    if (res.Pid is { } pid) sb.Append($" (pid {pid})");
-                    sb.Append(" [").Append(status).Append(']').Append(Lf)
-                      .Append(string.IsNullOrWhiteSpace(res.Output) ? "(no output captured)" : res.Output);
-                    return Task.FromResult(SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues));
-                }
-
-            case "stop":
-                {
-                    if (string.IsNullOrWhiteSpace(process_id))
-                        return Task.FromResult("Refused: background_process 'stop' requires process_id.");
-                    var res = manager.Stop(context.WorkspaceRoot, process_id.Trim());
-                    if (!res.Ok)
-                        return Task.FromResult(SecretRedaction.Redact($"Refused: {res.Error}", context.SensitiveValues));
-                    var note = res.SurvivedKill ? " (process may still be exiting)" : "";
-                    return Task.FromResult($"Stopped background process {process_id.Trim()}{note}.");
-                }
-
-            case "stop_all":
-                {
-                    var res = manager.StopAll(context.WorkspaceRoot);
-                    var note = res.SurvivedKill ? " (some processes may still be exiting)" : "";
-                    return Task.FromResult($"Stopped {res.StoppedCount} background process(es){note}.");
-                }
-
-            default:
-                return Task.FromResult($"Refused: unsupported background_process action '{action}'. Use list, logs, stop, or stop_all.");
-        }
+            "list" => manager.List(context.WorkspaceRoot) is { Count: > 0 } items
+                ? $"Managed background processes ({items.Count}):" + string.Concat(items.Select(p =>
+                    $"{Lf}- {StatusOf(p)}{(p.ReadyPort is { } port ? $" · port {port}" : "")} · {(p.Command.Length <= 120 ? p.Command : p.Command[..120] + "…")}"))
+                : "No managed background processes exist in this workspace.",
+            "logs" when id is null => "Refused: background_process 'logs' requires process_id.",
+            "logs" => manager.ReadLogs(context.WorkspaceRoot, id, tail_lines) is { Ok: true, Info: { } info } logs
+                ? $"{StatusOf(info)}{Lf}{(string.IsNullOrWhiteSpace(logs.Output) ? "(no output captured)" : logs.Output)}"
+                : $"Refused: {manager.ReadLogs(context.WorkspaceRoot, id, 1).Error}",
+            "stop" when id is null => "Refused: background_process 'stop' requires process_id.",
+            "stop" => manager.Stop(context.WorkspaceRoot, id) is { Ok: true } s
+                ? $"Stopped background process {id}{(s.SurvivedKill ? " (process may still be exiting)" : "")}."
+                : $"Refused: Background process '{id}' was not found in this workspace.",
+            "stop_all" => manager.Stop(context.WorkspaceRoot, null) is var all
+                ? $"Stopped {all.Count} background process(es){(all.SurvivedKill ? " (some processes may still be exiting)" : "")}."
+                : "",
+            _ => $"Refused: unsupported background_process action '{action}'. Use list, logs, stop, or stop_all.",
+        };
+        return Task.FromResult(SecretRedaction.Redact(TextEol.ToLf(reply), context.SensitiveValues));
     }
 
     /// <summary>One shell run in <paramref name="cwd"/>, which the guard has already resolved — the workspace by
