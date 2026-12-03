@@ -1937,6 +1937,108 @@ internal static class AiToolsChecks
             || recordedBrowserFrames.Count != 1)
             throw new Exception($"browser_screenshot blank guard, redaction, or frame recording failed:{Environment.NewLine}{shotBlank}{Environment.NewLine}{shotGood}");
         Console.WriteLine("PASS: embedded browser tools enforce sandbox/host boundaries, frame untrusted page text, attach non-blank screenshots, and redact secrets.");
+        // ── local WASM preview server, honest navigation timeout/error reporting, canvas actions, and managed background processes ──
+        var wasmDir = Path.Combine(workspace, "wasm-out");
+        Directory.CreateDirectory(wasmDir);
+        var wasmHtml = Path.Combine(wasmDir, "demo.html");
+        var wasmBin = Path.Combine(wasmDir, "demo.wasm");
+        File.WriteAllText(wasmHtml, "<!doctype html><title>Demo</title><canvas></canvas>");
+        File.WriteAllBytes(wasmBin, [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00]);
+        using (var previewServer = new LocalPreviewServer())
+        using (var http = new System.Net.Http.HttpClient())
+        {
+            var servedHtmlUri = previewServer.ServeFile(wasmHtml, "?review=1");
+            var servedWasmUri = new Uri(servedHtmlUri, "/demo.wasm");
+            var htmlResp = await http.GetAsync(servedHtmlUri);
+            var wasmResp = await http.GetAsync(servedWasmUri);
+            var escapeResp = await http.GetAsync(new Uri(servedHtmlUri, "/../preview.html"));
+            if (!htmlResp.IsSuccessStatusCode
+                || !wasmResp.IsSuccessStatusCode
+                || wasmResp.Content.Headers.ContentType?.MediaType != "application/wasm"
+                || !wasmResp.Headers.TryGetValues("Cross-Origin-Opener-Policy", out var coop) || !coop.Contains("same-origin")
+                || !wasmResp.Headers.TryGetValues("Cross-Origin-Embedder-Policy", out var coep) || !coep.Contains("require-corp")
+                || escapeResp.IsSuccessStatusCode)
+                throw new Exception("LocalPreviewServer failed WASM MIME, COOP/COEP headers, or path confinement check.");
+
+            Uri? openedServedUri = null;
+            var failNextOpen = false;
+            var timeoutNextOpen = false;
+            var wasmBridge = browserBridge with
+            {
+                ServeLocal = previewServer.ServeFile,
+                Open = (_, req, _) =>
+                {
+                    openedServedUri = req.Target;
+                    if (timeoutNextOpen)
+                        return Task.FromResult(new BrowserOpenResult(false, "browser:1", "about:blank", null,
+                            "No navigation completion after 25s.", TimedOut: true, RequestedUrl: req.Target.AbsoluteUri,
+                            ReadyState: "loading", Loading: true));
+                    if (failNextOpen)
+                        return Task.FromResult(new BrowserOpenResult(false, "browser:1", null, null,
+                            "Could not connect to the server. (NSURLErrorDomain -1004)", TimedOut: false,
+                            RequestedUrl: req.Target.AbsoluteUri, Loading: false));
+                    return Task.FromResult(new BrowserOpenResult(true, "browser:1", req.Target.AbsoluteUri, "Demo", null,
+                        RequestedUrl: req.Target.AbsoluteUri, ReadyState: "complete", Loading: false));
+                },
+            };
+            var wasmTools = new WorkspaceTools(browserScope with { Browser = wasmBridge });
+            var autoServed = await wasmTools.BrowserOpenAsync("wasm-out/demo.html?review=1");
+            if (openedServedUri is null || openedServedUri.Scheme != "http" || openedServedUri.Query != "?review=1"
+                || !autoServed.StartsWith("Opened http://127.0.0.1:", StringComparison.Ordinal)
+                || !autoServed.Contains("served via Hub local HTTP preview", StringComparison.Ordinal))
+                throw new Exception($"browser_open did not auto-serve sibling WASM HTML:{Environment.NewLine}{autoServed}");
+
+            timeoutNextOpen = true;
+            var browserTimedOut = await wasmTools.BrowserOpenAsync("http://127.0.0.1:1/dead.html");
+            timeoutNextOpen = false;
+            failNextOpen = true;
+            var failedOpen = await wasmTools.BrowserOpenAsync("http://127.0.0.1:1/dead.html");
+            if (!GoalProgress.Failed(ToolNames.BrowserOpen, browserTimedOut)
+                || GoalProgress.StateChanged(ToolNames.BrowserOpen, browserTimedOut)
+                || !browserTimedOut.Contains("actual_url: about:blank", StringComparison.Ordinal)
+                || !browserTimedOut.Contains("requested: http://127.0.0.1:1/dead.html", StringComparison.Ordinal)
+                || !GoalProgress.Failed(ToolNames.BrowserOpen, failedOpen)
+                || !failedOpen.Contains("NSURLErrorDomain -1004", StringComparison.Ordinal))
+                throw new Exception($"browser_open timeout/failure reporting is misleading:{Environment.NewLine}{browserTimedOut}{Environment.NewLine}{failedOpen}");
+
+            var badDrag = await wasmTools.BrowserActAsync("drag", x: 10, y: 10);
+            var goodDrag = await wasmTools.BrowserActAsync("drag", x: 10, y: 10, to_x: 90, to_y: 40, steps: 4);
+            var goodDbl = await wasmTools.BrowserActAsync("double_click", x: 20, y: 20);
+            var goodRight = await wasmTools.BrowserActAsync("right_click", x: 20, y: 20);
+            var goodWheel = await wasmTools.BrowserActAsync("wheel", x: 20, y: 20, delta_y: -120);
+            if (!badDrag.StartsWith("Refused:", StringComparison.Ordinal)
+                || !GoalProgress.StateChanged(ToolNames.BrowserAct, goodDrag)
+                || !GoalProgress.StateChanged(ToolNames.BrowserAct, goodDbl)
+                || !GoalProgress.StateChanged(ToolNames.BrowserAct, goodRight)
+                || !GoalProgress.StateChanged(ToolNames.BrowserAct, goodWheel)
+                || !WorkspaceBrowserPolicy.IsMutatingAction("drag")
+                || !WorkspaceBrowserPolicy.IsMutatingAction("double_click")
+                || !WorkspaceBrowserPolicy.IsMutatingAction("right_click")
+                || WorkspaceBrowserPolicy.IsMutatingAction("wheel"))
+                throw new Exception($"browser_act canvas actions validation failed:{Environment.NewLine}{badDrag}{Environment.NewLine}{goodDrag}");
+        }
+
+        using (var bgManager = new BackgroundProcessManager())
+        {
+            var bgTools = new WorkspaceTools(scope with { BackgroundProcesses = bgManager });
+            var serverCmd = OperatingSystem.IsWindows()
+                ? "Write-Output 'READY_BANNER_OK'; Start-Sleep -Seconds 30"
+                : "echo READY_BANNER_OK; sleep 30";
+            var started = await bgTools.RunCommand(serverCmd, timeout_seconds: 10, background: true, ready_pattern: "READY_BANNER_OK");
+            if (!started.StartsWith("Started background process bg:1", StringComparison.Ordinal)
+                || !started.Contains("READY_BANNER_OK", StringComparison.Ordinal))
+                throw new Exception($"run_command(background=true) did not start and detect ready_pattern:{Environment.NewLine}{started}");
+            var bgListed = await bgTools.BackgroundProcessAsync("list");
+            var bgLogs = await bgTools.BackgroundProcessAsync("logs", process_id: "bg:1");
+            var stopped = await bgTools.BackgroundProcessAsync("stop", process_id: "bg:1");
+            var listedAfter = await bgTools.BackgroundProcessAsync("list");
+            if (!bgListed.Contains("bg:1", StringComparison.Ordinal) || !bgListed.Contains("[running]", StringComparison.Ordinal)
+                || !bgLogs.Contains("READY_BANNER_OK", StringComparison.Ordinal)
+                || !stopped.StartsWith("Stopped background process bg:1", StringComparison.Ordinal)
+                || !listedAfter.Contains("No managed background processes", StringComparison.Ordinal))
+                throw new Exception($"background_process lifecycle failed:{Environment.NewLine}{bgListed}{Environment.NewLine}{bgLogs}{Environment.NewLine}{stopped}");
+        }
+        Console.WriteLine("PASS: LocalPreviewServer, honest browser_open errors, canvas browser_act verbs, and managed background processes work end-to-end.");
         log.Write("self-check finished");
         Directory.Delete(toolRoot, recursive: true);
         return;

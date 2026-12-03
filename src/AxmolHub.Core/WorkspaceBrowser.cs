@@ -4,7 +4,14 @@ using System.Net.Sockets;
 namespace AxmolHub.Core;
 
 /// <summary>Live metadata for one embedded browser tab in a workspace.</summary>
-public sealed record BrowserTabSummary(string TabId, string? Url, string? Title, bool Active, bool Loading);
+public sealed record BrowserTabSummary(
+    string TabId,
+    string? Url,
+    string? Title,
+    bool Active,
+    bool Loading,
+    string? RequestedUrl = null,
+    string? Error = null);
 
 /// <summary>Request sent to the host's embedded browser to open or navigate a tab.</summary>
 public sealed record BrowserOpenRequest(Uri Target, string? TabId, bool NewTab, TimeSpan Timeout);
@@ -17,7 +24,10 @@ public sealed record BrowserOpenResult(
     string? Title,
     string? Error,
     bool TimedOut = false,
-    string? ConsoleOutput = null);
+    string? ConsoleOutput = null,
+    string? RequestedUrl = null,
+    string? ReadyState = null,
+    bool Loading = false);
 
 /// <summary>Request sent to read live state from an embedded browser tab.</summary>
 public sealed record BrowserReadRequest(
@@ -59,7 +69,10 @@ public sealed record BrowserActRequest(
     string? Key = null,
     string[]? Modifiers = null,
     double? X = null,
-    double? Y = null);
+    double? Y = null,
+    double? ToX = null,
+    double? ToY = null,
+    int? Steps = null);
 
 /// <summary>Outcome of an embedded browser action.</summary>
 public sealed record BrowserActResult(
@@ -93,7 +106,8 @@ public sealed record BrowserBridge(
     Func<string?, BrowserOpenRequest, CancellationToken, Task<BrowserOpenResult>> Open,
     Func<string?, BrowserReadRequest, CancellationToken, Task<BrowserReadResult>> Read,
     Func<string?, BrowserActRequest, CancellationToken, Task<BrowserActResult>> Act,
-    Func<string?, BrowserScreenshotRequest, CancellationToken, Task<BrowserScreenshotResult>>? Capture = null);
+    Func<string?, BrowserScreenshotRequest, CancellationToken, Task<BrowserScreenshotResult>>? Capture = null,
+    Func<string, string?, Uri>? ServeLocal = null);
 
 /// <summary>Classification of a target requested for <see cref="ToolNames.BrowserOpen"/>.</summary>
 public enum BrowserTargetKind
@@ -110,7 +124,11 @@ public enum BrowserTargetKind
 }
 
 /// <summary>Result of validating a <see cref="ToolNames.BrowserOpen"/> target against sandbox and host policy.</summary>
-public readonly record struct BrowserTargetDecision(BrowserTargetKind Kind, Uri? Target, string? Detail = null)
+public readonly record struct BrowserTargetDecision(
+    BrowserTargetKind Kind,
+    Uri? Target,
+    string? Detail = null,
+    string? QueryAndFragment = null)
 {
     public bool Allowed => Kind is BrowserTargetKind.Loopback or BrowserTargetKind.LocalFile or BrowserTargetKind.PublicWeb;
 }
@@ -132,7 +150,9 @@ public static class WorkspaceBrowserPolicy
 
     private static readonly HashSet<string> SupportedActions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "click", "type", "select", "press_key", "hover", "scroll", "back", "forward", "reload", "wait", "eval", "close",
+        "click", "double_click", "right_click", "drag", "wheel",
+        "type", "select", "press_key", "hover", "scroll",
+        "back", "forward", "reload", "wait", "eval", "close",
     };
 
     /// <summary>Whether <paramref name="action"/> is a recognized <c>browser_act</c> verb.</summary>
@@ -145,7 +165,24 @@ public static class WorkspaceBrowserPolicy
     /// cannot silently mutate external state under automatic approval.
     /// </summary>
     public static bool IsMutatingAction(string? action)
-        => action?.Trim().ToLowerInvariant() is "click" or "type" or "select" or "press_key" or "eval";
+        => action?.Trim().ToLowerInvariant() is "click" or "double_click" or "right_click" or "drag"
+           or "type" or "select" or "press_key" or "eval";
+
+    /// <summary>Whether a local HTML file sits beside a compiled WebAssembly binary of the same stem
+    /// (such as Emscripten output <c>app.html</c> + <c>app.wasm</c>), which requires HTTP serving.</summary>
+    public static bool HasSiblingWasm(string? localHtmlPath)
+    {
+        if (string.IsNullOrWhiteSpace(localHtmlPath)) return false;
+        try
+        {
+            var wasm = Path.ChangeExtension(localHtmlPath, ".wasm");
+            return !string.IsNullOrEmpty(wasm) && File.Exists(wasm);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Whether <paramref name="uri"/> points to a local file or loopback dev server.</summary>
     public static bool IsLocalTarget(Uri? uri)
@@ -181,7 +218,8 @@ public static class WorkspaceBrowserPolicy
                 || !fileUri.IsFile || fileUri.IsUnc || !fileUri.IsLoopback)
                 return new BrowserTargetDecision(BrowserTargetKind.RefusedLocalPath, null,
                     "only local file:// HTML paths inside the session workspace or granted paths are allowed");
-            return ResolveLocalFile(scope, fileUri.LocalPath);
+            var suffix = fileUri.Query + fileUri.Fragment;
+            return ResolveLocalFile(scope, fileUri.LocalPath, suffix.Length > 0 ? suffix : null);
         }
 
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && trimmed.Contains("://", StringComparison.Ordinal))
@@ -213,15 +251,26 @@ public static class WorkspaceBrowserPolicy
         return ResolveLocalFile(scope, trimmed);
     }
 
-    private static BrowserTargetDecision ResolveLocalFile(WorkspaceToolScope scope, string path)
+    private static BrowserTargetDecision ResolveLocalFile(WorkspaceToolScope scope, string path, string? explicitSuffix = null)
     {
-        var resolved = WorkspacePaths.ResolveRead(scope.Sandbox, path, scope.Guards);
+        var candidate = path;
+        var suffix = explicitSuffix;
+        if (suffix is null)
+        {
+            var split = candidate.IndexOfAny(['?', '#']);
+            if (split > 0)
+            {
+                suffix = candidate[split..];
+                candidate = candidate[..split];
+            }
+        }
+        var resolved = WorkspacePaths.ResolveRead(scope.Sandbox, candidate, scope.Guards);
         if (!resolved.IsAllowed || string.IsNullOrWhiteSpace(resolved.Full))
             return new BrowserTargetDecision(BrowserTargetKind.RefusedLocalPath, null, resolved.Verdict.ToString());
         if (!IsLocalHtmlExtension(resolved.Full))
             return new BrowserTargetDecision(BrowserTargetKind.RefusedLocalPath, null,
                 "embedded browser local files must end in .html, .htm, or .xhtml");
-        return new BrowserTargetDecision(BrowserTargetKind.LocalFile, new Uri(resolved.Full), resolved.Display);
+        return new BrowserTargetDecision(BrowserTargetKind.LocalFile, new Uri(resolved.Full), resolved.Display, suffix);
     }
 
     public static string RefusalFor(BrowserTargetDecision decision, string? rawTarget)

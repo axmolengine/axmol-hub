@@ -1027,6 +1027,7 @@
   "ActivityRowDelete": "删除 {0}",
   "ActivityRowMove": "移动 {0} → {1}",
   "ActivityRowRunCommand": "执行命令",
+  "ActivityRowBackgroundProcess": "后台进程：{0}",
   "ActivityRowFetch": "抓取 {0}",
   "ActivityRowBrowserOpen": "浏览器打开 {0}",
   "ActivityRowBrowserRead": "读取浏览器页面",

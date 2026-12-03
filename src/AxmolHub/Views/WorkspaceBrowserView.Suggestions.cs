@@ -439,7 +439,7 @@ internal sealed partial class WorkspaceBrowserView
         CloseSuggestions();
         if (suggestion.Kind == BrowserSuggestionKind.SwitchToTab && suggestion.TabId is { } tabId)
         {
-            SetAddressText(_currentUri?.AbsoluteUri ?? "");
+            SetAddressText((_committedUri ?? _requested)?.AbsoluteUri ?? "");
             _host?.SwitchToTab(tabId);
             return;
         }

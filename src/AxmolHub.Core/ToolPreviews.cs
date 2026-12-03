@@ -23,6 +23,7 @@ public static class ToolPreviews
             LegacyFileToolNames.FileWrite or ToolNames.FsWrite or ToolNames.FsReplace => TextEditPreview(name, arguments, scope).Preview,
             ToolNames.FsDelete or ToolNames.FsMove => ManagementPreview(name, arguments, scope),
             ToolNames.RunCommand => CommandPreview(arguments, scope),
+            ToolNames.BackgroundProcess => BackgroundProcessPreview(arguments),
             LegacyFileToolNames.RequestDirectory => GrantPreview(Text(arguments, "path"), scope, projectPaths),
             LegacyFileToolNames.RequestFile => FileGrantPreview(Text(arguments, "path"), scope),
             ToolNames.FsRequestAccess => AccessPreview(arguments, scope, projectPaths),
@@ -197,10 +198,17 @@ public static class ToolPreviews
                 directory.Display.Length > 0 ? directory.Display : asked)}";
 
         var root = directory.Full;
+        var background = Flag(arguments, "background");
         var timeout = arguments.TryGetValue("timeout_seconds", out var seconds) && seconds.TryGetInt32(out var value)
             ? value
-            : WorkspaceTools.DefaultCommandTimeoutSeconds;
-        var head = $"{shell.Label} · {root} · Hub asks after {timeout}s of silence";
+            : background ? BackgroundProcessManager.DefaultReadyTimeoutSeconds : WorkspaceTools.DefaultCommandTimeoutSeconds;
+        var readyPort = Integer(arguments, "ready_port");
+        var readyPattern = Text(arguments, "ready_pattern");
+        var head = background
+            ? $"{shell.Label} · {root} · background process"
+              + (readyPort > 0 ? $" · ready port {readyPort}" : "")
+              + (readyPattern.Length > 0 ? $" · ready \"{readyPattern}\"" : "")
+            : $"{shell.Label} · {root} · Hub asks after {timeout}s of silence";
         var grade = GitCommandGrades.Grade(Text(arguments, "command"));
         var build = BuildCommandGrades.Grade(Text(arguments, "command"));
         // One line, named for the half that makes this card exist. A line that both compiles and deletes is spelled
@@ -419,8 +427,11 @@ public static class ToolPreviews
         var where = target.IsFile
             ? decision.Detail ?? target.LocalPath
             : SecretRedaction.Redact($"{target.Host}{(target.IsDefaultPort ? "" : ":" + target.Port)}{target.PathAndQuery}", scope.SensitiveValues);
+        var serve = Flag(arguments, "serve")
+            || decision.Kind == BrowserTargetKind.LocalFile && WorkspaceBrowserPolicy.HasSiblingWasm(target.LocalPath);
         var kind = decision.Kind switch
         {
+            BrowserTargetKind.LocalFile when serve => "local workspace HTML · served via Hub loopback HTTP",
             BrowserTargetKind.LocalFile => "local workspace HTML",
             BrowserTargetKind.Loopback => "local dev server",
             _ => "public website · ephemeral isolated browser profile",
@@ -467,6 +478,9 @@ public static class ToolPreviews
         if (arguments.TryGetValue("x", out var xEl) && arguments.TryGetValue("y", out var yEl)
             && xEl.ValueKind == JsonValueKind.Number && yEl.ValueKind == JsonValueKind.Number)
             detail.Add($"at ({xEl.GetDouble():0.#}, {yEl.GetDouble():0.#})");
+        if (arguments.TryGetValue("to_x", out var txEl) && arguments.TryGetValue("to_y", out var tyEl)
+            && txEl.ValueKind == JsonValueKind.Number && tyEl.ValueKind == JsonValueKind.Number)
+            detail.Add($"→ ({txEl.GetDouble():0.#}, {tyEl.GetDouble():0.#})");
         var text = Text(arguments, "text");
         if (text.Length > 0)
         {
@@ -483,6 +497,14 @@ public static class ToolPreviews
         }
         var summary = $"browser_act · {(action.Length > 0 ? action : "(no action)")} · {targetLine}";
         return detail.Count > 0 ? summary + "\n" + string.Join(" · ", detail) : summary;
+    }
+
+    private static string BackgroundProcessPreview(IReadOnlyDictionary<string, JsonElement> arguments)
+    {
+        var action = Text(arguments, "action");
+        var processId = Text(arguments, "process_id");
+        return $"background_process · {(action.Length > 0 ? action : "(no action)")}"
+               + (processId.Length > 0 ? $" · {processId}" : "");
     }
 
     /// <summary>What a new session is going to be pointed at, and which sandbox it inherits. A person approving

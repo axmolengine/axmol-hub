@@ -1027,6 +1027,7 @@
   "ActivityRowDelete": "Delete {0}",
   "ActivityRowMove": "Move {0} → {1}",
   "ActivityRowRunCommand": "Run command",
+  "ActivityRowBackgroundProcess": "Background process: {0}",
   "ActivityRowFetch": "Fetch {0}",
   "ActivityRowBrowserOpen": "Open in browser: {0}",
   "ActivityRowBrowserRead": "Inspect browser page",

@@ -9,7 +9,7 @@ namespace AxmolHub;
 
 internal sealed partial class WorkspaceBrowserView
 {
-    private const string ConsoleHookScript = """
+    internal const string ConsoleHookScript = """
         (() => {
           if (window.__axmolHubConsoleHooked) return 'ok';
           window.__axmolHubConsoleHooked = true;
@@ -22,7 +22,7 @@ internal sealed partial class WorkspaceBrowserView
                 if (typeof v === 'string') return v;
                 try { return JSON.stringify(v); } catch (_) { return String(v); }
               }).join(' ');
-              const clipped = text.length > 500 ? text.slice(0, 500) + '…' : text;
+              const clipped = text.length > 500 ? text.slice(0, 500) + '...' : text;
               buf.push({ level, text: clipped });
               if (buf.length > maxEntries) buf.splice(0, buf.length - maxEntries);
             } catch (_) {}
@@ -47,11 +47,11 @@ internal sealed partial class WorkspaceBrowserView
         })()
         """;
 
-    private void CompleteNavigationWaiter(bool success, Uri? request)
+    private void CompleteNavigationWaiter(bool success, Uri? request, string? error = null)
     {
         var waiter = _navigationWaiter;
         _navigationWaiter = null;
-        waiter?.TrySetResult((success, request));
+        waiter?.TrySetResult(new NavigationOutcome(success, request, error));
     }
 
     private async Task OnNavigationSucceededAsync()
@@ -85,60 +85,118 @@ internal sealed partial class WorkspaceBrowserView
     internal async Task<BrowserOpenResult> NavigateAndWaitAsync(Uri uri, TimeSpan timeout, CancellationToken cancellationToken)
     {
         if (_disposed)
-            return new BrowserOpenResult(false, TabId, null, null, "The browser tab was closed.");
+            return new BrowserOpenResult(false, TabId, null, null, "The browser tab was closed.", RequestedUrl: uri.AbsoluteUri);
         if (!(IsWebAddress(uri) || IsLocalFileAddress(uri)))
-            return new BrowserOpenResult(false, TabId, null, null, "Unsupported URL for the embedded browser.");
+            return new BrowserOpenResult(false, TabId, null, null, "Unsupported URL for the embedded browser.", RequestedUrl: uri.AbsoluteUri);
         if (uri.IsFile)
         {
             var folder = Path.GetDirectoryName(uri.LocalPath);
             if (string.IsNullOrEmpty(folder) || !File.Exists(uri.LocalPath))
-                return new BrowserOpenResult(false, TabId, null, null, "The local HTML file does not exist.");
+                return new BrowserOpenResult(false, TabId, null, null, "The local HTML file does not exist.", RequestedUrl: uri.AbsoluteUri);
             _localDirectories.Add(folder);
         }
 
         _requested = uri;
-        _currentUri = uri;
         SetAddressText(uri.AbsoluteUri);
         _loading = true;
         _lastErrorKey = null;
+        _lastErrorDetail = null;
+        var version = ++_navigationVersion;
         ResetMetadata();
-        var waiter = new TaskCompletionSource<(bool Success, Uri? Request)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiter = new TaskCompletionSource<NavigationOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         _navigationWaiter = waiter;
 
         if (!EnsureWebView())
         {
             _loading = false;
-            CompleteNavigationWaiter(false, null);
+            var initError = _lastErrorDetail ?? HubStrings.Get(_lastErrorKey ?? MissingRuntimeKey());
+            CompleteNavigationWaiter(false, null, initError);
             SyncNavigation();
-            return new BrowserOpenResult(false, TabId, uri.AbsoluteUri, null,
-                HubStrings.Get(_lastErrorKey ?? MissingRuntimeKey()));
+            return new BrowserOpenResult(false, TabId, _committedUri?.AbsoluteUri, null, initError,
+                RequestedUrl: uri.AbsoluteUri);
         }
 
         _message.IsVisible = false;
         _web!.IsVisible = _active;
         SyncNavigation();
         Log("assistant navigation requested");
-        _ = NavigatePageAsync(uri);
+        _ = NavigatePageAsync(uri, version);
 
         var (completed, outcome) = await WaitForNavigationAsync(waiter, timeout, cancellationToken);
         if (!completed)
         {
-            return new BrowserOpenResult(true, TabId, _currentUri?.AbsoluteUri ?? uri.AbsoluteUri, _pageTitle,
-                null, TimedOut: true);
+            var (actualUrl, readyState, actualTitle) = await ProbeActualStateAsync(_web, cancellationToken);
+            return new BrowserOpenResult(
+                Ok: false,
+                TabId: TabId,
+                Url: actualUrl ?? _committedUri?.AbsoluteUri,
+                Title: actualTitle ?? _pageTitle,
+                Error: _lastErrorDetail ?? $"No navigation completion after {(int)timeout.TotalSeconds}s.",
+                TimedOut: true,
+                RequestedUrl: uri.AbsoluteUri,
+                ReadyState: readyState,
+                Loading: Loading);
         }
         if (!outcome.Success)
         {
             var message = _disposed
                 ? "The browser tab was closed during navigation."
-                : HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed");
-            return new BrowserOpenResult(false, TabId, _currentUri?.AbsoluteUri ?? uri.AbsoluteUri, _pageTitle, message);
+                : outcome.Error ?? _lastErrorDetail ?? HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed");
+            return new BrowserOpenResult(
+                Ok: false,
+                TabId: TabId,
+                Url: _committedUri?.AbsoluteUri,
+                Title: _pageTitle,
+                Error: message,
+                TimedOut: false,
+                RequestedUrl: uri.AbsoluteUri,
+                Loading: false);
         }
 
         await InstallConsoleHookAsync();
         await RefreshMetadataAsync();
         var consoleOutput = await ReadConsoleOnlyAsync();
-        return new BrowserOpenResult(true, TabId, _currentUri?.AbsoluteUri ?? outcome.Request?.AbsoluteUri ?? uri.AbsoluteUri,
-            _pageTitle, null, TimedOut: false, ConsoleOutput: consoleOutput);
+        return new BrowserOpenResult(
+            Ok: true,
+            TabId: TabId,
+            Url: _committedUri?.AbsoluteUri ?? outcome.Request?.AbsoluteUri ?? uri.AbsoluteUri,
+            Title: _pageTitle,
+            Error: null,
+            TimedOut: false,
+            ConsoleOutput: consoleOutput,
+            RequestedUrl: uri.AbsoluteUri,
+            ReadyState: "complete",
+            Loading: false);
+    }
+
+    private async Task<(string? Url, string? ReadyState, string? Title)> ProbeActualStateAsync(
+        NativeWebView? web, CancellationToken cancellationToken)
+    {
+        if (_disposed || web is null || _initializing) return (null, null, null);
+        try
+        {
+            var invoke = InvokeScriptStringAsync(web,
+                "JSON.stringify({ url: location.href || '', readyState: document.readyState || '', title: document.title || '' })");
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var delay = Task.Delay(500, cancel.Token);
+            var finished = await Task.WhenAny(invoke, delay);
+            if (!ReferenceEquals(finished, invoke)) return (null, null, null);
+            cancel.Cancel();
+            var raw = await invoke;
+            if (string.IsNullOrWhiteSpace(raw)) return (null, null, null);
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            var url = StringProp(root, "url");
+            var ready = StringProp(root, "readyState");
+            var title = StringProp(root, "title");
+            return (string.IsNullOrWhiteSpace(url) ? null : url,
+                string.IsNullOrWhiteSpace(ready) ? null : ready,
+                string.IsNullOrWhiteSpace(title) ? null : title);
+        }
+        catch (Exception)
+        {
+            return (null, null, null);
+        }
     }
 
     internal async Task<BrowserReadResult> ReadPageAsync(BrowserReadRequest request, CancellationToken cancellationToken)
@@ -146,29 +204,29 @@ internal sealed partial class WorkspaceBrowserView
         if (_disposed)
             return new BrowserReadResult(false, TabId, null, null, false, null, null, false, null, null, "The browser tab was closed.");
         if (_web is null)
-            return new BrowserReadResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, false, null, null, false, null, null,
+            return new BrowserReadResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, false, null, null, false, null, null,
                 "This browser tab has no loaded page yet. Call browser_open first.");
 
         await WaitReadyAsync(WorkspaceBrowserPolicy.DefaultActionTimeout, cancellationToken);
         if (_disposed || _web is not { } web)
             return new BrowserReadResult(false, TabId, null, null, false, null, null, false, null, null, "The browser tab was closed.");
         if (_message.IsVisible)
-            return new BrowserReadResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, false, null, null, false, null, null,
-                HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed"));
+            return new BrowserReadResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, false, null, null, false, null, null,
+                _lastErrorDetail ?? HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed"));
 
         try
         {
             await InstallConsoleHookAsync();
             var raw = await InvokeScriptStringAsync(web, BuildReadPageScript(request));
             if (string.IsNullOrWhiteSpace(raw))
-                return new BrowserReadResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, Loading, null, null, false, null, null,
+                return new BrowserReadResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, Loading, null, null, false, null, null,
                     "The page returned no readable snapshot.");
 
             using var doc = JsonDocument.Parse(raw);
             var root = doc.RootElement;
             if (StringProp(root, "error") is { Length: > 0 } readError)
-                return new BrowserReadResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, Loading, null, null, false, null, null, readError);
-            var url = StringProp(root, "url") ?? _currentUri?.AbsoluteUri;
+                return new BrowserReadResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, Loading, null, null, false, null, null, readError);
+            var url = StringProp(root, "url") ?? _committedUri?.AbsoluteUri;
             var title = StringProp(root, "title");
             if (!string.IsNullOrWhiteSpace(title) && !string.Equals(_pageTitle, title, StringComparison.Ordinal))
             {
@@ -189,14 +247,14 @@ internal sealed partial class WorkspaceBrowserView
         }
         catch (Exception ex)
         {
-            return new BrowserReadResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, Loading, null, null, false, null, null,
+            return new BrowserReadResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, Loading, null, null, false, null, null,
                 $"Could not inspect page DOM: {ex.Message}");
         }
     }
 
     internal async Task<BrowserScreenshotResult> CaptureScreenshotAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
-        BrowserScreenshotResult Failed(string error) => new(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null, error);
+        BrowserScreenshotResult Failed(string error) => new(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null, error);
         const string hidden = "The embedded browser is no longer visible. Reveal the tab before taking a screenshot.";
 
         if (_disposed) return Failed("The browser tab was closed.");
@@ -239,7 +297,7 @@ internal sealed partial class WorkspaceBrowserView
                         if (_message.IsVisible) return Failed(HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed"));
                         if (!_active || !IsNativeVisible || !ReferenceEquals(_web, web)) return Failed(hidden);
                         if (frame is not null)
-                            return new BrowserScreenshotResult(true, TabId, _currentUri?.AbsoluteUri, _pageTitle, frame, null);
+                            return new BrowserScreenshotResult(true, TabId, _committedUri?.AbsoluteUri, _pageTitle, frame, null);
                         if (error != WebViewSnapshot.ViewportNotReady)
                             return Failed(error ?? "Could not capture the embedded browser screenshot.");
                     }
@@ -272,37 +330,45 @@ internal sealed partial class WorkspaceBrowserView
         if (_disposed)
             return new BrowserActResult(false, TabId, null, null, null, "The browser tab was closed.");
         if (_web is null)
-            return new BrowserActResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
+            return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
                 "This browser tab has no loaded page yet. Call browser_open first.");
 
         await WaitReadyAsync(request.Timeout, cancellationToken);
         if (_disposed || _web is not { } web)
             return new BrowserActResult(false, TabId, null, null, null, "The browser tab was closed.");
         if (_message.IsVisible && request.Action != "reload")
-            return new BrowserActResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
-                HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed"));
+            return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
+                _lastErrorDetail ?? HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed"));
 
         switch (request.Action)
         {
             case "back":
                 if (!web.CanGoBack)
-                    return new BrowserActResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
+                    return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
                         "Cannot go back: there is no previous history entry.");
                 return await NavigateHistoryAsync(() => web.GoBack(), "Navigated back.", request.Timeout, cancellationToken);
 
             case "forward":
                 if (!web.CanGoForward)
-                    return new BrowserActResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
+                    return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
                         "Cannot go forward: there is no forward history entry.");
                 return await NavigateHistoryAsync(() => web.GoForward(), "Navigated forward.", request.Timeout, cancellationToken);
 
             case "reload":
+                if (_committedUri is null && _requested is { } retryTarget)
+                {
+                    var retried = await NavigateAndWaitAsync(retryTarget, request.Timeout, cancellationToken);
+                    return new BrowserActResult(retried.Ok && !retried.TimedOut, TabId, retried.Url, retried.Title,
+                        retried.Ok && !retried.TimedOut ? "Reloaded page." : null,
+                        retried.Ok && !retried.TimedOut ? null : retried.Error);
+                }
                 return await NavigateHistoryAsync(() =>
                 {
                     _message.IsVisible = false;
                     web.IsVisible = _active;
                     _loading = true;
                     _lastErrorKey = null;
+                    _lastErrorDetail = null;
                     ResetMetadata(keepWaiter: true);
                     SyncNavigation();
                     return web.Refresh();
@@ -311,7 +377,13 @@ internal sealed partial class WorkspaceBrowserView
             case "wait":
                 return await ExecuteWaitAsync(web, request, cancellationToken);
 
+            case "drag":
+                return await ExecuteDragAsync(web, request, cancellationToken);
+
             case "click":
+            case "double_click":
+            case "right_click":
+            case "wheel":
             case "type":
             case "select":
             case "press_key":
@@ -321,31 +393,31 @@ internal sealed partial class WorkspaceBrowserView
                 return await ExecuteScriptActionAsync(web, request, cancellationToken);
 
             default:
-                return new BrowserActResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
+                return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
                     $"Unsupported browser action '{request.Action}'.");
         }
     }
 
     private async Task<BrowserActResult> NavigateHistoryAsync(Func<bool> trigger, string output, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var waiter = new TaskCompletionSource<(bool Success, Uri? Request)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiter = new TaskCompletionSource<NavigationOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         _navigationWaiter = waiter;
         if (!trigger())
         {
-            CompleteNavigationWaiter(false, null);
-            return new BrowserActResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
+            CompleteNavigationWaiter(false, null, "The embedded browser refused the navigation command.");
+            return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
                 "The embedded browser refused the navigation command.");
         }
         var (completed, outcome) = await WaitForNavigationAsync(waiter, timeout, cancellationToken);
         if (!completed)
-            return new BrowserActResult(true, TabId, _currentUri?.AbsoluteUri, _pageTitle,
-                output + " (still loading after timeout)", null);
+            return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
+                $"Navigation timed out after {(int)timeout.TotalSeconds}s.");
         if (!outcome.Success)
-            return new BrowserActResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
-                HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed"));
+            return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
+                outcome.Error ?? _lastErrorDetail ?? HubStrings.Get(_lastErrorKey ?? "WorkspaceBrowserLoadFailed"));
         await InstallConsoleHookAsync();
         await RefreshMetadataAsync();
-        return new BrowserActResult(true, TabId, _currentUri?.AbsoluteUri, _pageTitle, output, null);
+        return new BrowserActResult(true, TabId, _committedUri?.AbsoluteUri, _pageTitle, output, null);
     }
 
     private async Task<BrowserActResult> ExecuteWaitAsync(NativeWebView web, BrowserActRequest request, CancellationToken cancellationToken)
@@ -353,7 +425,7 @@ internal sealed partial class WorkspaceBrowserView
         if (request.ElementRef is null && string.IsNullOrWhiteSpace(request.Selector))
         {
             await Task.Delay(request.WaitMs, cancellationToken);
-            return new BrowserActResult(true, TabId, _currentUri?.AbsoluteUri, _pageTitle, $"Waited {request.WaitMs} ms.", null);
+            return new BrowserActResult(true, TabId, _committedUri?.AbsoluteUri, _pageTitle, $"Waited {request.WaitMs} ms.", null);
         }
 
         var checkScript = BuildCheckTargetScript(request.ElementRef, request.Selector);
@@ -369,14 +441,75 @@ internal sealed partial class WorkspaceBrowserView
                 using var doc = JsonDocument.Parse(raw);
                 if (BoolProp(doc.RootElement, "found"))
                 {
-                    return new BrowserActResult(true, TabId, _currentUri?.AbsoluteUri, _pageTitle,
+                    return new BrowserActResult(true, TabId, _committedUri?.AbsoluteUri, _pageTitle,
                         StringProp(doc.RootElement, "summary") ?? "Target element appeared.", null);
                 }
             }
             if (watch.ElapsedMilliseconds >= request.WaitMs)
-                return new BrowserActResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
+                return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
                     $"Timed out after {request.WaitMs} ms waiting for element.");
             await Task.Delay(100, cancellationToken);
+        }
+    }
+
+    private async Task<BrowserActResult> ExecuteDragAsync(NativeWebView web, BrowserActRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            await InstallConsoleHookAsync();
+            var moved = await GlideVirtualPointerAsync(web, request, cancellationToken);
+            if (moved is not null) return moved;
+
+            var resolveRaw = await InvokeScriptStringAsync(web,
+                BuildResolveDragPointsScript(request.ElementRef, request.Selector, request.X, request.Y, request.ToX!.Value, request.ToY!.Value));
+            if (string.IsNullOrWhiteSpace(resolveRaw))
+                return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null, "Could not resolve drag coordinates.");
+
+            using var doc = JsonDocument.Parse(resolveRaw);
+            var root = doc.RootElement;
+            if (!BoolProp(root, "ok"))
+                return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
+                    StringProp(root, "error") ?? "Could not resolve drag coordinates.");
+
+            var sx = root.GetProperty("sx").GetDouble();
+            var sy = root.GetProperty("sy").GetDouble();
+            var ex = root.GetProperty("ex").GetDouble();
+            var ey = root.GetProperty("ey").GetDouble();
+            var steps = Math.Clamp(request.Steps ?? 8, 1, 30);
+
+            await InvokeScriptStringAsync(web, BuildDragEventScript("down", sx, sy, request.ElementRef, request.Selector));
+            for (var i = 1; i <= steps; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_disposed || !ReferenceEquals(web, _web))
+                    return new BrowserActResult(false, TabId, null, null, null, "The browser tab was closed during drag.");
+                var t = (double)i / steps;
+                var ix = sx + (ex - sx) * t;
+                var iy = sy + (ey - sy) * t;
+                await InvokeScriptStringAsync(web, BuildDragEventScript("move", ix, iy, request.ElementRef, request.Selector));
+                await Task.Delay(16, cancellationToken);
+            }
+            var endRaw = await InvokeScriptStringAsync(web, BuildDragEventScript("up", ex, ey, request.ElementRef, request.Selector));
+            string? url = _committedUri?.AbsoluteUri;
+            string? title = _pageTitle;
+            if (!string.IsNullOrWhiteSpace(endRaw))
+            {
+                using var endDoc = JsonDocument.Parse(endRaw);
+                url = StringProp(endDoc.RootElement, "url") ?? url;
+                title = StringProp(endDoc.RootElement, "title") ?? title;
+            }
+            return new BrowserActResult(true, TabId, url, title,
+                $"Dragged from ({Math.Round(sx)}, {Math.Round(sy)}) to ({Math.Round(ex)}, {Math.Round(ey)}) in {steps} step(s).", null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
+                $"Browser 'drag' failed: {ex.Message}");
         }
     }
 
@@ -386,14 +519,17 @@ internal sealed partial class WorkspaceBrowserView
         try
         {
             await InstallConsoleHookAsync();
-            if (request.Action is "click" or "hover" or "type" or "select")
+            if (request.Action is "click" or "double_click" or "right_click" or "hover" or "type" or "select")
             {
                 var moved = await GlideVirtualPointerAsync(web, request, cancellationToken);
                 if (moved is not null) return moved;
             }
             var script = request.Action switch
             {
-                "click" => BuildClickScript(request.ElementRef, request.Selector, request.X, request.Y),
+                "click" => BuildClickScript(request.ElementRef, request.Selector, request.X, request.Y, button: 0, doubleClick: false),
+                "double_click" => BuildClickScript(request.ElementRef, request.Selector, request.X, request.Y, button: 0, doubleClick: true),
+                "right_click" => BuildClickScript(request.ElementRef, request.Selector, request.X, request.Y, button: 2, doubleClick: false),
+                "wheel" => BuildWheelScript(request.ElementRef, request.Selector, request.X, request.Y, request.DeltaX, request.DeltaY),
                 "type" => BuildTypeScript(request.ElementRef, request.Selector, request.Text ?? "", request.Submit),
                 "select" => BuildSelectScript(request.ElementRef, request.Selector, request.Text ?? ""),
                 "press_key" => BuildPressKeyScript(request.ElementRef, request.Selector, request.Key ?? "", request.Modifiers),
@@ -404,13 +540,13 @@ internal sealed partial class WorkspaceBrowserView
             };
             var raw = await InvokeScriptStringAsync(web, script);
             if (string.IsNullOrWhiteSpace(raw))
-                return new BrowserActResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
+                return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
                     $"Browser '{request.Action}' script returned no response (check syntax or page state).");
 
             using var doc = JsonDocument.Parse(raw);
             var root = doc.RootElement;
             var ok = BoolProp(root, "ok");
-            var url = StringProp(root, "url") ?? _currentUri?.AbsoluteUri;
+            var url = StringProp(root, "url") ?? _committedUri?.AbsoluteUri;
             var title = StringProp(root, "title") ?? _pageTitle;
             var output = StringProp(root, "output");
             var error = StringProp(root, "error");
@@ -422,7 +558,7 @@ internal sealed partial class WorkspaceBrowserView
         }
         catch (Exception ex)
         {
-            return new BrowserActResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
+            return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
                 $"Browser '{request.Action}' failed: {ex.Message}");
         }
     }
@@ -438,7 +574,7 @@ internal sealed partial class WorkspaceBrowserView
                 using var doc = JsonDocument.Parse(raw);
                 if (!BoolProp(doc.RootElement, "ok"))
                 {
-                    return new BrowserActResult(false, TabId, _currentUri?.AbsoluteUri, _pageTitle, null,
+                    return new BrowserActResult(false, TabId, _committedUri?.AbsoluteUri, _pageTitle, null,
                         StringProp(doc.RootElement, "error") ?? "Target element not found.");
                 }
             }
@@ -504,8 +640,8 @@ internal sealed partial class WorkspaceBrowserView
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    private static async Task<(bool Completed, (bool Success, Uri? Request) Outcome)> WaitForNavigationAsync(
-        TaskCompletionSource<(bool Success, Uri? Request)> waiter,
+    private static async Task<(bool Completed, NavigationOutcome Outcome)> WaitForNavigationAsync(
+        TaskCompletionSource<NavigationOutcome> waiter,
         TimeSpan timeout,
         CancellationToken cancellationToken)
     {
@@ -802,10 +938,13 @@ internal sealed partial class WorkspaceBrowserView
             """;
     }
 
-    private static string BuildClickScript(int? elementRef, string? selector, double? x, double? y)
+    private static string BuildClickScript(int? elementRef, string? selector, double? x, double? y, int button, bool doubleClick)
     {
         var hasCoords = x.HasValue && y.HasValue;
         var resolve = ResolvePointJs(elementRef, selector, x, y);
+        var buttonsMask = button == 2 ? 2 : 1;
+        var isRight = button == 2 ? "true" : "false";
+        var isDouble = doubleClick ? "true" : "false";
         return $$"""
             (() => {
               try {
@@ -817,28 +956,123 @@ internal sealed partial class WorkspaceBrowserView
                 // Only focus editable controls or canvas; calling focus() on a button/link triggers keyboard :focus-visible rings.
                 if ((tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'canvas' || target.isContentEditable)
                     && typeof target.focus === 'function') target.focus();
-                const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0, buttons: 1 };
-                if (typeof PointerEvent === 'function') {
-                  target.dispatchEvent(new PointerEvent('pointerover', opts));
-                  target.dispatchEvent(new PointerEvent('pointerenter', { ...opts, bubbles: false }));
-                  target.dispatchEvent(new PointerEvent('pointermove', opts));
-                  target.dispatchEvent(new PointerEvent('pointerdown', opts));
-                }
-                target.dispatchEvent(new MouseEvent('mouseover', opts));
-                target.dispatchEvent(new MouseEvent('mousedown', opts));
-                const upOpts = { ...opts, buttons: 0 };
-                if (typeof PointerEvent === 'function') target.dispatchEvent(new PointerEvent('pointerup', upOpts));
-                target.dispatchEvent(new MouseEvent('mouseup', upOpts));
-                if (tag === 'canvas' || {{(hasCoords ? "true" : "false")}}) {
-                  target.dispatchEvent(new MouseEvent('click', upOpts));
-                } else if (typeof target.click === 'function') {
-                  target.click();
-                } else {
-                  target.dispatchEvent(new MouseEvent('click', upOpts));
+                const firePress = (detail) => {
+                  const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: {{button}}, buttons: {{buttonsMask}}, detail };
+                  if (typeof PointerEvent === 'function') {
+                    target.dispatchEvent(new PointerEvent('pointerover', opts));
+                    target.dispatchEvent(new PointerEvent('pointerenter', { ...opts, bubbles: false }));
+                    target.dispatchEvent(new PointerEvent('pointermove', opts));
+                    target.dispatchEvent(new PointerEvent('pointerdown', opts));
+                  }
+                  target.dispatchEvent(new MouseEvent('mouseover', opts));
+                  target.dispatchEvent(new MouseEvent('mousedown', opts));
+                  const upOpts = { ...opts, buttons: 0 };
+                  if (typeof PointerEvent === 'function') target.dispatchEvent(new PointerEvent('pointerup', upOpts));
+                  target.dispatchEvent(new MouseEvent('mouseup', upOpts));
+                  if ({{isRight}}) {
+                    target.dispatchEvent(new MouseEvent('contextmenu', upOpts));
+                  } else if (tag === 'canvas' || {{(hasCoords ? "true" : "false")}} || {{isDouble}}) {
+                    target.dispatchEvent(new MouseEvent('click', upOpts));
+                  } else if (typeof target.click === 'function') {
+                    target.click();
+                  } else {
+                    target.dispatchEvent(new MouseEvent('click', upOpts));
+                  }
+                };
+                firePress(1);
+                if ({{isDouble}}) {
+                  firePress(2);
+                  target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: {{button}}, buttons: 0, detail: 2 }));
                 }
                 const label = (target.innerText || (target.getAttribute && target.getAttribute('aria-label')) || '').replace(/\s+/g, ' ').trim().slice(0, 80);
                 const coordText = ` at (${Math.round(cx)}, ${Math.round(cy)})`;
-                return JSON.stringify({ ok: true, url: location.href, title: document.title || '', output: `Clicked <${tag}>${label ? ' "' + label + '"' : ''}${coordText}` });
+                const verb = {{isRight}} ? 'Right-clicked' : ({{isDouble}} ? 'Double-clicked' : 'Clicked');
+                return JSON.stringify({ ok: true, url: location.href, title: document.title || '', output: `${verb} <${tag}>${label ? ' "' + label + '"' : ''}${coordText}` });
+              } catch (e) {
+                return JSON.stringify({ ok: false, error: e && e.message ? e.message : String(e) });
+              }
+            })()
+            """;
+    }
+
+    private static string BuildResolveDragPointsScript(int? elementRef, string? selector, double? x, double? y, double toX, double toY)
+    {
+        var resolve = ResolvePointJs(elementRef, selector, x, y);
+        var txJs = toX.ToString("0.###", CultureInfo.InvariantCulture);
+        var tyJs = toY.ToString("0.###", CultureInfo.InvariantCulture);
+        return $$"""
+            (() => {
+              try {
+                {{resolve}}
+                const ex = rect ? rect.left + {{txJs}} : {{txJs}};
+                const ey = rect ? rect.top + {{tyJs}} : {{tyJs}};
+                return JSON.stringify({ ok: true, sx: cx, sy: cy, ex, ey });
+              } catch (e) {
+                return JSON.stringify({ ok: false, error: e && e.message ? e.message : String(e) });
+              }
+            })()
+            """;
+    }
+
+    private static string BuildDragEventScript(string phase, double x, double y, int? elementRef, string? selector)
+    {
+        var hasTarget = elementRef is not null || !string.IsNullOrWhiteSpace(selector);
+        var lookup = hasTarget ? TargetLookupJs(elementRef, selector) : "null";
+        var xJs = x.ToString("0.###", CultureInfo.InvariantCulture);
+        var yJs = y.ToString("0.###", CultureInfo.InvariantCulture);
+        var phaseJs = JsonSerializer.Serialize(phase);
+        return $$"""
+            (() => {
+              try {
+                const cx = {{xJs}}, cy = {{yJs}};
+                const target = {{lookup}} || document.elementFromPoint(cx, cy) || document.body || document.documentElement;
+                if (!target) return JSON.stringify({ ok: false, error: 'No drag target found.' });
+                const phase = {{phaseJs}};
+                if (window.__axmolHubPointer) window.__axmolHubPointer.move(cx, cy);
+                const buttons = phase === 'up' ? 0 : 1;
+                const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+                if (phase === 'down') {
+                  if (typeof target.focus === 'function' && target.tagName && target.tagName.toLowerCase() === 'canvas') target.focus();
+                  if (typeof PointerEvent === 'function') {
+                    target.dispatchEvent(new PointerEvent('pointerover', opts));
+                    target.dispatchEvent(new PointerEvent('pointermove', opts));
+                    target.dispatchEvent(new PointerEvent('pointerdown', opts));
+                  }
+                  target.dispatchEvent(new MouseEvent('mouseover', opts));
+                  target.dispatchEvent(new MouseEvent('mousemove', opts));
+                  target.dispatchEvent(new MouseEvent('mousedown', opts));
+                } else if (phase === 'move') {
+                  if (typeof PointerEvent === 'function') target.dispatchEvent(new PointerEvent('pointermove', opts));
+                  target.dispatchEvent(new MouseEvent('mousemove', opts));
+                } else {
+                  if (typeof PointerEvent === 'function') target.dispatchEvent(new PointerEvent('pointerup', opts));
+                  target.dispatchEvent(new MouseEvent('mouseup', opts));
+                }
+                return JSON.stringify({ ok: true, url: location.href, title: document.title || '' });
+              } catch (e) {
+                return JSON.stringify({ ok: false, error: e && e.message ? e.message : String(e) });
+              }
+            })()
+            """;
+    }
+
+    private static string BuildWheelScript(int? elementRef, string? selector, double? x, double? y, int deltaX, int deltaY)
+    {
+        var hasTarget = elementRef is not null || !string.IsNullOrWhiteSpace(selector);
+        var hasCoords = x.HasValue && y.HasValue;
+        var pointBlock = hasTarget || hasCoords
+            ? ResolvePointJs(elementRef, selector, x, y)
+            : "let cx = window.innerWidth / 2, cy = window.innerHeight / 2; let el = document.elementFromPoint(cx, cy);";
+        return $$"""
+            (() => {
+              try {
+                {{pointBlock}}
+                const target = el || document.body || document.documentElement;
+                if (!target) return JSON.stringify({ ok: false, error: 'No target element found for wheel event.' });
+                const ev = new WheelEvent('wheel', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, deltaX: {{deltaX}}, deltaY: {{deltaY}}, deltaMode: 0 });
+                target.dispatchEvent(ev);
+                const tag = target.tagName ? target.tagName.toLowerCase() : 'document';
+                return JSON.stringify({ ok: true, url: location.href, title: document.title || '', output: `Dispatched wheel ({{deltaX}}, {{deltaY}}) on <${tag}> at (${Math.round(cx)}, ${Math.round(cy)})` });
               } catch (e) {
                 return JSON.stringify({ ok: false, error: e && e.message ? e.message : String(e) });
               }

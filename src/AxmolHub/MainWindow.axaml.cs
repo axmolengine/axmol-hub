@@ -2390,6 +2390,7 @@ public partial class MainWindow : Window
         Closed += (_, _) => StopTaskbarProgress();
         Closed += (_, _) => _workspace.Dispose();
         Closed += (_, _) => _chat.Dispose();
+        Closed += (_, _) => DisposeLocalPreviewServer();
         Closed += (_, _) => _attention.Dispose();
     }
 

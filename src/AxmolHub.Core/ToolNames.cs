@@ -32,6 +32,8 @@ public static class ToolNames
 
     public const string RunCommand = "run_command";
 
+    public const string BackgroundProcess = "background_process";
+
     public const string WebFetch = "web_fetch";
 
     public const string WebSearch = "web_search";

@@ -23,6 +23,7 @@ internal sealed partial class ChatExecutionCoordinator
 
     private readonly string _dataRoot;
     private readonly LocalWebSearchRouter _localWebSearchRouter = new();
+    private readonly BackgroundProcessManager _backgroundProcesses = new();
     internal string? AuthRoot { get; set; }
     internal void ResetLocalWebSearchCooldown(string? providerId = null) => _localWebSearchRouter.ResetCooldown(providerId);
     internal WorkspaceGuards Guards => WorkspacePaths.GuardsForWorkspace(_dataRoot, EnginesProvider?.Invoke() ?? [], AuthRoot);
@@ -464,6 +465,7 @@ internal sealed partial class ChatExecutionCoordinator
                         searchProviders[callId] = providerName;
                 },
                 Browser = BrowserBridgeProvider?.Invoke(),
+                BackgroundProcesses = _backgroundProcesses,
                 ComputerUse = inputBridge,
                 // A model request can outlive a grant/revoke. Do not freeze an observation object that the
                 // permission lifecycle has removed from the live registry.
@@ -4376,6 +4378,7 @@ internal sealed partial class ChatExecutionCoordinator
         foreach (var id in _goalWakes.Keys.ToArray()) CancelGoalWake(id);
         foreach (var id in _computerControls.Keys.Concat(_portalControls.Keys).Distinct().ToArray()) RevokeComputerControl(id);
         _portalDesktop.Dispose();
+        _backgroundProcesses.Dispose();
         foreach (var run in _runs.Values) run.RequestStop();
         DisposeAcp();
     }

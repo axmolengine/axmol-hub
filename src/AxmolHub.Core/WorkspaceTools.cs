@@ -104,6 +104,9 @@ public sealed record WorkspaceToolScope(
     public Action<string>? RecordSearchProvider { get; init; }
     /// <summary>Embedded workspace browser host bridge. Null in headless checks without a UI host.</summary>
     public BrowserBridge? Browser { get; init; }
+    /// <summary>Host-managed background process registry for <c>run_command(background=true)</c> and
+    /// <c>background_process</c>. Null when background processes are not attached.</summary>
+    public BackgroundProcessManager? BackgroundProcesses { get; init; }
     /// <summary>Returns this call's frozen target only while its application grant remains in force.</summary>
     public Func<ComputerUseTarget?>? ApprovedComputerTarget { get; init; }
     /// <summary>Fingerprint of the file shown on a parked fs_write approval card; null on an automatic call.</summary>
@@ -422,26 +425,174 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
 
     [Description("Run one shell command in the session workspace, or in a directory the user granted this session, "
                  + "and return its output. On Windows the shell is PowerShell 7 when it is installed and Windows "
-                 + "PowerShell otherwise; elsewhere pwsh, or /bin/sh when pwsh is not installed.")]
+                 + "PowerShell otherwise; elsewhere pwsh, or /bin/sh when pwsh is not installed. "
+                 + "Set background=true for long-running local servers or watchers (such as emrun, vite, npm run dev, "
+                 + "or python http.server) so Hub waits for readiness and returns immediately without stalling, then "
+                 + "inspect or stop them with background_process.")]
     public async Task<string> RunCommand(
         [Description("A single command line, for example: cmake --build build --config Debug")] string command,
-        [Description("How many seconds of silence make Hub stop waiting and ask the user what to do with the "
-                     + "command — up to 900. It is not a total time limit and it does not end the process: a build "
-                     + "that keeps printing may run far longer than this, and a quiet one is left running until the "
-                     + "user says otherwise.")]
+        [Description("For foreground commands: seconds of silence before Hub asks the user what to do (up to 900). "
+                     + "For background=true: seconds to wait for ready_port/ready_pattern startup readiness (up to 60, default 15).")]
         int timeout_seconds = DefaultCommandTimeoutSeconds,
         [Description("Directory to run in: relative to the session workspace, an absolute path inside a directory "
                      + "the user granted this session, or empty for the workspace itself.")]
         string cwd = "",
+        [Description("When true, launch as a Hub-managed background process (for dev servers/watchers) and return "
+                     + "as soon as it is ready instead of blocking until exit. Manage it with background_process.")]
+        bool background = false,
+        [Description("Optional loopback TCP port (1-65535) to wait for when background=true (for example 8765 or 5173).")]
+        int ready_port = 0,
+        [Description("Optional case-insensitive substring to wait for in stdout/stderr when background=true (for example 'Now listening').")]
+        string? ready_pattern = null,
         CancellationToken cancellationToken = default)
     {
         var directory = WorkspacePaths.ResolveDirectory(context.Sandbox, cwd, context.Guards);
         if (!directory.IsAllowed) return Refusal(directory.Verdict, directory.Display, cwd);
         if (string.IsNullOrWhiteSpace(command)) return "Refused: the command is empty. Do not retry it.";
 
+        if (background)
+        {
+            if (ready_port < 0 || ready_port > 65535)
+                return "Refused: ready_port must be between 1 and 65535 (or 0 to omit).";
+            return await StartBackgroundCommandAsync(command, directory.Full, timeout_seconds, ready_port, ready_pattern, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         // Parallel work is the user's decision; unrelated Hub tasks do not veto an approved command.
         return await RunInShellAsync(command, directory.Full, timeout_seconds, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task<string> StartBackgroundCommandAsync(
+        string command,
+        string cwd,
+        int timeoutSeconds,
+        int readyPort,
+        string? readyPattern,
+        CancellationToken cancellationToken)
+    {
+        if (context.BackgroundProcesses is not { } manager)
+            return "Refused: managed background processes are not available in this host.";
+
+        var waitSeconds = timeoutSeconds == DefaultCommandTimeoutSeconds
+            ? BackgroundProcessManager.DefaultReadyTimeoutSeconds
+            : Math.Clamp(timeoutSeconds, 1, BackgroundProcessManager.MaxReadyTimeoutSeconds);
+        var engineOverrides = HostEnvironment.WorkspaceEngineOverrides(AxmolSkillEngine.ResolveEngineRoot(context));
+
+        var result = await manager.StartAsync(
+            new BackgroundProcessStartRequest(
+                WorkspaceRoot: context.WorkspaceRoot,
+                WorkingDirectory: cwd,
+                Command: command,
+                ReadyPort: readyPort,
+                ReadyPattern: readyPattern,
+                ReadyTimeout: TimeSpan.FromSeconds(waitSeconds),
+                SensitiveValues: context.SensitiveValues,
+                EnvironmentOverrides: engineOverrides,
+                OnLine: line => context.RecordCommandOutput?.Invoke(line),
+                Log: line => context.Log?.Write(line)),
+            cancellationToken).ConfigureAwait(false);
+
+        var shell = CommandShells.ForCurrent();
+        var header = $"shell: {shell.Label} · cwd: {cwd}";
+        if (!result.Ok)
+        {
+            if (result.ExitCode is { } code) context.RecordCommandExit?.Invoke(code);
+            var sb = new StringBuilder();
+            sb.Append($"Tool failed: {result.Error ?? "background process failed to start."}").Append(Lf)
+              .Append(header);
+            if (!string.IsNullOrWhiteSpace(result.ProcessId)) sb.Append(" · process_id: ").Append(result.ProcessId);
+            if (result.ExitCode is { } c) sb.Append(" · exit: ").Append(c);
+            if (!string.IsNullOrWhiteSpace(result.Output)) sb.Append(Lf).Append(result.Output);
+            return SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues);
+        }
+
+        var ok = new StringBuilder();
+        ok.Append("Started background process ").Append(result.ProcessId);
+        if (result.Pid is { } pid) ok.Append(" (pid ").Append(pid).Append(')');
+        if (!string.IsNullOrWhiteSpace(result.ReadyReason)) ok.Append(" · ").Append(result.ReadyReason);
+        ok.Append(Lf).Append(header);
+        if (!string.IsNullOrWhiteSpace(result.Output))
+            ok.Append(Lf).Append(result.Output);
+        else
+            ok.Append(Lf).Append("(no output yet)");
+        ok.Append(Lf).Append("Use background_process(action='logs'|'stop', process_id='").Append(result.ProcessId).Append("') to inspect or stop it.");
+        return SecretRedaction.Redact(TextEol.ToLf(ok.ToString()), context.SensitiveValues);
+    }
+
+    [Description("Inspect or stop managed background processes started in this workspace with run_command(background=true). "
+                 + "Actions: list (list processes), logs (read recent stdout/stderr), stop (terminate one process tree), "
+                 + "or stop_all (terminate all background processes in this workspace).")]
+    public Task<string> BackgroundProcessAsync(
+        [Description("Action: list, logs, stop, or stop_all.")] string action,
+        [Description("Target process_id returned by run_command(background=true) (required for logs and stop).")] string? process_id = null,
+        [Description("Maximum recent lines to return for action='logs' (1 to 400, default 80).")] int tail_lines = BackgroundProcessManager.DefaultTailLines,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (context.BackgroundProcesses is not { } manager)
+            return Task.FromResult("Refused: managed background processes are not available in this host.");
+
+        var verb = (action ?? "").Trim().ToLowerInvariant();
+        switch (verb)
+        {
+            case "list":
+                {
+                    var items = manager.List(context.WorkspaceRoot);
+                    if (items.Count == 0)
+                        return Task.FromResult("No managed background processes exist in this workspace.");
+                    var sb = new StringBuilder();
+                    sb.Append($"Managed background processes ({items.Count}):");
+                    foreach (var p in items)
+                    {
+                        var status = p.Running ? "running" : $"exited ({p.ExitCode?.ToString() ?? "?"})";
+                        var cmd = p.Command.Length <= 120 ? p.Command : p.Command[..120] + "…";
+                        sb.Append(Lf).Append("- ").Append(p.ProcessId);
+                        if (p.Pid is { } pid) sb.Append($" (pid {pid})");
+                        sb.Append(" [").Append(status).Append(']');
+                        if (p.ReadyPort is { } port) sb.Append($" · port {port}");
+                        sb.Append(" · ").Append(cmd);
+                    }
+                    return Task.FromResult(SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues));
+                }
+
+            case "logs":
+                {
+                    if (string.IsNullOrWhiteSpace(process_id))
+                        return Task.FromResult("Refused: background_process 'logs' requires process_id.");
+                    var res = manager.ReadLogs(context.WorkspaceRoot, process_id.Trim(), tail_lines);
+                    if (!res.Ok)
+                        return Task.FromResult(SecretRedaction.Redact($"Refused: {res.Error}", context.SensitiveValues));
+                    var status = res.Running ? "running" : $"exited ({res.ExitCode?.ToString() ?? "?"})";
+                    var sb = new StringBuilder();
+                    sb.Append(res.ProcessId);
+                    if (res.Pid is { } pid) sb.Append($" (pid {pid})");
+                    sb.Append(" [").Append(status).Append(']').Append(Lf)
+                      .Append(string.IsNullOrWhiteSpace(res.Output) ? "(no output captured)" : res.Output);
+                    return Task.FromResult(SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues));
+                }
+
+            case "stop":
+                {
+                    if (string.IsNullOrWhiteSpace(process_id))
+                        return Task.FromResult("Refused: background_process 'stop' requires process_id.");
+                    var res = manager.Stop(context.WorkspaceRoot, process_id.Trim());
+                    if (!res.Ok)
+                        return Task.FromResult(SecretRedaction.Redact($"Refused: {res.Error}", context.SensitiveValues));
+                    var note = res.SurvivedKill ? " (process may still be exiting)" : "";
+                    return Task.FromResult($"Stopped background process {process_id.Trim()}{note}.");
+                }
+
+            case "stop_all":
+                {
+                    var res = manager.StopAll(context.WorkspaceRoot);
+                    var note = res.SurvivedKill ? " (some processes may still be exiting)" : "";
+                    return Task.FromResult($"Stopped {res.StoppedCount} background process(es){note}.");
+                }
+
+            default:
+                return Task.FromResult($"Refused: unsupported background_process action '{action}'. Use list, logs, stop, or stop_all.");
+        }
     }
 
     /// <summary>One shell run in <paramref name="cwd"/>, which the guard has already resolved — the workspace by

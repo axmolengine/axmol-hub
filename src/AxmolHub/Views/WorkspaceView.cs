@@ -239,9 +239,9 @@ internal sealed class WorkspaceView : Grid, IDisposable
         var host = new WorkspaceBrowserHost(
             _browserHistory,
             current => state.Browsers
-                .Where(other => !ReferenceEquals(other, current) && other.CurrentUri is not null)
+                .Where(other => !ReferenceEquals(other, current) && (other.CurrentUri ?? other.RequestedUri) is not null)
                 .Select(other => new BrowserOpenTabCandidate(
-                    other.TabId, other.CurrentUri!.AbsoluteUri, other.PageTitle ?? other.TabTitle, other.Favicon))
+                    other.TabId, (other.CurrentUri ?? other.RequestedUri)!.AbsoluteUri, other.PageTitle ?? other.TabTitle, other.Favicon))
                 .ToArray(),
             tabId =>
             {
@@ -1000,8 +1000,14 @@ internal sealed class WorkspaceView : Grid, IDisposable
             if (!_states.TryGetValue(key, out var state) || state.Browsers.Count == 0)
                 return Task.FromResult<IReadOnlyList<BrowserTabSummary>>([]);
             IReadOnlyList<BrowserTabSummary> tabs = state.Browsers
-                .Select(browser => new BrowserTabSummary(browser.TabId, browser.CurrentUri?.AbsoluteUri,
-                    browser.PageTitle ?? browser.TabTitle, state.Selected == browser.TabId, browser.Loading))
+                .Select(browser => new BrowserTabSummary(
+                    browser.TabId,
+                    browser.CurrentUri?.AbsoluteUri,
+                    browser.PageTitle ?? browser.TabTitle,
+                    state.Selected == browser.TabId,
+                    browser.Loading,
+                    browser.RequestedUri?.AbsoluteUri,
+                    browser.LastErrorDetail))
                 .ToArray();
             return Task.FromResult(tabs);
         });
@@ -1097,7 +1103,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
             if (request.Action == "close")
             {
                 var closedId = browser.TabId;
-                var closedUrl = browser.CurrentUri?.AbsoluteUri;
+                var closedUrl = (browser.CurrentUri ?? browser.RequestedUri)?.AbsoluteUri;
                 var closedTitle = browser.PageTitle ?? browser.TabTitle;
                 var index = state!.Browsers.IndexOf(browser);
                 browser.Dispose();

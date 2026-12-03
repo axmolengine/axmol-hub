@@ -4314,6 +4314,8 @@ public partial class ChatPanel : UserControl
             ToolNames.RunCommand => PatchText.ForCall(call) is { } patch
                 ? DescribePatch(patch)
                 : HubStrings.Get("ActivityRowRunCommand"),
+            ToolNames.BackgroundProcess => string.Format(culture, HubStrings.Get("ActivityRowBackgroundProcess"),
+                ArgField(args, "action") ?? ""),
             ToolNames.WebSearch => DescribeWebSearch(culture, result),
             // Host and path only: the query is where a token hides, and this line is stored in the transcript.
             ToolNames.WebFetch => string.Format(culture, HubStrings.Get("ActivityRowFetch"),

@@ -58,6 +58,7 @@ public static class GoalProgress
             ToolNames.ComputerUse => result.StartsWith("Input delivered (", StringComparison.Ordinal),
             ToolNames.BrowserOpen => result.StartsWith("Opened ", StringComparison.Ordinal),
             ToolNames.BrowserAct => result.StartsWith("Browser ", StringComparison.Ordinal),
+            ToolNames.BackgroundProcess => result.StartsWith("Stopped ", StringComparison.Ordinal),
             _ => false,
         };
     }

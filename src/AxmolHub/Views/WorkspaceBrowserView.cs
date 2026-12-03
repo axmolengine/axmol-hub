@@ -35,26 +35,30 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
     private readonly Action<string> _log;
     private readonly WorkspaceBrowserHost? _host;
     private readonly string _logId = Guid.NewGuid().ToString("N")[..8];
+    private readonly record struct NavigationOutcome(bool Success, Uri? Request, string? Error = null);
     private NativeWebView? _web;
     private IPlatformHandle? _platformHandle;
     private MacWebViewPointerLock? _pointerLock;
+    private MacWebViewNavigationBridge? _navigationBridge;
     private double _zoom = 1.0;
     private bool _loading;
     private bool _disposed;
     private bool _active;
     private bool _initializing;
     private TaskCompletionSource _initialized = new();
-    private TaskCompletionSource<(bool Success, Uri? Request)>? _navigationWaiter;
+    private TaskCompletionSource<NavigationOutcome>? _navigationWaiter;
     internal event Action? Released;
     internal Task Ready => _initializing ? _initialized.Task : Task.CompletedTask;
     internal MenuFlyout ZoomMenu => _zoomMenu;
     internal double ZoomFactor => _zoom;
     private Uri? _requested;
-    private volatile Uri? _currentUri;
+    private volatile Uri? _committedUri;
     private string? _lastErrorKey;
+    private string? _lastErrorDetail;
     private readonly HashSet<string> _localDirectories = new(StringComparer.Ordinal);
     private string? _pageTitle;
     private int _navigationVersion;
+    private int _metadataVersion;
     private IImage? _favicon;
     private string? _faviconSourceUrl;
     private string? _faviconCandidates;
@@ -62,7 +66,9 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
     internal string TabId { get; } = "browser:" + Guid.NewGuid().ToString("N");
     internal event Action<WorkspaceBrowserView>? StateChanged;
     internal bool Loading => !_disposed && (_loading || _initializing);
-    internal Uri? CurrentUri => _currentUri;
+    internal Uri? CurrentUri => _committedUri;
+    internal Uri? RequestedUri => _requested;
+    internal string? LastErrorDetail => _lastErrorDetail;
     internal string? PageTitle => _pageTitle;
     internal string? TabTitle => _pageTitle ?? (_requested?.IsFile == true
         ? Path.GetFileName(_requested.LocalPath) : _requested?.Host);
@@ -261,21 +267,22 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
             _localDirectories.Add(folder);
         }
         _requested = uri;
-        _currentUri = uri;
         SetAddressText(uri.AbsoluteUri);
         _loading = true;
+        _lastErrorKey = null;
+        _lastErrorDetail = null;
+        var version = ++_navigationVersion;
         ResetMetadata();
         if (!EnsureWebView()) { _loading = false; SyncNavigation(); return; }
         _message.IsVisible = false;
         _web!.IsVisible = _active;
         SyncNavigation();
         Log("navigation requested");
-        _ = NavigatePageAsync(uri);
+        _ = NavigatePageAsync(uri, version);
     }
 
-    private async Task NavigatePageAsync(Uri uri)
+    private async Task NavigatePageAsync(Uri uri, int version)
     {
-        var version = _navigationVersion;
         try
         {
             // WKWebView's file API needs the adapter handle, which does not exist until initialization finishes.
@@ -285,13 +292,14 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
             else web.Navigate(uri);
             Log("navigation request returned");
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             if (_disposed || version != _navigationVersion) return;
-            Log("navigation request failed");
+            Log("navigation request failed: " + ex.Message);
             _loading = false;
-            ShowMessage("WorkspaceBrowserLoadFailed");
-            CompleteNavigationWaiter(false, uri);
+            _lastErrorDetail = ex.Message;
+            ShowMessage("WorkspaceBrowserLoadFailed", ex.Message);
+            CompleteNavigationWaiter(false, uri, ex.Message);
             SyncNavigation();
         }
     }
@@ -358,9 +366,10 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
                 if (args.Request?.AbsoluteUri == "about:blank") return;
                 if (!CanNavigate(args.Request)) { args.Cancel = true; return; }
                 _requested = args.Request;
-                _currentUri = args.Request;
                 SetAddressText(args.Request!.AbsoluteUri);
                 _loading = true;
+                _lastErrorKey = null;
+                _lastErrorDetail = null;
                 ResetMetadata(keepWaiter: true);
                 // GTK's policy callback waits for this handler. Reading native history here waits for
                 // GTK in turn, so refresh the toolbar only after the synchronous decision returns.
@@ -369,25 +378,36 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
             web.NavigationCompleted += (_, args) =>
             {
                 if (_disposed) return;
+                // Ignore initial about:blank completion while navigating to a real http(s) or file target.
+                if (args.Request?.AbsoluteUri == "about:blank"
+                    && _requested is not null
+                    && !string.Equals(_requested.AbsoluteUri, "about:blank", StringComparison.OrdinalIgnoreCase))
+                    return;
                 Log("navigation completed: success=" + args.IsSuccess);
                 _loading = false;
-                if (CanNavigate(args.Request))
+                var landed = CanNavigate(args.Request) ? args.Request : _requested;
+                if (args.IsSuccess)
                 {
-                    _requested = args.Request;
-                    _currentUri = args.Request;
-                    SetAddressText(args.Request!.AbsoluteUri);
-                }
-                if (!args.IsSuccess) ShowMessage("WorkspaceBrowserLoadFailed");
-                else
-                {
+                    if (landed is not null) _committedUri = landed;
+                    if (CanNavigate(args.Request))
+                    {
+                        _requested = args.Request;
+                        SetAddressText(args.Request!.AbsoluteUri);
+                    }
                     _lastErrorKey = null;
+                    _lastErrorDetail = null;
                     _message.IsVisible = false;
                     web.IsVisible = _active;
-                    if (_currentUri is { } visited && CanNavigate(visited))
+                    if (_committedUri is { } visited && CanNavigate(visited))
                         _host?.HistoryStore().RecordVisit(visited, _pageTitle, _faviconSourceUrl);
                 }
+                else
+                {
+                    _lastErrorDetail ??= HubStrings.Get("WorkspaceBrowserLoadFailed");
+                    ShowMessage("WorkspaceBrowserLoadFailed", _lastErrorDetail);
+                }
                 SyncNavigation();
-                CompleteNavigationWaiter(args.IsSuccess, args.Request);
+                CompleteNavigationWaiter(args.IsSuccess, landed, args.IsSuccess ? null : _lastErrorDetail);
                 if (args.IsSuccess) _ = OnNavigationSucceededAsync();
             };
             web.NewWindowRequested += (_, args) =>
@@ -396,7 +416,11 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
                 args.Handled = true;
                 if (CanNavigate(args.Request)) Dispatcher.UIThread.Post(() =>
                 {
-                    if (!_disposed && CanNavigate(args.Request)) _ = NavigatePageAsync(args.Request!);
+                    if (!_disposed && CanNavigate(args.Request))
+                    {
+                        var popupVersion = ++_navigationVersion;
+                        _ = NavigatePageAsync(args.Request!, popupVersion);
+                    }
                 });
             };
             _initialized = new TaskCompletionSource();
@@ -407,11 +431,12 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
                 Log("asynchronous initialization failed: " + error);
                 _initializing = false;
                 _loading = false;
+                _lastErrorDetail = error.Message;
                 _initialized.TrySetResult();
                 _surface.Children.Remove(web);
                 _web = null;
                 ShowMessage(MissingRuntimeKey());
-                CompleteNavigationWaiter(false, null);
+                CompleteNavigationWaiter(false, null, error.Message);
                 SyncNavigation();
                 if (_disposed) Release();
             });
@@ -423,6 +448,8 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
                 if (Math.Abs(_zoom - 1.0) > 0.005) WebViewNative.SetZoom(_platformHandle, _zoom);
                 _pointerLock = MacWebViewPointerLock.Install(_platformHandle,
                     () => _active && !_disposed && !_message.IsVisible, Log);
+                _navigationBridge = MacWebViewNavigationBridge.Install(
+                    _platformHandle, ConsoleHookScript, OnNativeNavigationFailed, Log);
                 WebViewInitialization.Finished(web);
                 _initializing = false;
                 _initialized.TrySetResult();
@@ -432,6 +459,8 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
             web.AdapterDestroyed += (_, _) =>
             {
                 _platformHandle = null;
+                _navigationBridge?.Dispose();
+                _navigationBridge = null;
                 _pointerLock?.Dispose();
                 _pointerLock = null;
             };
@@ -453,6 +482,30 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
         }
     }
 
+    private void OnNativeNavigationFailed(MacWebViewNavigationError error)
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => OnNativeNavigationFailed(error));
+            return;
+        }
+        if (_disposed) return;
+        if (error.IsCancelled)
+        {
+            Log($"native navigation cancelled: domain={error.Domain}, code={error.Code}");
+            return;
+        }
+        var detail = string.IsNullOrWhiteSpace(error.Description)
+            ? $"{error.Domain} ({error.Code})"
+            : $"{error.Description} ({error.Domain} {error.Code})";
+        Log($"native navigation failed: provisional={error.IsProvisional}, domain={error.Domain}, code={error.Code}");
+        _loading = false;
+        _lastErrorDetail = detail;
+        ShowMessage("WorkspaceBrowserLoadFailed", detail);
+        SyncNavigation();
+        CompleteNavigationWaiter(false, _requested, detail);
+    }
+
     // Log stages, never addresses: URLs can carry credentials or private query strings.
     private void Log(string message) => _log($"Workspace browser {_logId}: {message}");
 
@@ -466,14 +519,17 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
             _web?.Stop();
             _loading = false;
             _navigationVersion++;
+            CompleteNavigationWaiter(false, _requested, "Navigation stopped.");
             CancelFavicon();
             SyncNavigation();
         }
-        else if (_web is not null)
+        else if (_web is not null && _committedUri is not null)
         {
             _message.IsVisible = false;
             _web.IsVisible = _active;
             _loading = true;
+            _lastErrorKey = null;
+            _lastErrorDetail = null;
             ResetMetadata();
             SyncNavigation();
             if (!_web.Refresh()) { _loading = false; SyncNavigation(); }
@@ -485,7 +541,7 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
     internal async Task RefreshMetadataAsync()
     {
         if (_disposed || Loading || _message.IsVisible || _web is not { } web) return;
-        var version = _navigationVersion;
+        var version = _metadataVersion;
         PageMetadata? metadata;
         try
         {
@@ -500,11 +556,11 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
             // Page metadata is optional. Keep the fallbacks without logging page content or addresses.
             return;
         }
-        if (_disposed || version != _navigationVersion || !ReferenceEquals(web, _web)) return;
+        if (_disposed || version != _metadataVersion || !ReferenceEquals(web, _web)) return;
         var title = TextEol.ToLf(metadata?.Title ?? "").Trim();
         _pageTitle = title.Length > 0 ? title : null;
         StateChanged?.Invoke(this);
-        if (_requested is not { } address) return;
+        if (_committedUri is not { } address) return;
         _host?.HistoryStore().UpdateMetadata(address, _pageTitle, _faviconSourceUrl);
         var candidates = (metadata?.Icons ?? []).Where(icon => !string.IsNullOrWhiteSpace(icon) && icon.Length <= 4096).Take(4);
         // Favicon decoding never reads local disk. The page engine can load its own relative icon;
@@ -517,7 +573,7 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
         CancelFavicon();
         var cancellation = _faviconCancellation = new CancellationTokenSource();
         var loaded = await BrowserFavicon.LoadWithSourceAsync(icons, address, cancellation.Token);
-        if (_disposed || version != _navigationVersion || !ReferenceEquals(cancellation, _faviconCancellation))
+        if (_disposed || version != _metadataVersion || !ReferenceEquals(cancellation, _faviconCancellation))
             return;
         _faviconSourceUrl = loaded?.SourceUrl;
         SetFavicon(loaded?.Image);
@@ -526,8 +582,8 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
 
     private void ResetMetadata(bool keepWaiter = false)
     {
-        _navigationVersion++;
-        if (!keepWaiter) CompleteNavigationWaiter(false, null);
+        _metadataVersion++;
+        if (!keepWaiter) CompleteNavigationWaiter(false, null, "Navigation superseded by a newer request.");
         _pageTitle = null;
         _faviconSourceUrl = null;
         _faviconCandidates = null;
@@ -553,10 +609,18 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
         if (CanNavigate(_requested) && !UrlLauncher.TryOpen(_requested!.AbsoluteUri)) ShowMessage("WorkspaceBrowserExternalFailed");
     }
 
-    private void ShowMessage(string key)
+    private void ShowMessage(string key, string? detail = null)
     {
         _lastErrorKey = key;
-        _message.Bind(TextBlock.TextProperty, new DynamicResourceExtension(key));
+        if (string.IsNullOrWhiteSpace(detail) || string.Equals(detail, HubStrings.Get(key), StringComparison.Ordinal))
+        {
+            _message.Bind(TextBlock.TextProperty, new DynamicResourceExtension(key));
+        }
+        else
+        {
+            _message.ClearValue(TextBlock.TextProperty);
+            _message.Text = $"{HubStrings.Get(key)}\n{detail}";
+        }
         _message.IsVisible = true;
         if (_web is not null) _web.IsVisible = false;
     }
@@ -590,6 +654,8 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
     private void Release()
     {
         _platformHandle = null;
+        _navigationBridge?.Dispose();
+        _navigationBridge = null;
         _pointerLock?.Dispose();
         _pointerLock = null;
         _web?.Stop();

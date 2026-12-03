@@ -7,6 +7,8 @@ namespace AxmolHub;
 public partial class MainWindow
 {
     private WorkspaceView? _workspaceView;
+    private LocalPreviewServer? _localPreviewServer;
+    private readonly object _localPreviewGate = new();
     private readonly Dictionary<string, List<string>> _recentWorkspaceFiles = new(StringComparer.Ordinal);
     private (string CanonicalRoot, string ScopeKey, Task<WorkspaceFileCatalog> CatalogTask, DateTime BuiltUtc)? _paletteFileCatalog;
 
@@ -269,5 +271,27 @@ public partial class MainWindow
         Capture: (workspaceRoot, request, ct) => _workspaceView is { } view
             ? view.CaptureBrowserForAssistantAsync(workspaceRoot, request, ct)
             : Task.FromResult(new BrowserScreenshotResult(false, null, null, null, null,
-                "No embedded browser tab is open in this workspace. Call browser_open first.")));
+                "No embedded browser tab is open in this workspace. Call browser_open first.")),
+        ServeLocal: ServeLocalPreviewFile);
+
+    private Uri ServeLocalPreviewFile(string fullPath, string? queryAndFragment)
+    {
+        LocalPreviewServer server;
+        lock (_localPreviewGate)
+        {
+            server = _localPreviewServer ??= new LocalPreviewServer(WriteLog);
+        }
+        return server.ServeFile(fullPath, queryAndFragment);
+    }
+
+    private void DisposeLocalPreviewServer()
+    {
+        LocalPreviewServer? server;
+        lock (_localPreviewGate)
+        {
+            server = _localPreviewServer;
+            _localPreviewServer = null;
+        }
+        server?.Dispose();
+    }
 }

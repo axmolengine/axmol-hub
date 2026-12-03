@@ -8,11 +8,14 @@ public sealed partial class WorkspaceTools
     [Description("Open or navigate an embedded browser tab in the workspace panel. Supports http(s):// URLs "
                  + "(including local dev servers like http://127.0.0.1:PORT or http://localhost:PORT) and local "
                  + ".html/.htm/.xhtml files inside the session workspace. Use this for live web/WASM previews, "
-                 + "JS-rendered pages, or interactive debugging; use web_fetch for simple static public pages.")]
+                 + "JS-rendered pages, or interactive debugging; use web_fetch for simple static public pages. "
+                 + "Pass serve=true for local HTML/WASM files that need HTTP serving (application/wasm MIME and "
+                 + "COOP/COEP headers) — local HTML files beside a matching .wasm binary are served automatically.")]
     public async Task<string> BrowserOpenAsync(
         [Description("Target http(s):// URL, localhost address, file:// URI, or workspace-relative path to an HTML file.")] string url,
         [Description("Optional existing browser tab_id to reuse. Omit to reuse the active workspace browser tab or create one.")] string? tab_id = null,
         [Description("When true, always open a fresh browser tab instead of reusing an existing one.")] bool new_tab = false,
+        [Description("When true and url is a local workspace HTML file, serve its directory via Hub's built-in loopback HTTP preview server (with COOP/COEP and application/wasm MIME) instead of file://.")] bool serve = false,
         CancellationToken cancellationToken = default)
     {
         var decision = WorkspaceBrowserPolicy.ResolveOpenTarget(context, url);
@@ -20,6 +23,36 @@ public sealed partial class WorkspaceTools
             return SecretRedaction.Redact(WorkspaceBrowserPolicy.RefusalFor(decision, url), context.SensitiveValues);
 
         var bridge = context.Browser!;
+        var servedLocally = false;
+        if (decision.Kind == BrowserTargetKind.LocalFile)
+        {
+            var needsServe = serve || WorkspaceBrowserPolicy.HasSiblingWasm(target.LocalPath);
+            if (needsServe)
+            {
+                if (bridge.ServeLocal is not null)
+                {
+                    try
+                    {
+                        target = bridge.ServeLocal(target.LocalPath, decision.QueryAndFragment);
+                        servedLocally = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        return SecretRedaction.Redact($"Tool failed: could not start local preview server: {ex.Message}", context.SensitiveValues);
+                    }
+                }
+                else if (serve)
+                {
+                    return "Refused: Hub's built-in local HTTP preview server is not available in this host.";
+                }
+            }
+            else if (!string.IsNullOrEmpty(decision.QueryAndFragment)
+                && Uri.TryCreate(target.AbsoluteUri + decision.QueryAndFragment, UriKind.Absolute, out var withSuffix))
+            {
+                target = withSuffix;
+            }
+        }
+
         BrowserOpenResult result;
         try
         {
@@ -38,15 +71,36 @@ public sealed partial class WorkspaceTools
             return SecretRedaction.Redact($"Tool failed: could not open embedded browser: {ex.Message}", context.SensitiveValues);
         }
 
-        if (!result.Ok)
-            return SecretRedaction.Redact($"Tool failed: {result.Error ?? "embedded browser could not load the page."}", context.SensitiveValues);
+        if (!result.Ok || result.TimedOut)
+        {
+            var err = new StringBuilder();
+            var requested = result.RequestedUrl ?? target.AbsoluteUri;
+            var actual = result.Url;
+            if (result.TimedOut)
+            {
+                err.Append("Tool failed: navigation timed out");
+                if (!string.IsNullOrWhiteSpace(result.Error)) err.Append(" (").Append(result.Error).Append(')');
+            }
+            else
+            {
+                err.Append("Tool failed: ").Append(result.Error ?? "embedded browser could not load the page.");
+            }
+            err.Append(" · requested: ").Append(requested);
+            err.Append(" · actual_url: ").Append(string.IsNullOrWhiteSpace(actual) ? "(none)" : actual);
+            if (!string.IsNullOrWhiteSpace(result.ReadyState)) err.Append(" · ready_state: ").Append(result.ReadyState);
+            if (result.Loading) err.Append(" · [loading]");
+            if (!string.IsNullOrWhiteSpace(result.TabId)) err.Append(" · tab_id: ").Append(result.TabId);
+            if (result.TimedOut)
+                err.Append(Lf).Append("The page did not finish navigating. Verify the target server is listening or inspect the tab with browser_read.");
+            return SecretRedaction.Redact(TextEol.ToLf(err.ToString()), context.SensitiveValues);
+        }
 
         var sb = new StringBuilder();
         var shownUrl = result.Url ?? target.AbsoluteUri;
         sb.Append("Opened ").Append(shownUrl);
         if (!string.IsNullOrWhiteSpace(result.Title)) sb.Append(" · title: ").Append(result.Title);
         if (!string.IsNullOrWhiteSpace(result.TabId)) sb.Append(" · tab_id: ").Append(result.TabId);
-        if (result.TimedOut) sb.Append(" · (navigation timed out; page may still be loading)");
+        if (servedLocally) sb.Append(" · served via Hub local HTTP preview");
         if (!string.IsNullOrWhiteSpace(result.ConsoleOutput))
         {
             sb.Append(Lf).Append(Lf).Append(WorkspaceBrowserPolicy.UntrustedPageHeader).Append(Lf)
@@ -101,6 +155,11 @@ public sealed partial class WorkspaceTools
                 if (tab.Loading) list.Append(" [loading]");
                 if (!string.IsNullOrWhiteSpace(tab.Title)) list.Append(" · ").Append(tab.Title);
                 if (!string.IsNullOrWhiteSpace(tab.Url)) list.Append(" · ").Append(tab.Url);
+                if (!string.IsNullOrWhiteSpace(tab.RequestedUrl)
+                    && !string.Equals(tab.RequestedUrl, tab.Url, StringComparison.Ordinal))
+                    list.Append(" · requested: ").Append(tab.RequestedUrl);
+                if (!string.IsNullOrWhiteSpace(tab.Error))
+                    list.Append(" · error: ").Append(tab.Error);
             }
             return SecretRedaction.Redact(TextEol.ToLf(list.ToString()), context.SensitiveValues);
         }
@@ -225,26 +284,29 @@ public sealed partial class WorkspaceTools
         return SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues);
     }
 
-    [Description("Interact with an embedded workspace browser tab: click, type, select (dropdown option), "
-                 + "press_key, hover, scroll, back, forward, reload, wait (for ms or a selector), eval "
-                 + "(synchronous JavaScript expression/body), or close (close the tab). "
+    [Description("Interact with an embedded workspace browser tab: click, double_click, right_click, drag, wheel, "
+                 + "type, select (dropdown option), press_key, hover, scroll, back, forward, reload, wait (for ms or a selector), "
+                 + "eval (synchronous JavaScript expression/body), or close (close the tab). "
                  + "Prefer element_ref from browser_read over guessing selectors; for canvas/WebGL targets, "
-                 + "you can also pass x and y CSS pixel coordinates (viewport coords, or offset inside element_ref/selector).")]
+                 + "you can pass x/y (and to_x/to_y for drag) CSS pixel coordinates (viewport coords, or offset inside element_ref/selector).")]
     public async Task<string> BrowserActAsync(
-        [Description("Action: click, type, select, press_key, hover, scroll, back, forward, reload, wait, eval, or close.")] string action,
+        [Description("Action: click, double_click, right_click, drag, wheel, type, select, press_key, hover, scroll, back, forward, reload, wait, eval, or close.")] string action,
         [Description("Optional tab_id from browser_open or browser_read. Omit for the active workspace browser tab.")] string? tab_id = null,
-        [Description("Element ref number returned by browser_read (for click, type, select, press_key, hover, scroll, or wait).")] int? element_ref = null,
-        [Description("CSS selector alternative to element_ref (for click, type, select, press_key, hover, scroll, or wait).")] string? selector = null,
+        [Description("Element ref number returned by browser_read (for click, double_click, right_click, drag, wheel, type, select, press_key, hover, scroll, or wait).")] int? element_ref = null,
+        [Description("CSS selector alternative to element_ref (for click, double_click, right_click, drag, wheel, type, select, press_key, hover, scroll, or wait).")] string? selector = null,
         [Description("Text to enter when action is 'type', or option value/visible label when action is 'select'.")] string? text = null,
         [Description("When true on action 'type', press Enter or submit the enclosing form.")] bool submit = false,
-        [Description("Horizontal scroll pixels when action is 'scroll'.")] int delta_x = 0,
-        [Description("Vertical scroll pixels when action is 'scroll' (positive scrolls down; defaults to 600 if no target or delta is set).")] int delta_y = 0,
+        [Description("Horizontal delta pixels when action is 'scroll' or 'wheel'.")] int delta_x = 0,
+        [Description("Vertical delta pixels when action is 'scroll' or 'wheel' (positive scrolls down; defaults to 600 for scroll or 120 for wheel when both deltas are 0).")] int delta_y = 0,
         [Description("Milliseconds to wait when action is 'wait' (50 to 10000, default 1000).")] int wait_ms = 1000,
         [Description("Synchronous JavaScript expression or function body to run when action is 'eval'.")] string? script = null,
         [Description("Key name when action is 'press_key' (for example Enter, Escape, Tab, ArrowDown, Space, or a single character).")] string? key = null,
         [Description("Optional modifier keys for 'press_key': ctrl, alt, shift, meta.")] string[]? modifiers = null,
-        [Description("Optional X coordinate in CSS pixels for 'click' or 'hover' (viewport X, or offset inside the target element when element_ref/selector is also given).")] double? x = null,
-        [Description("Optional Y coordinate in CSS pixels for 'click' or 'hover' (viewport Y, or offset inside the target element when element_ref/selector is also given).")] double? y = null,
+        [Description("Optional X coordinate in CSS pixels for 'click', 'double_click', 'right_click', 'hover', 'drag' start, or 'wheel' (viewport X, or offset inside element_ref/selector).")] double? x = null,
+        [Description("Optional Y coordinate in CSS pixels for 'click', 'double_click', 'right_click', 'hover', 'drag' start, or 'wheel' (viewport Y, or offset inside element_ref/selector).")] double? y = null,
+        [Description("Destination X coordinate in CSS pixels for 'drag' (viewport X, or offset inside element_ref/selector when a target element is given).")] double? to_x = null,
+        [Description("Destination Y coordinate in CSS pixels for 'drag' (viewport Y, or offset inside element_ref/selector when a target element is given).")] double? to_y = null,
+        [Description("Number of intermediate move steps for 'drag' (1 to 30, default 8).")] int steps = 8,
         CancellationToken cancellationToken = default)
     {
         if (context.Browser is not { } bridge)
@@ -252,19 +314,26 @@ public sealed partial class WorkspaceTools
 
         var verb = (action ?? "").Trim().ToLowerInvariant();
         if (!WorkspaceBrowserPolicy.IsSupportedAction(verb))
-            return $"Refused: unsupported browser_act action '{action}'. Use one of: click, type, select, press_key, hover, scroll, back, forward, reload, wait, eval, close.";
+            return $"Refused: unsupported browser_act action '{action}'. Use one of: click, double_click, right_click, drag, wheel, type, select, press_key, hover, scroll, back, forward, reload, wait, eval, close.";
 
         if (x.HasValue != y.HasValue)
             return "Refused: browser_act requires both x and y when specifying coordinates.";
         if (x is { } px && y is { } py && (double.IsNaN(px) || double.IsInfinity(px) || double.IsNaN(py) || double.IsInfinity(py) || px < 0 || py < 0))
             return "Refused: browser_act x and y must be finite non-negative CSS pixel coordinates.";
+        if (to_x.HasValue != to_y.HasValue)
+            return "Refused: browser_act requires both to_x and to_y when specifying drag destination coordinates.";
+        if (to_x is { } tx && to_y is { } ty && (double.IsNaN(tx) || double.IsInfinity(tx) || double.IsNaN(ty) || double.IsInfinity(ty) || tx < 0 || ty < 0))
+            return "Refused: browser_act to_x and to_y must be finite non-negative CSS pixel coordinates.";
 
         var hasTarget = element_ref is not null || !string.IsNullOrWhiteSpace(selector);
         var hasCoords = x.HasValue && y.HasValue;
+        var hasDest = to_x.HasValue && to_y.HasValue;
         if (verb is "type" or "select" && !hasTarget)
             return $"Refused: browser_act '{verb}' requires element_ref (from browser_read) or a CSS selector.";
-        if (verb is "click" or "hover" && !hasTarget && !hasCoords)
+        if (verb is "click" or "double_click" or "right_click" or "hover" && !hasTarget && !hasCoords)
             return $"Refused: browser_act '{verb}' requires element_ref, a CSS selector, or x/y coordinates.";
+        if (verb == "drag" && ((!hasTarget && !hasCoords) || !hasDest))
+            return "Refused: browser_act 'drag' requires a start point (element_ref, selector, or x/y) and destination coordinates (to_x and to_y).";
         if (verb is "type" or "select" && text is null)
             return $"Refused: browser_act '{verb}' requires the text parameter.";
         if (verb == "press_key" && string.IsNullOrWhiteSpace(key))
@@ -273,8 +342,12 @@ public sealed partial class WorkspaceTools
             return "Refused: browser_act 'eval' requires a non-empty script parameter.";
 
         var clampedWait = Math.Clamp(wait_ms, 50, WorkspaceBrowserPolicy.MaxWaitMs);
+        var clampedSteps = Math.Clamp(steps, 1, 30);
         var effectiveDeltaY = verb == "scroll" && element_ref is null && string.IsNullOrWhiteSpace(selector) && delta_x == 0 && delta_y == 0
-            ? 600 : delta_y;
+            ? 600
+            : verb == "wheel" && delta_x == 0 && delta_y == 0
+                ? 120
+                : delta_y;
         var cleanModifiers = modifiers?
             .Where(m => !string.IsNullOrWhiteSpace(m))
             .Select(m => m.Trim().ToLowerInvariant())
@@ -301,7 +374,10 @@ public sealed partial class WorkspaceTools
                     string.IsNullOrWhiteSpace(key) ? null : key.Trim(),
                     cleanModifiers is { Length: > 0 } ? cleanModifiers : null,
                     x,
-                    y),
+                    y,
+                    to_x,
+                    to_y,
+                    verb == "drag" ? clampedSteps : null),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

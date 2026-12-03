@@ -112,6 +112,7 @@ internal static class ChatTools
         // Decided by one method rather than an inline ternary, because there are now two things that can make a
         // command cost more than the sandbox tier, and both have to be read from the same place the gate reads.
         ToolNames.RunCommand => RunCommandRisk(scope, argumentsJson, trustedCommands),
+        ToolNames.BackgroundProcess => BackgroundProcessRisk(argumentsJson),
         // Web search is read-only across all routes (DeepSeek, hosted, and local providers) and runs without an
         // approval card while governed by the global search switch. Local web_fetch stays on the sandbox-command
         // tier so Ask approval mode confirms arbitrary URL reads.
@@ -205,6 +206,17 @@ internal static class ChatTools
         return GitCommandGrades.AllWritesAllowed(argumentsJson, CommandTrust.VerbsOf(trustedCommands))
             ? ToolRisk.WorkspaceCommand
             : ToolRisk.SystemCommand;
+    }
+
+    private static ToolRisk BackgroundProcessRisk(string? argumentsJson)
+    {
+        var action = ArgumentOf(argumentsJson, "action")?.Trim().ToLowerInvariant();
+        return action switch
+        {
+            "list" or "logs" => ToolRisk.ReadOnly,
+            "stop" or "stop_all" => ToolRisk.WorkspaceCommand,
+            _ => ToolRisk.SystemCommand,
+        };
     }
 
     private static ToolRisk ManagementRisk(string name, string? argumentsJson, WorkspaceToolScope scope)
@@ -394,6 +406,7 @@ internal static class ChatTools
             AIFunctionFactory.Create(tools.FsDelete, Options(ToolNames.FsDelete)),
             AIFunctionFactory.Create(tools.FsMove, Options(ToolNames.FsMove)),
             AIFunctionFactory.Create(tools.RunCommand, Options(ToolNames.RunCommand)),
+            AIFunctionFactory.Create(tools.BackgroundProcessAsync, Options(ToolNames.BackgroundProcess)),
             AIFunctionFactory.Create(tools.BrowserOpenAsync, Options(ToolNames.BrowserOpen)),
             AIFunctionFactory.Create(tools.BrowserActAsync, Options(ToolNames.BrowserAct)),
             // The name is the pair's, not this call's: web_fetch reads a page from here, and the phase-two search

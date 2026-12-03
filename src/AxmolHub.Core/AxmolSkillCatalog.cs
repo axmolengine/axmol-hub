@@ -18,7 +18,7 @@ public static class AxmolSkillCatalog
             "v2 auto/manual EventListenerTouchOneByOne vs v3 generated manifests/adapters PointerEventListener, Node hit-test, and Lua value-table migration."),
         new("axmol-build-cmake",
             "Build, CMake, and cross-platform Axmol CLI",
-            "PowerShell axmol CLI (new/build/run/genbindings), -forceConfig, AXGameEngineSetup/AXGameSourceSetup, CMakeOptions, RHI backend flags, and packaging pitfalls."),
+            "PowerShell axmol CLI (new/build/run/genbindings), Wasm preview via Hub local HTTP server, -forceConfig, AXGameEngineSetup/AXGameSourceSetup, CMakeOptions, RHI backend flags, and packaging pitfalls."),
     ];
 
     public static bool TryRead(string id, out string content)
