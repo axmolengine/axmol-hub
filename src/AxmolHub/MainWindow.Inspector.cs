@@ -115,7 +115,7 @@ public partial class MainWindow
     {
         var clientWidth = ClientRoot.Bounds.Width;
         if (clientWidth <= 0) return double.PositiveInfinity;
-        var hardCeiling = Math.Max(0, clientWidth - sidebarWidth - sidebarGripWidth - ShellGripWidth);
+        var hardCeiling = Math.Max(0, clientWidth - sidebarWidth - sidebarGripWidth);
         var chatCeiling = Math.Max(InspectorMin, hardCeiling - ChatMinWidth);
         return Math.Min(hardCeiling, chatCeiling);
     }
@@ -267,8 +267,16 @@ public partial class MainWindow
         // at all. On another page there is nothing for it to show or hide, and nothing to lift either.
         InspectorToggle.IsVisible = _currentKey == "Assistant";
         InspectorExpandToggle.IsVisible = show;
+        SyncPageHostMargin();
         SyncInspectorDrawerChrome();
     }
+
+    // ChatPanel owns its centered reading column and edge-hugging scrollbar; other pages use PageHost's horizontal gutter.
+    // Reserve 1px on the right when no inspector column is docked so the scrollbar keeps a uniform 1px gap inside the window border.
+    private void SyncPageHostMargin()
+        => PageHost.Margin = _currentKey == "Assistant"
+            ? new Thickness(0, 14, InspectorColumn.IsVisible ? 0 : 1, 0)
+            : new Thickness(24, 14, 24, 0);
 
     private double FittedInspectorWidth => Math.Min(Inspector.Width, Inspector.MaxWidth);
 
@@ -287,15 +295,14 @@ public partial class MainWindow
     private void SyncInspectorTabInset()
     {
         var actions = TitleBarRightActions.Bounds.Width;
-        var grip = _inspectorExpanded ? 0 : ShellGripWidth;
         var paneWidth = FittedInspectorWidth;
-        InspectorTabSlot.Margin = new Thickness(grip, 0, actions, 0);
+        InspectorTabSlot.Margin = new Thickness(0, 0, actions, 0);
         // The tab slot also feeds the Auto column's measurement, so it must use the same cap as the pane.
         InspectorTabSlot.Width = Math.Max(0, (_inspectorExpanded ? TitleBar.Bounds.Width : paneWidth) - actions);
         // The title bar already reserves the action plates in its own Auto column, but its title lane does
         // not share the shell's inspector column. Reserve the rest here so ellipsis and hit testing stop
-        // at the grip's left edge instead of letting a growing tab strip paint over the title.
-        var titleInset = InspectorColumn.IsVisible ? Math.Max(0, paneWidth + grip - actions) : 0;
+        // at the divider's left edge instead of letting a growing tab strip paint over the title.
+        var titleInset = InspectorColumn.IsVisible ? Math.Max(0, paneWidth - actions) : 0;
         ConversationTitleZone.Margin = new Thickness(0, 0, titleInset, 0);
     }
 

@@ -1171,7 +1171,7 @@
     <ContentControl x:Name="InspectorTabSlot" Grid.Row="0" Grid.Column="2"
                     HorizontalAlignment="Left" HorizontalContentAlignment="Stretch"
                     VerticalAlignment="Top" ClipToBounds="True"
-                    Margin="5,0,0,0" IsVisible="False" />
+                    Margin="0" IsVisible="False" />
 
     <!-- ==================== Sidebar ==================== -->
     <Grid x:Name="SidebarColumn" Grid.Row="1" Grid.Column="0" ColumnDefinitions="*,5">
@@ -1513,21 +1513,25 @@
          than tidy: while this column was allowed to reach y=0 it painted its own background across the bar's
          right end, over the drawer button and all three caption plates — which left a reader holding a column
          they could only get out of through the pane's own ×. -->
-    <Grid Grid.Row="1" Grid.Column="2" ColumnDefinitions="5,*" IsVisible="False" x:Name="InspectorColumn">
-      <Border x:Name="InspectorResizeGrip" Grid.Column="0" Cursor="SizeWestEast" IsVisible="False">
-        <!-- A popup's input pass-through targets the grip's descendants, not the grip itself. -->
-        <Border Background="Transparent" />
-      </Border>
-      <Border x:Name="Inspector" Grid.Column="1" Width="360" ClipToBounds="True"
+    <Grid Grid.Row="1" Grid.Column="2" IsVisible="False" x:Name="InspectorColumn">
+      <Border x:Name="Inspector" Width="360" ClipToBounds="True"
               Classes="pane-resize-divider" Classes.resize-hover="{Binding #InspectorResizeGrip.IsPointerOver}"
-              Background="{DynamicResource Hub.SurfaceChrome}" Padding="1,0,0,0">
-        <ContentControl x:Name="InspectorHost" />
+              Background="{DynamicResource Hub.SurfaceChrome}">
+        <!-- Keep the 5px resize grip inside the inspector's leading edge rather than in the chat lane,
+             so the chat scrollbar hugs the divider at 1px while the grip stays clear of native WebViews. -->
+        <Grid ColumnDefinitions="5,*">
+          <Border x:Name="InspectorResizeGrip" Grid.Column="0" Cursor="SizeWestEast" IsVisible="False">
+            <!-- A popup's input pass-through targets the grip's descendants, not the grip itself. -->
+            <Border Background="Transparent" />
+          </Border>
+          <ContentControl x:Name="InspectorHost" Grid.Column="1" />
+        </Grid>
       </Border>
     </Grid>
 
     <!-- Draw the edge once over both rows so fractional display scaling cannot round the two halves differently. -->
     <Border x:Name="InspectorEdgeDivider" Grid.Row="0" Grid.RowSpan="2" Grid.Column="2"
-            HorizontalAlignment="Left" Width="1" Margin="5,0,0,0"
+            HorizontalAlignment="Left" Width="1" Margin="0"
             Background="{Binding #Inspector.BorderBrush}"
             IsHitTestVisible="False" IsVisible="False" />
 

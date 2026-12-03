@@ -438,8 +438,7 @@ public partial class MainWindow : Window
         var enteredAssistant = !string.Equals(_currentKey, "Assistant", StringComparison.Ordinal)
                                && string.Equals(name, "Assistant", StringComparison.Ordinal);
         _currentKey = name;
-        // ChatPanel owns its centered reading column and edge-hugging scrollbar; other pages use PageHost's horizontal gutter.
-        PageHost.Margin = name == "Assistant" ? new Thickness(0, 14, 0, 0) : new Thickness(24, 14, 24, 0);
+        SyncPageHostMargin();
         PageHost.Content = page;
         SyncNavigation(name);
         SyncApprovalBadge();
