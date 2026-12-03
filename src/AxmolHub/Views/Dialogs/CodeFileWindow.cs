@@ -43,7 +43,7 @@ public sealed class CodeFileWindow : Window
     }
 
     internal static string? ShowEditor(Window? owner, string relativePath,
-        Func<WorkspaceToolScope> scopeFor, Action? saved = null)
+        Func<WorkspaceToolScope> scopeFor, Action? saved = null, TextFileSnapshot? preloaded = null)
     {
         if (string.IsNullOrWhiteSpace(relativePath)) return "InspectorOpenFileUnavailable";
         var initialScope = scopeFor();
@@ -51,7 +51,7 @@ public sealed class CodeFileWindow : Window
         if (!read.IsAllowed) return "InspectorOpenFileUnavailable";
         var shell = owner as MainWindow;
         if (shell?.SelectWorkspaceDocument(read.Full) == true) return null;
-        var baseline = TextFile.Read(read.Full, TextFile.MaxEditorBytes);
+        var baseline = preloaded ?? TextFile.Read(read.Full, TextFile.MaxEditorBytes);
         if (baseline.State != TextFileState.Text) return "InspectorOpenFileUnavailable";
         var write = WorkspacePaths.ResolveWrite(initialScope.Sandbox, read.Full, initialScope.Guards);
         var editor = new CodeEditorView(read.Full, baseline, (snapshot, text) =>

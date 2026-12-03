@@ -36,6 +36,8 @@ public partial class MainWindow
             };
             _workspaceView.OpenRequested += ShowWorkspace;
             _workspaceView.OpenFolderRequested += () => _ = OpenWorkspaceFolderAsync();
+            _workspaceView.DocumentActivated += OnWorkspaceDocumentActivated;
+            _workspaceView.DocumentCursorMoved += OnWorkspaceDocumentCursorMoved;
             SettingsOverlayHost.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) SyncWorkspaceBrowserOverlay(); };
             PictureViewerHost.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) SyncWorkspaceBrowserOverlay(); };
             SyncWorkspaceBrowserOverlay();
@@ -71,11 +73,11 @@ public partial class MainWindow
         }
     }
 
-    internal string? OpenWorkspaceFile(string path)
+    internal string? OpenWorkspaceFile(string path, TextFileSnapshot? preloaded = null)
     {
         var id = _chat.ActiveConversation?.Id ?? "";
         var root = _chat.ActiveWorkspaceRoot;
-        var error = CodeFileWindow.ShowEditor(this, path, () => _chat.EditorScopeFor(id, root), RefreshInspector);
+        var error = CodeFileWindow.ShowEditor(this, path, () => _chat.EditorScopeFor(id, root), RefreshInspector, preloaded);
         if (error is null && root is { Length: > 0 }) RecordWorkspaceRecentFile(root, path);
         return error;
     }
@@ -190,12 +192,30 @@ public partial class MainWindow
             }
         }
 
+        TextFileSnapshot? preloaded = null;
+        if (_workspaceView?.HasOpenDocument(root, read.Full) != true)
+        {
+            var candidate = TextFile.Read(read.Full, TextFile.MaxEditorBytes);
+            if (candidate.State != TextFileState.Text)
+            {
+                ShowFeedback(UserFeedback.Warning(HubStrings.Get("InspectorOpenFileUnavailable"), "open-workspace-file"));
+                return;
+            }
+            preloaded = candidate;
+        }
+
+        using var batch = BeginNavigationHistoryBatch();
         NavigateTo("Assistant");
-        var error = OpenWorkspaceFile(read.Full);
+        var error = OpenWorkspaceFile(read.Full, preloaded);
         if (error is not null)
         {
             ShowFeedback(UserFeedback.Warning(HubStrings.Get(error), "open-workspace-file"));
+            batch.Commit();
+            return;
         }
+        var resolved = _workspaceView?.SelectedDocumentPath ?? read.Full;
+        var position = _workspaceView?.GetDocumentPosition(resolved) ?? (1, 1);
+        batch.CommitFile(resolved, position.Line, position.Column, explicitJump: true);
     }
 
     internal bool SelectWorkspaceDocument(string path)

@@ -465,6 +465,7 @@ public partial class MainWindow : Window
         var relative = Path.IsPathRooted(path) ? path
             : Path.GetFullPath(path, root ?? Environment.CurrentDirectory);
         var scope = _chat.EditorScopeFor(conversationId, root);
+        using var batch = BeginNavigationHistoryBatch();
         var failure = CodeFileWindow.ShowEditor(this, relative, () => scope, RefreshInspector);
         if (failure is not null)
         {
@@ -472,7 +473,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        Dispatcher.UIThread.Post(() => _workspaceView?.GoToPosition(relative, line, column), DispatcherPriority.Loaded);
+        var resolved = _workspaceView?.SelectedDocumentPath ?? relative;
+        if (line is > 0)
+            _workspaceView?.GoToPosition(resolved, line, column, suppressNavigationEvent: true, deferBringIntoView: true);
+        var position = _workspaceView?.GetDocumentPosition(resolved) ?? (Math.Max(1, line ?? 1), Math.Max(1, column ?? 1));
+        batch.CommitFile(resolved, position.Line, position.Column, explicitJump: true);
     }
 
     /// <summary>Builds the assistant page once and keeps the shell's reference to it, so a later

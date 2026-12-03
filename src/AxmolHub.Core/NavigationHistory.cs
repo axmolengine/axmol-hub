@@ -1,17 +1,23 @@
 namespace AxmolHub.Core;
 
 /// <summary>
-/// A navigable shell destination: a top-level page, plus the active conversation when on <c>Assistant</c>.
-/// Non-assistant pages always normalize <see cref="ConversationId"/> to <c>null</c> so switching workbench pages
-/// does not depend on whichever background conversation happened to be active.
+/// A navigable shell destination: a top-level page, plus the active conversation and optional editor file/cursor
+/// coordinates when on <c>Assistant</c>. Non-assistant pages always normalize conversation and file fields to
+/// <c>null</c> so switching workbench pages does not depend on background chat or editor state.
 /// </summary>
 public readonly record struct NavigationLocation(
     string PageKey,
     string? ConversationId = null,
     bool AllowArchived = false,
-    bool AllowWhenPageHidden = false)
+    bool AllowWhenPageHidden = false,
+    string? FilePath = null,
+    int? Line = null,
+    int? Column = null)
 {
+    public const int SignificantLineJumpThreshold = 10;
+
     public bool IsAssistant => string.Equals(PageKey, "Assistant", StringComparison.Ordinal);
+    public bool HasFile => !string.IsNullOrEmpty(FilePath);
 
     public static NavigationLocation ForPage(
         string pageKey,
@@ -23,18 +29,83 @@ public readonly record struct NavigationLocation(
                 "Assistant",
                 string.IsNullOrEmpty(conversationId) ? null : conversationId,
                 allowArchived && !string.IsNullOrEmpty(conversationId),
-                allowWhenPageHidden)
-            : new(pageKey, null, false, allowWhenPageHidden);
+                allowWhenPageHidden,
+                null,
+                null,
+                null)
+            : new(pageKey, null, false, allowWhenPageHidden, null, null, null);
+
+    public static NavigationLocation ForFile(
+        string? conversationId,
+        string filePath,
+        int line = 1,
+        int column = 1,
+        bool allowArchived = false,
+        bool allowWhenPageHidden = false)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+            throw new ArgumentException("File path cannot be empty.", nameof(filePath));
+
+        return new(
+            "Assistant",
+            string.IsNullOrEmpty(conversationId) ? null : conversationId,
+            allowArchived && !string.IsNullOrEmpty(conversationId),
+            allowWhenPageHidden,
+            filePath,
+            Math.Max(1, line),
+            Math.Max(1, column));
+    }
+
+    public bool SameFileTarget(NavigationLocation other)
+        => IsAssistant && other.IsAssistant
+           && string.Equals(ConversationId, other.ConversationId, StringComparison.Ordinal)
+           && HasFile && other.HasFile
+           && PathEquals(FilePath!, other.FilePath!);
+
+    public bool IsNearbyInSameFile(NavigationLocation other, int lineThreshold = SignificantLineJumpThreshold)
+        => SameFileTarget(other)
+           && Math.Abs((Line ?? 1) - (other.Line ?? 1)) < lineThreshold;
 
     public bool SameTarget(NavigationLocation other)
-        => string.Equals(PageKey, other.PageKey, StringComparison.Ordinal)
-           && string.Equals(ConversationId, other.ConversationId, StringComparison.Ordinal);
+    {
+        if (!string.Equals(PageKey, other.PageKey, StringComparison.Ordinal)
+            || !string.Equals(ConversationId, other.ConversationId, StringComparison.Ordinal))
+            return false;
+
+        if (!HasFile && !other.HasFile)
+            return true;
+
+        if (!HasFile || !other.HasFile || !PathEquals(FilePath!, other.FilePath!))
+            return false;
+
+        return (Line ?? 1) == (other.Line ?? 1) && (Column ?? 1) == (other.Column ?? 1);
+    }
+
+    internal bool IsRedundantStepFrom(NavigationLocation current)
+    {
+        if (SameTarget(current))
+            return true;
+
+        // Stepping from a file location to a bare Assistant entry in the exact same conversation changes neither
+        // page, conversation, nor editor focus, so skip it to avoid no-op Back/Forward clicks.
+        return current.IsAssistant && current.HasFile
+               && IsAssistant && !HasFile
+               && string.Equals(current.ConversationId, ConversationId, StringComparison.Ordinal);
+    }
+
+    private static bool PathEquals(string left, string right)
+        => string.Equals(
+            left,
+            right,
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal);
 }
 
 /// <summary>
-/// Bounded browser-style back/forward stack for shell pages and AI conversations.
-/// Entries that become invalid (deleted/archived conversations or pages hidden by the active navigation view)
-/// are skipped dynamically on lookup without mutating surviving history.
+/// Bounded browser-style back/forward stack for shell pages, AI conversations, and editor file/cursor locations.
+/// Entries that become invalid (deleted/archived conversations, missing files, or pages hidden by the active
+/// navigation view) are skipped dynamically on lookup without mutating surviving history.
 /// </summary>
 public sealed class NavigationHistory
 {
@@ -56,13 +127,16 @@ public sealed class NavigationHistory
     public NavigationLocation? Current => _index >= 0 && _index < _entries.Count ? _entries[_index] : null;
 
     /// <summary>
-    /// Records a newly visited destination, truncating any forward branch.
+    /// Records a newly visited page or conversation destination, truncating any forward branch.
     /// Returns <c>true</c> when the current entry changed.
     /// </summary>
     public bool Record(NavigationLocation location)
     {
         if (string.IsNullOrWhiteSpace(location.PageKey))
             return false;
+
+        if (location.HasFile)
+            return RecordFilePosition(location, explicitJump: true);
 
         location = NavigationLocation.ForPage(
             location.PageKey,
@@ -86,31 +160,81 @@ public sealed class NavigationHistory
             && location.IsAssistant
             && location.ConversationId is not null)
         {
-            TruncateForward();
-            if (_index > 0 && _entries[_index - 1].SameTarget(location))
-            {
-                _entries[_index - 1] = MergeFlags(_entries[_index - 1], location);
-                _entries.RemoveAt(_index);
-                _index--;
-            }
-            else
-            {
-                _entries[_index] = location;
-            }
+            ReplaceCurrentAndCoalescePrevious(location);
             return true;
         }
 
-        TruncateForward();
-        _entries.Add(location);
-        _index = _entries.Count - 1;
+        AppendEntry(location);
+        return true;
+    }
 
-        if (_entries.Count > _maxEntries)
+    /// <summary>
+    /// Records an editor file and cursor position on <c>Assistant</c>.
+    /// When <paramref name="explicitJump"/> is <c>false</c> and the new cursor is within
+    /// <see cref="NavigationLocation.SignificantLineJumpThreshold"/> lines of the current entry in the same file,
+    /// updates the current entry's line/column in place without pushing a new entry or truncating forward history.
+    /// Returns <c>true</c> when the stack structure changed (a new entry was added or replaced).
+    /// </summary>
+    public bool RecordFilePosition(
+        NavigationLocation location,
+        bool explicitJump = false,
+        int lineThreshold = NavigationLocation.SignificantLineJumpThreshold)
+    {
+        if (!location.HasFile)
+            return false;
+
+        location = NavigationLocation.ForFile(
+            location.ConversationId,
+            location.FilePath!,
+            location.Line ?? 1,
+            location.Column ?? 1,
+            location.AllowArchived,
+            location.AllowWhenPageHidden);
+
+        if (_index >= 0)
         {
-            var overflow = _entries.Count - _maxEntries;
-            _entries.RemoveRange(0, overflow);
-            _index -= overflow;
+            var current = _entries[_index];
+
+            if (current.SameTarget(location))
+            {
+                var merged = MergeFlags(current, location);
+                if (merged != current)
+                    _entries[_index] = merged;
+                return false;
+            }
+
+            // Small cursor adjustments or typing within the same file refine the current stop in place so
+            // Back returns to the exact line the user left without flooding the stack or discarding Forward.
+            if (!explicitJump && current.IsNearbyInSameFile(location, lineThreshold))
+            {
+                _entries[_index] = MergeFlags(current, location) with
+                {
+                    Line = location.Line,
+                    Column = location.Column,
+                };
+                return false;
+            }
+
+            // Upgrade a bare Assistant entry for the same conversation (or empty placeholder) in place so
+            // Back does not stop on an invisible no-op entry before leaving the conversation.
+            // Passive cursor focus (explicitJump == false) refines the entry without truncating Forward.
+            if (current.IsAssistant
+                && !current.HasFile
+                && (string.Equals(current.ConversationId, location.ConversationId, StringComparison.Ordinal)
+                    || (current.ConversationId is null && location.ConversationId is not null)))
+            {
+                var merged = MergeFlags(location, current);
+                if (explicitJump)
+                {
+                    ReplaceCurrentAndCoalescePrevious(merged);
+                    return true;
+                }
+                _entries[_index] = merged;
+                return false;
+            }
         }
 
+        AppendEntry(location);
         return true;
     }
 
@@ -142,6 +266,35 @@ public sealed class NavigationHistory
     {
         _entries.Clear();
         _index = -1;
+    }
+
+    private void ReplaceCurrentAndCoalescePrevious(NavigationLocation location)
+    {
+        TruncateForward();
+        if (_index > 0 && _entries[_index - 1].SameTarget(location))
+        {
+            _entries[_index - 1] = MergeFlags(_entries[_index - 1], location);
+            _entries.RemoveAt(_index);
+            _index--;
+        }
+        else
+        {
+            _entries[_index] = location;
+        }
+    }
+
+    private void AppendEntry(NavigationLocation location)
+    {
+        TruncateForward();
+        _entries.Add(location);
+        _index = _entries.Count - 1;
+
+        if (_entries.Count > _maxEntries)
+        {
+            var overflow = _entries.Count - _maxEntries;
+            _entries.RemoveRange(0, overflow);
+            _index -= overflow;
+        }
     }
 
     private static NavigationLocation MergeFlags(NavigationLocation existing, NavigationLocation incoming)
@@ -183,7 +336,7 @@ public sealed class NavigationHistory
         for (var i = _index + direction; i >= 0 && i < _entries.Count; i += direction)
         {
             var candidate = _entries[i];
-            if (candidate.SameTarget(current) || !isValid(candidate))
+            if (candidate.IsRedundantStepFrom(current) || !isValid(candidate))
                 continue;
             if (!tryApply(candidate))
                 continue;
@@ -205,7 +358,7 @@ public sealed class NavigationHistory
         for (var i = _index + direction; i >= 0 && i < _entries.Count; i += direction)
         {
             var candidate = _entries[i];
-            if (!candidate.SameTarget(current) && isValid(candidate))
+            if (!candidate.IsRedundantStepFrom(current) && isValid(candidate))
                 return i;
         }
 

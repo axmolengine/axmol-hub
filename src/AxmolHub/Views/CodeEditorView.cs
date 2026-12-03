@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Threading;
 using AxmolHub.Core;
 using AvaloniaEdit;
 
@@ -25,8 +26,13 @@ internal sealed class CodeEditorView : Grid
     private readonly Window? _owner;
     private string? _lastObservedIdentity;
     private bool _saving;
+    private bool _suppressCaretNotifications;
+    private int _lastReportedLine = 1;
+    private int _lastReportedColumn = 1;
+    private int _goToRequestId;
     internal event Action? StateChanged;
     internal event Action<double>? ZoomRequested;
+    internal event Action<string, int, int>? CaretPositionChanged;
 
     internal CodeEditorView(string path, TextFileSnapshot baseline,
         Func<TextFileSnapshot, string, TextReplaceResult> save, bool writable, Window? owner, Func<bool>? canRead = null,
@@ -50,6 +56,8 @@ internal sealed class CodeEditorView : Grid
         _editor.ContextMenu = CreateTextMenu();
         _editor.TextChanged += (_, _) => UpdateStatus();
         _editor.GotFocus += (_, _) => ObserveDisk();
+        SyncLastReportedCaret();
+        _editor.TextArea.Caret.PositionChanged += (_, _) => OnCaretPositionChanged();
         _editor.AddHandler(PointerWheelChangedEvent, (_, e) =>
         {
             if (ZoomRequested is not { } zoom || e.KeyModifiers != KeyModifiers.Control || e.Delta.Y == 0) return;
@@ -178,7 +186,7 @@ internal sealed class CodeEditorView : Grid
         }
         _baseline = current;
         _lastObservedIdentity = current.Identity;
-        _editor.Text = TextEol.ToLf(current.Text);
+        ReplaceTextWithoutCaretNavigation(TextEol.ToLf(current.Text));
         UpdateStatus();
     }
 
@@ -191,9 +199,53 @@ internal sealed class CodeEditorView : Grid
         _lastObservedIdentity = current.Identity;
         if (IsDirty) { SetStatus(HubStrings.Get("CodeDiskConflict")); return; }
         _baseline = current;
-        _editor.Text = TextEol.ToLf(current.Text);
+        ReplaceTextWithoutCaretNavigation(TextEol.ToLf(current.Text));
         UpdateStatus();
         SetStatus(HubStrings.Get("CodeDiskReloaded"));
+    }
+
+    private void ReplaceTextWithoutCaretNavigation(string text)
+    {
+        var previousSuppress = _suppressCaretNotifications;
+        _suppressCaretNotifications = true;
+        try
+        {
+            _editor.Text = text;
+            SyncLastReportedCaret();
+        }
+        finally
+        {
+            _suppressCaretNotifications = previousSuppress;
+        }
+    }
+
+    private void SyncLastReportedCaret()
+    {
+        var location = _editor.TextArea.Caret.Location;
+        _lastReportedLine = Math.Max(1, location.Line);
+        _lastReportedColumn = Math.Max(1, location.Column);
+    }
+
+    private void OnCaretPositionChanged()
+    {
+        if (_suppressCaretNotifications) return;
+        var location = _editor.TextArea.Caret.Location;
+        var line = Math.Max(1, location.Line);
+        var column = Math.Max(1, location.Column);
+        if (line == _lastReportedLine && column == _lastReportedColumn) return;
+        _goToRequestId++;
+        _lastReportedLine = line;
+        _lastReportedColumn = column;
+        CaretPositionChanged?.Invoke(_path, line, column);
+    }
+
+    internal (int Line, int Column) CurrentPosition
+    {
+        get
+        {
+            var location = _editor.TextArea.Caret.Location;
+            return (Math.Max(1, location.Line), Math.Max(1, location.Column));
+        }
     }
 
     private void UpdateStatus()
@@ -208,15 +260,43 @@ internal sealed class CodeEditorView : Grid
         _status.Text = text;
         _status.IsVisible = !string.IsNullOrEmpty(text);
     }
-    internal void GoToPosition(int? line, int? column)
+    internal void GoToPosition(
+        int? line,
+        int? column,
+        bool suppressNavigationEvent = false,
+        bool deferBringIntoView = false)
     {
         if (line is not > 0) return;
         var lineNumber = Math.Min(line.Value, _editor.Document.LineCount);
         var documentLine = _editor.Document.GetLineByNumber(lineNumber);
         var columnOffset = Math.Clamp((column ?? 1) - 1, 0, documentLine.Length);
-        _editor.CaretOffset = documentLine.Offset + columnOffset;
-        _editor.TextArea.Caret.BringCaretToView();
-        _editor.Focus();
+        var previousSuppress = _suppressCaretNotifications;
+        if (suppressNavigationEvent) _suppressCaretNotifications = true;
+        try
+        {
+            _editor.CaretOffset = documentLine.Offset + columnOffset;
+            SyncLastReportedCaret();
+        }
+        finally
+        {
+            _suppressCaretNotifications = previousSuppress;
+        }
+
+        var requestId = ++_goToRequestId;
+        if (deferBringIntoView)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (requestId != _goToRequestId || !_editor.IsEffectivelyVisible) return;
+                _editor.TextArea.Caret.BringCaretToView();
+                _editor.Focus();
+            }, DispatcherPriority.Loaded);
+        }
+        else
+        {
+            _editor.TextArea.Caret.BringCaretToView();
+            _editor.Focus();
+        }
     }
 
     internal TextEditor EditorForCheck => _editor;

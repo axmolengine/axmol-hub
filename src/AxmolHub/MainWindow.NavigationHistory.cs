@@ -8,7 +8,8 @@ using AxmolHub.Core;
 namespace AxmolHub;
 
 /// <summary>
-/// Shell-wide back/forward history across top-level pages and AI assistant conversations.
+/// Shell-wide back/forward history across top-level pages, AI assistant conversations, and workspace editor
+/// file/cursor locations.
 /// </summary>
 public partial class MainWindow
 {
@@ -16,24 +17,46 @@ public partial class MainWindow
     private int _navigationHistoryBatchDepth;
     private bool _navigationHistoryBatchAllowArchived;
     private bool _navigationHistoryBatchCommitted;
+    private string? _navigationHistoryBatchFilePath;
+    private int _navigationHistoryBatchLine;
+    private int _navigationHistoryBatchColumn;
+    private bool _navigationHistoryBatchExplicitFileJump;
     private bool _replayingNavigationHistory;
 
     /// <summary>
-    /// Explicit-commit scope for compound jumps (e.g. opening a conversation and switching to Assistant).
-    /// Early returns or failures that never call <see cref="Commit"/> leave the history stack untouched.
+    /// Explicit-commit scope for compound jumps (e.g. opening a conversation or jumping to a file line).
+    /// Early returns or failures that never call <see cref="Commit"/> or <see cref="CommitFile"/> leave the
+    /// history stack untouched.
     /// </summary>
     private struct NavigationHistoryBatchScope(MainWindow owner) : IDisposable
     {
         private bool _committed;
+        private string? _filePath;
+        private int _line;
+        private int _column;
+        private bool _explicitFileJump;
         private bool _disposed;
 
-        public void Commit() => _committed = true;
+        public void Commit()
+        {
+            _committed = true;
+            _filePath = null;
+        }
+
+        public void CommitFile(string filePath, int line, int column, bool explicitJump = true)
+        {
+            _committed = true;
+            _filePath = filePath;
+            _line = Math.Max(1, line);
+            _column = Math.Max(1, column);
+            _explicitFileJump = explicitJump;
+        }
 
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
-            owner.EndNavigationHistoryBatch(_committed);
+            owner.EndNavigationHistoryBatch(_committed, _filePath, _line, _column, _explicitFileJump);
         }
     }
 
@@ -62,21 +85,61 @@ public partial class MainWindow
         return new NavigationHistoryBatchScope(this);
     }
 
-    private void EndNavigationHistoryBatch(bool committed)
+    private void EndNavigationHistoryBatch(
+        bool committed,
+        string? filePath,
+        int line,
+        int column,
+        bool explicitFileJump)
     {
         if (_navigationHistoryBatchDepth == 0) return;
-        _navigationHistoryBatchCommitted |= committed;
+        if (committed)
+        {
+            _navigationHistoryBatchCommitted = true;
+            if (!string.IsNullOrWhiteSpace(filePath))
+            {
+                _navigationHistoryBatchFilePath = filePath;
+                _navigationHistoryBatchLine = line;
+                _navigationHistoryBatchColumn = column;
+                _navigationHistoryBatchExplicitFileJump = explicitFileJump;
+            }
+        }
         _navigationHistoryBatchDepth--;
         if (_navigationHistoryBatchDepth > 0) return;
 
         var shouldRecord = _navigationHistoryBatchCommitted;
         var allowArchived = _navigationHistoryBatchAllowArchived;
+        var committedFilePath = _navigationHistoryBatchFilePath;
+        var committedLine = _navigationHistoryBatchLine;
+        var committedColumn = _navigationHistoryBatchColumn;
+        var committedExplicitJump = _navigationHistoryBatchExplicitFileJump;
         _navigationHistoryBatchCommitted = false;
         _navigationHistoryBatchAllowArchived = false;
+        _navigationHistoryBatchFilePath = null;
+        _navigationHistoryBatchLine = 0;
+        _navigationHistoryBatchColumn = 0;
+        _navigationHistoryBatchExplicitFileJump = false;
+
         if (shouldRecord && !_replayingNavigationHistory)
-            RecordCurrentNavigationLocation(allowArchived);
+        {
+            if (committedFilePath is { Length: > 0 })
+            {
+                RecordCurrentFileLocation(
+                    committedFilePath,
+                    committedLine,
+                    committedColumn,
+                    committedExplicitJump,
+                    allowArchived);
+            }
+            else
+            {
+                RecordCurrentNavigationLocation(allowArchived);
+            }
+        }
         else
+        {
             SyncNavigationHistoryButtons();
+        }
     }
 
     private bool IsPageVisibleInNavigationView(string pageKey)
@@ -117,6 +180,43 @@ public partial class MainWindow
             SyncNavigationHistoryButtons();
     }
 
+    private void RecordCurrentFileLocation(
+        string filePath,
+        int line,
+        int column,
+        bool explicitJump,
+        bool allowArchived = false)
+    {
+        if (_replayingNavigationHistory
+            || _navigationHistoryBatchDepth > 0
+            || _currentKey != "Assistant"
+            || string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        var active = _chat.ActiveConversation;
+        var allowArchivedEntry = allowArchived || active?.Archived == true;
+        var allowWhenPageHidden = !IsPageVisibleInNavigationView("Assistant");
+        var changed = _navigationHistory.RecordFilePosition(
+            NavigationLocation.ForFile(
+                active?.Id,
+                filePath,
+                line,
+                column,
+                allowArchivedEntry,
+                allowWhenPageHidden),
+            explicitJump);
+        if (changed)
+            SyncNavigationHistoryButtons();
+    }
+
+    private void OnWorkspaceDocumentActivated(string path, int line, int column)
+        => RecordCurrentFileLocation(path, line, column, explicitJump: true);
+
+    private void OnWorkspaceDocumentCursorMoved(string path, int line, int column)
+        => RecordCurrentFileLocation(path, line, column, explicitJump: false);
+
     private void OnChatNavigationStateChanged()
     {
         // ActiveConversation becoming null on Assistant comes from closing, archiving, deleting, or pruning
@@ -149,6 +249,7 @@ public partial class MainWindow
         var showAssistant = NavigationViews.ShowsAssistant(_preferences.NavigationView);
         var hasActiveConversation = _chat.ActiveConversation is not null;
         var canReachConversation = _chat.CreateNavigationConversationValidator();
+        Dictionary<string, bool>? fileExistsByPath = null;
 
         return location =>
         {
@@ -160,9 +261,29 @@ public partial class MainWindow
                 return true;
 
             if (location.ConversationId is null)
-                return !hasActiveConversation;
+            {
+                if (hasActiveConversation)
+                    return false;
+            }
+            else if (!canReachConversation(location.ConversationId, location.AllowArchived))
+            {
+                return false;
+            }
 
-            return canReachConversation(location.ConversationId, location.AllowArchived);
+            if (!location.HasFile)
+                return true;
+
+            var path = location.FilePath!;
+            fileExistsByPath ??= new Dictionary<string, bool>(
+                OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                    ? StringComparer.OrdinalIgnoreCase
+                    : StringComparer.Ordinal);
+            if (!fileExistsByPath.TryGetValue(path, out var exists))
+            {
+                exists = File.Exists(path);
+                fileExistsByPath[path] = exists;
+            }
+            return exists;
         };
     }
 
@@ -208,21 +329,70 @@ public partial class MainWindow
 
     private bool ApplyNavigationLocation(NavigationLocation target)
     {
-        if (target.IsAssistant)
+        if (!target.IsAssistant)
         {
-            // Confirm the target session can be opened before mutating the current page or inspector state.
-            if (target.ConversationId is { Length: > 0 } id
-                && !string.Equals(_chat.ActiveConversation?.Id, id, StringComparison.Ordinal))
-            {
-                if (!TryOpenConversationWithFeedback(id))
-                    return false;
-            }
-            RestoreInspector();
-            NavigateTo("Assistant");
+            NavigateTo(target.PageKey);
             return true;
         }
 
-        NavigateTo(target.PageKey);
+        var targetSessionId = target.ConversationId;
+        var currentSessionId = _chat.ActiveConversation?.Id;
+        var switchingSession = targetSessionId is { Length: > 0 }
+                               && !string.Equals(currentSessionId, targetSessionId, StringComparison.Ordinal);
+
+        if (target.HasFile)
+        {
+            var filePath = target.FilePath!;
+            // Authorize and verify readability under the target conversation's sandbox BEFORE switching the active
+            // conversation or mutating page/inspector state, so missing, binary, or refused files skip cleanly.
+            var targetRoot = targetSessionId is { Length: > 0 }
+                ? _chat.WorkspaceRootFor(targetSessionId)
+                : _chat.ActiveWorkspaceRoot;
+            var targetScope = _chat.EditorScopeFor(targetSessionId ?? "", targetRoot);
+            var resolved = WorkspacePaths.ResolveRead(targetScope.Sandbox, filePath, targetScope.Guards);
+            if (!resolved.IsAllowed)
+                return false;
+
+            TextFileSnapshot? preloaded = null;
+            if (_workspaceView?.HasOpenDocument(targetRoot, resolved.Full) != true)
+            {
+                var candidate = TextFile.Read(resolved.Full, TextFile.MaxEditorBytes);
+                if (candidate.State != TextFileState.Text)
+                    return false;
+                preloaded = candidate;
+            }
+
+            if (switchingSession && !TryOpenConversationWithFeedback(targetSessionId!))
+                return false;
+
+            // Keep an expanded full-screen editor lifted when stepping between files in the same session;
+            // restore to the side column when changing sessions or arriving from another page.
+            var stayExpanded = _inspectorExpanded && _currentKey == "Assistant" && !switchingSession;
+            if (!stayExpanded)
+                RestoreInspector();
+
+            NavigateTo("Assistant");
+            if (OpenWorkspaceFile(resolved.Full, preloaded) is not null)
+                return false;
+
+            if (!stayExpanded && !_inspectorOpen)
+                ShowWorkspace();
+
+            _workspaceView?.GoToPosition(
+                resolved.Full,
+                target.Line ?? 1,
+                target.Column ?? 1,
+                suppressNavigationEvent: true,
+                deferBringIntoView: true);
+            return true;
+        }
+
+        // Confirm the target session can be opened before mutating the current page or inspector state.
+        if (switchingSession && !TryOpenConversationWithFeedback(targetSessionId!))
+            return false;
+
+        RestoreInspector();
+        NavigateTo("Assistant");
         return true;
     }
 

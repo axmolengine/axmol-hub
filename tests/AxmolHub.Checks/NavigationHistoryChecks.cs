@@ -11,6 +11,8 @@ internal static class NavigationHistoryChecks
         CheckArchivedAccessRule();
         CheckHiddenPageViewOverride();
         CheckTryApplyRollbackAndFallback();
+        CheckFileCursorCoalescingAndJumps();
+        CheckFileDeletedAndRedundantStepSkipping();
         CheckCapacityBound();
         Console.WriteLine("Navigation history checks passed.");
         return Task.CompletedTask;
@@ -223,6 +225,110 @@ internal static class NavigationHistoryChecks
         var failedForward = history.TryGoForward(AlwaysValid, _ => false);
         Assert(!failedForward && history.Index == 0,
             "Failed tryApply must leave the history cursor unchanged.");
+    }
+
+    private static void CheckFileCursorCoalescingAndJumps()
+    {
+        var history = new NavigationHistory();
+        static bool AlwaysValid(NavigationLocation _) => true;
+
+        // Opening the first file upgrades the bare Assistant entry in place so Back returns directly to Projects.
+        history.Record(NavigationLocation.ForPage("Projects"));
+        history.Record(NavigationLocation.ForPage("Assistant", "s1"));
+        Assert(history.RecordFilePosition(NavigationLocation.ForFile("s1", "/ws/App.cpp", 1, 1), explicitJump: true),
+            "First file open should upgrade bare Assistant entry.");
+        Assert(history.Count == 2, "Upgrading bare Assistant should not leave a redundant no-op stop.");
+
+        // Small cursor moves / typing line by line update in place without pushing new stops.
+        for (var line = 2; line <= 18; line++)
+        {
+            Assert(!history.RecordFilePosition(
+                    NavigationLocation.ForFile("s1", "/ws/App.cpp", line, line + 1), explicitJump: false),
+                "Line-by-line editing must coalesce in place.");
+        }
+        Assert(history.Count == 2 && history.Current is { Line: 18, Column: 19 },
+            "Current stop should track the latest edited line and column.");
+
+        // A large jump (>= 10 lines) pushes a new stop while preserving the exact departed line (18:19).
+        Assert(history.RecordFilePosition(NavigationLocation.ForFile("s1", "/ws/App.cpp", 120, 4), explicitJump: false),
+            "Large cursor jump should record a new stop.");
+        Assert(history.Count == 3, "Large jump should append a new history entry.");
+
+        // Explicit jump (e.g. clicking a markdown link 2 lines away) still records a new stop.
+        Assert(history.RecordFilePosition(NavigationLocation.ForFile("s1", "/ws/App.cpp", 122, 1), explicitJump: true),
+            "Explicit jump to a different line should record even within 10 lines.");
+        Assert(!history.RecordFilePosition(NavigationLocation.ForFile("s1", "/ws/App.cpp", 122, 1), explicitJump: true),
+            "Explicit jump to the exact same line and column should deduplicate.");
+
+        // Switching files preserves departed position and pushes new file.
+        Assert(history.RecordFilePosition(NavigationLocation.ForFile("s1", "/ws/Foo.cpp", 45, 8), explicitJump: true),
+            "Opening another file should push a new stop.");
+
+        // Back walks Foo.cpp:45 -> App.cpp:122 -> App.cpp:120 -> App.cpp:18:19 -> Projects.
+        Assert(history.TryGoBack(AlwaysValid, out var target) && target is { FilePath: "/ws/App.cpp", Line: 122 },
+            "Back #1 should land on App.cpp:122.");
+        // Small jitter while reading at line 122 must NOT truncate Forward (Foo.cpp:45).
+        Assert(!history.RecordFilePosition(NavigationLocation.ForFile("s1", "/ws/App.cpp", 124, 3), explicitJump: false),
+            "Nearby cursor move should not alter stack.");
+        Assert(history.CanGoForward(AlwaysValid), "Nearby cursor move must preserve forward history.");
+        Assert(history.TryGoForward(AlwaysValid, out target) && target is { FilePath: "/ws/Foo.cpp", Line: 45, Column: 8 },
+            "Forward should still return to Foo.cpp:45:8.");
+
+        Assert(history.TryGoBack(AlwaysValid, out target) && target is { FilePath: "/ws/App.cpp", Line: 124, Column: 3 },
+            "Back should see the refined line 124:3.");
+        Assert(history.TryGoBack(AlwaysValid, out target) && target is { FilePath: "/ws/App.cpp", Line: 120, Column: 4 },
+            "Back should land on App.cpp:120:4.");
+        Assert(history.TryGoBack(AlwaysValid, out target) && target is { FilePath: "/ws/App.cpp", Line: 18, Column: 19 },
+            "Back should land on departed App.cpp:18:19.");
+        Assert(history.TryGoBack(AlwaysValid, out target) && target == NavigationLocation.ForPage("Projects"),
+            "Back past the first file should return directly to Projects.");
+
+        // Passive cursor focus on a bare session while Forward exists must NOT truncate Forward.
+        history.Clear();
+        history.Record(NavigationLocation.ForPage("Assistant", "s1"));
+        history.Record(NavigationLocation.ForPage("Assistant", "s2"));
+        history.Record(NavigationLocation.ForPage("Assistant", "s3"));
+        Assert(history.TryGoBack(AlwaysValid, out _), "Step back to bare s2.");
+        Assert(!history.RecordFilePosition(NavigationLocation.ForFile("s2", "/ws/B.cpp", 15, 2), explicitJump: false),
+            "Passive focus in s2 editor should refine s2 in place without truncating s3.");
+        Assert(history.TryGoForward(AlwaysValid, out target) && target.ConversationId == "s3",
+            "Forward to s3 must survive passive editor focus in s2.");
+        Assert(history.TryGoBack(AlwaysValid, out target) && target is { ConversationId: "s2", FilePath: "/ws/B.cpp", Line: 15, Column: 2 },
+            "Back from s3 should remember refined B.cpp:15:2.");
+    }
+
+    private static void CheckFileDeletedAndRedundantStepSkipping()
+    {
+        var history = new NavigationHistory();
+        var liveSessions = new HashSet<string>(StringComparer.Ordinal) { "s1", "s2" };
+        var liveFiles = new HashSet<string>(StringComparer.Ordinal) { "/ws/A.cpp", "/ws/B.cpp" };
+
+        bool IsValid(NavigationLocation loc)
+        {
+            if (loc.IsAssistant && loc.ConversationId is { Length: > 0 } id && !liveSessions.Contains(id))
+                return false;
+            if (loc.HasFile && !liveFiles.Contains(loc.FilePath!))
+                return false;
+            return true;
+        }
+
+        // Deleting an intermediate file skips it cleanly.
+        history.Record(NavigationLocation.ForPage("Projects"));
+        history.RecordFilePosition(NavigationLocation.ForFile("s1", "/ws/A.cpp", 10, 1), explicitJump: true);
+        history.RecordFilePosition(NavigationLocation.ForFile("s1", "/ws/B.cpp", 20, 1), explicitJump: true);
+        liveFiles.Remove("/ws/A.cpp");
+        Assert(history.TryGoBack(IsValid, out var target) && target == NavigationLocation.ForPage("Projects"),
+            "Back should skip deleted A.cpp and land on Projects.");
+
+        // Deleting an intermediate session must not expose a no-op Back to bare s1 from s1/B.cpp.
+        history.Clear();
+        history.Record(NavigationLocation.ForPage("Assistant", "s1"));
+        history.Record(NavigationLocation.ForPage("Assistant", "s2"));
+        history.Record(NavigationLocation.ForPage("Assistant", "s1"));
+        history.RecordFilePosition(NavigationLocation.ForFile("s1", "/ws/B.cpp", 30, 1), explicitJump: true);
+        liveSessions.Remove("s2");
+        Assert(!history.CanGoBack(IsValid),
+            "Back from s1/B.cpp must skip redundant bare s1 when intermediate s2 is gone.");
     }
 
     private static void CheckCapacityBound()

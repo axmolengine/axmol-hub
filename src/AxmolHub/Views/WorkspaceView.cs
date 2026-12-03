@@ -122,6 +122,8 @@ internal sealed class WorkspaceView : Grid, IDisposable
     internal event Action<string>? ToolRequested;
     internal event Action? OpenRequested;
     internal event Action? OpenFolderRequested;
+    internal event Action<string, int, int>? DocumentActivated;
+    internal event Action<string, int, int>? DocumentCursorMoved;
 
     internal WorkspaceView(Window owner, InspectorPanel inspector, Action<string> log, Func<BrowserHistoryStore> browserHistory)
     {
@@ -313,6 +315,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
                 editor.EditorFontSize = _editorFontSize;
                 editor.ZoomRequested += SetEditorFontSize;
                 editor.StateChanged += RenderTabs;
+                editor.CaretPositionChanged += OnEditorCaretPositionChanged;
             }
         }
         _state.Selected = existing.Path;
@@ -327,6 +330,15 @@ internal sealed class WorkspaceView : Grid, IDisposable
             ApplyTreeLayout();
         }
         OpenRequested?.Invoke();
+        var position = (existing.Content as CodeEditorView)?.CurrentPosition ?? (1, 1);
+        DocumentActivated?.Invoke(existing.Path, position.Line, position.Column);
+    }
+
+    private void OnEditorCaretPositionChanged(string path, int line, int column)
+    {
+        if (_state is null || !WorkspaceFileTree.WorkspacePathComparer.Equals(_state.Selected, path))
+            return;
+        DocumentCursorMoved?.Invoke(path, line, column);
     }
 
     private void SetEditorFontSize(double size)
@@ -342,6 +354,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
         if (document.Content is not CodeEditorView editor) return;
         editor.ZoomRequested -= SetEditorFontSize;
         editor.StateChanged -= RenderTabs;
+        editor.CaretPositionChanged -= OnEditorCaretPositionChanged;
     }
 
     internal bool SelectExisting(string path)
@@ -352,8 +365,29 @@ internal sealed class WorkspaceView : Grid, IDisposable
         _state.Tree.Reveal(document.Path);
         Render();
         OpenRequested?.Invoke();
+        var position = (document.Content as CodeEditorView)?.CurrentPosition ?? (1, 1);
+        DocumentActivated?.Invoke(document.Path, position.Line, position.Column);
         return true;
     }
+
+    internal string? SelectedDocumentPath
+        => _state?.Selected is { Length: > 0 } selected
+           && _state.Documents.Find(document => WorkspaceFileTree.WorkspacePathComparer.Equals(document.Path, selected)) is { } document
+            ? document.Path
+            : null;
+
+    internal bool HasOpenDocument(string? root, string path)
+    {
+        var key = WorkspacePaths.CanonicalRoot(root) ?? "";
+        return _states.TryGetValue(key, out var state)
+               && state.Documents.Any(document => WorkspaceFileTree.WorkspacePathComparer.Equals(document.Path, path));
+    }
+
+    internal (int Line, int Column)? GetDocumentPosition(string path)
+        => _state?.Documents.Find(document => WorkspaceFileTree.WorkspacePathComparer.Equals(document.Path, path))?.Content
+            is CodeEditorView editor
+            ? editor.CurrentPosition
+            : null;
 
     internal IReadOnlyList<string> GetRecentFilePaths(string root)
     {
@@ -393,11 +427,16 @@ internal sealed class WorkspaceView : Grid, IDisposable
         if (state.RecentFiles.Count > 30) state.RecentFiles.RemoveRange(30, state.RecentFiles.Count - 30);
     }
 
-    internal void GoToPosition(string path, int? line, int? column)
+    internal void GoToPosition(
+        string path,
+        int? line,
+        int? column,
+        bool suppressNavigationEvent = false,
+        bool deferBringIntoView = false)
     {
         if (_state?.Documents.Find(document => WorkspaceFileTree.WorkspacePathComparer.Equals(document.Path, path))?.Content
             is CodeEditorView editor)
-            editor.GoToPosition(line, column);
+            editor.GoToPosition(line, column, suppressNavigationEvent, deferBringIntoView);
     }
 
     private void Render()
