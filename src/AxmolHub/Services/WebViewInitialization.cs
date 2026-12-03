@@ -22,6 +22,9 @@ internal static class WebViewInitialization
         if (Pending.Count == 0) Dispatcher.UIThread.UnhandledException -= OnFailure;
     }
 
+    internal static bool WillHandle(Exception exception)
+        => Pending.Count > 0 && exception.TargetSite?.Module.Assembly == typeof(NativeWebView).Assembly;
+
     private static void OnFailure(object? sender, DispatcherUnhandledExceptionEventArgs args)
     {
         if (args.Handled || args.Exception.TargetSite?.Module.Assembly != typeof(NativeWebView).Assembly) return;

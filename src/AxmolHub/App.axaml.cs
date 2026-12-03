@@ -109,6 +109,7 @@ public partial class App : Application
             return;
         }
 
+        CrashLog.InstallUiThreadHandler();
         try
         {
             HubAppIcon.ApplyMacDockIcon();
@@ -116,6 +117,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
+            CrashLog.Record("App.Startup", ex, isTerminating: true);
             // The main window can't be built on this path, so HubDialog must support a null owner
             // (the WPF version's MessageBox here is standalone too). See Views/HubDialog.axaml.
             // The title comes from the text table: hard-coding Chinese here would render blank on a
@@ -438,8 +440,12 @@ public partial class App : Application
         // The settings store and settings object are handed to the shell together: changing the
         // language in the settings page must be persisted back to the same store and object,
         // otherwise the preferences cached in the shell would diverge from disk.
-        var window = new MainWindow(Options.ResolveDataRoot(preferences), preferencesStore, preferences,
+        var dataRoot = Options.ResolveDataRoot(preferences);
+        if (!Options.IsAutomation)
+            CrashLog.SetLogDirectory(System.IO.Path.Combine(dataRoot, "logs"));
+        var window = new MainWindow(dataRoot, preferencesStore, preferences,
             isolatedAuthForChecks: Options.IsAutomation);
+        CrashLog.AttachSessionLog(window.WriteLog);
         UpdateService.Instance.WriteLog = window.WriteLog;
         UpdateService.Instance.GetFailureLog = () => window.CurrentLog;
         desktop.MainWindow = window;

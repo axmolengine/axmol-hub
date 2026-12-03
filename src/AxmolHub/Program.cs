@@ -109,9 +109,15 @@ internal static class Program
             }
         }
 
+        CrashLog.InstallProcessHandlers();
         try
         {
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Record("Program.Main", ex, isTerminating: true);
+            throw;
         }
         finally
         {
