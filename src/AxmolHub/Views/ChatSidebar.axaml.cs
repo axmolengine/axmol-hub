@@ -526,14 +526,14 @@ public partial class ChatSidebar : UserControl
 
     private MenuFlyout BuildWorkspaceAddMenu()
     {
-        var menu = new MenuFlyout();
+        var menu = new RowMenuFlyout();
         foreach (var item in WorkspaceAddMenuItems()) menu.Items.Add(item);
         return menu;
     }
 
     private MenuFlyout BuildGroupMenu(SessionBucket bucket)
     {
-        var menu = new MenuFlyout();
+        var menu = new RowMenuFlyout();
         foreach (var item in GroupMenuItems(bucket))
         {
             if (Equals(item.Tag, "reveal"))
@@ -855,7 +855,7 @@ public partial class ChatSidebar : UserControl
 
     private MenuFlyout BuildSessionMenu(ConversationSummary summary, string title)
     {
-        var menu = new MenuFlyout();
+        var menu = new RowMenuFlyout();
 
         var archiveItem = new MenuItem
         {

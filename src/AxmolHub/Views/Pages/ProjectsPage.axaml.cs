@@ -194,7 +194,7 @@ public partial class ProjectsPage : UserControl
     {
         if (TopLevel.GetTopLevel(anchor) is null || !anchor.IsEffectivelyVisible) return null;
         var completion = new TaskCompletionSource<AndroidDevice?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var menu = new MenuFlyout();
+        var menu = new RowMenuFlyout();
         foreach (var device in devices)
         {
             var label = device.DisplayName == device.Serial ? device.Serial : device.DisplayName + " · " + device.Serial;
@@ -257,7 +257,7 @@ public partial class ProjectsPage : UserControl
     private void OnProjectMenu(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: ProjectEntry project } button) return;
-        var menu = new MenuFlyout();
+        var menu = new RowMenuFlyout();
         var editor = _workspace.EffectiveEditor();
         Add("OpenInEditor", async () => await _workspace.OpenEditorAsync(requested: project), editor is not null);
         menu.Items.Add(new Separator());
