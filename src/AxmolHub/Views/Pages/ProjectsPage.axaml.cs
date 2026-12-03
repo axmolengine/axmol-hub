@@ -175,6 +175,7 @@ public partial class ProjectsPage : UserControl
     private async void OnBuildProject(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: ProjectEntry project }) return;
+        SelectProject(project);
         if (_workspace.IsProjectBuilding(project))
         {
             _workspace.Cancel();
@@ -186,8 +187,9 @@ public partial class ProjectsPage : UserControl
 
     private async void OnRunProject(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: ProjectEntry project } button)
-            await _workspace.RunAsync(project, devices => PickAndroidDeviceAsync(button, devices));
+        if (sender is not Button { Tag: ProjectEntry project } button) return;
+        SelectProject(project);
+        await _workspace.RunAsync(project, devices => PickAndroidDeviceAsync(button, devices));
     }
 
     private static async Task<AndroidDevice?> PickAndroidDeviceAsync(Button anchor, IReadOnlyList<AndroidDevice> devices)
@@ -257,6 +259,7 @@ public partial class ProjectsPage : UserControl
     private void OnProjectMenu(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: ProjectEntry project } button) return;
+        SelectProject(project);
         var menu = new RowMenuFlyout();
         var editor = _workspace.EffectiveEditor();
         Add("OpenInEditor", async () => await _workspace.OpenEditorAsync(requested: project), editor is not null);
@@ -384,8 +387,7 @@ public partial class ProjectsPage : UserControl
         ProjectsGrid.ItemsSource = items;
         UpdateRunStates();
         UpdateBuildStates();
-        ProjectsGrid.SelectedItem = items.FirstOrDefault(item => _workspace.SelectedProject is not null
-            && item.Project.Path.Equals(_workspace.SelectedProject.Path, StringComparison.OrdinalIgnoreCase));
+        SelectProject(_workspace.SelectedProject);
         _ready = true;
 
         ResultCount.Text = string.Format(CultureInfo.CurrentCulture, HubStrings.Get("ProjectResultCount"), items.Length, _workspace.State.Projects.Count);
@@ -394,6 +396,13 @@ public partial class ProjectsPage : UserControl
         EmptyActions.IsVisible = noProjects;
         ClearFiltersButton.IsVisible = !noProjects;
         EmptyProjects.Text = HubStrings.Get(noProjects ? "EmptyProjects" : "NoProjectsMatch");
+    }
+
+    private void SelectProject(ProjectEntry? project)
+    {
+        _workspace.SelectedProject = project;
+        ProjectsGrid.SelectedItem = (ProjectsGrid.ItemsSource as ProjectListItem[])?.FirstOrDefault(item => project is not null
+            && item.Project.Path.Equals(project.Path, StringComparison.OrdinalIgnoreCase));
     }
 
     private void UpdateRunStates()

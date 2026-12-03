@@ -159,9 +159,7 @@ public partial class InstallsPage : UserControl
 
         _ready = false;
         EnginesGrid.ItemsSource = visible;
-        var selected = _workspace.SelectedEngine;
-        EnginesGrid.SelectedItem = visible.FirstOrDefault(item => selected is not null
-            && SamePath(item.Engine.Path, selected.Path));
+        SelectEngine(_workspace.SelectedEngine);
         _ready = true;
 
         ResultCount.Text = string.Format(CultureInfo.CurrentCulture,
@@ -195,15 +193,23 @@ public partial class InstallsPage : UserControl
         ApplyView();
     }
 
-    private async void OnSetDefault(object? sender, RoutedEventArgs e)
+    private void SelectEngine(EngineEntry? engine)
     {
-        if ((sender as Control)?.Tag is EngineEntry engine)
-            await _workspace.SetDefaultEngineAsync(engine);
+        _workspace.SelectedEngine = engine;
+        EnginesGrid.SelectedItem = (EnginesGrid.ItemsSource as EngineListItem[])?.FirstOrDefault(item => SamePath(item.Engine.Path, engine?.Path));
     }
 
-    private async void OnEngineMenu(object? sender, RoutedEventArgs e)
+    private async void OnSetDefault(object? sender, RoutedEventArgs e)
     {
-        if ((sender as Control)?.Tag is not EngineEntry engine) return;
+        if (sender is not Button { Tag: EngineEntry engine }) return;
+        SelectEngine(engine);
+        await _workspace.SetDefaultEngineAsync(engine);
+    }
+
+    private void OnEngineMenu(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: EngineEntry engine } button) return;
+        SelectEngine(engine);
         var menu = new MenuFlyout();
         var mirror = new MenuItem { Header = HubStrings.Get("SwitchMirror"), IsEnabled = _workspace.MirrorOptionsOf(engine).Count > 0 };
         mirror.Click += async (_, _) => await SwitchMirrorAsync(engine);
@@ -227,7 +233,7 @@ public partial class InstallsPage : UserControl
         uninstall.Classes.Add("danger");
         var remove = Add("RemoveFromList", async () => await _workspace.RemoveEngineAsync(engine));
         remove.Classes.Add("danger");
-        menu.ShowAt((Control)sender);
+        menu.ShowAt(button);
 
         MenuItem Add(string key, Func<Task> action, bool enabled = true, string? tip = null)
         {

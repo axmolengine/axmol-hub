@@ -743,21 +743,21 @@ internal sealed class ShellLayoutChecks
         var otherEngine = railEngine is null
             ? null
             : shell.Workspace.State.Engines.FirstOrDefault(engine => engine.Path != railEngine.Path);
-        // The press is per row now: "set default" lives in the row's Actions column and is disabled on the
-        // default row itself. So the check presses the button a hand would press on that row, and reads the
-        // row's own enabled state, rather than calling the workspace underneath it.
+        // Press the action on a different row without selecting it first. The click should move the
+        // selection as well as change the default.
         bool PressSetDefault(EngineEntry engine)
         {
             if (grid is null) return false;
             installs.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
-            grid.SelectedItem = installs.RowsForCheck.FirstOrDefault(row => row.Engine.Path == engine.Path);
             Dispatcher.UIThread.RunJobs();
             var button = EngineRowButton(grid, engine, "SetDefault");
             if (button is not { IsEnabled: true }) return false;
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             return true;
         }
+
+        if (grid is not null && railEngine is not null)
+            grid.SelectedItem = installs.RowsForCheck.FirstOrDefault(row => row.Engine.Path == railEngine.Path);
 
         if (railEngine is null || otherEngine is null || grid is null || !PressSetDefault(otherEngine))
         {
@@ -769,11 +769,13 @@ internal sealed class ShellLayoutChecks
             return;
         }
 
+        var selectedOnClick = (grid.SelectedItem as EngineListItem)?.Engine.Path == otherEngine.Path
+            && shell.Workspace.SelectedEngine?.Path == otherEngine.Path;
         await WaitUntilAsync(() => shell.Workspace.State.DefaultEnginePath == otherEngine.Path
             && installs.RowsForCheck.Any(row => row.Engine.Path == otherEngine.Path && row.IsDefault));
-        Check(shell.Workspace.State.DefaultEnginePath == otherEngine.Path
+        Check(selectedOnClick && shell.Workspace.State.DefaultEnginePath == otherEngine.Path
               && installs.RowsForCheck.Any(row => row.Engine.Path == otherEngine.Path && row.IsDefault && !row.CanSetDefault),
-            "引擎页「设为默认」后 DefaultEnginePath 与列表默认标记当场切到新版本（" + otherEngine.Version + "）");
+            "点击未选中引擎的「设为默认」会立即选中该行，并更新 DefaultEnginePath 与默认标记（" + otherEngine.Version + "）");
 
         // A change that is still running refuses the next one, so the gate has to be empty before the second press.
         await WaitUntilAsync(() => !shell.Workspace.IsBusy);
