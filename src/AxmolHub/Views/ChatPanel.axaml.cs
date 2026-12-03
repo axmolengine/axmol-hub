@@ -2177,8 +2177,7 @@ public partial class ChatPanel : UserControl
             chip.Children.Add(remove);
             var frame = new Border { Child = chip };
             frame.Classes.Add("context-attachment");
-            var byteCount = picture.Bytes.Length > 0 ? picture.Bytes.LongLength : picture.ReusedAttachment?.Bytes ?? 0;
-            ToolTip.SetTip(frame, $"{picture.Name} · {byteCount} bytes");
+            ToolTip.SetTip(frame, picture.Caption);
             panel.Children.Add(frame);
         }
 
@@ -2541,7 +2540,7 @@ public partial class ChatPanel : UserControl
             }
 
             var picture = new Image { Stretch = Stretch.Uniform, MaxWidth = 260, MaxHeight = 200 };
-            ToolTip.SetTip(picture, $"{image.File} · {image.MediaType} · {image.Bytes} bytes");
+            ToolTip.SetTip(picture, PictureCaption(image));
             // The spacing moves onto the button so the gap between two thumbnails is not itself a hit target.
             var frame = new Border { Child = picture, Classes = { "turn-picture" }, Margin = new Thickness(0) };
             var opener = new Button
@@ -2573,7 +2572,7 @@ public partial class ChatPanel : UserControl
     private static Border GonePictureCell(ChatImage image)
     {
         var gone = new TextBlock { Classes = { "muted" }, Text = HubStrings.Get("ChatImageGone") };
-        ToolTip.SetTip(gone, $"{image.File} · {image.MediaType} · {image.Bytes} bytes");
+        ToolTip.SetTip(gone, PictureCaption(image));
         return new Border { Child = gone, Classes = { "turn-picture" } };
     }
 
@@ -2631,7 +2630,7 @@ public partial class ChatPanel : UserControl
                 var file = image.File;
                 list.Add(new PictureRef(
                     Key: $"{conversationId}#{file}",
-                    Caption: $"{image.File} · {image.MediaType} · {image.Bytes} bytes",
+                    Caption: PictureCaption(image),
                     Bytes: image.Bytes,
                     Load: () => ReadPictureBytes(_chat.StoredImagePath(conversationId, file))));
             }
@@ -2642,15 +2641,28 @@ public partial class ChatPanel : UserControl
     /// <summary>The composer's unsent pictures as their own set: they have not reached the disk, and paging
     /// from a draft into the transcript would page into pictures this message does not carry.</summary>
     private IReadOnlyList<PictureRef> DraftPictureSet(IReadOnlyList<PendingPicture>? source = null)
-        => (source ?? _pendingPictures).Select((picture, index) =>
+        => (source ?? _pendingPictures).Select((picture, index) => new PictureRef(
+            Key: $"draft#{index}",
+            Caption: picture.Caption,
+            Bytes: picture.ByteCount,
+            Load: () => picture.Bytes.Length > 0 ? picture.Bytes : null)).ToList();
+
+    private static string PictureCaption(ChatImage image)
+        => $"{image.File} · {image.MediaType} · {FormatPictureSize(image.Bytes)}";
+
+    private static string FormatPictureSize(long bytes)
+    {
+        const double kib = 1024;
+        const double mib = kib * 1024;
+        const double gib = mib * 1024;
+        return bytes switch
         {
-            var byteCount = picture.Bytes.Length > 0 ? picture.Bytes.LongLength : picture.ReusedAttachment?.Bytes ?? 0;
-            return new PictureRef(
-                Key: $"draft#{index}",
-                Caption: $"{picture.Name} · {byteCount} bytes",
-                Bytes: byteCount,
-                Load: () => picture.Bytes.Length > 0 ? picture.Bytes : null);
-        }).ToList();
+            >= (long)gib => $"{bytes / gib:0.##} GiB",
+            >= (long)mib => $"{bytes / mib:0.##} MiB",
+            >= (long)kib => $"{bytes / kib:0.##} KiB",
+            _ => $"{bytes} B",
+        };
+    }
 
     /// <summary>The stored bytes of one attached picture, or null when they are no longer readable — which the
     /// viewer answers by saying so in the caption row rather than drawing an empty frame.</summary>
@@ -5806,7 +5818,11 @@ public partial class ChatPanel : UserControl
     /// Hub would store.
     /// </summary>
     private sealed record PendingPicture(byte[] Bytes, string Name, ChatImage? ReusedAttachment = null,
-        string? SourceConversationId = null);
+        string? SourceConversationId = null)
+    {
+        public long ByteCount => Bytes.Length > 0 ? Bytes.LongLength : ReusedAttachment?.Bytes ?? 0;
+        public string Caption => $"{Name} · {FormatPictureSize(ByteCount)}";
+    }
 
     internal double BubbleIconActionWidth(int visibleIndex)
         => MessageRows.ElementAtOrDefault(visibleIndex)?
