@@ -1743,11 +1743,47 @@ public sealed partial class HubWorkspace : IDisposable
         return Task.CompletedTask;
     });
 
+    public async Task OpenProjectTerminalAsync(ProjectEntry? requested = null)
+    {
+        try
+        {
+            var project = requested ?? RequiredProject();
+            if (!CheckProjectDirectory(project)) return;
+            var engineRoot = project.IsPlainCmake
+                ? ActiveCmakeEngine()?.Path
+                : State.Engines.FirstOrDefault(e => e.Version == project.Version && e.Channel == project.Channel)?.Path;
+            await OpenTerminalAsync(project.Path, engineRoot);
+        }
+        catch (Exception ex)
+        {
+            await ReportFailureAsync(ex);
+        }
+    }
+
     public async Task OpenEngineFolderAsync(EngineEntry? requested = null) => await ExecuteAsync("Open engine folder", _ =>
     {
         Open(RequiredEngine(requested).Path);
         return Task.CompletedTask;
     });
+
+    public async Task OpenEngineTerminalAsync(EngineEntry? requested = null)
+    {
+        try
+        {
+            var engine = RequiredEngine(requested);
+            await OpenTerminalAsync(engine.Path, engine.Path);
+        }
+        catch (Exception ex)
+        {
+            await ReportFailureAsync(ex);
+        }
+    }
+
+    private async Task OpenTerminalAsync(string directory, string? engineRoot)
+    {
+        if (!await TerminalLauncher.TryOpenAsync(directory, engineRoot, Log.Write))
+            await ReportFailureAsync(new InvalidOperationException("OpenTerminalFailed"));
+    }
 
     // ───────────────────────── Prebuilt engine libraries ─────────────────────────
 

@@ -187,6 +187,8 @@
   "RevealFileFailed": "文件已不可用，或无法启动文件管理器。",
   "RevealDirectoryFailed": "目录已不可用，或无法启动文件管理器。",
   "OpenFolder": "打开目录",
+  "OpenInTerminal": "在终端中打开",
+  "OpenTerminalFailed": "无法为此目录启动终端。",
   "RemoveFromList": "移出列表",
   "ProjectsCount": "项目",
   "EnginesCount": "已安装引擎",

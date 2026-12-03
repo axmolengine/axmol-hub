@@ -187,6 +187,8 @@
   "RevealFileFailed": "The file is unavailable or the file manager could not be started.",
   "RevealDirectoryFailed": "The directory is unavailable or the file manager could not be started.",
   "OpenFolder": "Open folder",
+  "OpenInTerminal": "Open in terminal",
+  "OpenTerminalFailed": "No terminal could be started for this directory.",
   "RemoveFromList": "Remove from list",
   "ProjectsCount": "Projects",
   "EnginesCount": "Installed engines",

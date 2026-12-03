@@ -93,6 +93,47 @@ internal static class HostShellChecks
             Check(order?.Executable == "/usr/bin/x-terminal-emulator", "When several exist the table order wins, and x-terminal-emulator is the Debian alternatives entry, closest to the user's own choice");
         }
 
+        // Interactive directory terminal plans: pure cross-platform resolution with injected lookups.
+        var winDir = @"C:\Projects\My Game\";
+        var winPlans = TerminalLauncher.CandidatesFor(
+            "Windows",
+            winDir,
+            resolve: name => name switch { "wt" => @"C:\Apps\wt.exe", "pwsh" => @"C:\Program Files\PowerShell\7\pwsh.exe", _ => null },
+            getVariable: name => name == "ComSpec" ? @"C:\Windows\System32\cmd.exe" : null,
+            fileExists: _ => true);
+        Check(winPlans.Count == 4
+              && winPlans[0].Executable == @"C:\Apps\wt.exe"
+              && winPlans[0].Arguments.SequenceEqual(["-d", @"C:\Projects\My Game"])
+              && winPlans[1].Executable == @"C:\Program Files\PowerShell\7\pwsh.exe"
+              && winPlans[1].Arguments.Length == 0
+              && winPlans[2].Executable.EndsWith("powershell.exe", StringComparison.OrdinalIgnoreCase)
+              && winPlans[3].Executable == @"C:\Windows\System32\cmd.exe",
+            "Windows terminal plans prioritize wt -d (with trailing separator trimmed), then pwsh, Windows PowerShell, and ComSpec");
+
+        var macPlans = TerminalLauncher.CandidatesFor("macOS", "/tmp/my game/");
+        Check(macPlans.Count == 1
+              && macPlans[0].Executable == "/usr/bin/open"
+              && macPlans[0].Arguments.SequenceEqual(["-a", "Terminal", "/tmp/my game"])
+              && macPlans[0].WaitForExit,
+            "macOS opens Terminal via /usr/bin/open -a Terminal without requiring Automation permissions");
+
+        var linuxCustom = TerminalLauncher.CandidatesFor(
+            "Linux",
+            "/tmp/my game/",
+            resolve: name => name is "kitty" or "konsole" or "x-terminal-emulator" or "wezterm" or "xterm" ? "/usr/bin/" + name : null,
+            getVariable: name => name == "TERMINAL" ? "kitty" : null,
+            fileExists: _ => true);
+        Check(linuxCustom.Count == 5
+              && linuxCustom[0].Executable == "/usr/bin/kitty" && linuxCustom[0].Arguments.SequenceEqual(["--directory", "/tmp/my game"])
+              && linuxCustom[1].Executable == "/usr/bin/x-terminal-emulator" && linuxCustom[1].Arguments.Length == 0
+              && linuxCustom[2].Executable == "/usr/bin/konsole" && linuxCustom[2].Arguments.SequenceEqual(["--workdir", "/tmp/my game"])
+              && linuxCustom[3].Executable == "/usr/bin/wezterm" && linuxCustom[3].Arguments.SequenceEqual(["start", "--cwd", "/tmp/my game"])
+              && linuxCustom[4].Executable == "/usr/bin/xterm" && linuxCustom[4].Arguments.Length == 0,
+            "Linux honors $TERMINAL first without duplication and uses each emulator's working-directory convention");
+
+        Check(TerminalLauncher.CandidatesFor("Linux", "/tmp/my game", _ => null, _ => null, _ => false).Count == 0,
+            "Linux returns no candidates when no terminal emulator exists on PATH");
+
         if (OperatingSystem.IsWindows())
         {
             var planned = HostPowerShellInstaller.WingetOnPath();

@@ -265,6 +265,7 @@ public partial class ProjectsPage : UserControl
         if (!project.IsPlainCmake)
             Add("UpgradeEngine", async () => await _workspace.UpgradeProjectEngineAsync(project));
         Add("OpenFolder", async () => await _workspace.OpenProjectFolderAsync(project));
+        Add("OpenInTerminal", async () => await _workspace.OpenProjectTerminalAsync(project));
         Add("ReloadProject", async () => await _workspace.ReloadProjectAsync(project));
         var target = BuildTargets.Get(project.Platform);
         if (!project.IsPlainCmake && EnginePrebuilt.Supported(target) && target.CanBuildOn(BuildTargets.Host))

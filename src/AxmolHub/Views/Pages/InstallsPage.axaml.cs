@@ -213,6 +213,7 @@ public partial class InstallsPage : UserControl
             canBuildLibraries ? null : HubStrings.Get("PrebuiltUnsupportedHost"));
         menu.Items.Add(new Separator());
         Add("OpenFolder", async () => await _workspace.OpenEngineFolderAsync(engine));
+        Add("OpenInTerminal", async () => await _workspace.OpenEngineTerminalAsync(engine));
         if (engine.IsLocalImport && OpenEngineWorkspace is { } openWorkspace)
         {
             var open = new MenuItem { Header = HubStrings.Get("OpenEngineWorkspace") };
