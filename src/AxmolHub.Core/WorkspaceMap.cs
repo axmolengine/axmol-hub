@@ -60,7 +60,7 @@ public static class WorkspaceMap
     public const int MaxListedUnits = 24;
     public const int MaxListedDirectories = 16;
 
-    /// <summary>Files walked before the scan says it stopped. Sized above every real source tree a person points
+    /// <summary>Entries examined before the scan says it stopped. Sized above most source trees a person points
     /// a chat at, and below a whole disk.</summary>
     public const int MaxWalkedFiles = 40_000;
 
@@ -69,9 +69,13 @@ public static class WorkspaceMap
     {
         if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
             return WorkspacePaths.ResultFor(WorkspacePathVerdict.MissingWorkspace, root);
+        var directory = WorkspacePaths.ResolveDirectory(scope.Sandbox, root, scope.Guards);
+        if (!directory.IsAllowed)
+            return WorkspacePaths.ResultFor(directory.Verdict, directory.Display);
+        root = directory.Full;
 
         var runner = new ProcessRunner(line => scope.Log?.Write(line));
-        var git = await GitRepository.ReadAsync(root, runner, scope.SensitiveValues, cancellation)
+        var git = await GitRepository.ReadAsync(root, runner, scope.SensitiveValues, cancellation, includeDiffs: false)
             .ConfigureAwait(false);
 
         // In a repository the tree is what git says it is. Measured on this repository: git lists 259 paths where
@@ -82,13 +86,13 @@ public static class WorkspaceMap
         // A git list of nothing is not an empty tree: it is what a directory under an ignored path looks like, and
         // a person standing in one still wants to know what is in it. The walk answers that, and says which source
         // it used — while a genuinely empty directory comes back empty from both and claims nothing.
-        var files = listed is { Paths.Count: > 0 } ? listed : Walk(root);
+        var files = listed is { Paths.Count: > 0 } ? listed : Walk(scope, root, cancellation);
         var ignoredEntirely = listed is { Paths.Count: 0 } && files.Paths.Count > 0;
 
         var lines = new List<string>();
         Header(lines, root, files, git);
         Project(lines, scope, root);
-        Units(lines, root, files);
+        Units(lines, scope, root, files);
         Directories(lines, root, files);
         Boundaries(lines, files, ignoredEntirely);
         return string.Join('\n', lines);
@@ -109,20 +113,24 @@ public static class WorkspaceMap
         var paths = new List<string>();
         var directories = new HashSet<string>(StringComparer.Ordinal) { root };
         var missing = new List<string>();
-        foreach (var name in names)
+        var restricted = 0;
+        foreach (var name in names.Take(MaxWalkedFiles))
         {
-            if (paths.Count >= MaxWalkedFiles) break;
+            cancellation.ThrowIfCancellationRequested();
             var full = Path.GetFullPath(Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar)));
-            if (File.Exists(full))
+            var resolved = WorkspacePaths.ResolveRead(scope.Sandbox, full, scope.Guards);
+            if (resolved.IsAllowed)
             {
-                paths.Add(full);
+                paths.Add(resolved.Full);
                 if (Path.GetDirectoryName(full) is { Length: > 0 } parent) directories.Add(parent);
-                continue;
             }
-            missing.Add(name);
+            else if (resolved.Verdict == WorkspacePathVerdict.NotAFile)
+                missing.Add(name);
+            else
+                restricted++;
         }
 
-        return new Walked(paths, directories.Count, 0, 0, missing, names.Count > MaxWalkedFiles, true);
+        return new Walked(paths, directories.Count, 0, 0, missing, names.Count > MaxWalkedFiles, true, restricted);
     }
 
     private static void Header(List<string> lines, string root, Walked walked, GitRepositoryState git)
@@ -169,7 +177,7 @@ public static class WorkspaceMap
                   + "different kind of place.");
     }
 
-    private static void Units(List<string> lines, string root, Walked walked)
+    private static void Units(List<string> lines, WorkspaceToolScope scope, string root, Walked walked)
     {
         var manifests = walked.Paths
             .Where(path => ExactManifests.Any(entry => string.Equals(Path.GetFileName(path), entry.Name,
@@ -191,7 +199,7 @@ public static class WorkspaceMap
 
         lines.Add($"Build units ({manifests.Count}):");
         foreach (var manifest in manifests.Take(MaxListedUnits))
-            lines.Add($"  {Relative(root, manifest)} [{KindOf(manifest)}]{References(root, manifest)}");
+            lines.Add($"  {Relative(root, manifest)} [{KindOf(manifest)}]{References(scope, manifest)}");
         if (manifests.Count > MaxListedUnits)
             lines.Add($"  … {manifests.Count - MaxListedUnits} more manifests not listed.");
     }
@@ -199,12 +207,14 @@ public static class WorkspaceMap
     /// <summary>One manifest read for the text-level facts a map can honestly state: the unit it names, and what it
     /// points at. No XML or JSON parser, because a manifest that will not parse is still a unit on disk, and the
     /// map's job is to say where to look next.</summary>
-    private static string References(string root, string manifest)
+    private static string References(WorkspaceToolScope scope, string manifest)
     {
+        var resolved = WorkspacePaths.ResolveRead(scope.Sandbox, manifest, scope.Guards);
+        if (!resolved.IsAllowed) return " (manifest no longer readable)";
         string text;
         try
         {
-            using var stream = new FileStream(manifest, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var stream = new FileStream(resolved.Full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var reader = new StreamReader(stream);
             var buffer = new char[MaxManifestCharacters + 1];
             text = new string(buffer, 0, reader.ReadBlock(buffer, 0, buffer.Length));
@@ -272,7 +282,7 @@ public static class WorkspaceMap
     private static void Boundaries(List<string> lines, Walked walked, bool ignoredEntirely)
     {
         if (walked.Cut)
-            lines.Add($"Not read: the {(walked.FromGit ? "list" : "walk")} stopped at {MaxWalkedFiles:N0} files, "
+            lines.Add($"Not read: the {(walked.FromGit ? "list" : "walk")} stopped at {MaxWalkedFiles:N0} entries, "
                       + "so this map is of part of the tree. Ask for a narrower directory instead of trusting the totals.");
         if (ignoredEntirely)
             lines.Add("Not read from git: every file here is ignored by its repository, so the map above is Hub's "
@@ -286,6 +296,8 @@ public static class WorkspaceMap
             lines.Add($"Not read: {walked.MissingNames.Count} path(s) git lists but does not have on disk ({shown}). "
                       + "They are not counted above.");
         }
+        if (walked.Restricted > 0)
+            lines.Add($"Not read: {walked.Restricted} path(s) excluded by workspace permissions or links.");
         if (walked.Unreadable > 0)
             lines.Add($"Not read: {walked.Unreadable} subdirectory(ies) could not be listed.");
     }
@@ -321,64 +333,63 @@ public static class WorkspaceMap
         return slash > 0 ? relative[..slash] : null;
     }
 
-    private static Walked Walk(string root)
+    private static Walked Walk(WorkspaceToolScope scope, string root, CancellationToken cancellation)
     {
         var paths = new List<string>();
         var directories = 0;
         var skipped = 0;
         var unreadable = 0;
         var cut = false;
+        var examined = 0;
+        var restricted = 0;
         var stack = new Stack<string>();
         stack.Push(root);
         while (stack.Count > 0)
         {
+            cancellation.ThrowIfCancellationRequested();
             var current = stack.Pop();
+            if (!WorkspacePaths.ResolveDirectory(scope.Sandbox, current, scope.Guards).IsAllowed)
+            {
+                restricted++;
+                continue;
+            }
             directories++;
-            IEnumerable<string> entries;
             try
             {
-                entries = Directory.EnumerateFileSystemEntries(current);
+                foreach (var entry in Directory.EnumerateFileSystemEntries(current))
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    if (++examined > MaxWalkedFiles)
+                    {
+                        cut = true;
+                        stack.Clear();
+                        break;
+                    }
+                    if (Directory.Exists(entry))
+                    {
+                        if (SkippedDirectories.Contains(Path.GetFileName(entry))) skipped++;
+                        else stack.Push(entry);
+                        continue;
+                    }
+                    if (WorkspacePaths.ResolveRead(scope.Sandbox, entry, scope.Guards).IsAllowed)
+                        paths.Add(entry);
+                    else
+                        restricted++;
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 unreadable++;
-                continue;
-            }
-
-            foreach (var entry in entries)
-            {
-                if (Directory.Exists(entry))
-                {
-                    if (SkippedDirectories.Contains(Path.GetFileName(entry)))
-                    {
-                        skipped++;
-                        continue;
-                    }
-                    if (paths.Count >= MaxWalkedFiles)
-                    {
-                        cut = true;
-                        continue;
-                    }
-                    stack.Push(entry);
-                    continue;
-                }
-
-                if (paths.Count >= MaxWalkedFiles)
-                {
-                    cut = true;
-                    continue;
-                }
-                paths.Add(entry);
             }
         }
 
-        return new Walked(paths, directories, skipped, unreadable, [], cut, false);
+        return new Walked(paths, directories, skipped, unreadable, [], cut, false, restricted);
     }
 
     /// <summary>What the scan found, from one of two sources. <see cref="Skipped"/> and <see cref="Unreadable"/>
     /// belong to the walk; <see cref="MissingNames"/> and <see cref="FromGit"/> to git's list.</summary>
     private sealed record Walked(List<string> Paths, int Directories, int Skipped, int Unreadable,
-        List<string> MissingNames, bool Cut, bool FromGit)
+        List<string> MissingNames, bool Cut, bool FromGit, int Restricted)
     {
         public int Count => Paths.Count;
     }

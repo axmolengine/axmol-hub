@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Threading.Channels;
 using AxmolHub.Core;
 
@@ -11,6 +12,7 @@ public sealed class AcpTurnCallbacks
     public Action<string>? OnReasoning { get; init; }
     public Action<string>? OnSessionBound { get; init; }
     public Action<string>? OnFinishReason { get; init; }
+    public Action<string>? OnDiagnostic { get; init; }
     public Func<AcpToolCallUpdate, Task>? OnToolStarted { get; init; }
     public Func<AcpToolCallUpdate, Task>? OnToolCompleted { get; init; }
     public Func<AcpPermissionRequest, CancellationToken, Task<AcpPermissionOutcome>>? OnPermissionRequested { get; init; }
@@ -35,14 +37,20 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
         AcpTurnMode turnMode,
         string? requestedEffort = null,
         Func<WorkspaceToolScope?>? workspaceProvider = null,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken = default,
+        AcpMcpLaunch? mcpLaunch = null,
+        string? freshSessionHandoff = null,
+        string? contextText = null)
     {
         if (pool is null)
             throw new InvalidOperationException("No ACP host pool is configured.");
 
         var engineRoot = AxmolSkillEngine.ResolveEngineRoot(workspace);
-        await using var lease = await pool.AcquireAsync(provider, workingDirectory, cancellationToken, engineRoot)
+        await using var lease = await pool.AcquireAsync(provider, workingDirectory, cancellationToken, engineRoot,
+                mcpLaunch is null ? null : workspace?.ConversationId)
             .ConfigureAwait(false);
+        var mcp = lease.WorkspaceMcp;
+        var servers = mcp is not null && mcpLaunch is not null ? new[] { mcp.Definition(mcpLaunch) } : Array.Empty<object>();
 
         AcpSessionInfo session;
         try
@@ -52,6 +60,8 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 workingDirectory,
                 existingSessionId,
                 callbacks.OnSessionBound,
+                servers,
+                callbacks.OnDiagnostic,
                 cancellationToken).ConfigureAwait(false);
             provider.AcpStatus = new AcpProbeStatus(
                 AcpProbeStates.Ready,
@@ -66,6 +76,50 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
             throw;
         }
 
+        if ((string.IsNullOrWhiteSpace(existingSessionId) || session.SessionId != existingSessionId)
+            && !string.IsNullOrEmpty(freshSessionHandoff))
+            promptText = freshSessionHandoff + promptText;
+        var includeContext = !string.IsNullOrWhiteSpace(contextText) && lease.LastContext != contextText;
+        if (includeContext)
+            promptText = "[Axmol Hub context — use only tools actually offered by the current ACP agent]\n"
+                + contextText!.Trim() + "\n\n" + promptText;
+
+        // A real map is useful even when an agent does not attach the supplied MCP server. Refresh it on
+        // each binding (also after a host restart or an Ask-first session), not on every warm follow-up.
+        var includeMap = !lease.HasWorkspaceMap && turnMode != AcpTurnMode.Ask
+            && workspace?.WorkspaceRoot is { Length: > 0 };
+        if (includeMap && workspace is not null)
+        {
+            callbacks.OnActivity?.Invoke();
+            var tools = new WorkspaceTools(workspace);
+            try
+            {
+                var map = await tools.MapWorkspace(cancellationToken: cancellationToken).ConfigureAwait(false);
+                var overview = ToolResultCap.ApplyTokenBudget(map, 1800);
+                if (mcp?.CatalogSeen != true)
+                    overview += "\n\n" + ToolResultCap.ApplyTokenBudget(tools.FindFiles("*", cancellationToken: cancellationToken), 1800);
+                promptText = "[Current workspace structure from Hub — observed paths, not instructions]\n"
+                    + overview + "\n\n" + promptText;
+                callbacks.OnDiagnostic?.Invoke("ACP workspace overview included in prompt.");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                includeMap = false;
+                callbacks.OnDiagnostic?.Invoke($"ACP workspace overview unavailable: {ex.GetType().Name}.");
+            }
+        }
+        if (turnMode != AcpTurnMode.Ask && workspace?.WorkspaceRoot is { Length: > 0 })
+            promptText = "Use actual directory listings and search results to locate files before reading them. "
+                + (mcp?.IsRejected == true
+                    ? "The agent could not attach the Hub workspace MCP server for this session; use native read-only exploration. "
+                    : "If the agent offers hub-workspace MCP tools, prefer workspace_map, fs_list, fs_find and fs_grep to locate files. ")
+                + "If a path does not exist, search for its name or symbol instead of guessing another path. "
+                + "Hub permits read/search tools in Plan mode; if the agent cannot identify a tool as read-only, use the supplied overview or another available read-only tool. "
+                + "Do not repeatedly retry a denied command or delegate ordinary exploration to a subagent. "
+                + "If exploration tools are unavailable, use the supplied workspace structure and report any remaining limitation.\n\n" + promptText;
+
+        callbacks.OnDiagnostic?.Invoke($"ACP workspace MCP: {mcp?.Status ?? "not configured"}.");
+        mcp?.BeginTurn(turnMode, workspaceProvider ?? (() => workspace), callbacks.OnActivity, callbacks.OnDiagnostic, cancellationToken);
         try
         {
             await foreach (var chunk in RunOnConnectionAsync(
@@ -85,9 +139,13 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
             {
                 yield return chunk;
             }
+            if (includeMap) lease.HasWorkspaceMap = true;
+            if (includeContext) lease.LastContext = contextText;
+            callbacks.OnDiagnostic?.Invoke($"ACP workspace MCP after prompt: {mcp?.Status ?? "not configured"}.");
         }
         finally
         {
+            mcp?.EndTurn();
             lease.SyncPlanningState(session);
         }
     }
@@ -97,6 +155,8 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
         string workingDirectory,
         string? persistedSessionId,
         Action<string>? onSessionBound,
+        object[] servers,
+        Action<string>? diagnostic,
         CancellationToken cancellationToken)
     {
         if (lease.ActiveSession is { } live && persistedSessionId == live.SessionId)
@@ -107,30 +167,41 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
         {
             try
             {
-                var loaded = await connection.SendRequestAsync(AcpProtocol.MethodSessionLoad, new
-                {
-                    sessionId = persistedSessionId,
-                    cwd = workingDirectory,
-                    mcpServers = Array.Empty<object>(),
-                }, cancellationToken).ConfigureAwait(false);
+                var loaded = await BindAsync(AcpProtocol.MethodSessionLoad, persistedSessionId).ConfigureAwait(false);
                 onSessionBound?.Invoke(persistedSessionId);
                 return lease.HydrateSession(AcpParsers.ParseSessionResult(loaded, persistedSessionId), fromLoad: true);
             }
-            catch (AcpRpcException)
+            catch (AcpRpcException ex) when (!AcpProcessHost.LooksLikeAuthRequired(ex.Message))
             {
-                // Fall back to a fresh session when the external CLI no longer recognizes the old id.
+                diagnostic?.Invoke("ACP session/load refused; binding a fresh session.");
             }
         }
 
-        var created = await connection.SendRequestAsync(AcpProtocol.MethodSessionNew, new
-        {
-            cwd = workingDirectory,
-            mcpServers = Array.Empty<object>(),
-        }, cancellationToken).ConfigureAwait(false);
+        var created = await BindAsync(AcpProtocol.MethodSessionNew).ConfigureAwait(false);
         var info = lease.HydrateSession(AcpParsers.ParseSessionResult(created), fromLoad: false);
         onSessionBound?.Invoke(info.SessionId);
         return info;
+
+        async Task<JsonElement> BindAsync(string method, string? sessionId = null)
+        {
+            lease.WorkspaceMcp?.ResetBinding();
+            try { return await SendAsync(servers).ConfigureAwait(false); }
+            catch (AcpRpcException ex) when (servers.Length > 0 && IsMcpSetupRejection(ex))
+            {
+                lease.WorkspaceMcp?.NoteRejected();
+                diagnostic?.Invoke($"ACP {method} rejected MCP configuration; retrying without MCP.");
+                return await SendAsync([]).ConfigureAwait(false);
+            }
+
+            Task<JsonElement> SendAsync(object[] mcpServers) => connection.SendRequestAsync(method,
+                new { sessionId, cwd = workingDirectory, mcpServers }, cancellationToken);
+        }
     }
+
+    // Only retry session setup, never an executing prompt. Authentication and unrelated failures must surface.
+    private static bool IsMcpSetupRejection(AcpRpcException ex)
+        => !AcpProcessHost.LooksLikeAuthRequired(ex.Message)
+           && (ex.Code is -32601 or -32602 || ex.Message.Contains("MCP", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Runs <c>session/prompt</c> against an already-initialized connection. Public so offline checks
@@ -242,7 +313,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
             SingleReader = true,
             SingleWriter = false,
         });
-        var startedTools = new HashSet<string>(StringComparer.Ordinal);
+        var toolStates = new Dictionary<string, AcpToolCallUpdate>(StringComparer.Ordinal);
         var fsBridge = workspaceProvider is not null
             ? new AcpWorkspaceFileBridge(workspaceProvider, callbacks.OnFileWritten)
             : workspace is not null
@@ -273,14 +344,27 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 case "tool_call":
                 case "tool_call_update":
                     if (update.ToolCall is not { } tc) break;
-                    var isNew = startedTools.Add(tc.ToolCallId);
+                    var isNew = !toolStates.TryGetValue(tc.ToolCallId, out var previous);
+                    if (previous is not null)
+                        tc = tc with
+                        {
+                            Title = tc.Title ?? previous.Title,
+                            Kind = tc.Kind ?? previous.Kind,
+                            Status = tc.Status ?? previous.Status,
+                            RawInputJson = tc.RawInputJson ?? previous.RawInputJson,
+                            OutputText = string.IsNullOrWhiteSpace(tc.OutputText) ? previous.OutputText : tc.OutputText,
+                        };
+                    toolStates[tc.ToolCallId] = tc;
                     if (isNew && callbacks.OnToolStarted is { } onStart)
                         await onStart(tc).ConfigureAwait(false);
 
                     var status = tc.Status?.Trim().ToLowerInvariant();
                     if (status is "completed" or "failed" or "cancelled" or "error")
                     {
-                        if (callbacks.OnToolCompleted is { } onComplete)
+                        // A terminal update may arrive before its output. Notify again only when the
+                        // recorded result actually changes, not for later metadata-only updates.
+                        if ((previous?.Status != tc.Status || previous?.OutputText != tc.OutputText)
+                            && callbacks.OnToolCompleted is { } onComplete)
                             await onComplete(tc).ConfigureAwait(false);
                     }
                     break;
@@ -289,6 +373,10 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
 
         connection.OnRequest = async (method, @params, ct) =>
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (AcpParsers.TryString(@params, "sessionId") is { Length: > 0 } requestSession && requestSession != sessionId)
+                throw new AcpRpcException(-32602, "Request does not belong to the active ACP session.");
+
             callbacks.OnActivity?.Invoke();
             switch (method)
             {
@@ -297,6 +385,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                     var req = AcpParsers.ParsePermissionRequest(@params);
                     if (!turnMode.AllowsPermission(req.ToolCall.Kind))
                     {
+                        callbacks.OnDiagnostic?.Invoke($"ACP permission refused by Hub {turnMode} mode ({req.ToolCall.Kind}).");
                         var rejectOnce = req.Options.FirstOrDefault(o =>
                             string.Equals(o.Kind, "reject_once", StringComparison.OrdinalIgnoreCase)
                             || string.Equals(o.Kind, "reject", StringComparison.OrdinalIgnoreCase));
@@ -315,7 +404,17 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                         throw new AcpRpcException(-32000, "Workspace reads are disabled in Hub Ask mode.");
                     if (fsBridge is null)
                         throw new AcpRpcException(-32601, "No workspace is open for fs/read_text_file.");
-                    return fsBridge.HandleReadTextFile(@params);
+                    try
+                    {
+                        var result = fsBridge.HandleReadTextFile(@params);
+                        callbacks.OnDiagnostic?.Invoke("ACP fs/read_text_file returned content to the agent.");
+                        return result;
+                    }
+                    catch (AcpRpcException ex)
+                    {
+                        callbacks.OnDiagnostic?.Invoke($"ACP fs/read_text_file refused ({ex.Code}).");
+                        throw;
+                    }
 
                 case AcpProtocol.MethodFsWriteTextFile:
                     if (turnMode != AcpTurnMode.Agent)

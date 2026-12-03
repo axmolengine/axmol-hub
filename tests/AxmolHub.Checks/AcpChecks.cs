@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
@@ -187,6 +188,13 @@ internal static class AcpChecks
             SensitiveValues: [],
             Log: null);
 
+        Directory.CreateDirectory(Path.Combine(workspaceDir, "layout"));
+        File.WriteAllText(Path.Combine(workspaceDir, "layout", "Inspector.cs"), "InspectorWidth = 560;\n");
+        var protectedDir = Path.Combine(workspaceDir, "protected-engine");
+        Directory.CreateDirectory(protectedDir);
+        File.WriteAllText(Path.Combine(protectedDir, "CMakeLists.txt"), "project(PrivateFixtureMarker)\n");
+        scope = scope with { Guards = guards with { EngineRoots = [protectedDir] } };
+        var mcpLaunch = new AcpMcpLaunch(processPath, isDotnetHost ? [dllPath] : []);
         await using var pool = new AcpHostPool();
         var runner = new AcpTurnRunner(pool);
         var thoughts = new StringBuilder();
@@ -195,6 +203,7 @@ internal static class AcpChecks
         string? finishReason = null;
         var startedTools = new List<string>();
         var completedTools = new List<string>();
+        string? completedOutput = null;
         var observedWrites = new List<AcpFileWriteObservation>();
         var permissionPrompted = false;
 
@@ -204,17 +213,18 @@ internal static class AcpChecks
             OnSessionBound = sid => boundSession = sid,
             OnFinishReason = r => finishReason = r,
             OnToolStarted = tc => { startedTools.Add(tc.ToolCallId); return Task.CompletedTask; },
-            OnToolCompleted = tc => { completedTools.Add(tc.ToolCallId); return Task.CompletedTask; },
+            OnToolCompleted = tc => { completedTools.Add(tc.ToolCallId); completedOutput = tc.OutputText; return Task.CompletedTask; },
             OnFileWritten = obs => observedWrites.Add(obs),
             OnPermissionRequested = (req, _) =>
             {
-                permissionPrompted = true;
+                if (req.ToolCall.Kind != "read" && req.ToolCall.Kind != "search") permissionPrompted = true;
                 return Task.FromResult(AcpParsers.SelectOption(req.Options, approved: true, alwaysAllow: false));
             },
         };
 
         await foreach (var text in runner.RunPooledTurnAsync(testProvider, workspaceDir, null, "default",
-                           "propose the edit", [], scope, callbacks, AcpTurnMode.Plan))
+                           "propose the edit", [], scope, callbacks, AcpTurnMode.Plan, mcpLaunch: mcpLaunch,
+                           contextText: "Fixture project instructions: inspect layout first."))
             chunks.Append(text);
         if (boundSession is null || PlanTaskParser.Parse(chunks.ToString()).Count != 1 || permissionPrompted
             || observedWrites.Count != 0 || File.Exists(Path.Combine(workspaceDir, "hello.txt")))
@@ -223,7 +233,7 @@ internal static class AcpChecks
         chunks.Clear();
 
         await foreach (var text in runner.RunPooledTurnAsync(testProvider, workspaceDir, null, "default",
-                           "ask question", [], scope, callbacks, AcpTurnMode.Ask))
+                           "ask question", [], scope, callbacks, AcpTurnMode.Ask, mcpLaunch: mcpLaunch))
             chunks.Append(text);
         if (permissionPrompted || chunks.ToString() != "Answered from conversation.")
             throw new Exception("The ACP ask turn must block workspace reads and permissions.");
@@ -239,7 +249,9 @@ internal static class AcpChecks
                            workspace: scope,
                            callbacks: callbacks,
                            turnMode: AcpTurnMode.Agent,
-                           requestedEffort: ChatReasoningEfforts.XHigh))
+                           requestedEffort: ChatReasoningEfforts.XHigh,
+                           mcpLaunch: mcpLaunch,
+                           contextText: "Fixture project instructions: inspect layout first."))
         {
             chunks.Append(text);
         }
@@ -254,8 +266,8 @@ internal static class AcpChecks
             throw new Exception($"Unexpected finish reason: '{finishReason}'.");
         if (!permissionPrompted)
             throw new Exception("Expected session/request_permission to be invoked.");
-        if (!startedTools.Contains("call-1") || !completedTools.Contains("call-1"))
-            throw new Exception("Expected tool_call start and completion updates.");
+        if (!startedTools.Contains("call-1") || !completedTools.Contains("call-1") || completedOutput != "ok")
+            throw new Exception("Expected the completed ACP tool call to receive output supplied in a later update.");
 
         var writtenFile = Path.Combine(workspaceDir, "hello.txt");
         if (!File.Exists(writtenFile))
@@ -269,6 +281,54 @@ internal static class AcpChecks
         if (ChatChangeStore.IdFromResult(observedWrites[0].Result) is null)
             throw new Exception($"Expected Change ID in write result for Changes/Undo tracking: {observedWrites[0].Result}");
         Console.WriteLine("PASS: ACP Plan-to-Agent transition, streaming, approval, and fs proxy (LF + ChangeStore + sandbox refusal).");
+
+        var fallbackProvider = new ModelProvider
+        {
+            Id = "mock-acp-fallback", Name = "Mock ACP fallback", Protocol = ModelProtocols.Acp,
+            Acp = new AiProviderAcp { Command = processPath, Args = [.. workerArgs, "--acp-mock-reject-mcp"] },
+        };
+        chunks.Clear();
+        var diagnostics = new List<string>();
+        await foreach (var text in runner.RunPooledTurnAsync(fallbackProvider, workspaceDir, null, "default",
+                           "fallback question", [], scope with { ConversationId = "conv-acp-fallback" },
+                           new AcpTurnCallbacks { OnDiagnostic = diagnostics.Add }, AcpTurnMode.Plan, mcpLaunch: mcpLaunch))
+            chunks.Append(text);
+        if (chunks.ToString() != "Fallback overview available." || !diagnostics.Any(d => d.Contains("rejected MCP configuration", StringComparison.Ordinal)))
+            throw new Exception("ACP MCP setup failure did not preserve the read-only fallback.");
+
+        using (var bridge = new AcpWorkspaceMcp(scope.ConversationId))
+        {
+            using var call = JsonDocument.Parse("{\"name\":\"fs_find\",\"arguments\":{\"glob\":\"Inspector.cs\"}}");
+            bridge.BeginTurn(AcpTurnMode.Plan, () => scope with { ConversationId = "other-conversation" }, null, null, default);
+            var wrongScope = JsonSerializer.SerializeToElement(await bridge.HandleRequestAsync("tools/call", call.RootElement, default));
+            if (!wrongScope.GetProperty("isError").GetBoolean()) throw new Exception("MCP used another conversation's scope.");
+            bridge.BeginTurn(AcpTurnMode.Plan, () => scope, null, null, default);
+            bridge.EndTurn();
+            var idle = JsonSerializer.SerializeToElement(await bridge.HandleRequestAsync("tools/call", call.RootElement, default));
+            if (!idle.GetProperty("isError").GetBoolean()) throw new Exception("Idle MCP accepted a tool request.");
+
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var blockingScope = scope with
+            {
+                FetchOfficialApiIndex = async (_, token) =>
+                {
+                    entered.TrySetResult();
+                    try { await Task.Delay(Timeout.Infinite, token); }
+                    catch (OperationCanceledException) { cancelled.TrySetResult(); throw; }
+                    throw new InvalidOperationException("Unexpected completion of the offline fixture.");
+                },
+            };
+            using var query = JsonDocument.Parse("{\"name\":\"axmol_api_query\",\"arguments\":{\"query\":\"Sprite\",\"version\":\"3.0.0\"}}");
+            bridge.BeginTurn(AcpTurnMode.Plan, () => blockingScope, null, null, default);
+            var pending = bridge.HandleRequestAsync("tools/call", query.RootElement, default);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            bridge.EndTurn();
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            try { await pending; }
+            catch (OperationCanceledException) { }
+        }
+        Console.WriteLine("PASS: ACP MCP setup fallback, conversation isolation, idle gate, and in-flight cancellation.");
 
         // 4. Mid-turn cancellation sends session/cancel cleanly without hanging.
         using var cancelCts = new CancellationTokenSource();
@@ -285,7 +345,8 @@ internal static class AcpChecks
                                workspace: scope,
                                callbacks: new AcpTurnCallbacks(),
                                turnMode: AcpTurnMode.Agent,
-                               cancellationToken: cancelCts.Token))
+                               cancellationToken: cancelCts.Token,
+                               mcpLaunch: mcpLaunch))
             {
                 if (part.Contains("started", StringComparison.Ordinal))
                     cancelCts.Cancel();
@@ -319,10 +380,71 @@ internal static class AcpChecks
         Console.WriteLine("PASS: ACP probe (model + thought_level xhigh + auth.logout), logout RPC, and authenticate RPC.");
     }
 
+    private static async Task CheckWorkspaceMcpAsync(JsonElement server, bool ask, CancellationToken ct)
+    {
+        if (AcpParsers.TryString(server, "name") != "hub-workspace")
+            throw new Exception("Unexpected MCP server name.");
+        var start = new ProcessStartInfo(AcpParsers.TryString(server, "command")!)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var arg in server.GetProperty("args").EnumerateArray()) start.ArgumentList.Add(arg.GetString()!);
+        using var relay = Process.Start(start) ?? throw new Exception("Could not start MCP stdio relay.");
+        var stderr = relay.StandardError.ReadToEndAsync();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        await using var mcp = new AcpJsonRpcConnection(relay.StandardOutput, relay.StandardInput);
+        try
+        {
+            await mcp.SendRequestAsync("initialize", new { protocolVersion = "2024-11-05", capabilities = new { } }, deadline.Token);
+            var catalog = await mcp.SendRequestAsync("tools/list", new { }, deadline.Token);
+            var names = catalog.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToArray();
+            if (!names.Contains(ToolNames.WorkspaceMap) || names.Contains(ToolNames.FsWrite))
+                throw new Exception("The MCP catalog must offer exploration, not writing.");
+
+            Task<JsonElement> Call(string name, object arguments) => mcp.SendRequestAsync("tools/call", new { name, arguments }, deadline.Token);
+            static string Text(JsonElement result) => result.GetProperty("content")[0].GetProperty("text").GetString()!;
+            static bool Failed(JsonElement result) => result.GetProperty("isError").GetBoolean();
+            var found = await Call(ToolNames.FsFind, new { glob = "Inspector.cs" });
+            if (ask)
+            {
+                if (!Failed(found)) throw new Exception("Ask mode allowed MCP exploration.");
+                return;
+            }
+            if (Failed(found) || !Text(found).Contains("layout/Inspector.cs", StringComparison.Ordinal))
+                throw new Exception("MCP filename search did not find the real path: " + Text(found));
+            var map = await Call(ToolNames.WorkspaceMap, new { });
+            if (Failed(map) || Text(map).Contains("PrivateFixtureMarker", StringComparison.Ordinal)
+                || Text(map).Contains("protected-engine", StringComparison.Ordinal))
+                throw new Exception("MCP workspace map included a protected manifest.");
+            var grep = await Call(ToolNames.FsGrep, new { pattern = "InspectorWidth" });
+            if (Failed(grep) || !Text(grep).Contains("InspectorWidth = 560", StringComparison.Ordinal))
+                throw new Exception("MCP text search did not return file contents: " + Text(grep));
+            var outside = await Call(ToolNames.FsRead, new { path = Path.Combine(Path.GetDirectoryName(Environment.CurrentDirectory)!, "external-assets", "a.png") });
+            var write = await Call(ToolNames.FsWrite, new { path = "hello.txt", content = "not allowed" });
+            if (!Failed(outside) || !Failed(write)) throw new Exception("MCP escaped the workspace or allowed a write.");
+        }
+        catch (Exception ex)
+        {
+            if (!relay.HasExited) relay.Kill(entireProcessTree: true);
+            await relay.WaitForExitAsync();
+            throw new Exception($"MCP relay check failed: {ex.Message}; stderr: {await stderr}", ex);
+        }
+        finally
+        {
+            relay.StandardInput.Close();
+            if (!relay.HasExited) relay.Kill(entireProcessTree: true);
+            await relay.WaitForExitAsync();
+        }
+    }
+
     /// <summary>
     /// Minimal offline ACP JSON-RPC 2.0 server run in a child process during <c>--check-acp</c>.
     /// </summary>
-    internal static async Task MockWorkerAsync()
+    internal static async Task MockWorkerAsync(bool rejectMcp = false)
     {
         Console.InputEncoding = Encoding.UTF8;
         Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
@@ -332,6 +454,13 @@ internal static class AcpChecks
         string? observedEffort = null;
         var nextSession = 0;
         var sessionModes = new Dictionary<string, string>(StringComparer.Ordinal);
+        var mcpServers = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+
+        void RememberMcp(string sid, JsonElement parameters)
+        {
+            if (AcpParsers.TryArray(parameters, "mcpServers", out var servers) && servers.GetArrayLength() > 0)
+                mcpServers[sid] = servers[0].Clone();
+        }
 
         conn.OnNotification = (method, _) =>
         {
@@ -368,8 +497,11 @@ internal static class AcpChecks
 
                 case AcpProtocol.MethodSessionNew:
                 {
+                    if (rejectMcp && AcpParsers.TryArray(@params, "mcpServers", out var offered) && offered.GetArrayLength() > 0)
+                        throw new AcpRpcException(-32000, "MCP server startup failed.");
                     var newSid = $"mock-sess-{++nextSession}";
                     sessionModes[newSid] = "normal";
+                    RememberMcp(newSid, @params);
                     return new
                     {
                         sessionId = newSid,
@@ -422,6 +554,7 @@ internal static class AcpChecks
                 }
 
                 case AcpProtocol.MethodSessionLoad:
+                    RememberMcp(AcpParsers.TryString(@params, "sessionId") ?? "", @params);
                     return new { };
 
                 case AcpProtocol.MethodSessionPrompt:
@@ -450,6 +583,17 @@ internal static class AcpChecks
                         return new { stopReason = "cancelled" };
                     }
 
+                    if (promptText.Contains("fallback question", StringComparison.Ordinal))
+                    {
+                        if (mcpServers.ContainsKey(sid) || !promptText.Contains("layout/Inspector.cs", StringComparison.Ordinal))
+                            throw new AcpRpcException(-32000, "Fallback session did not receive the bounded file overview.");
+                        await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
+                        {
+                            sessionId = sid,
+                            update = new { sessionUpdate = "agent_message_chunk", content = new { type = "text", text = "Fallback overview available." } },
+                        }, ct);
+                        return new { stopReason = "end_turn" };
+                    }
                     var isPlan = promptText.Contains("propose the edit", StringComparison.Ordinal);
                     var isAsk = promptText.Contains("ask question", StringComparison.Ordinal);
                     var nativeMode = sessionModes.GetValueOrDefault(sid, "normal");
@@ -458,6 +602,32 @@ internal static class AcpChecks
                         throw new AcpRpcException(-32000, "Hub did not forward the expected turn mode before the prompt.");
                     if (observedEffort != ChatReasoningEfforts.XHigh && !isPlan && !isAsk)
                         throw new AcpRpcException(-32000, $"Expected xhigh effort to be forwarded, got '{observedEffort}'.");
+
+                    if (isPlan || isAsk)
+                    {
+                        if (!mcpServers.TryGetValue(sid, out var server))
+                            throw new AcpRpcException(-32000, "No Hub workspace MCP descriptor was supplied.");
+                        if (isPlan && (!promptText.Contains("layout/Inspector.cs", StringComparison.Ordinal)
+                                       || !promptText.Contains("Fixture project instructions", StringComparison.Ordinal))
+                            || isAsk && promptText.Contains("[Current workspace structure from Hub", StringComparison.Ordinal))
+                            throw new AcpRpcException(-32000, "Workspace overview or project instructions missing in Plan, or overview leaked into Ask.");
+                        if (isPlan)
+                        {
+                            // The normal ACP read/search classification must still work before MCP invocation.
+                            foreach (var kind in new[] { "search", "other" })
+                            {
+                                var permission = await conn.SendRequestAsync(AcpProtocol.MethodSessionRequestPermission, new
+                                {
+                                    sessionId = sid,
+                                    toolCall = new { toolCallId = "mcp-perm-" + kind, title = "hub-workspace fs_find", kind },
+                                    options = new[] { new { optionId = "allow", kind = "allow_once" }, new { optionId = "deny", kind = "reject_once" } },
+                                }, ct);
+                                if (AcpParsers.TryString(permission.GetProperty("outcome"), "optionId") != (kind == "search" ? "allow" : "deny"))
+                                    throw new AcpRpcException(-32000, "Plan permission did not preserve read-only tool classification.");
+                            }
+                        }
+                        await CheckWorkspaceMcpAsync(server, isAsk, ct).ConfigureAwait(false);
+                    }
 
                     if (isAsk)
                     {
@@ -495,6 +665,12 @@ internal static class AcpChecks
                         },
                     }, ct).ConfigureAwait(false);
 
+                    if (!isPlan && !isAsk && !promptText.Contains("Fixture project instructions", StringComparison.Ordinal))
+                    {
+                        // The prior Ask created a new session in the fixture; loading the earlier Plan session
+                        // must restore its project context on the next Agent turn.
+                        throw new AcpRpcException(-32000, "Project context was not restored on session load.");
+                    }
                     if (isPlan)
                     {
                         if (AcpParsers.TryString(permRes.GetProperty("outcome"), "optionId") != "opt-deny")
@@ -543,6 +719,15 @@ internal static class AcpChecks
                         },
                     }, ct).ConfigureAwait(false);
 
+                    // Read an existing file with a stale session ID: the current prompt must not service it.
+                    try
+                    {
+                        await conn.SendRequestAsync(AcpProtocol.MethodFsReadTextFile,
+                            new { sessionId = "stale-session", path = "layout/Inspector.cs" }, ct);
+                        throw new InvalidOperationException("ACP accepted a read from a different session.");
+                    }
+                    catch (AcpRpcException ex) when (ex.Code == -32602) { }
+
                     // Write a file with CRLF via client fs/write_text_file and read it back via fs/read_text_file.
                     await conn.SendRequestAsync(AcpProtocol.MethodFsWriteTextFile, new
                     {
@@ -581,8 +766,12 @@ internal static class AcpChecks
                             sessionUpdate = "tool_call_update",
                             toolCallId = "call-1",
                             status = "completed",
-                            rawOutput = "ok",
                         },
+                    }, ct).ConfigureAwait(false);
+                    await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
+                    {
+                        sessionId = sid,
+                        update = new { sessionUpdate = "tool_call_update", toolCallId = "call-1", rawOutput = "ok" },
                     }, ct).ConfigureAwait(false);
 
                     await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new

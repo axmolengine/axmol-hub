@@ -13,6 +13,12 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args is [AxmolHub.Agent.Acp.AcpWorkspaceMcp.RelayOption, var pipeName])
+        {
+            Environment.ExitCode = AxmolHub.Agent.Acp.AcpWorkspaceMcp.RelayAsync(pipeName).GetAwaiter().GetResult();
+            return;
+        }
+
         if (OperatingSystem.IsLinux() && args is [LinuxNotificationHelper.Option, ..])
         {
             Environment.ExitCode = LinuxNotificationHelper.RunAsync(args).GetAwaiter().GetResult();

@@ -4,19 +4,24 @@ using AxmolHub.Core;
 namespace AxmolHub.Agent.Acp;
 
 /// <summary>
-/// Maintains warm <see cref="AcpProcessHost"/> instances keyed by provider, command, and workspace root
-/// so consecutive turns do not pay CLI startup cost, while tearing down idle or crashed processes cleanly.
+/// Maintains warm <see cref="AcpProcessHost"/> instances keyed by provider, command, workspace and, when using
+/// the MCP bridge, conversation. This keeps live workspace grants isolated while avoiding repeated CLI startup.
 /// </summary>
 public sealed class AcpHostPool : IAsyncDisposable, IDisposable
 {
     private static readonly TimeSpan IdleLifetime = TimeSpan.FromMinutes(10);
+    private const int MaxWarmIdleHosts = 4;
 
-    private readonly record struct HostKey(string ProviderId, string Command, string WorkspaceRoot, string EngineRoot);
+    private readonly record struct HostKey(string ProviderId, string Command, string WorkspaceRoot, string EngineRoot, string ConversationId);
 
     internal sealed class HostSlot
     {
         public SemaphoreSlim Gate { get; } = new(1, 1);
+        public bool Retired { get; set; }
         public AcpProcessHost? Host { get; set; }
+        public AcpWorkspaceMcp? WorkspaceMcp { get; set; }
+        public bool HasWorkspaceMap { get; set; }
+        public string? LastContext { get; set; }
         public AcpSessionInfo? ActiveSession { get; set; }
         public AcpSessionMode? KnownMode { get; set; }
         public string? KnownThoughtLevelConfigId { get; set; }
@@ -25,12 +30,28 @@ public sealed class AcpHostPool : IAsyncDisposable, IDisposable
 
     private readonly ConcurrentDictionary<HostKey, HostSlot> _slots = new();
     private int _disposed;
+    private readonly Timer _maintenance;
+    private int _sweeping;
+
+    public AcpHostPool()
+    {
+        _maintenance = new Timer(state => { _ = SweepAsync(); }, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+    }
+
+    private async Task SweepAsync()
+    {
+        if (_disposed != 0 || Interlocked.Exchange(ref _sweeping, 1) != 0) return;
+        try { await EvictIdleAsync().ConfigureAwait(false); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"ACP idle cleanup: {ex.Message}"); }
+        finally { Volatile.Write(ref _sweeping, 0); }
+    }
 
     public async Task<AcpLease> AcquireAsync(
         ModelProvider provider,
         string workingDirectory,
         CancellationToken cancellationToken,
-        string? engineRoot = null)
+        string? engineRoot = null,
+        string? conversationId = null)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         if (!provider.IsAcp || provider.Acp is not { IsUsable: true } acp)
@@ -41,12 +62,19 @@ public sealed class AcpHostPool : IAsyncDisposable, IDisposable
         var command = provider.EffectiveAcpCommand;
         var normalizedCwd = NormalizeCwd(workingDirectory);
         var normalizedEngine = string.IsNullOrWhiteSpace(engineRoot) ? "" : NormalizeCwd(engineRoot);
-        var key = new HostKey(provider.Id, command, normalizedCwd, normalizedEngine);
-        var slot = _slots.GetOrAdd(key, _ => new HostSlot());
-
-        await slot.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var key = new HostKey(provider.Id, command, normalizedCwd, normalizedEngine, conversationId ?? "");
+        HostSlot slot;
+        while (true)
+        {
+            ObjectDisposedException.ThrowIf(_disposed != 0, this);
+            slot = _slots.GetOrAdd(key, _ => new HostSlot());
+            await slot.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!slot.Retired) break;
+            slot.Gate.Release();
+        }
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed != 0, this);
             if (slot.Host is null || !slot.Host.IsAlive)
             {
                 await ResetSlotAsync(slot).ConfigureAwait(false);
@@ -58,14 +86,21 @@ public sealed class AcpHostPool : IAsyncDisposable, IDisposable
                     enableFsCapabilities: true,
                     cancellationToken,
                     string.IsNullOrEmpty(normalizedEngine) ? null : normalizedEngine).ConfigureAwait(false);
+                ObjectDisposedException.ThrowIf(_disposed != 0, this);
             }
 
+            if (!string.IsNullOrWhiteSpace(conversationId))
+                slot.WorkspaceMcp ??= new AcpWorkspaceMcp(conversationId);
             slot.Host.LastUsedAt = DateTimeOffset.UtcNow;
             return new AcpLease(slot);
         }
         catch
         {
-            slot.Gate.Release();
+            try
+            {
+                if (_disposed != 0) await RetireSlotAsync(key, slot).ConfigureAwait(false);
+            }
+            finally { slot.Gate.Release(); }
             throw;
         }
     }
@@ -78,11 +113,11 @@ public sealed class AcpHostPool : IAsyncDisposable, IDisposable
         {
             if (!string.Equals(pair.Key.ProviderId, providerId, StringComparison.Ordinal)) continue;
             var slot = pair.Value;
-            try { await slot.Gate.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+            try { if (!await slot.Gate.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false)) continue; }
             catch { continue; }
             try
             {
-                await ResetSlotAsync(slot).ConfigureAwait(false);
+                await RetireSlotAsync(pair.Key, slot).ConfigureAwait(false);
             }
             finally
             {
@@ -94,14 +129,19 @@ public sealed class AcpHostPool : IAsyncDisposable, IDisposable
     private async Task EvictIdleAsync()
     {
         var cutoff = DateTimeOffset.UtcNow - IdleLifetime;
-        foreach (var pair in _slots)
+        var kept = 0;
+        // MCP hosts are conversation-scoped. Bound warm idle processes while leaving active turns alone.
+        foreach (var pair in _slots.ToArray().OrderByDescending(p => p.Value.Host?.LastUsedAt))
         {
             var slot = pair.Value;
             if (!slot.Gate.Wait(0)) continue;
             try
             {
-                if (slot.Host is { } host && (!host.IsAlive || host.LastUsedAt < cutoff))
-                    await ResetSlotAsync(slot).ConfigureAwait(false);
+                if (slot.Retired) continue;
+                if (slot.Host is not { } host || !host.IsAlive || host.LastUsedAt < cutoff || kept >= MaxWarmIdleHosts)
+                    await RetireSlotAsync(pair.Key, slot).ConfigureAwait(false);
+                else
+                    kept++;
             }
             finally
             {
@@ -120,25 +160,44 @@ public sealed class AcpHostPool : IAsyncDisposable, IDisposable
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _maintenance.Dispose();
         foreach (var pair in _slots)
         {
             var slot = pair.Value;
-            try { await slot.Gate.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
-            try
-            {
-                await ResetSlotAsync(slot).ConfigureAwait(false);
-            }
-            catch { }
-            finally
-            {
-                try { slot.Gate.Release(); } catch { }
-            }
+            if (slot.Gate.Wait(0))
+                await RetireHeldSlotAsync(pair.Key, slot).ConfigureAwait(false);
+            else
+                _ = RetireWhenReleasedAsync(pair.Key, slot);
         }
-        _slots.Clear();
+    }
+
+    // An active lease may be waiting for the UI thread during shutdown. Never release a gate we did not acquire.
+    private async Task RetireWhenReleasedAsync(HostKey key, HostSlot slot)
+    {
+        await slot.Gate.WaitAsync().ConfigureAwait(false);
+        await RetireHeldSlotAsync(key, slot).ConfigureAwait(false);
+    }
+
+    private async Task RetireHeldSlotAsync(HostKey key, HostSlot slot)
+    {
+        try { await RetireSlotAsync(key, slot).ConfigureAwait(false); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"ACP shutdown cleanup: {ex.Message}"); }
+        finally { slot.Gate.Release(); }
+    }
+
+    private async Task RetireSlotAsync(HostKey key, HostSlot slot)
+    {
+        slot.Retired = true;
+        _slots.TryRemove(new KeyValuePair<HostKey, HostSlot>(key, slot));
+        await ResetSlotAsync(slot).ConfigureAwait(false);
     }
 
     private static async Task ResetSlotAsync(HostSlot slot)
     {
+        slot.WorkspaceMcp?.Dispose();
+        slot.WorkspaceMcp = null;
+        slot.HasWorkspaceMap = false;
+        slot.LastContext = null;
         if (slot.Host is not { } host) return;
         slot.Host = null;
         slot.ActiveSession = null;
@@ -165,6 +224,9 @@ public sealed class AcpHostPool : IAsyncDisposable, IDisposable
         public AcpProcessHost Host => _slot.Host!;
 
         public AcpSessionInfo? ActiveSession => _slot.ActiveSession;
+        internal AcpWorkspaceMcp? WorkspaceMcp => _slot.WorkspaceMcp;
+        internal bool HasWorkspaceMap { get => _slot.HasWorkspaceMap; set => _slot.HasWorkspaceMap = value; }
+        internal string? LastContext { get => _slot.LastContext; set => _slot.LastContext = value; }
 
         internal AcpSessionInfo HydrateSession(AcpSessionInfo info, bool fromLoad)
         {
@@ -189,6 +251,8 @@ public sealed class AcpHostPool : IAsyncDisposable, IDisposable
             else if (fromLoad && _slot.KnownThoughtLevelConfigId is { } knownEffort)
                 info = info with { ThoughtLevelConfigId = knownEffort };
 
+            _slot.HasWorkspaceMap = false;
+            _slot.LastContext = null;
             _slot.ActiveSession = info;
             SyncPlanningState(info);
             return info;
@@ -209,6 +273,7 @@ public sealed class AcpHostPool : IAsyncDisposable, IDisposable
             if (Interlocked.Exchange(ref _released, 1) != 0) return;
             try
             {
+                _slot.WorkspaceMcp?.EndTurn();
                 if (_slot.Host is { } host)
                 {
                     host.Connection.OnNotification = null;

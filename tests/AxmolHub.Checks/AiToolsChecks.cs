@@ -1245,7 +1245,13 @@ internal static class AiToolsChecks
                 await RepoGit("-c", "user.name=hub-check", "-c", "user.email=hub@example.invalid", "commit", "-q", "-m", "fixture: baseline");
                 File.Delete(Path.Combine(repoTree, "Gone.csproj"));
                 File.WriteAllText(Path.Combine(repoTree, "Program.cs"), "// written after the commit, never committed\n");
-                var repoMap = await new WorkspaceTools(new WorkspaceToolScope(repoTree, guards, dataRoot, "map-repo", [], null, null)).MapWorkspace("");
+                var protectedManifest = Path.Combine(repoTree, "private-engine");
+                Directory.CreateDirectory(protectedManifest);
+                File.WriteAllText(Path.Combine(protectedManifest, "CMakeLists.txt"), "project(PrivateGitMarker)\n");
+                var repoGuards = guards with { EngineRoots = [.. guards.EngineRoots, protectedManifest] };
+                var repoMap = await new WorkspaceTools(new WorkspaceToolScope(repoTree, repoGuards, dataRoot, "map-repo", [], null, null)).MapWorkspace("");
+                if (repoMap.Contains("PrivateGitMarker", StringComparison.Ordinal) || repoMap.Contains("private-engine", StringComparison.Ordinal))
+                    throw new Exception($"The git-sourced map included a protected manifest:{Environment.NewLine}{repoMap}");
                 // Four: the two committed projects, the ignore file, and the new entry point. Not three, which is what
                 // a list of tracked files alone would give, and not five, which is what a walk of the disk would give.
                 if (!repoMap.Contains("git's list", StringComparison.Ordinal))

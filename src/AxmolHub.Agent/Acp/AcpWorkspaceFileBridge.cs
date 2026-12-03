@@ -48,11 +48,13 @@ public sealed class AcpWorkspaceFileBridge
             throw new AcpRpcException(-32602, "fs/read_text_file requires a non-empty 'path'.");
 
         var resolved = WorkspacePaths.ResolveRead(workspace.Sandbox, path, workspace.Guards);
+        if (resolved.Verdict == WorkspacePathVerdict.NotAFile
+            || (resolved.IsAllowed && !File.Exists(resolved.Full)))
+            throw new AcpRpcException(-32000, $"Not a readable file: {resolved.Display}. "
+                + "Locate the real path with a directory listing or filename search (hub-workspace fs_list/fs_find when available). "
+                + "Do not guess another spelling or retry this path unchanged.");
         if (!resolved.IsAllowed)
-            throw new AcpRpcException(-32000, $"Read refused ({resolved.Verdict}): {resolved.Display}");
-
-        if (!File.Exists(resolved.Full))
-            throw new AcpRpcException(-32000, $"File not found: {resolved.Display}");
+            throw new AcpRpcException(-32000, $"Read refused ({resolved.Verdict}): {resolved.Display}. Respect the workspace boundary; do not retry another spelling.");
 
         var info = new FileInfo(resolved.Full);
         if (info.Length > WorkspaceTools.MaxReadFileBytes * 4L)

@@ -3,6 +3,11 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is [AxmolHub.Agent.Acp.AcpWorkspaceMcp.RelayOption, var pipeName])
+        {
+            Environment.ExitCode = await AxmolHub.Agent.Acp.AcpWorkspaceMcp.RelayAsync(pipeName);
+            return;
+        }
         // args[0] is the data root ONLY when it is an actual path. A leading "--" means the caller passed a
         // flag in first position, in which case we fall back to the default so flags never get turned into
         // directory names (that was how "--check-cli-json"/"--check-build-profiles" ended up as empty folders).
@@ -20,7 +25,7 @@ internal static class Program
         }
         if (args.Contains("--acp-mock-worker"))
         {
-            await AcpChecks.MockWorkerAsync();
+            await AcpChecks.MockWorkerAsync(args.Contains("--acp-mock-reject-mcp"));
             return;
         }
         if (args.Contains("--check-acp"))

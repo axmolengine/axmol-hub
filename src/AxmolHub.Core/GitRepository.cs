@@ -765,6 +765,9 @@ public static partial class GitRepository
     private static IEnumerable<string> StatusArguments()
     {
         foreach (var baseArgument in BaseArguments) yield return baseArgument;
+        // A repository-configured fsmonitor command must not run during a read-only status check.
+        yield return "-c";
+        yield return "core.fsmonitor=false";
         yield return "status";
         yield return "--porcelain=v1";
         yield return "--ahead-behind";

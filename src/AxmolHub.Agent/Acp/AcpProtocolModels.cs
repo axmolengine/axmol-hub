@@ -701,12 +701,19 @@ public static class AcpParsers
     {
         if (update.TryGetProperty("content", out var content))
         {
-            if (content.ValueKind == JsonValueKind.String) return content.GetString();
+            if (content.ValueKind == JsonValueKind.String && content.GetString() is { Length: > 0 } direct) return direct;
+            if (content.ValueKind == JsonValueKind.Object && TryString(content, "text") is { Length: > 0 } objectText)
+                return objectText;
             if (content.ValueKind == JsonValueKind.Array)
             {
                 var lines = new List<string>();
                 foreach (var item in content.EnumerateArray())
                 {
+                    if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } part)
+                    {
+                        lines.Add(part);
+                        continue;
+                    }
                     if (item.ValueKind != JsonValueKind.Object) continue;
                     var type = TryString(item, "type");
                     if (type == "content" && TryObject(item, "content", out var inner) && TryString(inner, "text") is { } text)

@@ -14,7 +14,7 @@ public static class WorkspaceGitFiles
         {
             var arguments = new List<string>
             {
-                "-c", "core.quotepath=false", "--no-optional-locks", "--no-pager", "ls-files",
+                "-c", "core.quotepath=false", "-c", "core.fsmonitor=false", "--no-optional-locks", "--no-pager", "ls-files",
                 "--others", "--exclude-standard", "-z",
             };
             arguments.Add(directories ? "--directory" : "--cached");

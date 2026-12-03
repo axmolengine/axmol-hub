@@ -1532,7 +1532,8 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
                      + "\".\" means the whole workspace.")]
         string path = "",
         [Description("Match letters of either case.")] bool ignore_case = false,
-        [Description("Stop after this many matches, up to 500.")] int max_matches = DefaultSearchMatches)
+        [Description("Stop after this many matches, up to 500.")] int max_matches = DefaultSearchMatches,
+        CancellationToken cancellationToken = default)
     {
         var directory = WorkspacePaths.ResolveDirectory(context.Sandbox, path, context.Guards);
         // A file where a directory was expected is how one log is searched: the model was pointed at that file, and
@@ -1558,7 +1559,7 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         try
         {
             regex = new Regex(pattern, RegexOptions.CultureInvariant
-                                       | (ignore_case ? RegexOptions.IgnoreCase : RegexOptions.None));
+                                       | (ignore_case ? RegexOptions.IgnoreCase : RegexOptions.None), TimeSpan.FromSeconds(1));
         }
         catch (ArgumentException ex)
         {
@@ -1576,9 +1577,10 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         long scanned = 0;
         var budgetHit = false;
 
-        IEnumerable<string> candidates = oneFile ? [named.Full] : WalkFiles(directory.Full, MaxScannedFiles);
+        IEnumerable<string> candidates = oneFile ? [named.Full] : WalkFiles(directory.Full, MaxScannedFiles, cancellationToken);
         foreach (var file in candidates)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             walked++;
             // The glob filters inside the directory that was asked for; the path printed is the one fs_read
             // takes, which is the workspace-relative one. Those differ as soon as path is not the root. Naming one
@@ -1613,7 +1615,15 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
             var lines = SplitLines(text);
             for (var line = 0; line < lines.Count; line++)
             {
-                if (!regex.IsMatch(lines[line])) continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    if (!regex.IsMatch(lines[line])) continue;
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    return "Refused: the search pattern took too long to match. Simplify the expression or search for a literal word.";
+                }
                 hits.Add($"{shown}:{line + 1}: {Clipped(lines[line])}");
                 matched.Add(shown);
                 if (hits.Count >= cap) break;
@@ -1657,7 +1667,8 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
                      + "granted this session. Empty or \".\" means the workspace root.")]
         string path = "",
         [Description("How many levels to include, 1 to 4. Depth costs output, so ask for one and repeat.")]
-        int depth = DefaultListDepth)
+        int depth = DefaultListDepth,
+        CancellationToken cancellationToken = default)
     {
         var directory = WorkspacePaths.ResolveDirectory(context.Sandbox, path, context.Guards);
         if (!directory.IsAllowed) return Refusal(directory.Verdict, directory.Display, path);
@@ -1681,6 +1692,7 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
 
         void Walk(string folder, string prefix, int level)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             foreach (var child in DirectoriesOf(folder))
             {
                 if (IsExcluded(child)) { skipped++; continue; }
@@ -1717,7 +1729,8 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
                      + "the file name at any depth; one with '/' matches inside 'path'.")] string glob,
         [Description("Directory to search from: relative to the workspace, or an absolute path inside a directory "
                      + "the user granted this session. Empty or \".\" means the whole workspace.")]
-        string path = "")
+        string path = "",
+        CancellationToken cancellationToken = default)
     {
         var directory = WorkspacePaths.ResolveDirectory(context.Sandbox, path, context.Guards);
         if (!directory.IsAllowed) return Refusal(directory.Verdict, directory.Display, path);
@@ -1727,7 +1740,7 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
 
         var found = new List<string>();
         var walked = 0;
-        foreach (var file in WalkFiles(directory.Full, MaxScannedFiles))
+        foreach (var file in WalkFiles(directory.Full, MaxScannedFiles, cancellationToken))
         {
             walked++;
             var within = RelativeOf(directory.Full, file);
@@ -1818,13 +1831,14 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
     /// the same order, shallowest first — a question about a project is usually about its own files, not about
     /// whatever it pulled in. Build and vendored directories are not entered and a link is not followed: an engine
     /// tree is full of both, and walking them would spend the limit on other people's code.</summary>
-    private IEnumerable<string> WalkFiles(string root, int limit)
+    private IEnumerable<string> WalkFiles(string root, int limit, CancellationToken cancellationToken = default)
     {
         var pending = new Queue<string>();
         pending.Enqueue(root);
         var yielded = 0;
         while (pending.Count > 0 && yielded < limit)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var folder = pending.Dequeue();
             foreach (var child in DirectoriesOf(folder))
             {
@@ -1834,6 +1848,7 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
 
             foreach (var file in FilesOf(folder))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (++yielded > limit) yield break;
                 yield return file;
             }

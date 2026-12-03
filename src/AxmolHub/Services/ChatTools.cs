@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json;
 using AxmolHub.Core;
+using AxmolHub.Agent;
 using Microsoft.Extensions.AI;
 
 namespace AxmolHub;
@@ -371,16 +372,7 @@ internal static class ChatTools
                 (Func<string>)(() => JsonSerializer.Serialize(snapshot.Toolchains)),
                 Options(ToolNames.ToolchainStatus,
                     "Read the latest already-known toolchain detection status; does not run probes or change anything.")),
-            AIFunctionFactory.Create(tools.ReadFile, Options(ToolNames.FsRead)),
-            AIFunctionFactory.Create(tools.SearchText, Options(ToolNames.FsGrep)),
-            AIFunctionFactory.Create(tools.ListDirectory, Options(ToolNames.FsList)),
-            AIFunctionFactory.Create(tools.FindFiles, Options(ToolNames.FsFind)),
-            // The method is MapWorkspace because WorkspaceMap is the Core class it delegates to; the name the
-            // model sees is the tool's own, and AIFunctionFactory would have taken the method name otherwise.
-            AIFunctionFactory.Create(tools.MapWorkspace, Options(ToolNames.WorkspaceMap)),
-            AIFunctionFactory.Create(tools.ReadAxmolSkill, Options(ToolNames.AxmolSkillRead)),
-            AIFunctionFactory.Create(tools.QueryAxmolApiAsync, Options(ToolNames.AxmolApiQuery)),
-            AIFunctionFactory.Create(tools.MemoryRead, Options(ToolNames.MemoryRead)),
+            .. WorkspaceExplorationFunctions.Create(scope.Workspace),
             AIFunctionFactory.Create(tools.ListSessions, Options(ToolNames.ListSessions)),
             AIFunctionFactory.Create(tools.ReadSession, Options(ToolNames.ReadSession)),
             AIFunctionFactory.Create(tools.BrowserReadAsync, Options(ToolNames.BrowserRead)),

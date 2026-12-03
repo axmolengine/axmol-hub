@@ -335,7 +335,7 @@ internal sealed partial class ChatExecutionCoordinator
                 + (conversation.GoalWaitingFor.Count > 0 ? "\nPending dependencies: " + string.Join(", ", conversation.GoalWaitingFor)
                     + ". Their results arrive as notifications; do not poll or spend requests waiting." : "");
         return new ContextPrompt(mode + axmol + goal + charter + summary + memory + commit, mode + axmol + goal + commit,
-            charter, summary, memory);
+            charter, summary, memory, normalizedMode == ChatModes.Ask ? summary : axmol + charter + summary + memory);
     }
 
     private static readonly System.Net.Http.HttpClient OfficialIndexHttpClient = new() { Timeout = TimeSpan.FromSeconds(45) };
@@ -3728,7 +3728,8 @@ internal sealed partial class ChatExecutionCoordinator
         // prompt: it belongs to one run and one message, it must not be counted as the mode's own cost by the
         // meter, and a request assembled without a live run — a compaction, a question about the same session from
         // another window — must never carry it.
-        var systemPrompt = EffectiveSystemPrompt(conversation);
+        var contextPrompt = BuildContextPrompt(conversation);
+        var systemPrompt = contextPrompt.SystemPrompt;
         if (tools.Any(tool => tool is HostedWebSearchTool))
             systemPrompt += "\n\nThe provider may run its hosted web search when current or external information would materially "
                 + "improve this response. Use its results where relevant and ground specific claims in the returned sources. "
@@ -3782,7 +3783,8 @@ internal sealed partial class ChatExecutionCoordinator
                 ? BinaryData.FromBytes(bytes)
                 : null,
             declared,
-            resolvedSpeedTier == ChatSpeedTiers.Default ? null : resolvedSpeedTier);
+            resolvedSpeedTier == ChatSpeedTiers.Default ? null : resolvedSpeedTier,
+            contextPrompt.AcpContext);
     }
 
     private readonly Dictionary<string, int> _schemaTokensByMode = new(StringComparer.Ordinal);
@@ -4374,8 +4376,8 @@ internal sealed partial class ChatExecutionCoordinator
         foreach (var id in _goalWakes.Keys.ToArray()) CancelGoalWake(id);
         foreach (var id in _computerControls.Keys.Concat(_portalControls.Keys).Distinct().ToArray()) RevokeComputerControl(id);
         _portalDesktop.Dispose();
-        DisposeAcp();
         foreach (var run in _runs.Values) run.RequestStop();
+        DisposeAcp();
     }
 
 
@@ -4450,7 +4452,7 @@ internal sealed partial class ChatExecutionCoordinator
 
     internal static int SummaryMessageCount(Conversation conversation)
         => Math.Clamp(conversation.ContextSummaryThroughMessageCount, 0, conversation.Messages.Count);
-    private readonly record struct ContextPrompt(string SystemPrompt, string Mode, string Charter, string Summary, string Memory);
+    private readonly record struct ContextPrompt(string SystemPrompt, string Mode, string Charter, string Summary, string Memory, string AcpContext);
     private static string ProjectCharterSection(string? workspaceRoot)
         => MemoryStore.ReadProjectCharterSection(workspaceRoot);
     private const int ToolOutputCadenceMs = 100;
@@ -4726,7 +4728,8 @@ internal sealed partial class ChatExecutionCoordinator
     ChatToolScope Scope, AcpTurnMode AcpMode, string SystemPrompt, IReadOnlyList<ChatTurn> History, Func<ChatImage, BinaryData?>? Images, // Declarations that ride for their schema only, executed by nothing — Ask over tool history, where a
     // tool-less request is the shape a model answers in native call markup. Null is the common case.
     IReadOnlyList<AITool>? DeclaredTools = null,
-    string? SpeedTier = null);
+    string? SpeedTier = null,
+    string AcpContext = "");
     private readonly record struct ContextCompressionRequest(ModelProvider Provider, string ModelName, string SystemPrompt, // The session's own declarations. They ride for their schema and run nothing: a summarizing request
     // over a transcript saturated with tool calls, declaring nothing at all, is the shape a model answers
     // in its native call markup instead of prose — a compaction summary came back that way once. Declared,

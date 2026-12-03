@@ -192,7 +192,7 @@ internal sealed partial class ChatExecutionCoordinator
             ? root
             : Environment.CurrentDirectory;
 
-        var (promptText, promptImages) = BuildAcpPrompt(request, hasExistingSession: !string.IsNullOrWhiteSpace(existingSessionId));
+        var (promptText, promptImages, freshSessionHandoff) = BuildAcpPrompt(request);
         var runner = new AcpTurnRunner(_acpHostPool);
         var recordedCalls = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var completedCalls = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
@@ -206,6 +206,7 @@ internal sealed partial class ChatExecutionCoordinator
                 SchedulePaint(run);
             },
             OnFinishReason = reason => run.NoteFinishReason(reason),
+            OnDiagnostic = message => Audit(run.ConversationId, message),
             OnSessionBound = sid =>
             {
                 RaiseOnUi(() =>
@@ -243,13 +244,28 @@ internal sealed partial class ChatExecutionCoordinator
             },
             OnToolCompleted = async tc =>
             {
-                if (!completedCalls.TryAdd(tc.ToolCallId, 0)) return;
-                var elapsed = run.EndTool(tc.ToolCallId);
-                var toolName = recordedCalls.GetValueOrDefault(tc.ToolCallId) ?? MapAcpToolName(tc.Kind, tc.Title);
                 var failed = tc.Status?.Trim().ToLowerInvariant() is "failed" or "error" or "cancelled";
                 var resultText = string.IsNullOrWhiteSpace(tc.OutputText)
-                    ? (failed ? "Failed." : "Completed.")
-                    : tc.OutputText!;
+                    ? (failed ? "Failed (ACP agent did not report output)." : "Completed (ACP agent did not report output).")
+                    : ToolResultCap.ApplyTokenBudget(tc.OutputText!, 12000);
+                if (!completedCalls.TryAdd(tc.ToolCallId, 0))
+                {
+                    // ACP notifications can supply output after the terminal status. Update the existing
+                    // result instead of recording another tool completion or replacing its timing/identity.
+                    await ApplyOnUiAsync(() =>
+                    {
+                        Sessions.Registry.TryUpdate(run.ConversationId, opened =>
+                        {
+                            var at = opened.Messages.FindLastIndex(t => t.Role == ChatRoles.Tool && t.ToolCallId == tc.ToolCallId);
+                            if (at >= 0 && (opened.Messages[at].Text != resultText || opened.Messages[at].ToolFailed != failed))
+                                opened.Messages[at] = opened.Messages[at] with { Text = resultText, ToolFailed = failed };
+                        });
+                        Changed?.Invoke();
+                    }).ConfigureAwait(false);
+                    return;
+                }
+                var elapsed = run.EndTool(tc.ToolCallId);
+                var toolName = recordedCalls.GetValueOrDefault(tc.ToolCallId) ?? MapAcpToolName(tc.Kind, tc.Title);
                 var resultTurn = ChatTurn.FunctionResult(tc.ToolCallId, resultText, failed,
                     facts: elapsed is { } span ? new ToolRunFacts(null, span) : null);
                 run.RecordToolCompletion();
@@ -400,21 +416,33 @@ internal sealed partial class ChatExecutionCoordinator
                            turnMode: request.AcpMode,
                            requestedEffort: request.Reasoning,
                            workspaceProvider: LiveWorkspace,
-                           cancellationToken: linked.Token).ConfigureAwait(false))
+                           cancellationToken: linked.Token,
+                           mcpLaunch: AcpWorkspaceMcpLaunch(),
+                           freshSessionHandoff: freshSessionHandoff,
+                           contextText: request.AcpContext).ConfigureAwait(false))
         {
             yield return chunk;
         }
     }
 
-    private static (string Text, IReadOnlyList<(byte[] Bytes, string MediaType)> Images) BuildAcpPrompt(
-        ChatRequest request,
-        bool hasExistingSession)
+    private static AcpMcpLaunch? AcpWorkspaceMcpLaunch()
+    {
+        if (Environment.ProcessPath is not { Length: > 0 } command) return null;
+        // In a framework-dependent development launch, dotnet needs the entry assembly before relay args.
+        return new AcpMcpLaunch(command,
+            string.Equals(Path.GetFileNameWithoutExtension(command), "dotnet", StringComparison.OrdinalIgnoreCase)
+                ? [typeof(ChatExecutionCoordinator).Assembly.Location]
+                : []);
+    }
+
+    private static (string Text, IReadOnlyList<(byte[] Bytes, string MediaType)> Images, string Handoff) BuildAcpPrompt(
+        ChatRequest request)
     {
         var lastUser = request.History.LastOrDefault(t => t.Role == ChatRoles.User);
         var sb = new StringBuilder();
 
         // When binding a fresh external ACP session onto an existing Hub transcript, pass a compact handoff.
-        if (!hasExistingSession && request.History.Count > 1 && lastUser is not null)
+        if (request.History.Count > 1 && lastUser is not null)
         {
             var prior = request.History
                 .Where(t => !ReferenceEquals(t, lastUser) && t.Role is ChatRoles.User or ChatRoles.Assistant && !string.IsNullOrWhiteSpace(t.Text))
@@ -433,6 +461,8 @@ internal sealed partial class ChatExecutionCoordinator
             }
         }
 
+        var handoff = sb.ToString();
+        sb.Clear();
         if (lastUser is not null)
         {
             if (!string.IsNullOrWhiteSpace(lastUser.AttachedContext))
@@ -453,7 +483,7 @@ internal sealed partial class ChatExecutionCoordinator
             }
         }
 
-        return (sb.ToString(), images);
+        return (sb.ToString(), images, handoff);
     }
 
     private static string MapAcpToolName(string? kind, string? title)

@@ -23,11 +23,13 @@ public sealed class AcpJsonRpcConnection : IAsyncDisposable
     public AcpJsonRpcConnection(
         TextReader reader,
         TextWriter writer,
-        Func<string>? stderrTail = null)
+        Func<string>? stderrTail = null,
+        Func<string, JsonElement, CancellationToken, Task<object?>>? requestHandler = null)
     {
         _reader = reader;
         _writer = writer;
         _stderrTail = stderrTail;
+        OnRequest = requestHandler;
         _readLoop = Task.Run(ReadLoopAsync);
     }
 
@@ -39,6 +41,7 @@ public sealed class AcpJsonRpcConnection : IAsyncDisposable
 
     /// <summary>True once the underlying stream has closed or the connection was disposed.</summary>
     public bool IsClosed => _readLoop.IsCompleted || _disposed != 0;
+    internal Task Completion => _readLoop;
 
     public async Task<JsonElement> SendRequestAsync(
         string method,
@@ -146,7 +149,8 @@ public sealed class AcpJsonRpcConnection : IAsyncDisposable
                         var method = methodProp.GetString()!;
                         var idClone = idProp.Clone();
                         var paramsClone = root.TryGetProperty("params", out var p) ? p.Clone() : default;
-                        _ = Task.Run(() => HandleIncomingRequestAsync(idClone, method, paramsClone));
+                        var handler = OnRequest;
+                        _ = Task.Run(() => HandleIncomingRequestAsync(idClone, method, paramsClone, handler));
                     }
                     else if (hasMethod)
                     {
@@ -217,11 +221,12 @@ public sealed class AcpJsonRpcConnection : IAsyncDisposable
         waiter.TrySetResult(result);
     }
 
-    private async Task HandleIncomingRequestAsync(JsonElement id, string method, JsonElement @params)
+    private async Task HandleIncomingRequestAsync(JsonElement id, string method, JsonElement @params,
+        Func<string, JsonElement, CancellationToken, Task<object?>>? handler)
     {
         try
         {
-            if (OnRequest is not { } handler)
+            if (handler is null || !ReferenceEquals(handler, OnRequest))
             {
                 await WriteErrorResponseAsync(id, -32601, $"Method '{method}' is not implemented.").ConfigureAwait(false);
                 return;
