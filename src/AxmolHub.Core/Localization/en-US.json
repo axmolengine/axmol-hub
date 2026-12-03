@@ -660,7 +660,7 @@
   "ChatPictureCopy": "Copy this picture",
   "ChatPictureClose": "Close preview",
   "ChatPictureCopied": "The picture is on the clipboard.",
-  "ChatAddHubProject": "Add Axmol Hub project",
+  "ChatAddHubProject": "Add Axmol project",
   "ChatNoHubProjects": "No projects registered in Hub",
   "ChatPickFolderTitle": "Choose a folder to use as context",
   "ChatFolderNotLocal": "The selected location cannot be read as a local folder.",

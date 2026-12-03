@@ -660,7 +660,7 @@
   "ChatPictureCopy": "复制这张图",
   "ChatPictureClose": "关闭预览",
   "ChatPictureCopied": "图片已复制到剪贴板。",
-  "ChatAddHubProject": "添加 Axmol Hub 工程",
+  "ChatAddHubProject": "添加 Axmol 项目",
   "ChatNoHubProjects": "Hub 中尚未登记工程",
   "ChatPickFolderTitle": "选择要作为上下文的文件夹",
   "ChatFolderNotLocal": "所选位置无法作为本地文件夹读取。",
