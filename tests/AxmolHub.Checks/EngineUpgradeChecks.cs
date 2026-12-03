@@ -59,7 +59,8 @@ internal static class EngineUpgradeChecks
                 $sub_args = $args
                 . (Join-Path $PSScriptRoot 'build.ps1') @sub_args
             }
-            $sub_args = $args[1..($args.Count - 1)]
+            if ($args[0] -ne '-p') { throw 'Expected -p as the first argument to the default build command.' }
+            $sub_args = $args
             $plugin = @{ proc = ${function:axmol_build} }
             . $plugin.proc @sub_args
             exit $LASTEXITCODE
@@ -95,7 +96,7 @@ internal static class EngineUpgradeChecks
                 && data.GetProperty("built").GetBoolean() == !configureOnly
                 && data.GetProperty("configuration").GetString() == configuration
                 && data.GetProperty("argv").EnumerateArray().Select(arg => arg.GetString()).SequenceEqual(expected),
-                $"Build wrapper preserves UTF-8 host output, mode switches and argv (configure={configureOnly}, force={force})");
+                $"Default build command preserves UTF-8 host output, mode switches and argv (configure={configureOnly}, force={force})");
         }
         try
         {

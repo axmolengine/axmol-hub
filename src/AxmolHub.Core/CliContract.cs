@@ -41,7 +41,7 @@ public static class CliContract
     /// <summary>
     /// Incremented on breaking changes; consumers should validate it before parsing <see cref="CliEnvelope.Data"/>.
     /// 2: <c>plan</c>'s payload changed from "a Hub-managed CMake command plan" to an engine cmdline invocation
-    /// (<see cref="AxmolInvocation"/>) — the build has been delegated to <c>axmol build</c>.
+    /// (<see cref="AxmolInvocation"/>) — the build has been delegated to the engine CLI.
     /// </summary>
     public const int SchemaVersion = 2;
 
@@ -91,7 +91,7 @@ public sealed record VerifyPayload(string Target, IReadOnlyList<ComponentDescrip
 
 public sealed record ProjectPayload(ProjectEntry Project);
 
-/// <summary>The <c>plan</c> payload: the engine command this build will execute (<c>axmol &lt;subcmd&gt; args</c>).</summary>
+/// <summary>The <c>plan</c> payload keeps the logical <c>build</c> operation even though <c>axmol args</c> omits it.</summary>
 public sealed record PlanPayload(AxmolInvocation Plan);
 
 public sealed record BuildPayload(ProjectEntry Project, string Status, string? Executable);

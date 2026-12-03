@@ -1,10 +1,13 @@
 namespace AxmolHub.Core;
 
 /// <summary>
-/// The shape of a single engine cmdline invocation. The invocation rule is <c>axmol &lt;subcmd&gt; args</c>.
+/// The shape of a single engine cmdline invocation. The build operation uses the default command.
 /// </summary>
 public sealed record AxmolInvocation(string SubCommand, string[] Arguments)
 {
+    internal string? ExplicitSubCommand => SubCommand == "build" ? null : SubCommand;
+    internal string CommandName => ExplicitSubCommand is { } subCommand ? $"axmol {subCommand}" : "axmol";
+
     /// <summary>
     /// Used only for logging and <c>plan</c>'s human-readable output.
     ///
@@ -14,7 +17,7 @@ public sealed record AxmolInvocation(string SubCommand, string[] Arguments)
     /// and by the time it reaches the engine <c>build.ps1</c>'s "consume one argument at a time" loop only half
     /// would remain, causing mysterious build failures.
     /// </summary>
-    public override string ToString() => "axmol " + SubCommand + " " + string.Join(' ',
+    public override string ToString() => Arguments.Length == 0 ? CommandName : CommandName + " " + string.Join(' ',
         Arguments.Select(argument => argument.Contains(' ') ? $"\"{argument}\"" : argument));
 }
 

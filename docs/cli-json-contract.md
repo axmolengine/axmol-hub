@@ -93,8 +93,8 @@
 | `help` | `{ "commands": [ … ] }` |
 
 `…ProjectEntry…` = `{ name, path, version, channel, platform, configuration, projectType, lastOpened, buildStatus }`。
-`plan` 的载荷是**引擎 cmdline 调用**（`subCommand` + `arguments`）：构建已委派给 `axmol build`，
-不是 Hub 自己拼的 CMake 命令计划 —— 见 docs/adr/0002。
+`plan` 的载荷描述**引擎 cmdline 调用**（`subCommand` + `arguments`）。JSON 保留逻辑操作 `subCommand: "build"`；
+实际调用和文本输出使用默认构建命令 `axmol <arguments>`，不是 Hub 自己拼的 CMake 命令。
 
 `mirror` 的 `available` 是**从引擎树读出的数据**（v3 取自 `1k/sources.json` 里声明的镜像名，
 v2 固定为 `github` / `gitee`），不是 Hub 的常量表；不带 `mirror-id` 时只查询，`available`

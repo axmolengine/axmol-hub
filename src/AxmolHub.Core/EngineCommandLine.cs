@@ -3,7 +3,7 @@ namespace AxmolHub.Core;
 /// <summary>
 /// The **single entry point** from the Hub to the engine command line.
 ///
-/// Invocation rule: <c>axmol &lt;subcmd&gt; args</c>. Hub invokes the engine's own
+/// Invocation rule: <c>axmol [subcmd] args</c>. Hub invokes the engine's own
 /// <c>tools/cmdline/axmol.ps1</c> directly through an encoded inline command. This initializes UTF-8
 /// before the host writes anything and preserves colon-bearing dash values through pwsh's CLI parser.
 ///
@@ -73,7 +73,7 @@ public sealed class EngineCommandLine(ProcessRunner runner)
             environment: null, cancellation, timeout, overrides: overrides, onLine: onLine).ConfigureAwait(false);
         if (result.ExitCode != 0)
         {
-            throw new ProcessFailedException($"axmol {invocation.SubCommand} failed (exit {result.ExitCode}).",
+            throw new ProcessFailedException($"{invocation.CommandName} failed (exit {result.ExitCode}).",
                 result.ExitCode, result.Output, result.Error);
         }
 
@@ -83,7 +83,8 @@ public sealed class EngineCommandLine(ProcessRunner runner)
     private static string InlineInvocation(AxmolInvocation invocation)
     {
         static string Quote(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
-        var tokens = new List<string> { Quote(invocation.SubCommand) };
+        var tokens = new List<string>();
+        if (invocation.ExplicitSubCommand is { } subCommand) tokens.Add(Quote(subCommand));
         var expectsValue = false;
         foreach (var value in invocation.Arguments)
         {

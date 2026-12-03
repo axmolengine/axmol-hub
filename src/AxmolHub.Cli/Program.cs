@@ -64,7 +64,7 @@ async Task<int> RunAsync(string[] arguments, string verb, bool asJson, Cancellat
         return exitCode;
     }
 
-    const string help = "Axmol Hub CLI\n  targets\n  verify <data-root> <target>\n  create <data-root> <name> <parent> [cpp|lua] (legacy: <target> [cpp|lua])\n  select <data-root> <project> <target>\n  plan|configure|build <data-root> <project> [Debug|Release]\n  run|serve <data-root> <project>\n  devices <data-root> <android-target>\n  deploy <data-root> <project> <serial>\n  install-tools <data-root> [platform]\n  mirror <data-root> [mirror-id]\nToolchains live inside the Axmol engine tree (its own setup.ps1); Hub runs axmol build/run/deploy.";
+    const string help = "Axmol Hub CLI\n  targets\n  verify <data-root> <target>\n  create <data-root> <name> <parent> [cpp|lua] (legacy: <target> [cpp|lua])\n  select <data-root> <project> <target>\n  plan|configure|build <data-root> <project> [Debug|Release]\n  run|serve <data-root> <project>\n  devices <data-root> <android-target>\n  deploy <data-root> <project> <serial>\n  install-tools <data-root> [platform]\n  mirror <data-root> [mirror-id]\nToolchains live inside the Axmol engine tree (its own setup.ps1); Hub uses axmol for builds and axmol run/deploy for launching and deploying.";
 
     if (arguments.Length == 0 || verb == "help")
     {
