@@ -69,7 +69,7 @@ Rules that follow from this:
   greeting + suggestion chips on empty state, 28px status strip. The assistant page may also open a
   right-hand **inspector column** (plan review, file diffs) as a real third shell column, not an
   in-page pane — only a real column reaches the window edge the right-edge assertion measures. When it
-  is open the chat column is allowed to compress, but never below a **560px floor**; the 780–820 band is
+  is open the chat column is allowed to compress, but never below a **380px floor**; the 780–820 band is
   the at-rest width, not a minimum the inspector may violate.
 
 When in doubt, remove chrome first. New UI does not automatically require a new assertion for each

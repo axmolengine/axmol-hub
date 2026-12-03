@@ -438,6 +438,8 @@ public partial class MainWindow : Window
         var enteredAssistant = !string.Equals(_currentKey, "Assistant", StringComparison.Ordinal)
                                && string.Equals(name, "Assistant", StringComparison.Ordinal);
         _currentKey = name;
+        // ChatPanel owns its centered reading column and edge-hugging scrollbar; other pages use PageHost's horizontal gutter.
+        PageHost.Margin = name == "Assistant" ? new Thickness(0, 14, 0, 0) : new Thickness(24, 14, 24, 0);
         PageHost.Content = page;
         SyncNavigation(name);
         SyncApprovalBadge();
@@ -2142,6 +2144,8 @@ public partial class MainWindow : Window
         ActivityLog.Options.AllowScrollBelowDocument = false;
         ActivityLog.Options.CutCopyWholeLine = false;
         ActivityLog.Document.UndoStack.SizeLimit = 0;
+        // Pad the text area inside the scroll viewer so both scrollbars sit flush against the log frame.
+        ActivityLog.TextArea.Margin = new Thickness(8, 6, 8, 6);
         CodeSurface.ApplySelection(ActivityLog, "Hub.Selection");
         ActivityLog.TextArea.TextView.LineTransformers.Add(new LogColors(this));
         ActivityLog.ActualThemeVariantChanged += (_, _) => ActivityLog.TextArea.TextView.Redraw();
@@ -2858,6 +2862,7 @@ public partial class MainWindow : Window
 
     private void SetSidebarExpanded(bool expanded)
     {
+        SidebarColumn.ColumnDefinitions[1].Width = new GridLength(expanded ? ShellGripWidth : 0);
         if (expanded)
         {
             var width = Sidebar.Width < SidebarMin ? _preferences.SidebarWidth : Sidebar.Width;
@@ -2869,6 +2874,7 @@ public partial class MainWindow : Window
             Sidebar.Width = 0;
             ResizeGrip.IsVisible = false;
         }
+        FitInspectorToClient();
 
         // The width above already moves the bar's nav zone — that is a binding, no code needed. What the bar cannot
         // see through a binding is whether there is still a border worth continuing into it, so the hairline's

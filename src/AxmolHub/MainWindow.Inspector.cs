@@ -19,11 +19,13 @@ public partial class MainWindow
 {
     // ───────────────────────── Inspector column ─────────────────────────
 
-    // Bounds for the requested width; the visible column also has to fit in the current window.
+    // Bounds for the inspector width; the upper limit is derived dynamically from the client width so wide displays
+    // are never capped artificially while the chat column keeps its readable floor.
     private const double InspectorMin = 300;
-    private const double InspectorMax = 1000;
     private const double InspectorCollapseThreshold = 200;
     private const double InspectorDefault = 360;
+    private const double ChatMinWidth = 380;
+    private const double InspectorAutoCollapseSidebarOvershoot = 48;
     private const double ShellGripWidth = 5;
 
     /// <summary>Which tab and which plan the column is currently holding. Remembered rather than re-asked, so a
@@ -104,7 +106,19 @@ public partial class MainWindow
         AddHandler(KeyDownEvent, OnInspectorExpandKeyDown, RoutingStrategies.Tunnel);
     }
 
-    private static double InspectorClamp(double width) => Math.Clamp(width, InspectorMin, InspectorMax);
+    private static double InspectorClamp(double width)
+        => double.IsFinite(width) ? Math.Max(InspectorMin, width) : InspectorDefault;
+
+    private double SidebarGripWidth => Sidebar.Width > 0 ? ShellGripWidth : 0;
+
+    private double MaxInspectorWidth(double sidebarWidth, double sidebarGripWidth)
+    {
+        var clientWidth = ClientRoot.Bounds.Width;
+        if (clientWidth <= 0) return double.PositiveInfinity;
+        var hardCeiling = Math.Max(0, clientWidth - sidebarWidth - sidebarGripWidth - ShellGripWidth);
+        var chatCeiling = Math.Max(InspectorMin, hardCeiling - ChatMinWidth);
+        return Math.Min(hardCeiling, chatCeiling);
+    }
 
     /// <summary>
     /// The top bar's one control, in three states rather than two. While the pane is lifted over the shell the
@@ -262,11 +276,9 @@ public partial class MainWindow
     {
         if (ClientRoot.Bounds.Width <= 0) return;
 
-        // The title bar spans the shell's columns. If the two Auto drawers exceed the client width,
-        // the Grid lays out the caption buttons beyond the window's right edge. Limit the displayed
-        // width, not the saved preference, so the pane can recover its width when there is room again.
-        // The sidebar's grip column is fixed even when the drawer is collapsed.
-        Inspector.MaxWidth = Math.Max(0, ClientRoot.Bounds.Width - Sidebar.Width - 2 * ShellGripWidth);
+        // Limit the displayed width rather than the saved preference, keeping both the caption buttons
+        // and the chat column's readable floor intact so the pane recovers its width when room opens up.
+        Inspector.MaxWidth = MaxInspectorWidth(Sidebar.Width, SidebarGripWidth);
         SyncInspectorTabInset();
     }
 
@@ -402,7 +414,13 @@ public partial class MainWindow
             CloseInspector();
             return;
         }
-        Inspector.Width = InspectorClamp(width);
+        var limit = MaxInspectorWidth(Sidebar.Width, SidebarGripWidth);
+        if (Sidebar.Width > 0 && width > limit + InspectorAutoCollapseSidebarOvershoot)
+        {
+            SetSidebarExpanded(false);
+            limit = MaxInspectorWidth(0, 0);
+        }
+        Inspector.Width = Math.Clamp(width, InspectorMin, limit);
     }
 
     private void OnInspectorGripReleased(object? sender, PointerEventArgs e)

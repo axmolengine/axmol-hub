@@ -952,10 +952,13 @@ public partial class ChatPanel : UserControl
         var width = ComposerStatusRow.Bounds.Width;
         if (width <= 0) return;
         var tight = width < 300;
+        var narrow = width < 400;
         WorkspaceChipLabel.IsVisible = !tight;
         WorkspaceChipCaret.IsVisible = !tight;
         WorkspaceChip.MaxWidth = tight ? 28 : width < 420 ? 95 : 160;
         WorkspaceChipLabel.MaxWidth = width < 420 ? 55 : 120;
+        SelectedModelLabel.MaxWidth = narrow ? 96 : 130;
+        SelectedReasoningLabel.MaxWidth = narrow ? 56 : 76;
         ContextPercentLabel.IsVisible = !tight;
         // Column definitions and spacing are never rewritten here: this runs on a size change, and a grid template
         // that changes while the page is being measured re-measures the transcript above it — the composer's own
@@ -3458,7 +3461,7 @@ public partial class ChatPanel : UserControl
     private ThoughtRowView BuildThoughtRow(string label, Action<bool>? onUserToggle)
     {
         var text = new TextBlock { Classes = { "turn-reasoning" } };
-        var scroll = BoundedDetailScroll(text, ThoughtBodyMaxHeight);
+        var scroll = BoundedDetailScroll(text, ThoughtBodyMaxHeight, new Thickness(10, 8, 12, 8));
         var body = new Border { Classes = { "activity-detail" }, IsVisible = false, Child = scroll };
 
         var grid = new Grid
@@ -3971,7 +3974,7 @@ public partial class ChatPanel : UserControl
                     };
                     list.Children.Add(item);
                 }
-                body.Children.Add(new ScrollViewer { MaxHeight = 320, Content = list });
+                body.Children.Add(new ScrollViewer { MaxHeight = 320, Padding = new Thickness(10, 8, 12, 8), Content = list });
             }
             else body.Children.Add(BuildEditDiff(conversationId, call));
         }
@@ -4008,6 +4011,7 @@ public partial class ChatPanel : UserControl
             body.Children.Add(new TextBlock
             {
                 Classes = { "activity-detail-body" },
+                Margin = new Thickness(10, 8),
                 Text = HubStrings.Get("InspectorDiffUnreadable"),
             });
             return body;
@@ -4021,6 +4025,7 @@ public partial class ChatPanel : UserControl
             body.Children.Add(new TextBlock
             {
                 Classes = { "activity-detail-body" },
+                Margin = new Thickness(10, 8),
                 Text = HubStrings.Get(InspectorPanel.DiffUnavailableKey(change, state)),
             });
             return body;
@@ -4061,6 +4066,7 @@ public partial class ChatPanel : UserControl
             card.Children.Add(new TextBlock
             {
                 Classes = { "activity-detail-body" },
+                Margin = new Thickness(10, 0, 10, 8),
                 Text = HubStrings.Get("PatchDeletedFile"),
             });
         }
@@ -4088,10 +4094,11 @@ public partial class ChatPanel : UserControl
 
     /// <summary>The same window for content that is not a tool payload — a model's thinking, which wants the
     /// body's own face rather than the monospace the exchange is drawn in.</summary>
-    private static ScrollViewer BoundedDetailScroll(Control content, double maxHeight) => new()
+    private static ScrollViewer BoundedDetailScroll(Control content, double maxHeight, Thickness? padding = null) => new()
     {
         Content = content,
         MaxHeight = maxHeight,
+        Padding = padding ?? new Thickness(10, 0, 12, 6),
         ClipToBounds = true,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,

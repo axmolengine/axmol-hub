@@ -537,9 +537,12 @@
   <ControlTheme x:Key="HubScrollThumb" TargetType="Thumb">
     <Setter Property="Template">
       <ControlTemplate>
-        <Border Name="Bar" Background="{DynamicResource Hub.ScrollThumb}" CornerRadius="3" Margin="2.5,2" />
+        <Border Name="Bar" Background="{DynamicResource Hub.ScrollThumb}" CornerRadius="3" Margin="4,1,1,1" />
       </ControlTemplate>
     </Setter>
+    <Style Selector="^.horizontal /template/ Border#Bar">
+      <Setter Property="Margin" Value="1,4,1,1" />
+    </Style>
     <Style Selector="^:pointerover /template/ Border#Bar">
       <Setter Property="Background" Value="{DynamicResource Hub.ScrollThumbHover}" />
     </Style>
@@ -598,6 +601,7 @@
                    Orientation="{TemplateBinding Orientation}">
               <Track.Thumb>
                 <Thumb Name="PART_Thumb"
+                       Classes="horizontal"
                        Theme="{StaticResource HubScrollThumb}"
                        VerticalAlignment="Stretch" />
               </Track.Thumb>

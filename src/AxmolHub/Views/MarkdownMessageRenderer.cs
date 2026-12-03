@@ -361,8 +361,8 @@ internal static partial class MarkdownMessageRenderer
             // horizontal scrollbar's height below the glyphs using the same metric calculation as fenced blocks.
             scroller.Classes.Add("hub-plain-code-block-layout");
             scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
-            scroller.Margin = new Avalonia.Thickness(8, 6, 8, 6);
-            textBlock.Padding = new Avalonia.Thickness(0, 0, 0, HubMetrics.ScrollBarThickness);
+            scroller.Margin = default;
+            textBlock.Padding = new Avalonia.Thickness(10, 8, 10, HubMetrics.ScrollBarThickness);
             void ReservePlainCodeHeight() => ApplyReservedScrollBarHeight(scroller, textBlock.TextLayout.Height);
             scroller.LayoutUpdated += (_, _) => ReservePlainCodeHeight();
             ReservePlainCodeHeight();
@@ -386,12 +386,14 @@ internal static partial class MarkdownMessageRenderer
             .FirstOrDefault(border => border.Classes.Contains("CodeBlock"));
         if (codeBlock is null || codeBlock.Classes.Contains("hub-code-block-layout")) return;
 
-        var content = new Grid { Margin = new Avalonia.Thickness(8, 4, 8, 6) };
+        var content = new Grid();
         content.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         content.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         // AvaloniaEdit measures the editor to exactly the text's height, but draws its horizontal bar over
         // the bottom of that viewport. Reserve the bar's own height below the glyphs (not extra height on
         // the outer border): otherwise a long one-line command has only 6px visible above a 10px bar.
+        // Keep horizontal inset on TextArea so the scrollbar spans flush to the code block's edge.
+        editor.TextArea.Margin = new Avalonia.Thickness(10, 0, 10, 0);
         editor.Padding = new Avalonia.Thickness(0, 0, 0, HubMetrics.ScrollBarThickness);
         // AvaloniaEdit rounds the text viewport during measure. Reserve the complete line metrics,
         // including fractional DPI heights, so the final line is not clipped under the horizontal bar.
@@ -405,6 +407,7 @@ internal static partial class MarkdownMessageRenderer
         var copyButton = new Button();
         copyButton.Classes.Add("markdown-code-copy");
         copyButton.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+        copyButton.Margin = new Avalonia.Thickness(8, 4, 6, 0);
         copyButton.Bind(ToolTip.TipProperty, new DynamicResourceExtension("CopyCode"));
         copyButton.Click += async (_, _) =>
         {

@@ -917,18 +917,22 @@
     <Style Selector="Border.activity-detail">
       <Setter Property="Background" Value="{DynamicResource Hub.Surface}" />
       <Setter Property="CornerRadius" Value="6" />
-      <Setter Property="Padding" Value="10,8" />
+      <Setter Property="Padding" Value="0" />
       <Setter Property="Margin" Value="18,2,0,6" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="ClipToBounds" Value="True" />
     </Style>
+    <Style Selector="Border.activity-detail Border.inspector-diff">
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+    </Style>
     <Style Selector="Border.activity-detail TextBlock.activity-detail-label">
       <Setter Property="FontSize" Value="11" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
-      <Setter Property="Margin" Value="0,6,0,2" />
+      <Setter Property="Margin" Value="10,6,10,2" />
     </Style>
     <Style Selector="Border.activity-detail TextBlock.activity-detail-label:first-child">
-      <Setter Property="Margin" Value="0,0,0,2" />
+      <Setter Property="Margin" Value="10,8,10,2" />
     </Style>
     <Style Selector="Border.activity-detail TextBlock.edit-file-title">
       <Setter Property="FontSize" Value="12" />

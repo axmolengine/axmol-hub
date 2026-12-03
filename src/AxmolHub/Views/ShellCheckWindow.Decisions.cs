@@ -1053,6 +1053,9 @@ internal sealed partial class ShellDecisionsChecks
         Check(shell.InspectorVisibleForCheck, "回到助手页，之前打开的面板还在");
         shell.CloseInspector();
         Check(!shell.InspectorVisibleForCheck, "关掉之后那一列真的让位给聊天，而不是留一条空白");
+        // Dragging the inspector past the chat floor auto-collapses the sidebar on compact windows;
+        // restore it before subsequent suites capture sidebar visuals.
+        if (!shell.SidebarExpandedForCheck) shell.ToggleSidebarForCheck();
 
         // ── a column that came back from the last run ──
         // The open flag is persisted and the pane is not, so a restart is the one moment the column is on screen

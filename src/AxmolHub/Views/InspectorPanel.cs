@@ -308,7 +308,7 @@ internal sealed partial class InspectorPanel : UserControl
         _changesScroll = new ScrollViewer
         {
             Content = _changesList,
-            Margin = new Thickness(12, 0, 6, 12),
+            Padding = new Thickness(12, 0, 12, 12),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
@@ -318,7 +318,7 @@ internal sealed partial class InspectorPanel : UserControl
         _repoScroll = new ScrollViewer
         {
             Content = _repoBody,
-            Margin = new Thickness(12, 0, 6, 12),
+            Padding = new Thickness(12, 0, 12, 12),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };

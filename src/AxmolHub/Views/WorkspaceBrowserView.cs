@@ -15,15 +15,20 @@ namespace AxmolHub;
 /// <summary>A lazy, native-engine browser. No page messages are wired to Hub tools or credentials.</summary>
 internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
 {
+    private static readonly double[] ZoomSteps = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
     private readonly TextBox _address = new() { Name = "WorkspaceBrowserAddress", MinWidth = 40,
         Height = 26, MinHeight = 26, Margin = default, FontSize = 12,
         VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
-    private readonly Grid _bar = new() { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto"), Margin = new Thickness(6), ColumnSpacing = 4 };
+    private readonly Grid _bar = new() { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto,Auto"), Margin = new Thickness(6), ColumnSpacing = 4 };
     private readonly Button _back;
     private readonly Button _forward;
     private readonly Button _reload;
+    private readonly Button _zoomButton;
+    private readonly MenuFlyout _zoomMenu = new();
     private readonly Control _reloadIcon = BrowserIcon("Hub.Icon.Refresh");
     private readonly Control _stopIcon = BrowserIcon("Hub.Icon.Close");
+    private readonly Control _zoomIcon = BrowserIcon("Hub.Icon.Search");
+    private readonly TextBlock _zoomLabel = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid _surface = new() { ClipToBounds = true };
     private readonly SelectableTextBlock _message = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16),
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 480 };
@@ -31,7 +36,9 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
     private readonly WorkspaceBrowserHost? _host;
     private readonly string _logId = Guid.NewGuid().ToString("N")[..8];
     private NativeWebView? _web;
+    private IPlatformHandle? _platformHandle;
     private MacWebViewPointerLock? _pointerLock;
+    private double _zoom = 1.0;
     private bool _loading;
     private bool _disposed;
     private bool _active;
@@ -40,6 +47,8 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
     private TaskCompletionSource<(bool Success, Uri? Request)>? _navigationWaiter;
     internal event Action? Released;
     internal Task Ready => _initializing ? _initialized.Task : Task.CompletedTask;
+    internal MenuFlyout ZoomMenu => _zoomMenu;
+    internal double ZoomFactor => _zoom;
     private Uri? _requested;
     private volatile Uri? _currentUri;
     private string? _lastErrorKey;
@@ -85,10 +94,11 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
         _back = Action("WorkspaceBrowserBack", BrowserIcon("Hub.Icon.Back"), () => _web?.GoBack());
         _forward = Action("WorkspaceBrowserForward", BrowserIcon("Hub.Icon.Forward"), () => _web?.GoForward());
         _reload = Action("WorkspaceBrowserReload", _reloadIcon, ReloadOrStop);
+        _zoomButton = BuildZoomButton();
         var external = Action("WorkspaceBrowserExternal", BrowserIcon("Hub.Icon.OpenFile"), OpenExternal);
         _address.Bind(TextBox.PlaceholderTextProperty, new DynamicResourceExtension("WorkspaceBrowserAddressHint"));
         InitializeAddressSuggestions();
-        foreach (var (control, column) in new (Control, int)[] { (_back, 0), (_forward, 1), (_reload, 2), (_addressHost, 3), (external, 4) })
+        foreach (var (control, column) in new (Control, int)[] { (_back, 0), (_forward, 1), (_reload, 2), (_addressHost, 3), (_zoomButton, 4), (external, 5) })
         { Grid.SetColumn(control, column); _bar.Children.Add(control); }
         Children.Add(_bar);
         Grid.SetRow(_surface, 1);
@@ -97,7 +107,100 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
         ShowMessage("WorkspaceBrowserEmpty");
         // Detect missing Linux libraries before asking for a URL, without creating a native view.
         if (OperatingSystem.IsLinux()) RuntimeAvailable(WebViewAdapterType.WebKitGtk);
+        AddHandler(KeyDownEvent, OnBrowserKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         SyncNavigation();
+    }
+
+    private Button BuildZoomButton()
+    {
+        var shortcutModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        MenuItem ZoomItem(string textKey, Key key, Action action)
+        {
+            var item = new MenuItem { InputGesture = new KeyGesture(key, shortcutModifier), Classes = { "has-gesture" } };
+            item.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension(textKey));
+            item.Click += (_, _) => action();
+            return item;
+        }
+        _zoomMenu.Items.Add(ZoomItem("WorkspaceBrowserZoomIn", Key.OemPlus, () => StepZoom(+1)));
+        _zoomMenu.Items.Add(ZoomItem("WorkspaceBrowserZoomOut", Key.OemMinus, () => StepZoom(-1)));
+        _zoomMenu.Items.Add(ZoomItem("WorkspaceBrowserZoomReset", Key.D0, () => SetZoom(1.0)));
+
+        var button = new Button
+        {
+            Name = "WorkspaceBrowserZoom",
+            Content = _zoomIcon,
+            Height = 24,
+            MinWidth = 24,
+            Padding = new Thickness(4, 0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Classes = { "viewer-action" },
+            Flyout = _zoomMenu,
+        };
+        button.Bind(ToolTip.TipProperty, new DynamicResourceExtension("WorkspaceBrowserZoom"));
+        button.PointerWheelChanged += (_, e) =>
+        {
+            if (Math.Abs(e.Delta.Y) < 0.001) return;
+            StepZoom(e.Delta.Y > 0 ? +1 : -1);
+            e.Handled = true;
+        };
+        return button;
+    }
+
+    private void OnBrowserKeyDown(object? sender, KeyEventArgs e)
+    {
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        if ((e.KeyModifiers & modifier) == 0) return;
+        switch (e.Key)
+        {
+            case Key.OemPlus:
+            case Key.Add:
+                StepZoom(+1);
+                e.Handled = true;
+                break;
+            case Key.OemMinus:
+            case Key.Subtract:
+                StepZoom(-1);
+                e.Handled = true;
+                break;
+            case Key.D0:
+            case Key.NumPad0:
+                SetZoom(1.0);
+                e.Handled = true;
+                break;
+        }
+    }
+
+    internal void StepZoom(int delta)
+    {
+        var index = Array.FindLastIndex(ZoomSteps, step => step <= _zoom + 0.001);
+        if (index < 0) index = 0;
+        SetZoom(ZoomSteps[Math.Clamp(index + delta, 0, ZoomSteps.Length - 1)]);
+    }
+
+    internal void SetZoom(double zoom)
+    {
+        var clamped = Math.Clamp(zoom, ZoomSteps[0], ZoomSteps[^1]);
+        if (Math.Abs(clamped - 1.0) < 0.01) clamped = 1.0;
+        _zoom = clamped;
+        SyncZoomChrome();
+        WebViewNative.SetZoom(_platformHandle, _zoom);
+    }
+
+    private void SyncZoomChrome()
+    {
+        var zoomed = Math.Abs(_zoom - 1.0) > 0.005;
+        if (zoomed)
+        {
+            _zoomLabel.Text = $"{Math.Round(_zoom * 100):0}%";
+            _zoomButton.Content = _zoomLabel;
+            _zoomButton.Padding = new Thickness(6, 0);
+        }
+        else
+        {
+            _zoomButton.Content = _zoomIcon;
+            _zoomButton.Padding = new Thickness(4, 0);
+        }
     }
 
     private static Control BrowserIcon(string key)
@@ -315,8 +418,10 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
             web.AdapterCreated += (_, args) =>
             {
                 Log("adapter created");
-                MacWebViewCanvas.EnableBackground(args.TryGetPlatformHandle());
-                _pointerLock = MacWebViewPointerLock.Install(args.TryGetPlatformHandle(),
+                _platformHandle = args.TryGetPlatformHandle();
+                WebViewNative.EnableBackground(_platformHandle);
+                if (Math.Abs(_zoom - 1.0) > 0.005) WebViewNative.SetZoom(_platformHandle, _zoom);
+                _pointerLock = MacWebViewPointerLock.Install(_platformHandle,
                     () => _active && !_disposed && !_message.IsVisible, Log);
                 WebViewInitialization.Finished(web);
                 _initializing = false;
@@ -326,6 +431,7 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
             };
             web.AdapterDestroyed += (_, _) =>
             {
+                _platformHandle = null;
                 _pointerLock?.Dispose();
                 _pointerLock = null;
             };
@@ -483,6 +589,7 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
 
     private void Release()
     {
+        _platformHandle = null;
         _pointerLock?.Dispose();
         _pointerLock = null;
         _web?.Stop();

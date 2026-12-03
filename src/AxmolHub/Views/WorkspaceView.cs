@@ -249,6 +249,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
                     SelectBrowser(state, target);
             });
         var browser = new WorkspaceBrowserView(_log, host);
+        TrackMenu(browser.ZoomMenu);
         state.Browsers.Add(browser);
         browser.StateChanged += b => { PublishBrowserSnapshot(state); SyncBrowserTab(b); };
         browser.Released += () => _body.Children.Remove(browser);

@@ -316,10 +316,10 @@
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderHover}" />
     </Style>
     <Style Selector="Grid#StatusStrip">
-      <Setter Property="Margin" Value="18,0" />
+      <Setter Property="Margin" Value="10,0" />
     </Style>
     <Style Selector="Grid#StatusStrip.log-open">
-      <Setter Property="Margin" Value="24,0" />
+      <Setter Property="Margin" Value="16,0" />
     </Style>
 
     <!-- (The strip's accent plate is gone with the slot's action modes: the queue's line never asks for a
@@ -333,7 +333,8 @@
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="12" />
-      <Setter Property="Padding" Value="16,14" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="ClipToBounds" Value="True" />
       <Setter Property="Width" Value="400" />
       <Setter Property="BoxShadow" Value="{DynamicResource Hub.Shadow.Popover}" />
     </Style>
@@ -1173,12 +1174,12 @@
                     Margin="5,0,0,0" IsVisible="False" />
 
     <!-- ==================== Sidebar ==================== -->
-    <Grid Grid.Row="1" Grid.Column="0" ColumnDefinitions="*,5">
+    <Grid x:Name="SidebarColumn" Grid.Row="1" Grid.Column="0" ColumnDefinitions="*,5">
       <Border x:Name="Sidebar" Grid.Column="0" Classes="pane-resize-divider"
               Classes.resize-hover="{Binding #ResizeGrip.IsPointerOver}"
               Background="{DynamicResource Hub.SurfaceChrome}"
               BorderThickness="0,0,1,0"
-              Padding="14,12,12,18" Width="300"
+              Padding="14,12,0,18" Width="300"
               ClipToBounds="True">
         <DockPanel>
 
@@ -1189,7 +1190,7 @@
                button says, so it reads as "this press is waiting", not as "go look somewhere else" — and the
                strip's slot went back to being the queue's own line (counts, progress, failures) so the two
                never say one fact twice. -->
-          <StackPanel DockPanel.Dock="Bottom">
+          <StackPanel DockPanel.Dock="Bottom" Margin="0,0,12,0">
             <Border BorderBrush="{DynamicResource Hub.Border}"
                     BorderThickness="0,1,0,0"
                     Padding="2,12,0,0">
@@ -1253,7 +1254,7 @@
             </Border>
           </StackPanel>
 
-          <StackPanel DockPanel.Dock="Top">
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,12,0">
             <!-- The brand and view picker share one quiet press surface, paired with the global search trigger
                  aligned to the right edge of the brand title row. The selected view and version sit together
                  beneath the title, not as a separate nav row. -->
@@ -1388,11 +1389,11 @@
       <!-- Draw the divider at the top of the status strip, with a wider hit area above it. -->
       <Border x:Name="LogResizeGrip" Grid.Row="1" IsVisible="False" Classes="pane-resize-divider"
               Classes.resize-hover="{Binding IsPointerOver, RelativeSource={RelativeSource Self}}"
-              Height="10" Margin="18,0" Background="Transparent" BorderThickness="0,0,0,1"
+              Height="10" Margin="10,0" Background="Transparent" BorderThickness="0,0,0,1"
               Cursor="SizeNorthSouth" />
 
       <!-- Join the resize divider to the log body without framing the collapsed status strip. -->
-      <Border Grid.Row="2" Margin="18,0" IsVisible="{Binding #LogBody.IsVisible}"
+      <Border Grid.Row="2" Margin="10,0" IsVisible="{Binding #LogBody.IsVisible}"
               IsHitTestVisible="False" BorderBrush="{DynamicResource Hub.BorderStrong}"
               BorderThickness="1,0" />
 
@@ -1463,13 +1464,13 @@
 
       <!-- Log body, shown by the strip chevron or auto-expanded on failure. -->
       <Border x:Name="LogBody" Grid.Row="3" IsVisible="False"
-              Margin="18,0,18,10" ClipToBounds="True">
+              Margin="10,0,10,10" ClipToBounds="True">
         <Border.Styles>
           <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
         </Border.Styles>
         <Grid x:Name="LogContent" Height="190">
           <Border Background="{DynamicResource Hub.SurfaceSunken}" BorderBrush="{DynamicResource Hub.BorderStrong}"
-                  BorderThickness="1,0,1,1" CornerRadius="0,0,4,4" Padding="6,5,6,4" ClipToBounds="True">
+                  BorderThickness="1,0,1,1" CornerRadius="0,0,4,4" Padding="0" ClipToBounds="True">
             <ae:TextEditor x:Name="ActivityLog" IsReadOnly="True" WordWrap="False"
                            FontFamily="{StaticResource Hub.Font.Mono}" FontSize="11"
                            Foreground="{DynamicResource Hub.TextPrimary}" Background="Transparent"
@@ -1488,11 +1489,11 @@
         <Border Classes="task-popover">
           <DockPanel>
             <TextBlock DockPanel.Dock="Top" Classes="task-title"
-                       Text="{DynamicResource TaskListTitle}" Margin="0,0,0,10" />
+                       Text="{DynamicResource TaskListTitle}" Margin="16,14,16,10" />
             <!-- Bounded on purpose: the ScrollViewer is the fill child of the DockPanel with a ceiling, so a
                  long batch scrolls instead of pushing the popover past the window. A StackPanel handed the
                  list infinite height and the scroll would never engage. -->
-            <ScrollViewer MaxHeight="280">
+            <ScrollViewer MaxHeight="280" Padding="16,0,16,14">
               <StackPanel x:Name="TaskRows" Spacing="10" ClipToBounds="True" />
             </ScrollViewer>
           </DockPanel>
