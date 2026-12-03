@@ -2,7 +2,9 @@
 
 ## General Rule
 
-- When implementing features, take pride in streamlining and removing legacy redundant code; regard bloated duplicate implementations as bad practice.
+- **Extend the existing implementation; do not build a parallel one.** Before adding a feature, find the code that already owns the behavior. Reuse or extend it so shared rules, validation, and state handling have one source of truth. Keep platform or protocol adapters thin.
+- **Remove superseded code in the same change.** Migrate callers and tests to the implementation that remains, then delete the old path and any wrappers that no longer serve a purpose. Keep a compatibility path only for a concrete, supported requirement, and document who or what still depends on it.
+- **Review the diff for avoidable complexity before handing it over.** If two paths now implement the same behavior, consolidate them or explain why both are needed. Do not add speculative abstractions, refactor unrelated code, or weaken existing guarantees just to reduce line count.
 - Never create cache, scratch, or tool-home directories in the repo (e.g., `.local/`, `src/**/.nuget/`); put any temp files or overridden `HOME`/`DOTNET_CLI_HOME`/`NUGET_PACKAGES` paths under `/tmp` or ignored `tmp/`.
 - If the AI tool can only run commands in a sandbox, do not run .NET restore, build, run, test, or publish commands, including scripts that invoke them. A sandbox can leave NuGet paths in generated build files or reused MSBuild processes that break the user's normal build. Give the user the exact command to run in their regular terminal and say that build verification is pending. This takes precedence over the build and verification instructions below.
 - Axmol Hub’s `run_command` runs on the host as the current user; its approval prompts and workspace file-access limits are not a sandbox and do not by themselves trigger the .NET restriction above.
