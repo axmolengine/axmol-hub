@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace AxmolHub.Core;
 
 /// <summary>Why a model-supplied path was accepted or refused. The value is what the tool reports back, so a
@@ -479,13 +481,16 @@ public static class WorkspacePaths
         return resolved;
     }
 
+    internal static bool IsWorkspaceDirectoryShorthand([NotNullWhen(false)] string? path)
+        => string.IsNullOrWhiteSpace(path) || path is "." or "./";
+
     /// <summary>A directory inside the sandbox, for the read-only listing, search and glob tools. An empty path or
     /// <c>"."</c> means the workspace itself: those tools start where the user pointed the session, and making the
     /// model name the root again would only produce a refusal it cannot act on. A granted directory has no
     /// shorthand — "." would have more than one answer — so it is named absolutely.</summary>
     public static WorkspacePath ResolveDirectory(WorkspaceSandbox sandbox, string? relative, WorkspaceGuards guards)
     {
-        if (string.IsNullOrWhiteSpace(relative) || relative is "." or "./")
+        if (IsWorkspaceDirectoryShorthand(relative))
         {
             if (sandbox.Roots.Count == 0 || sandbox.Primary is not { } primary)
                 return WorkspacePath.Refuse(WorkspacePathVerdict.NoWorkspace, relative ?? "");

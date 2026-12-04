@@ -1858,20 +1858,14 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
                  + "how they reference each other, what each top-level directory contains, and which parts the scan "
                  + "left out. Reads listings and manifest files only — no symbols, no index — and changes nothing. "
                  + "Make this the first call in a tree you have not seen; use fs_grep and fs_read for "
-                 + "questions about contents.")]
-    public async Task<string> MapWorkspace(
+                 + "questions about contents. Omit path to also discover the current session's granted directories, "
+                 + "even without a primary workspace. Check those grants before asking the user to repeat an already-granted path.")]
+    public Task<string> MapWorkspace(
         [Description("Directory to map: relative to the workspace, or an absolute path inside a directory the user "
-                     + "granted this session. Empty or \".\" means the workspace itself.")]
+                     + "granted this session. Empty or \".\" maps the workspace and lists session directory grants with their access levels.")]
         string path = "",
         CancellationToken cancellationToken = default)
-    {
-        // Inside the same guard as the listing tools: a map walks directories the session may already list, so it
-        // reaches nowhere new in any approval mode, and it is registered as ReadOnly for the reason fs_grep
-        // is — exploration that costs a card gets replaced by a grep inside a command that costs nothing.
-        var directory = WorkspacePaths.ResolveDirectory(context.Sandbox, path, context.Guards);
-        if (!directory.IsAllowed) return Refusal(directory.Verdict, directory.Display, path);
-        return await WorkspaceMap.ReadAsync(context, directory.Full, cancellationToken).ConfigureAwait(false);
-    }
+        => WorkspaceMap.ReadAsync(context, path, cancellationToken);
 
     /// <summary>Builds a matcher for one glob, or null when the glob is empty (no filter) or cannot be used.
     /// A glob with no '/' matches the file name at any depth, because that is what a model means by

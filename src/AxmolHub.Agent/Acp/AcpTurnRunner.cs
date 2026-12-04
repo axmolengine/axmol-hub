@@ -86,15 +86,16 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
 
         // A real map is useful even when an agent does not attach the supplied MCP server. Refresh it on
         // each binding (also after a host restart or an Ask-first session), not on every warm follow-up.
+        // Request the primary tree explicitly; directory grants are listed only when the agent asks for them.
         var includeMap = !lease.HasWorkspaceMap && turnMode != AcpTurnMode.Ask
             && workspace?.WorkspaceRoot is { Length: > 0 };
-        if (includeMap && workspace is not null)
+        if (includeMap && workspace is { WorkspaceRoot: { } workspaceRoot })
         {
             callbacks.OnActivity?.Invoke();
             var tools = new WorkspaceTools(workspace);
             try
             {
-                var map = await tools.MapWorkspace(cancellationToken: cancellationToken).ConfigureAwait(false);
+                var map = await tools.MapWorkspace(workspaceRoot, cancellationToken).ConfigureAwait(false);
                 var overview = ToolResultCap.ApplyTokenBudget(map, 1800);
                 if (mcp?.CatalogSeen != true)
                     overview += "\n\n" + ToolResultCap.ApplyTokenBudget(tools.FindFiles("*", cancellationToken: cancellationToken), 1800);

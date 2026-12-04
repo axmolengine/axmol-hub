@@ -65,14 +65,22 @@ public static class WorkspaceMap
     public const int MaxWalkedFiles = 40_000;
 
     /// <summary>The map, in English like every other tool result, with the boundary lines last.</summary>
-    public static async Task<string> ReadAsync(WorkspaceToolScope scope, string root, CancellationToken cancellation = default)
+    public static async Task<string> ReadAsync(WorkspaceToolScope scope, string path, CancellationToken cancellation = default)
     {
-        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
-            return WorkspacePaths.ResultFor(WorkspacePathVerdict.MissingWorkspace, root);
-        var directory = WorkspacePaths.ResolveDirectory(scope.Sandbox, root, scope.Guards);
+        // The map walks only a directory the listing tools could already open.
+        var directory = WorkspacePaths.ResolveDirectory(scope.Sandbox, path, scope.Guards);
+        var lines = new List<string>();
+        if (WorkspacePaths.IsWorkspaceDirectoryShorthand(path))
+            GrantedDirectories(lines, scope);
         if (!directory.IsAllowed)
-            return WorkspacePaths.ResultFor(directory.Verdict, directory.Display);
-        root = directory.Full;
+        {
+            if (lines.Count == 0)
+                return WorkspacePaths.ResultFor(directory.Verdict, directory.Display.Length > 0 ? directory.Display : path);
+            lines.Add("No primary workspace directory is available to map. "
+                + "Pass a granted directory's absolute path to workspace_map.");
+            return string.Join('\n', lines);
+        }
+        var root = directory.Full;
 
         var runner = new ProcessRunner(line => scope.Log?.Write(line));
         var git = await GitRepository.ReadAsync(root, runner, scope.SensitiveValues, cancellation, includeDiffs: false)
@@ -89,13 +97,28 @@ public static class WorkspaceMap
         var files = listed is { Paths.Count: > 0 } ? listed : Walk(scope, root, cancellation);
         var ignoredEntirely = listed is { Paths.Count: 0 } && files.Paths.Count > 0;
 
-        var lines = new List<string>();
         Header(lines, root, files, git);
         Project(lines, scope, root);
         Units(lines, scope, root, files);
         Directories(lines, root, files);
         Boundaries(lines, files, ignoredEntirely);
         return string.Join('\n', lines);
+    }
+
+    private static void GrantedDirectories(List<string> lines, WorkspaceToolScope scope)
+    {
+        var grants = scope.Sandbox.Grants
+            .Select(path => WorkspacePaths.ResolveDirectory(scope.Sandbox, path, scope.Guards))
+            .Where(directory => directory.IsAllowed)
+            .ToArray();
+        if (grants.Length == 0) return;
+
+        lines.Add("Granted directories for this session (use absolute paths):");
+        foreach (var grant in grants)
+        {
+            var readOnly = grant.ReadOnly || WorkspacePaths.IsProtected(grant.Full, scope.Guards);
+            lines.Add($"  {grant.Full} ({(readOnly ? "read-only" : "read/write")})");
+        }
     }
 
     /// <summary>The files git counts as this tree: what it tracks plus what is new on disk, minus whatever the

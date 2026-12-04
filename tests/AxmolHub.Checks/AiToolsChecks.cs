@@ -1176,7 +1176,30 @@ internal static class AiToolsChecks
         File.WriteAllText(Path.Combine(mapTree, "src", "App", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0-windows</TargetFramework>" + "</PropertyGroup><ItemGroup><ProjectReference Include=\"..\\Core\\Core.csproj\" /></ItemGroup></Project>");
         File.WriteAllText(Path.Combine(mapTree, "src", "App", "Program.cs"), "internal static class Program { }\n");
         File.WriteAllText(Path.Combine(mapTree, "bin", "Debug", "App.dll"), "not source at all\n");
-        var mapped = await tools.MapWorkspace("map-tree");
+        var missingGrant = Path.Combine(toolRoot, "missing-map-grant");
+        var mapScope = scope with
+        {
+            WorkspaceRoot = mapTree,
+            Sandbox = new WorkspaceSandbox(mapTree, [grantedRoot, missingGrant], [dataRoot]) { Files = fileBox.Files },
+        };
+        var mapTools = new WorkspaceTools(mapScope);
+        var mapped = await mapTools.MapWorkspace();
+        var grantedMap = await mapTools.MapWorkspace(grantedRoot);
+        var noPrimaryMap = await new WorkspaceTools(mapScope with
+        {
+            WorkspaceRoot = null,
+            Sandbox = new WorkspaceSandbox(null, [grantedRoot]),
+        }).MapWorkspace();
+        if (!mapped.Contains($"Workspace: {mapTree}\n", StringComparison.Ordinal)
+            || !mapped.Contains($"{grantedRoot} (read/write)", StringComparison.Ordinal)
+            || !mapped.Contains($"{dataRoot} (read-only)", StringComparison.Ordinal)
+            || mapped.Contains(missingGrant, StringComparison.Ordinal)
+            || mapped.Contains(fileGrantRoot, StringComparison.Ordinal)
+            || mapped.Contains(outsiderRoot, StringComparison.Ordinal)
+            || !grantedMap.StartsWith($"Workspace: {grantedRoot}\n", StringComparison.Ordinal)
+            || !noPrimaryMap.Contains($"{grantedRoot} (read/write)", StringComparison.Ordinal)
+            || !noPrimaryMap.Contains("No primary workspace directory", StringComparison.Ordinal))
+            throw new Exception($"The map did not discover only usable session directory grants on default calls:\n{mapped}\n{grantedMap}\n{noPrimaryMap}");
         // The solution first: it is the answer to "what is this tree", and the projects below it are the answer after.
         if (!mapped.Contains("Tree.sln [solution]", StringComparison.Ordinal) || !mapped.Contains("App.csproj [csproj]", StringComparison.Ordinal) || !mapped.Contains("net8.0-windows", StringComparison.Ordinal) || !mapped.Contains("refs: ..\\Core\\Core.csproj", StringComparison.Ordinal) || !mapped.Contains("Core.csproj [csproj]", StringComparison.Ordinal))
             throw new Exception($"A .NET tree did not map to its units and references:{Environment.NewLine}{mapped}");
