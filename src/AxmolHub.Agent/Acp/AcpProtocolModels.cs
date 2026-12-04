@@ -155,8 +155,8 @@ public enum AcpHubTool { None, ReadOnly, AccessRequest, Write }
 /// <summary>
 /// What one ACP tool call is, resolved in one place. ACP names a call three ways — a programmatic
 /// <c>name</c>, a human <c>title</c> and a coarse <c>kind</c> — and any of them may be missing, so no caller
-/// may grade a call from one field alone: the transcript's name, the Plan-mode gate and the risk ladder all read
-/// this record instead.
+/// may grade a call from one field alone: the transcript's name and the read-only gate both read this record, and
+/// the app grades a Hub tool's tier from the same identity through its own table.
 /// </summary>
 public sealed record AcpToolIdentity(string ToolName, string Kind, string Title, AcpHubTool HubTool)
 {
@@ -187,7 +187,8 @@ public sealed record AcpToolIdentity(string ToolName, string Kind, string Title,
     /// The Hub tool a namespaced CLI call refers to (<c>hub-workspace/fs_read</c>,
     /// <c>mcp_hub-workspace_fs_read</c>, <c>mcp__hub-workspace__fs_read</c>), or null. A bare name is not
     /// evidence: another server is free to expose a tool called <c>fs_read</c>, and a read-only mode may not hand it
-    /// the trust this server earned.
+    /// the trust this server earned. A name continues with more name (<c>fs_read_all</c> is a different tool); a
+    /// title continues with prose ("… (scope: global)"), which is the one continuation accepted here.
     /// </summary>
     private static string? HubWorkspaceToolOf(string? value)
     {
@@ -198,7 +199,7 @@ public sealed record AcpToolIdentity(string ToolName, string Kind, string Title,
         return WorkspaceExplorationFunctions.HubToolNames.FirstOrDefault(tool =>
             rest.Equals(tool, StringComparison.OrdinalIgnoreCase)
             || (rest.Length > tool.Length && rest.StartsWith(tool, StringComparison.OrdinalIgnoreCase)
-                                        && rest[tool.Length] is '_' or '-' or '/' or '.' or ':' or ' '));
+                                        && rest[tool.Length] == ' '));
     }
 
     private static string ToolNameOf(string kind) => kind switch
@@ -611,7 +612,9 @@ public static class AcpParsers
 
     /// <summary>
     /// Grades an ACP permission request on Hub's shared <see cref="ToolRisk"/> ladder so ACP tools obey
-    /// the exact same approval boundaries as Hub's native tools.
+    /// the exact same approval boundaries as Hub's native tools. A tool Hub serves itself never reaches here: the
+    /// app grades it from <c>ChatTools.RiskOf</c>, the table native gating reads, so a note and a browser tab cost
+    /// what they cost there.
     /// </summary>
     public static ToolRisk ClassifyPermissionRisk(
         AcpPermissionRequest request,
@@ -620,19 +623,6 @@ public static class AcpParsers
         IReadOnlyList<string>? trustedCommands = null)
     {
         var identity = AcpToolIdentity.Resolve(request.ToolCall.Name, request.ToolCall.Title, request.ToolCall.Kind);
-        // Hub serves these itself, so their risk is known rather than guessed from a CLI's coarse label.
-        switch (identity.HubTool)
-        {
-            case AcpHubTool.ReadOnly:
-                return ToolRisk.ReadOnly;
-            // An access request reaches past the sandbox, so it asks in every mode — the card is the mechanism and
-            // the grant it produces is the point.
-            case AcpHubTool.AccessRequest:
-            // A write's real tier lives in ChatTools with the rest of the table; this arm is the fallback for a host
-            // that has no ladder to hand, and it asks rather than guessing low.
-            case AcpHubTool.Write:
-                return ToolRisk.SystemCommand;
-        }
         switch (identity.Kind)
         {
             case "read":
