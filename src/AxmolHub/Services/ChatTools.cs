@@ -26,7 +26,7 @@ internal static class ChatTools
     public static IReadOnlyList<AITool> CreateFor(string mode, ChatToolScope scope) => mode switch
     {
         ChatModes.Ask => [.. AskWebTools(scope)],
-        ChatModes.Plan => [.. HubTools(scope), .. WebTools(scope), .. AskingTools(scope)],
+        ChatModes.Plan => [.. ReadOnlyHubTools(scope), .. WebTools(scope), .. AskingTools(scope)],
         _ => [.. HubTools(scope), .. WebTools(scope), .. ActingTools(scope),
               .. AskingTools(scope), .. PlanTaskTools(scope)],
     };
@@ -356,16 +356,28 @@ internal static class ChatTools
     };
 
     /// <summary>
-    /// Hub's own tools — the read-only declarations plus the one access request — which every mode that may look at
-    /// the workspace gets. The list itself lives in <see cref="WorkspaceExplorationFunctions"/> so the ACP
-    /// workspace MCP server serves the same declarations; the guard stays here because "no snapshot" is a fact
-    /// about how this request was built, not about a tool.
+    /// Hub's own tools — the read-only declarations, the one access request and the writes an agent turn may use —
+    /// which every mode that may look at the workspace gets. The list itself lives in
+    /// <see cref="WorkspaceExplorationFunctions"/> so the ACP workspace MCP server serves the same declarations; the
+    /// guard stays here because "no snapshot" is a fact about how this request was built, not about a tool.
     /// </summary>
     private static IReadOnlyList<AITool> HubTools(ChatToolScope scope)
     {
+        RequireSnapshot(scope);
+        return WorkspaceExplorationFunctions.Create(scope.Workspace);
+    }
+
+    /// <summary>The same list on a read-only turn: no write, because a mode that cannot write must not offer it.</summary>
+    private static IReadOnlyList<AITool> ReadOnlyHubTools(ChatToolScope scope)
+    {
+        RequireSnapshot(scope);
+        return WorkspaceExplorationFunctions.ReadOnly(scope.Workspace);
+    }
+
+    private static void RequireSnapshot(ChatToolScope scope)
+    {
         if (scope.Workspace.Snapshot is null)
             throw new InvalidOperationException("The Hub read-only tool snapshot is unavailable.");
-        return WorkspaceExplorationFunctions.Create(scope.Workspace);
     }
 
     private static IReadOnlyList<AITool> ActingTools(ChatToolScope scope)
@@ -379,8 +391,6 @@ internal static class ChatTools
             AIFunctionFactory.Create(tools.FsMove, Options(ToolNames.FsMove)),
             AIFunctionFactory.Create(tools.RunCommand, Options(ToolNames.RunCommand)),
             AIFunctionFactory.Create(tools.BackgroundProcessAsync, Options(ToolNames.BackgroundProcess)),
-            AIFunctionFactory.Create(tools.BrowserOpenAsync, Options(ToolNames.BrowserOpen)),
-            AIFunctionFactory.Create(tools.BrowserActAsync, Options(ToolNames.BrowserAct)),
             // The name is the pair's, not this call's: web_fetch reads a page from here, and the phase-two search
             // arrives as web_search — which is not ours to name anyway, since a hosted tool is advertised by the
             // provider's own kind string. Two nouns in front of "fetch" and "search" so the model sees one capability
@@ -392,8 +402,6 @@ internal static class ChatTools
             scope.Workspace.PortalComputer is not null
                 ? AIFunctionFactory.Create(tools.ComputerUseAsync, Options(ToolNames.ComputerUse))
                 : AIFunctionFactory.Create(tools.ComputerUse, Options(ToolNames.ComputerUse)),
-            AIFunctionFactory.Create(tools.MemoryWrite, Options(ToolNames.MemoryWrite)),
-            AIFunctionFactory.Create(tools.SendToSession, Options(ToolNames.SendToSession)),
             AIFunctionFactory.Create(tools.SpawnSession, Options(ToolNames.SpawnSession)),
         };
         return result;

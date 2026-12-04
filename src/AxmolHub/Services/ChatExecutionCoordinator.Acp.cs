@@ -314,8 +314,9 @@ internal sealed partial class ChatExecutionCoordinator
             },
             OnPermissionRequested = async (permReq, ct) =>
             {
-                var toolName = AcpToolIdentity.Resolve(permReq.ToolCall.Name, permReq.ToolCall.Title,
-                    permReq.ToolCall.Kind).ToolName;
+                var identity = AcpToolIdentity.Resolve(permReq.ToolCall.Name, permReq.ToolCall.Title,
+                    permReq.ToolCall.Kind);
+                var toolName = identity.ToolName;
                 var normalizedCommandArgs = string.Equals(permReq.ToolCall.Kind, "execute", StringComparison.OrdinalIgnoreCase)
                     ? AcpParsers.ExtractCommandInput(permReq.ToolCall).NormalizedArgsJson
                     : null;
@@ -326,8 +327,12 @@ internal sealed partial class ChatExecutionCoordinator
                     return (ApprovalModeFor(run.ConversationId), grantedInSession, ScopeFor(run.ConversationId).Workspace);
                 }).ConfigureAwait(false);
 
-                var risk = AcpParsers.ClassifyPermissionRisk(
-                    permReq, liveWorkspace.Sandbox, liveWorkspace.Guards, TrustedCommands);
+                // A Hub tool's tier is the one native grading uses, so a memory note and a browser tab cost what
+                // they cost there; anything else is read from the CLI's own kind, and an unknown name still asks.
+                var risk = identity.HubTool == AcpHubTool.None
+                    ? AcpParsers.ClassifyPermissionRisk(permReq, liveWorkspace.Sandbox, liveWorkspace.Guards,
+                        TrustedCommands)
+                    : ChatTools.RiskOf(identity.ToolName, permReq.ToolCall.RawInputJson, liveWorkspace);
                 var verbGrant = normalizedCommandArgs is not null
                     && risk is not (ToolRisk.CacheBreak or ToolRisk.SystemCommand)
                     && ChatTools.GrantedCommandVerb(ToolNames.RunCommand, normalizedCommandArgs, TrustedCommands);

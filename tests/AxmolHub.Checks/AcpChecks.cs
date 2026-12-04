@@ -332,6 +332,15 @@ internal static class AcpChecks
             var idle = JsonSerializer.SerializeToElement(await bridge.HandleRequestAsync("tools/call", call.RootElement, default));
             if (!idle.GetProperty("isError").GetBoolean()) throw new Exception("Idle MCP accepted a tool request.");
 
+            // A read-only turn is offered no write at all: the call is unknown, not a permission the mode waived.
+            using var writeCall = JsonDocument.Parse("{\"name\":\"memory_write\",\"arguments\":{\"content\":\"x\"}}");
+            bridge.BeginTurn(AcpTurnMode.Plan, () => scope, null, null, default);
+            var planWrite = JsonSerializer.SerializeToElement(await bridge.HandleRequestAsync("tools/call", writeCall.RootElement, default));
+            if (!planWrite.GetProperty("isError").GetBoolean()
+                || !planWrite.GetProperty("content")[0].GetProperty("text").GetString()!.Contains("Plan mode", StringComparison.Ordinal))
+                throw new Exception("Plan mode offered a write tool over MCP.");
+            bridge.EndTurn();
+
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var blockingScope = scope with
@@ -434,12 +443,13 @@ internal static class AcpChecks
                      {
                          ToolNames.WorkspaceMap, ToolNames.ProjectList, ToolNames.EngineList, ToolNames.ToolchainStatus,
                          ToolNames.ListSessions, ToolNames.ReadSession, ToolNames.BrowserRead, ToolNames.BrowserScreenshot,
-                         ToolNames.FsRequestAccess,
+                         ToolNames.FsRequestAccess, ToolNames.MemoryWrite, ToolNames.SendToSession,
+                         ToolNames.BrowserOpen, ToolNames.BrowserAct,
                      })
                 if (!names.Contains(expected))
                     throw new Exception($"The MCP catalog is missing '{expected}'.");
             if (names.Contains(ToolNames.FsWrite) || names.Contains(ToolNames.RunCommand))
-                throw new Exception("The MCP catalog must offer reads and one access request, not writing.");
+                throw new Exception("The MCP catalog must not offer Hub's file or shell tools; the CLI has its own.");
 
             Task<JsonElement> Call(string name, object arguments) => mcp.SendRequestAsync("tools/call", new { name, arguments }, deadline.Token);
             static string Text(JsonElement result) => result.GetProperty("content")[0].GetProperty("text").GetString()!;
@@ -677,6 +687,8 @@ internal static class AcpChecks
                                          ("hub-workspace fs_find", "other", "allow"),
                                          ("mcp_hub-workspace_memory_read", "other", "allow"),
                                          ("mcp_hub-workspace_fs_request_access", "other", "allow"),
+                                         ("mcp_hub-workspace_memory_write", "other", "deny"),
+                                         ("mcp_hub-workspace_browser_open", "other", "deny"),
                                          ("some-other-server fs_read", "other", "deny"),
                                      })
                             {

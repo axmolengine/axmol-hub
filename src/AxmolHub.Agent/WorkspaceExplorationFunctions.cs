@@ -45,12 +45,32 @@ internal static class WorkspaceExplorationFunctions
             // under an approval card. It is in this list because that is the only way an agent blocked by the
             // workspace boundary can ask for the directory the user named.
             AIFunctionFactory.Create(tools.FsRequestAccess, Options(ToolNames.FsRequestAccess)),
+            // Writing tools, for an agent turn only: a note, a message to another session, Hub's own browser. Each
+            // keeps the tier <c>ChatTools.RiskOf</c> grades it with natively, so a note and a browser tab cost what
+            // they cost there.
+            AIFunctionFactory.Create(tools.MemoryWrite, Options(ToolNames.MemoryWrite)),
+            AIFunctionFactory.Create(tools.SendToSession, Options(ToolNames.SendToSession)),
+            AIFunctionFactory.Create(tools.BrowserOpenAsync, Options(ToolNames.BrowserOpen)),
+            AIFunctionFactory.Create(tools.BrowserActAsync, Options(ToolNames.BrowserAct)),
         ];
     }
+
+    /// <summary>
+    /// The declarations a read-only turn may call: the read-only tools plus the access request, whose card is the
+    /// mechanism. A write is absent rather than refused, because a mode that cannot write must not offer the tool.
+    /// </summary>
+    public static IReadOnlyList<AIFunction> ReadOnly(WorkspaceToolScope scope)
+        => Create(scope)
+            .Where(function => function.Name == ToolNames.FsRequestAccess || ReadOnlyToolNames.Contains(function.Name))
+            .ToList();
 
     // Initialized first because the two name sets below are read from it — C# runs static initializers in
     // declaration order, and a field read before its initializer runs is null.
     private static readonly IReadOnlyList<AIFunction> Catalog = Create(WorkspaceToolScope.Empty);
+
+    /// <summary>The declarations that change something, and so are absent from a read-only turn.</summary>
+    private static readonly string[] WriteToolNames =
+        [ToolNames.MemoryWrite, ToolNames.SendToSession, ToolNames.BrowserOpen, ToolNames.BrowserAct];
 
     /// <summary>Every tool name Hub serves itself, read from the declarations above so the two cannot drift.</summary>
     public static IReadOnlySet<string> HubToolNames { get; } = Catalog
@@ -58,13 +78,13 @@ internal static class WorkspaceExplorationFunctions
         .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
-    /// The names that only read — everything above except the access request, which reaches past the sandbox and
-    /// so keeps its own tier. The ACP gate grades a call by what it is rather than by what a CLI labelled it:
-    /// a tool Hub serves itself is read-only by construction, and a CLI's coarse <c>kind</c> cannot make it look
-    /// like a system command.
+    /// The names that only read — everything above except the tools that write or reach past the sandbox (an access
+    /// request, a note in Hub's data directory), which keep their own tiers. The ACP gate grades a call by what it
+    /// is rather than by what a CLI labelled it: a tool Hub serves itself is read-only by construction, and a CLI's
+    /// coarse <c>kind</c> cannot make it look like a system command.
     /// </summary>
     public static IReadOnlySet<string> ReadOnlyToolNames { get; } = Catalog
-        .Where(function => function.Name != ToolNames.FsRequestAccess)
+        .Where(function => function.Name != ToolNames.FsRequestAccess && !WriteToolNames.Contains(function.Name))
         .Select(function => function.Name)
         .ToHashSet(StringComparer.Ordinal);
 

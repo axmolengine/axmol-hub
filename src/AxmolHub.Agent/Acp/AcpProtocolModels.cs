@@ -147,9 +147,10 @@ public sealed record AcpSessionUpdateEvent(
 /// <summary>One step of an ACP <c>plan</c> update. The list is replaced whole on every update, never patched.</summary>
 public sealed record AcpPlanEntry(string Content, string Status);
 
-/// <summary>Which of Hub's own tools a call is, if any. The two differ in more than a flag: a read-only tool is
-/// no-card work, while an access request reaches past the sandbox and the card it shows is the decision.</summary>
-public enum AcpHubTool { None, ReadOnly, AccessRequest }
+/// <summary>Which of Hub's own tools a call is, if any. The three differ in more than a flag: a read-only tool is
+/// no-card work, an access request reaches past the sandbox and the card it shows is the decision, and a write
+/// changes something and is offered to an agent turn only.</summary>
+public enum AcpHubTool { None, ReadOnly, AccessRequest, Write }
 
 /// <summary>
 /// What one ACP tool call is, resolved in one place. ACP names a call three ways — a programmatic
@@ -163,8 +164,10 @@ public sealed record AcpToolIdentity(string ToolName, string Kind, string Title,
     public const string HubServerName = "hub-workspace";
 
     /// <summary>Whether a read-only turn may let the call run: Hub serves it — so Hub's own gate decides, and
-    /// refusing an access request here would leave no way to open a path the user named — or the kind only reads.</summary>
-    public bool AllowedWhileReadOnly => HubTool != AcpHubTool.None || Kind is "read" or "search" or "think" or "fetch";
+    /// refusing an access request here would leave no way to open a path the user named — or the kind only reads.
+    /// A write is neither.</summary>
+    public bool AllowedWhileReadOnly => HubTool is AcpHubTool.ReadOnly or AcpHubTool.AccessRequest
+                                        || Kind is "read" or "search" or "think" or "fetch";
 
     public static AcpToolIdentity Resolve(string? name, string? title, string? kind)
     {
@@ -176,7 +179,8 @@ public sealed record AcpToolIdentity(string ToolName, string Kind, string Title,
             string.IsNullOrWhiteSpace(title) ? "Agent action" : title.Trim(),
             hubTool is null ? AcpHubTool.None
             : WorkspaceExplorationFunctions.ReadOnlyToolNames.Contains(hubTool) ? AcpHubTool.ReadOnly
-            : AcpHubTool.AccessRequest);
+            : hubTool == ToolNames.FsRequestAccess ? AcpHubTool.AccessRequest
+            : AcpHubTool.Write);
     }
 
     /// <summary>
@@ -624,6 +628,9 @@ public static class AcpParsers
             // An access request reaches past the sandbox, so it asks in every mode — the card is the mechanism and
             // the grant it produces is the point.
             case AcpHubTool.AccessRequest:
+            // A write's real tier lives in ChatTools with the rest of the table; this arm is the fallback for a host
+            // that has no ladder to hand, and it asks rather than guessing low.
+            case AcpHubTool.Write:
                 return ToolRisk.SystemCommand;
         }
         switch (identity.Kind)

@@ -33,13 +33,16 @@ internal sealed class AcpWorkspaceMcp : IDisposable
     private sealed class Turn : IDisposable
     {
         private readonly CancellationTokenSource _stop;
+        public AcpTurnMode Mode { get; }
         public Func<WorkspaceToolScope?> Scope { get; }
         public Action? Activity { get; }
         public Action<string>? Diagnostic { get; }
         public CancellationToken Token { get; }
 
-        public Turn(Func<WorkspaceToolScope?> scope, Action? activity, Action<string>? diagnostic, CancellationToken token)
+        public Turn(AcpTurnMode mode, Func<WorkspaceToolScope?> scope, Action? activity, Action<string>? diagnostic,
+            CancellationToken token)
         {
+            Mode = mode;
             Scope = scope;
             Activity = activity;
             Diagnostic = diagnostic;
@@ -84,7 +87,7 @@ internal sealed class AcpWorkspaceMcp : IDisposable
         Action<string>? diagnostic, CancellationToken token)
     {
         EndTurn();
-        Volatile.Write(ref _active, mode == AcpTurnMode.Ask ? null : new Turn(scope, activity, diagnostic, token));
+        Volatile.Write(ref _active, mode == AcpTurnMode.Ask ? null : new Turn(mode, scope, activity, diagnostic, token));
     }
 
     public void EndTurn() => Interlocked.Exchange(ref _active, null)?.Dispose();
@@ -127,7 +130,9 @@ internal sealed class AcpWorkspaceMcp : IDisposable
                     instructions = "Explore a workspace with workspace_map, fs_list, fs_find and fs_grep before opening "
                                    + "files; the project/engine/toolchain, session and browser-tab lists read Hub's own "
                                    + "records. Those tools are read-only; fs_request_access asks the person to open one "
-                                   + "absolute path they named and changes no file. Do not guess paths.",
+                                   + "absolute path they named and changes no file. memory_write, send_to_session and the "
+                                   + "browser tools write, and run only in Agent mode, under Hub's approval cards. Do not "
+                                   + "guess paths.",
                 };
             case "ping":
                 return new { };
@@ -158,8 +163,14 @@ internal sealed class AcpWorkspaceMcp : IDisposable
             return Result("No active workspace scope for this MCP call.", true);
 
         var name = AcpParsers.TryString(args, "name");
-        var function = WorkspaceExplorationFunctions.Create(scope).FirstOrDefault(f => f.Name == name);
-        if (function is null) return Result("Unknown read-only workspace tool.", true);
+        // A read-only turn is offered the read-only tools and the access request; a write is not in its list, so a
+        // call to one is an unknown tool rather than a permission the mode waived.
+        var declarations = active.Mode == AcpTurnMode.Agent
+            ? WorkspaceExplorationFunctions.Create(scope)
+            : WorkspaceExplorationFunctions.ReadOnly(scope);
+        var function = declarations.FirstOrDefault(f => f.Name == name);
+        if (function is null)
+            return Result($"'{name}' is not one of the tools the {active.Mode} mode offers.", true);
         var arguments = new AIFunctionArguments();
         if (AcpParsers.TryObject(args, "arguments", out var input))
             foreach (var item in input.EnumerateObject()) arguments[item.Name] = item.Value.Clone();
