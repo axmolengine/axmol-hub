@@ -93,7 +93,8 @@ public sealed record AcpPermissionToolCall(
     string Title,
     string Kind,
     string? RawInputJson,
-    IReadOnlyList<string> Locations);
+    IReadOnlyList<string> Locations,
+    string? Name = null);
 
 public sealed record AcpPermissionRequest(
     string SessionId,
@@ -120,13 +121,87 @@ public sealed record AcpToolCallUpdate(
     string? Status,
     string? RawInputJson,
     string? OutputText,
-    bool IsStart);
+    bool IsStart,
+    string? Name = null,
+    string? WireFields = null)
+{
+    /// <summary>Whether the terminal status is a failure. Only a failure marks the row failed — a completed call
+    /// that carried no output is a different thing, and saying so is the difference between a report someone can
+    /// act on and one that sends them looking for a fault that is not there.</summary>
+    public bool Failed => Status?.Trim().ToLowerInvariant() is "failed" or "error" or "cancelled";
+
+    /// <summary>What the transcript says when the agent reported no output at all.</summary>
+    public string NoOutputText => Failed
+        ? "Failed (ACP agent did not report output)."
+        : "Completed (ACP agent did not report output).";
+}
 
 public sealed record AcpSessionUpdateEvent(
     string SessionId,
     string Kind,
     string? Text,
-    AcpToolCallUpdate? ToolCall);
+    AcpToolCallUpdate? ToolCall,
+    IReadOnlyList<AcpPlanEntry>? Plan = null,
+    string? ModeId = null);
+
+/// <summary>One step of an ACP <c>plan</c> update. The list is replaced whole on every update, never patched.</summary>
+public sealed record AcpPlanEntry(string Content, string Status);
+
+/// <summary>
+/// What one ACP tool call is, resolved in one place. ACP names a call three ways — a programmatic
+/// <c>name</c>, a human <c>title</c> and a coarse <c>kind</c> — and any of them may be missing, so no caller
+/// may grade a call from one field alone: the transcript's name, the Plan-mode gate and the risk ladder all read
+/// this record instead.
+/// </summary>
+public sealed record AcpToolIdentity(string ToolName, string Kind, string Title, bool IsHubReadOnlyTool)
+{
+    /// <summary>The MCP server name Hub advertises to the CLI.</summary>
+    public const string HubServerName = "hub-workspace";
+
+    /// <summary>Whether Plan mode may let the call run: Hub's own workspace tools, or a kind that only reads.</summary>
+    public bool ReadsOnly => IsHubReadOnlyTool || Kind is "read" or "search" or "think" or "fetch";
+
+    public static AcpToolIdentity Resolve(string? name, string? title, string? kind)
+    {
+        var normalizedKind = kind?.Trim().ToLowerInvariant() is { Length: > 0 } reported ? reported : "other";
+        var hubTool = HubWorkspaceToolOf(name) ?? HubWorkspaceToolOf(title);
+        return new AcpToolIdentity(
+            hubTool ?? ToolNameOf(normalizedKind),
+            normalizedKind,
+            string.IsNullOrWhiteSpace(title) ? "Agent action" : title.Trim(),
+            hubTool is not null);
+    }
+
+    /// <summary>
+    /// The workspace tool a namespaced CLI call refers to (<c>hub-workspace/fs_read</c>,
+    /// <c>mcp_hub-workspace_fs_read</c>, <c>mcp__hub-workspace__fs_read</c>), or null. A bare name is not
+    /// evidence: another server is free to expose a tool called <c>fs_read</c>, and Plan mode may not hand it the
+    /// trust this server earned.
+    /// </summary>
+    private static string? HubWorkspaceToolOf(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var at = value.IndexOf(HubServerName, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) return null;
+        var rest = value[(at + HubServerName.Length)..].TrimStart('_', '-', '/', '.', ':', ' ');
+        return WorkspaceExplorationFunctions.ReadOnlyToolNames.FirstOrDefault(tool =>
+            rest.Equals(tool, StringComparison.OrdinalIgnoreCase)
+            || (rest.Length > tool.Length && rest.StartsWith(tool, StringComparison.OrdinalIgnoreCase)
+                                        && rest[tool.Length] is '_' or '-' or '/' or '.' or ':' or ' '));
+    }
+
+    private static string ToolNameOf(string kind) => kind switch
+    {
+        "read" => ToolNames.FsRead,
+        "search" => ToolNames.FsGrep,
+        "edit" => ToolNames.FsWrite,
+        "delete" => ToolNames.FsDelete,
+        "move" => ToolNames.FsMove,
+        "execute" => ToolNames.RunCommand,
+        "fetch" => ToolNames.WebFetch,
+        _ => "acp_tool",
+    };
+}
 
 public sealed record AcpPromptResult(string StopReason);
 
@@ -354,46 +429,71 @@ public static class AcpParsers
                     ? ri.GetRawText()
                     : null;
                 var output = ExtractToolOutput(update);
+                // Kept so a terminal update with no output can say what the frame did carry. It is the one
+                // question a report of "the agent did not report output" cannot answer on its own.
+                var wireFields = string.Join(",", update.EnumerateObject().Select(property => property.Name));
                 return new AcpSessionUpdateEvent(
                     sessionId,
                     kind,
                     null,
-                    new AcpToolCallUpdate(callId, title, toolKind, status, rawInput, output, kind == "tool_call"));
+                    new AcpToolCallUpdate(callId, title, toolKind, status, rawInput, output, kind == "tool_call",
+                        TryString(update, "name"), wireFields));
             }
+
+            // A plan is how an agent in a planning mode delivers its answer; dropping it leaves the turn silent.
+            case "plan":
+                return new AcpSessionUpdateEvent(sessionId, kind, null, null, ParsePlanEntries(update));
+
+            case "current_mode_update":
+                return new AcpSessionUpdateEvent(sessionId, kind, null, null, ModeId: TryString(update, "currentModeId"));
 
             default:
                 return new AcpSessionUpdateEvent(sessionId, kind, null, null);
         }
     }
 
-    public static AcpPermissionRequest ParsePermissionRequest(JsonElement @params)
+    private static List<AcpPlanEntry> ParsePlanEntries(JsonElement update)
+    {
+        var entries = new List<AcpPlanEntry>();
+        if (!TryArray(update, "entries", out var raw)) return entries;
+        foreach (var entry in raw.EnumerateArray())
+        {
+            if (TryString(entry, "content") is not { Length: > 0 } content) continue;
+            entries.Add(new AcpPlanEntry(content, TryString(entry, "status") ?? "pending"));
+        }
+        return entries;
+    }
+
+    /// <summary>
+    /// A permission request is a <c>ToolCallUpdate</c>, so it may carry nothing but the id. Everything it omits is
+    /// read from the call the session already reported: grading a partial request on its own missing fields is how
+    /// a read-only tool ends up looking like an unknown command.
+    /// </summary>
+    public static AcpPermissionRequest ParsePermissionRequest(JsonElement @params,
+        IReadOnlyDictionary<string, AcpToolCallUpdate>? known = null)
     {
         var sessionId = TryString(@params, "sessionId") ?? "";
-        var toolCallId = "";
-        var title = "Agent action";
-        var kind = "other";
-        string? rawInput = null;
-        var locations = new List<string>();
+        TryObject(@params, "toolCall", out var tc);
+        var toolCallId = TryString(tc, "toolCallId") ?? Guid.NewGuid().ToString("N");
+        AcpToolCallUpdate? reported = null;
+        if (known is not null) known.TryGetValue(toolCallId, out reported);
 
-        if (TryObject(@params, "toolCall", out var tc))
+        var title = TryString(tc, "title") ?? reported?.Title ?? "Agent action";
+        var kind = TryString(tc, "kind") ?? reported?.Kind ?? "other";
+        var name = TryString(tc, "name") ?? reported?.Name;
+
+        string? rawInput = null;
+        if (tc.TryGetProperty("rawInput", out var ri) && ri.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+            rawInput = ri.GetRawText();
+
+        var locations = new List<string>();
+        if (TryArray(tc, "locations", out var locs))
         {
-            toolCallId = TryString(tc, "toolCallId") ?? Guid.NewGuid().ToString("N");
-            title = TryString(tc, "title") ?? title;
-            kind = TryString(tc, "kind") ?? kind;
-            if (tc.TryGetProperty("rawInput", out var ri) && ri.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
-                rawInput = ri.GetRawText();
-            if (TryArray(tc, "locations", out var locs))
+            foreach (var loc in locs.EnumerateArray())
             {
-                foreach (var loc in locs.EnumerateArray())
-                {
-                    var path = loc.ValueKind == JsonValueKind.String ? loc.GetString() : TryString(loc, "path");
-                    if (!string.IsNullOrWhiteSpace(path)) locations.Add(path);
-                }
+                var path = loc.ValueKind == JsonValueKind.String ? loc.GetString() : TryString(loc, "path");
+                if (!string.IsNullOrWhiteSpace(path)) locations.Add(path);
             }
-        }
-        else
-        {
-            toolCallId = Guid.NewGuid().ToString("N");
         }
 
         var options = new List<AcpPermissionOption>();
@@ -413,7 +513,7 @@ public static class AcpParsers
 
         return new AcpPermissionRequest(
             sessionId,
-            new AcpPermissionToolCall(toolCallId, title, kind, rawInput, locations),
+            new AcpPermissionToolCall(toolCallId, title, kind, rawInput, locations, name),
             options);
     }
 
@@ -508,8 +608,10 @@ public static class AcpParsers
         WorkspaceGuards? guards,
         IReadOnlyList<string>? trustedCommands = null)
     {
-        var kind = request.ToolCall.Kind.Trim().ToLowerInvariant();
-        switch (kind)
+        var identity = AcpToolIdentity.Resolve(request.ToolCall.Name, request.ToolCall.Title, request.ToolCall.Kind);
+        // Hub serves these itself, so their risk is known rather than guessed from a CLI's coarse label.
+        if (identity.IsHubReadOnlyTool) return ToolRisk.ReadOnly;
+        switch (identity.Kind)
         {
             case "read":
             case "search":
@@ -676,61 +778,46 @@ public static class AcpParsers
         return new AcpDirectoryGrantCandidate(normalizedDir, readOnly);
     }
 
+    /// <summary>
+    /// The text a <c>content</c> field carries, in every block shape ACP revisions use: a bare string, a
+    /// <c>{text}</c> object, or an array of blocks — including the ones that wrap a block one level down
+    /// (<c>{type:"content",content:{…}}</c>) and the ones whose text is elsewhere (<c>{type:"diff",path}</c>).
+    /// A <c>terminal</c> block names a terminal rather than carrying a result, so it contributes nothing.
+    /// </summary>
     private static string? ExtractContentText(JsonElement update)
     {
         if (!update.TryGetProperty("content", out var content)) return null;
         if (content.ValueKind == JsonValueKind.String) return content.GetString();
-        if (content.ValueKind == JsonValueKind.Object)
-            return TryString(content, "text");
-        if (content.ValueKind == JsonValueKind.Array)
+        if (content.ValueKind == JsonValueKind.Object) return TryString(content, "text");
+        if (content.ValueKind != JsonValueKind.Array) return null;
+
+        var parts = new List<string>();
+        foreach (var block in content.EnumerateArray())
         {
-            var parts = new List<string>();
-            foreach (var item in content.EnumerateArray())
+            if (block.ValueKind == JsonValueKind.String)
             {
-                if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } s)
-                    parts.Add(s);
-                else if (TryString(item, "text") is { Length: > 0 } t)
-                    parts.Add(t);
+                if (block.GetString() is { Length: > 0 } bare) parts.Add(bare);
+                continue;
             }
-            return parts.Count > 0 ? string.Concat(parts) : null;
+            if (block.ValueKind != JsonValueKind.Object) continue;
+            var text = TryString(block, "type") switch
+            {
+                "content" when TryObject(block, "content", out var inner) => TryString(inner, "text"),
+                "diff" when TryString(block, "path") is { } path => $"Updated {path}",
+                _ => TryString(block, "text"),
+            };
+            if (text is { Length: > 0 }) parts.Add(text);
         }
-        return null;
+        return parts.Count > 0 ? string.Join("\n", parts) : null;
     }
 
+    /// <summary>A tool result: its content blocks first, then the raw output a CLI may report instead.</summary>
     private static string? ExtractToolOutput(JsonElement update)
     {
-        if (update.TryGetProperty("content", out var content))
-        {
-            if (content.ValueKind == JsonValueKind.String && content.GetString() is { Length: > 0 } direct) return direct;
-            if (content.ValueKind == JsonValueKind.Object && TryString(content, "text") is { Length: > 0 } objectText)
-                return objectText;
-            if (content.ValueKind == JsonValueKind.Array)
-            {
-                var lines = new List<string>();
-                foreach (var item in content.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } part)
-                    {
-                        lines.Add(part);
-                        continue;
-                    }
-                    if (item.ValueKind != JsonValueKind.Object) continue;
-                    var type = TryString(item, "type");
-                    if (type == "content" && TryObject(item, "content", out var inner) && TryString(inner, "text") is { } text)
-                        lines.Add(text);
-                    else if (type == "diff" && TryString(item, "path") is { } path)
-                        lines.Add($"Updated {path}");
-                    else if (TryString(item, "text") is { } plain)
-                        lines.Add(plain);
-                }
-                if (lines.Count > 0) return string.Join("\n", lines);
-            }
-        }
-
-        if (update.TryGetProperty("rawOutput", out var raw) && raw.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
-            return raw.ValueKind == JsonValueKind.String ? raw.GetString() : raw.GetRawText();
-
-        return null;
+        if (ExtractContentText(update) is { Length: > 0 } content) return content;
+        if (!update.TryGetProperty("rawOutput", out var raw) || raw.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return null;
+        return raw.ValueKind == JsonValueKind.String ? raw.GetString() : raw.GetRawText();
     }
 
     internal static bool TryObject(JsonElement parent, string name, out JsonElement value)

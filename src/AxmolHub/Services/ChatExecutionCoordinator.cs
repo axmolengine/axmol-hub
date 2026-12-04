@@ -3325,6 +3325,15 @@ internal sealed partial class ChatExecutionCoordinator
             // and because the sentence below used to attribute it to the model.
             if (askedNames.Count > 0)
                 return (RunResult.Incomplete, "ChatUndeclaredTool", true, $" ({string.Join("+", askedNames)})");
+            // An external ACP agent runs its own loop, so a silent turn is its ending, not an endpoint fault. Said
+            // apart, because "the server returned nothing, try again" sends the person to the wrong place: the
+            // failed calls above are the thing to look at.
+            if (string.Equals(request.Value.Provider.Protocol, ModelProtocols.Acp, StringComparison.Ordinal))
+            {
+                var stop = ended is { Length: > 0 } stopToken ? $"stopReason: {stopToken}" : "no stop reason";
+                var failures = run.FailedToolCalls > 0 ? $", {run.FailedToolCalls} failed tool call(s)" : "";
+                return (RunResult.Incomplete, "ChatAcpNoAnswer", true, $" ({stop}{failures})");
+            }
             return (RunResult.Incomplete, thoughtOnly ? "ChatReasoningOnly" : "ChatNoResponse", true,
                 ended is { Length: > 0 } closed ? $" (finish_reason: {closed})" : null);
         }

@@ -22,5 +22,14 @@ internal static class WorkspaceExplorationFunctions
         ];
     }
 
+    /// <summary>
+    /// The names above, for the callers that grade a call by what it is rather than by what a CLI labelled it:
+    /// the ACP Plan-mode gate and the transcript's tool naming both read this one set. A tool Hub serves itself
+    /// is read-only by construction, so a CLI's coarse <c>kind</c> cannot make it look like a system command.
+    /// </summary>
+    public static IReadOnlySet<string> ReadOnlyToolNames { get; } = Create(WorkspaceToolScope.Empty)
+        .Select(function => function.Name)
+        .ToHashSet(StringComparer.Ordinal);
+
     private static AIFunctionFactoryOptions Options(string name) => new() { Name = name };
 }

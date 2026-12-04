@@ -754,6 +754,7 @@
   "ChatRetryPartial": "The response failed after output was delivered; it was not replayed to avoid duplicates.",
   "ChatRetryResultFormat": "Retried {0} times, waited {1}s. {2}",
   "ChatNoResponse": "The endpoint returned nothing at all, and no finish reason — usually a transient server fault or a connection closed early. Retrying is the first thing to try.",
+  "ChatAcpNoAnswer": "The external ACP agent ended this turn without an answer of its own: the CLI stopped with no message to show. Read the failed tool calls above, then retry, or switch modes.",
   "ChatReasoningOnly": "The model returned reasoning but no answer. You can retry.",
   "ChatUndeclaredTool": "The model asked for a tool this request never declared, so nothing ran. Retry, or switch that capability on in settings.",
   "ChatResponseTruncated": "The response reached the model's output limit and may be incomplete. Continue to ask the model to pick up here.",

@@ -201,9 +201,8 @@ internal static class AcpChecks
         var chunks = new StringBuilder();
         string? boundSession = null;
         string? finishReason = null;
-        var startedTools = new List<string>();
-        var completedTools = new List<string>();
-        string? completedOutput = null;
+        var startedTools = new Dictionary<string, string>(StringComparer.Ordinal);
+        var completedTools = new Dictionary<string, AcpToolCallUpdate>(StringComparer.Ordinal);
         var observedWrites = new List<AcpFileWriteObservation>();
         var permissionPrompted = false;
 
@@ -212,12 +211,19 @@ internal static class AcpChecks
             OnReasoning = t => thoughts.Append(t),
             OnSessionBound = sid => boundSession = sid,
             OnFinishReason = r => finishReason = r,
-            OnToolStarted = tc => { startedTools.Add(tc.ToolCallId); return Task.CompletedTask; },
-            OnToolCompleted = tc => { completedTools.Add(tc.ToolCallId); completedOutput = tc.OutputText; return Task.CompletedTask; },
+            OnToolStarted = tc =>
+            {
+                startedTools[tc.ToolCallId] = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind).ToolName;
+                return Task.CompletedTask;
+            },
+            OnToolCompleted = tc => { completedTools[tc.ToolCallId] = tc; return Task.CompletedTask; },
             OnFileWritten = obs => observedWrites.Add(obs),
             OnPermissionRequested = (req, _) =>
             {
-                if (req.ToolCall.Kind != "read" && req.ToolCall.Kind != "search") permissionPrompted = true;
+                // What a card would have been shown for. A read-only identity is allowed without asking, so a
+                // Plan turn that reaches a card at all is the failure this flag reports.
+                if (!AcpToolIdentity.Resolve(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.Kind).ReadsOnly)
+                    permissionPrompted = true;
                 return Task.FromResult(AcpParsers.SelectOption(req.Options, approved: true, alwaysAllow: false));
             },
         };
@@ -266,8 +272,17 @@ internal static class AcpChecks
             throw new Exception($"Unexpected finish reason: '{finishReason}'.");
         if (!permissionPrompted)
             throw new Exception("Expected session/request_permission to be invoked.");
-        if (!startedTools.Contains("call-1") || !completedTools.Contains("call-1") || completedOutput != "ok")
+        if (!startedTools.ContainsKey("call-1") || completedTools.GetValueOrDefault("call-1")?.OutputText != "ok")
             throw new Exception("Expected the completed ACP tool call to receive output supplied in a later update.");
+        // The programmatic name decides the transcript's tool, and rawOutput alone is a result, not a failure.
+        if (startedTools.GetValueOrDefault("call-raw") != ToolNames.FsRead)
+            throw new Exception($"A namespaced Hub tool must be named by identity, got '{startedTools.GetValueOrDefault("call-raw")}'.");
+        if (completedTools.GetValueOrDefault("call-raw")?.OutputText is not { } rawOutput
+            || !rawOutput.Contains("raw-result", StringComparison.Ordinal))
+            throw new Exception("A tool result reported only as rawOutput must reach the transcript.");
+        if (completedTools.GetValueOrDefault("call-empty") is not { Failed: false, OutputText: null } empty
+            || !empty.NoOutputText.StartsWith("Completed", StringComparison.Ordinal))
+            throw new Exception("A completed call with no output must stay completed rather than becoming a failure.");
 
         var writtenFile = Path.Combine(workspaceDir, "hello.txt");
         if (!File.Exists(writtenFile))
@@ -281,6 +296,16 @@ internal static class AcpChecks
         if (ChatChangeStore.IdFromResult(observedWrites[0].Result) is null)
             throw new Exception($"Expected Change ID in write result for Changes/Undo tracking: {observedWrites[0].Result}");
         Console.WriteLine("PASS: ACP Plan-to-Agent transition, streaming, approval, and fs proxy (LF + ChangeStore + sandbox refusal).");
+
+        // A planning agent can answer with plan updates alone; the checklist is the reply, not a dropped frame.
+        chunks.Clear();
+        await foreach (var text in runner.RunPooledTurnAsync(testProvider, workspaceDir, planSession, "default",
+                           "plan update only", [], scope, new AcpTurnCallbacks(), AcpTurnMode.Plan, mcpLaunch: mcpLaunch))
+            chunks.Append(text);
+        if (PlanTaskParser.Parse(chunks.ToString()).Count != 2
+            || !chunks.ToString().Contains("- [x] Inspect layout/Inspector.cs", StringComparison.Ordinal))
+            throw new Exception($"A plan-only ACP turn must surface its checklist as the reply, got: '{chunks}'.");
+        Console.WriteLine("PASS: ACP plan updates, raw tool output, and identity-based tool naming.");
 
         var fallbackProvider = new ModelProvider
         {
@@ -594,6 +619,23 @@ internal static class AcpChecks
                         }, ct);
                         return new { stopReason = "end_turn" };
                     }
+                    if (promptText.Contains("plan update only", StringComparison.Ordinal))
+                    {
+                        await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
+                        {
+                            sessionId = sid,
+                            update = new
+                            {
+                                sessionUpdate = "plan",
+                                entries = new object[]
+                                {
+                                    new { content = "Inspect layout/Inspector.cs", priority = "high", status = "completed" },
+                                    new { content = "Widen the inspector", priority = "medium", status = "pending" },
+                                },
+                            },
+                        }, ct).ConfigureAwait(false);
+                        return new { stopReason = "end_turn" };
+                    }
                     var isPlan = promptText.Contains("propose the edit", StringComparison.Ordinal);
                     var isAsk = promptText.Contains("ask question", StringComparison.Ordinal);
                     var nativeMode = sessionModes.GetValueOrDefault(sid, "normal");
@@ -613,17 +655,25 @@ internal static class AcpChecks
                             throw new AcpRpcException(-32000, "Workspace overview or project instructions missing in Plan, or overview leaked into Ask.");
                         if (isPlan)
                         {
-                            // The normal ACP read/search classification must still work before MCP invocation.
-                            foreach (var kind in new[] { "search", "other" })
+                            // Hub's own workspace tools are read-only by construction, whatever coarse kind the
+                            // CLI labels them with; a tool from another server is not, and Plan still refuses it.
+                            foreach (var (title, kind, expected) in new[]
+                                     {
+                                         ("hub-workspace fs_find", "search", "allow"),
+                                         ("hub-workspace fs_find", "other", "allow"),
+                                         ("mcp_hub-workspace_memory_read", "other", "allow"),
+                                         ("some-other-server fs_read", "other", "deny"),
+                                     })
                             {
                                 var permission = await conn.SendRequestAsync(AcpProtocol.MethodSessionRequestPermission, new
                                 {
                                     sessionId = sid,
-                                    toolCall = new { toolCallId = "mcp-perm-" + kind, title = "hub-workspace fs_find", kind },
+                                    toolCall = new { toolCallId = "mcp-perm-" + kind + "-" + title, title, kind },
                                     options = new[] { new { optionId = "allow", kind = "allow_once" }, new { optionId = "deny", kind = "reject_once" } },
                                 }, ct);
-                                if (AcpParsers.TryString(permission.GetProperty("outcome"), "optionId") != (kind == "search" ? "allow" : "deny"))
-                                    throw new AcpRpcException(-32000, "Plan permission did not preserve read-only tool classification.");
+                                if (AcpParsers.TryString(permission.GetProperty("outcome"), "optionId") != expected)
+                                    throw new AcpRpcException(-32000,
+                                        $"Plan permission graded '{title}' ({kind}) as {(expected == "allow" ? "deny" : "allow")}.");
                             }
                         }
                         await CheckWorkspaceMcpAsync(server, isAsk, ct).ConfigureAwait(false);
@@ -639,6 +689,15 @@ internal static class AcpChecks
                         }, ct).ConfigureAwait(false);
                         if (AcpParsers.TryString(askPerm.GetProperty("outcome"), "outcome") != "cancelled")
                             throw new AcpRpcException(-32000, "Ask mode must cancel rather than pick reject_always.");
+                        // Native Ask grants the web pair; an ACP `fetch` is the same reading and must not be refused.
+                        var webPerm = await conn.SendRequestAsync(AcpProtocol.MethodSessionRequestPermission, new
+                        {
+                            sessionId = sid,
+                            toolCall = new { toolCallId = "call-ask-fetch", title = "Fetch example.com", kind = "fetch" },
+                            options = new[] { new { optionId = "opt-allow", name = "Allow once", kind = "allow_once" } },
+                        }, ct).ConfigureAwait(false);
+                        if (AcpParsers.TryString(webPerm.GetProperty("outcome"), "optionId") != "opt-allow")
+                            throw new AcpRpcException(-32000, "Ask mode refused a read-only web fetch.");
                         try
                         {
                             await conn.SendRequestAsync(AcpProtocol.MethodFsReadTextFile, new { path = "hello.txt" }, ct);
@@ -772,6 +831,55 @@ internal static class AcpChecks
                     {
                         sessionId = sid,
                         update = new { sessionUpdate = "tool_call_update", toolCallId = "call-1", rawOutput = "ok" },
+                    }, ct).ConfigureAwait(false);
+
+                    // A result reported only as rawOutput, and one that ends completed carrying no content at all.
+                    await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
+                    {
+                        sessionId = sid,
+                        update = new
+                        {
+                            sessionUpdate = "tool_call",
+                            toolCallId = "call-raw",
+                            title = "Read Inspector.cs",
+                            name = "mcp_hub-workspace_fs_read",
+                            kind = "other",
+                            status = "in_progress",
+                        },
+                    }, ct).ConfigureAwait(false);
+                    await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
+                    {
+                        sessionId = sid,
+                        update = new
+                        {
+                            sessionUpdate = "tool_call_update",
+                            toolCallId = "call-raw",
+                            status = "completed",
+                            rawOutput = new { result = "raw-result" },
+                        },
+                    }, ct).ConfigureAwait(false);
+                    await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
+                    {
+                        sessionId = sid,
+                        update = new
+                        {
+                            sessionUpdate = "tool_call",
+                            toolCallId = "call-empty",
+                            title = "Search with no matches",
+                            kind = "search",
+                            status = "in_progress",
+                        },
+                    }, ct).ConfigureAwait(false);
+                    await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
+                    {
+                        sessionId = sid,
+                        update = new
+                        {
+                            sessionUpdate = "tool_call_update",
+                            toolCallId = "call-empty",
+                            status = "completed",
+                            content = Array.Empty<object>(),
+                        },
                     }, ct).ConfigureAwait(false);
 
                     await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new

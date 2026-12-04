@@ -933,6 +933,15 @@ internal sealed class ConversationRun : IDisposable
     /// <summary>Counts completed calls for the live activity indicator, without keeping a duplicate audit trail.</summary>
     internal void RecordToolCompletion() => Interlocked.Increment(ref _completedToolCalls);
 
+    private int _failedToolCalls;
+
+    /// <summary>A call that ended in failure. Counted apart from completions because a turn that ends with no
+    /// answer of its own and three failed calls is not the same silence as one that never acted, and the sentence
+    /// the person reads has to be able to say which.</summary>
+    internal void NoteToolFailure() => Interlocked.Increment(ref _failedToolCalls);
+
+    internal int FailedToolCalls => Volatile.Read(ref _failedToolCalls);
+
     /// <summary>How many other sessions this run has started answering. Counted on the run, not on the pair of
     /// sessions, because the loop that has to stop is one assistant waking others — and a run that survives its
     /// own tool calls keeps the count it accumulated.</summary>

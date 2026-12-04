@@ -222,7 +222,7 @@ internal sealed partial class ChatExecutionCoordinator
             {
                 run.Touch();
                 run.NoteToolCall();
-                var toolName = MapAcpToolName(tc.Kind, tc.Title);
+                var toolName = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind).ToolName;
                 recordedCalls[tc.ToolCallId] = toolName;
                 run.BeginTool(tc.ToolCallId, toolName);
                 var said = run.LiveText;
@@ -244,9 +244,15 @@ internal sealed partial class ChatExecutionCoordinator
             },
             OnToolCompleted = async tc =>
             {
-                var failed = tc.Status?.Trim().ToLowerInvariant() is "failed" or "error" or "cancelled";
+                var failed = tc.Failed;
+                // What the frame carried is the one thing a report of "the agent did not report output"
+                // cannot answer on its own, so the ending is written down before it is interpreted.
+                var identity = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind);
+                Audit(run.ConversationId,
+                    $"ACP tool {identity.ToolName} · status={tc.Status ?? "none"} · kind={identity.Kind} · "
+                    + $"title=\"{identity.Title}\" · fields={tc.WireFields ?? "-"}");
                 var resultText = string.IsNullOrWhiteSpace(tc.OutputText)
-                    ? (failed ? "Failed (ACP agent did not report output)." : "Completed (ACP agent did not report output).")
+                    ? tc.NoOutputText
                     : ToolResultCap.ApplyTokenBudget(tc.OutputText!, 12000);
                 if (!completedCalls.TryAdd(tc.ToolCallId, 0))
                 {
@@ -265,10 +271,11 @@ internal sealed partial class ChatExecutionCoordinator
                     return;
                 }
                 var elapsed = run.EndTool(tc.ToolCallId);
-                var toolName = recordedCalls.GetValueOrDefault(tc.ToolCallId) ?? MapAcpToolName(tc.Kind, tc.Title);
+                var toolName = recordedCalls.GetValueOrDefault(tc.ToolCallId) ?? identity.ToolName;
                 var resultTurn = ChatTurn.FunctionResult(tc.ToolCallId, resultText, failed,
                     facts: elapsed is { } span ? new ToolRunFacts(null, span) : null);
                 run.RecordToolCompletion();
+                if (failed) run.NoteToolFailure();
                 await ApplyOnUiAsync(() =>
                 {
                     Sessions.Registry.TryUpdate(run.ConversationId, opened =>
@@ -307,7 +314,8 @@ internal sealed partial class ChatExecutionCoordinator
             },
             OnPermissionRequested = async (permReq, ct) =>
             {
-                var toolName = MapAcpToolName(permReq.ToolCall.Kind, permReq.ToolCall.Title);
+                var toolName = AcpToolIdentity.Resolve(permReq.ToolCall.Name, permReq.ToolCall.Title,
+                    permReq.ToolCall.Kind).ToolName;
                 var normalizedCommandArgs = string.Equals(permReq.ToolCall.Kind, "execute", StringComparison.OrdinalIgnoreCase)
                     ? AcpParsers.ExtractCommandInput(permReq.ToolCall).NormalizedArgsJson
                     : null;
@@ -397,6 +405,35 @@ internal sealed partial class ChatExecutionCoordinator
                     run.EndTool("acp-perm-" + callId);
                 }
             },
+            OnPermissionRefused = async (refused, identity, mode) =>
+            {
+                // Hub's own mode decided, not the person. The card says so, because the CLI's report of this
+                // decision is "user denied permission" — a sentence about someone who never saw it.
+                var callId = refused.ToolCall.ToolCallId;
+                var preview = $"Refused by Hub {mode} mode (kind: {identity.Kind}).\n" + FormatAcpPermissionPreview(refused);
+                Audit(run.ConversationId, $"Refused by Hub {mode} mode (acp) {identity.ToolName} · kind={identity.Kind}");
+                await ApplyOnUiAsync(() =>
+                {
+                    Sessions.Registry.TryUpdate(run.ConversationId, opened =>
+                    {
+                        var idx = opened.IndexOfToolCall(callId);
+                        if (idx < 0)
+                        {
+                            opened.Append(ChatTurn.FunctionCall(callId, identity.ToolName,
+                                BuildAcpToolArgsJson(refused.ToolCall.Title, refused.ToolCall.RawInputJson)));
+                            idx = opened.IndexOfToolCall(callId);
+                        }
+                        if (idx < 0) return;
+                        opened.Messages[idx] = opened.Messages[idx] with
+                        {
+                            ApprovalState = ChatApprovalStates.Denied,
+                            ApprovalPreview = preview,
+                        };
+                        opened.MarkEngaged();
+                    });
+                    Changed?.Invoke();
+                }).ConfigureAwait(false);
+            },
         };
 
         WorkspaceToolScope LiveWorkspace()
@@ -484,21 +521,6 @@ internal sealed partial class ChatExecutionCoordinator
         }
 
         return (sb.ToString(), images, handoff);
-    }
-
-    private static string MapAcpToolName(string? kind, string? title)
-    {
-        return kind?.Trim().ToLowerInvariant() switch
-        {
-            "read" => ToolNames.FsRead,
-            "search" => ToolNames.FsGrep,
-            "edit" => ToolNames.FsWrite,
-            "delete" => ToolNames.FsDelete,
-            "move" => ToolNames.FsMove,
-            "execute" => ToolNames.RunCommand,
-            "fetch" => "web_fetch",
-            _ => !string.IsNullOrWhiteSpace(title) ? "acp:" + title.Trim() : "acp_tool",
-        };
     }
 
     private static string BuildAcpToolArgsJson(string? title, string? rawInputJson)

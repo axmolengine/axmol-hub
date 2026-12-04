@@ -74,7 +74,7 @@ internal sealed class AcpWorkspaceMcp : IDisposable
 
     public object Definition(AcpMcpLaunch launch) => new
     {
-        name = "hub-workspace",
+        name = AcpToolIdentity.HubServerName,
         command = launch.Command,
         args = launch.Arguments.Concat([RelayOption, _pipeName]).ToArray(),
         env = Array.Empty<object>(),
@@ -123,7 +123,7 @@ internal sealed class AcpWorkspaceMcp : IDisposable
                 {
                     protocolVersion = requested is "2024-11-05" or "2025-03-26" or "2025-06-18" or "2025-11-25" ? requested : "2024-11-05",
                     capabilities = new { tools = new { } },
-                    serverInfo = new { name = "hub-workspace", version = "1.0.0" },
+                    serverInfo = new { name = AcpToolIdentity.HubServerName, version = "1.0.0" },
                     instructions = "Explore a workspace with workspace_map, fs_list, fs_find and fs_grep before opening files. These tools are read-only; do not guess paths.",
                 };
             case "ping":

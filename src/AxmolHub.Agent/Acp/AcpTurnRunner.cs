@@ -16,6 +16,14 @@ public sealed class AcpTurnCallbacks
     public Func<AcpToolCallUpdate, Task>? OnToolStarted { get; init; }
     public Func<AcpToolCallUpdate, Task>? OnToolCompleted { get; init; }
     public Func<AcpPermissionRequest, CancellationToken, Task<AcpPermissionOutcome>>? OnPermissionRequested { get; init; }
+
+    /// <summary>
+    /// A request Hub's own mode gate refused before any card could be shown. It exists so the refusal is
+    /// recorded where the person looks — a silent deny under a read-only mode reads as the CLI's own "user
+    /// denied permission", which no one can act on.
+    /// </summary>
+    public Func<AcpPermissionRequest, AcpToolIdentity, AcpTurnMode, Task>? OnPermissionRefused { get; init; }
+
     public Action<AcpFileWriteObservation>? OnFileWritten { get; init; }
 }
 
@@ -286,7 +294,8 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
             }
         }
 
-        if (session.Mode is { } selector)
+        var modeSelector = session.Mode;
+        if (modeSelector is { } selector)
         {
             var planning = turnMode.IsPlanning();
             var value = planning ? selector.PlanId : selector.RestoreAfterPlan ? selector.AgentId : null;
@@ -315,6 +324,10 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
             SingleWriter = false,
         });
         var toolStates = new Dictionary<string, AcpToolCallUpdate>(StringComparer.Ordinal);
+        // A planning agent can deliver its whole answer as a `plan` update and no prose at all. Both are read
+        // here, where the turn's text is assembled, so the checklist is a reply rather than a dropped frame.
+        IReadOnlyList<AcpPlanEntry>? plan = null;
+        var saidText = 0;
         var fsBridge = workspaceProvider is not null
             ? new AcpWorkspaceFileBridge(workspaceProvider, callbacks.OnFileWritten)
             : workspace is not null
@@ -334,7 +347,10 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
             {
                 case "agent_message_chunk":
                     if (update.Text is { Length: > 0 } chunk)
+                    {
+                        Interlocked.Exchange(ref saidText, 1);
                         channel.Writer.TryWrite(chunk);
+                    }
                     break;
 
                 case "agent_thought_chunk":
@@ -350,6 +366,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                         tc = tc with
                         {
                             Title = tc.Title ?? previous.Title,
+                            Name = tc.Name ?? previous.Name,
                             Kind = tc.Kind ?? previous.Kind,
                             Status = tc.Status ?? previous.Status,
                             RawInputJson = tc.RawInputJson ?? previous.RawInputJson,
@@ -369,6 +386,24 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                             await onComplete(tc).ConfigureAwait(false);
                     }
                     break;
+
+                // A plan is how an agent in a planning mode delivers its answer; the last one sent is the whole
+                // checklist, so it replaces the previous rather than adding to it.
+                case "plan":
+                    if (update.Plan is { Count: > 0 } reportedPlan)
+                        plan = reportedPlan;
+                    break;
+
+                case "current_mode_update":
+                    // The other half of "Hub's mode was not conveyed": the agent says which mode it is in, so a
+                    // disagreement becomes a line in the log instead of a mood the user has to guess at.
+                    if (update.ModeId is { Length: > 0 } reported
+                        && modeSelector is { } expected
+                        && reported != (turnMode.IsPlanning() ? expected.PlanId : expected.AgentId))
+                        callbacks.OnDiagnostic?.Invoke(
+                            $"ACP mode reported as '{reported}' while Hub requested "
+                            + $"'{(turnMode.IsPlanning() ? expected.PlanId : expected.AgentId)}'.");
+                    break;
             }
         };
 
@@ -383,10 +418,14 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
             {
                 case AcpProtocol.MethodSessionRequestPermission:
                 {
-                    var req = AcpParsers.ParsePermissionRequest(@params);
-                    if (!turnMode.AllowsPermission(req.ToolCall.Kind))
+                    var req = AcpParsers.ParsePermissionRequest(@params, toolStates);
+                    var identity = AcpToolIdentity.Resolve(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.Kind);
+                    if (!turnMode.AllowsPermission(identity))
                     {
-                        callbacks.OnDiagnostic?.Invoke($"ACP permission refused by Hub {turnMode} mode ({req.ToolCall.Kind}).");
+                        // Refused by Hub's own mode, not by the person. Recorded where they will see it, or the
+                        // CLI's "user denied permission" is the only account of a decision nobody made.
+                        if (callbacks.OnPermissionRefused is { } refused)
+                            await refused(req, identity, turnMode).ConfigureAwait(false);
                         var rejectOnce = req.Options.FirstOrDefault(o =>
                             string.Equals(o.Kind, "reject_once", StringComparison.OrdinalIgnoreCase)
                             || string.Equals(o.Kind, "reject", StringComparison.OrdinalIgnoreCase));
@@ -462,6 +501,8 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 }, cancellationToken).ConfigureAwait(false);
                 var stopReason = AcpParsers.TryString(resultJson, "stopReason") ?? "end_turn";
                 callbacks.OnFinishReason?.Invoke(stopReason);
+                if (Volatile.Read(ref saidText) == 0 && plan is { Count: > 0 } entries)
+                    channel.Writer.TryWrite(PlanChecklist(entries));
                 channel.Writer.TryComplete();
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -491,4 +532,10 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
             }
         }
     }
+
+    /// <summary>An ACP plan checklist in Hub's plan format, so the plan card and its tasks read the same as a
+    /// plan the model wrote out itself.</summary>
+    private static string PlanChecklist(IReadOnlyList<AcpPlanEntry> entries)
+        => "## Implementation tasks\n" + string.Join("\n", entries.Select(entry =>
+            $"- [{(string.Equals(entry.Status, "completed", StringComparison.OrdinalIgnoreCase) ? "x" : " ")}] {entry.Content}"));
 }
