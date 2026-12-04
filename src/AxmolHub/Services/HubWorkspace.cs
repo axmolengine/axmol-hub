@@ -79,12 +79,11 @@ public sealed partial class HubWorkspace : IDisposable
     private bool _androidRunPending;
     public string? AndroidRunProjectPath { get; private set; }
     public string? AndroidRunStateKey { get; private set; }
-    public event Action? AndroidRunStateChanged;
 
     private TaskQueue.Item? _activeBuildTask;
-    private bool _buildingCancelling;
+    private (bool Busy, bool BuildCancelling) _reportedTaskActionState;
     public string? BuildingProjectPath { get; private set; }
-    public event Action? BuildStateChanged;
+    public event Action? ProjectActionStateChanged;
 
     public bool IsProjectBuilding(ProjectEntry project)
         => PathEquals(BuildingProjectPath, project.Path);
@@ -96,25 +95,25 @@ public sealed partial class HubWorkspace : IDisposable
     {
         _activeBuildTask = task;
         BuildingProjectPath = projectPath;
-        _buildingCancelling = task is { IsCancelling: true };
-        if (Dispatcher.UIThread.CheckAccess()) BuildStateChanged?.Invoke();
-        else Dispatcher.UIThread.Post(() => BuildStateChanged?.Invoke());
+        UpdateProjectActionState(force: true);
     }
 
-    private void OnTaskQueueChanged()
+    private void OnTaskQueueChanged() => UpdateProjectActionState();
+
+    private void UpdateProjectActionState(bool force = false)
     {
-        var cancelling = _activeBuildTask is { IsCancelling: true };
-        if (cancelling == _buildingCancelling) return;
-        _buildingCancelling = cancelling;
-        if (Dispatcher.UIThread.CheckAccess()) BuildStateChanged?.Invoke();
-        else Dispatcher.UIThread.Post(() => BuildStateChanged?.Invoke());
+        var state = (IsBusy, _activeBuildTask is { IsCancelling: true });
+        if (!force && state == _reportedTaskActionState) return;
+        _reportedTaskActionState = state;
+        if (Dispatcher.UIThread.CheckAccess()) ProjectActionStateChanged?.Invoke();
+        else Dispatcher.UIThread.Post(() => ProjectActionStateChanged?.Invoke());
     }
 
     private void SetAndroidRunState(string? projectPath, string? stateKey)
     {
         AndroidRunProjectPath = projectPath;
         AndroidRunStateKey = stateKey;
-        AndroidRunStateChanged?.Invoke();
+        UpdateProjectActionState(force: true);
     }
 
     private void ShowAndroidRunOutcome(string text, long owner, bool failed)
@@ -1481,6 +1480,8 @@ public sealed partial class HubWorkspace : IDisposable
         }, retryable: chosen.Cleanup is null);
     }
 
+    internal static bool RunsOutsideWorkspaceGate(string family) => family is "windows" or "wasm";
+
     /// <summary>
     /// Launch the app. This is neither a task nor an operation: no row, no gate, nothing to cancel, no exit
     /// code to report. The ruling was 「Hub 不做调试器」 — Hub starts the artifact and lets go — so an app left
@@ -1516,7 +1517,7 @@ public sealed partial class HubWorkspace : IDisposable
             var engine = RequiredEngine(project);
             string? androidSerial = null;
             string? androidDeviceName = null;
-            if (family is "windows" or "wasm")
+            if (RunsOutsideWorkspaceGate(family))
             {
                 var title = HubStrings.Get("Run project") + " · " + project.Name;
                 launchToken = BeginTaskStatus(title);

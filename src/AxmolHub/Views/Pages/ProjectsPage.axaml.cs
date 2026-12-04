@@ -15,26 +15,22 @@ public sealed record ProjectListItem(ProjectEntry Project, bool IsPreviewRunning
     private string? _runStateKey;
     private bool _isBuilding;
     private bool _isBuildCancelling;
+    private bool _workspaceBusy;
     public bool IsRunBusy => _runStateKey is not null;
-    public bool CanRun => !IsRunBusy;
+    public bool CanRun => IsPreviewRunning || !IsRunBusy && !_isBuilding
+        && (!_workspaceBusy || HubWorkspace.RunsOutsideWorkspaceGate(BuildTargets.Get(Project.Platform).Family));
     public bool IsBuilding => _isBuilding;
-    public bool CanBuildAction => !_isBuildCancelling;
+    public bool CanBuildAction => _isBuilding ? !_isBuildCancelling : !_workspaceBusy;
     public string BuildCaption => HubStrings.Get(_isBuilding ? "Cancel" : "Build");
 
-    public void SetRunState(string? key)
+    public void SetActionState(string? runStateKey, bool isBuilding, bool isBuildCancelling, bool workspaceBusy)
     {
-        if (_runStateKey == key) return;
-        _runStateKey = key;
-        foreach (var property in new[] { nameof(RunCaption), nameof(IsRunBusy), nameof(CanRun) })
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
-    }
-
-    public void SetBuildState(bool isBuilding, bool isCancelling)
-    {
-        if (_isBuilding == isBuilding && _isBuildCancelling == isCancelling) return;
-        _isBuilding = isBuilding;
-        _isBuildCancelling = isCancelling;
-        foreach (var property in new[] { nameof(IsBuilding), nameof(CanBuildAction), nameof(BuildCaption) })
+        if ((_runStateKey, _isBuilding, _isBuildCancelling, _workspaceBusy)
+            == (runStateKey, isBuilding, isBuildCancelling, workspaceBusy)) return;
+        (_runStateKey, _isBuilding, _isBuildCancelling, _workspaceBusy) =
+            (runStateKey, isBuilding, isBuildCancelling, workspaceBusy);
+        foreach (var property in new[] { nameof(RunCaption), nameof(IsRunBusy), nameof(CanRun),
+                     nameof(IsBuilding), nameof(CanBuildAction), nameof(BuildCaption) })
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
     }
 
@@ -90,8 +86,7 @@ public partial class ProjectsPage : UserControl
         _workspace = workspace;
         InitializeComponent();
         _workspace.Changed += Reload;
-        _workspace.AndroidRunStateChanged += UpdateRunStates;
-        _workspace.BuildStateChanged += UpdateBuildStates;
+        _workspace.ProjectActionStateChanged += UpdateActionStates;
         SearchBox.TextChanged += (_, _) =>
         {
             ClearSearchButton.IsVisible = !string.IsNullOrEmpty(SearchBox.Text);
@@ -385,8 +380,7 @@ public partial class ProjectsPage : UserControl
             .Select(p => new ProjectListItem(p, _workspace.IsProjectPreviewRunning(p))).ToArray();
         _ready = false;
         ProjectsGrid.ItemsSource = items;
-        UpdateRunStates();
-        UpdateBuildStates();
+        UpdateActionStates();
         SelectProject(_workspace.SelectedProject);
         _ready = true;
 
@@ -405,18 +399,16 @@ public partial class ProjectsPage : UserControl
             && item.Project.Path.Equals(project.Path, StringComparison.OrdinalIgnoreCase));
     }
 
-    private void UpdateRunStates()
+    private void UpdateActionStates()
     {
         if (ProjectsGrid.ItemsSource is not IEnumerable<ProjectListItem> items) return;
+        var busy = _workspace.IsBusy;
         foreach (var item in items)
-            item.SetRunState(item.Project.Path == _workspace.AndroidRunProjectPath ? _workspace.AndroidRunStateKey : null);
-    }
-
-    private void UpdateBuildStates()
-    {
-        if (ProjectsGrid.ItemsSource is not IEnumerable<ProjectListItem> items) return;
-        foreach (var item in items)
-            item.SetBuildState(_workspace.IsProjectBuilding(item.Project), _workspace.IsProjectBuildCancelling(item.Project));
+        {
+            var runStateKey = item.Project.Path == _workspace.AndroidRunProjectPath ? _workspace.AndroidRunStateKey : null;
+            item.SetActionState(runStateKey, _workspace.IsProjectBuilding(item.Project),
+                _workspace.IsProjectBuildCancelling(item.Project), busy);
+        }
     }
 
     private void UpdateSortCaption() => SortButton.Content = HubStrings.Get(_sortMode switch
