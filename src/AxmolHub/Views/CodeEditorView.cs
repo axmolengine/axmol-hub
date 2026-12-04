@@ -6,6 +6,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AxmolHub.Core;
 using AvaloniaEdit;
 
@@ -60,9 +61,10 @@ internal sealed class CodeEditorView : Grid
         _editor.TextArea.Caret.PositionChanged += (_, _) => OnCaretPositionChanged();
         _editor.AddHandler(PointerWheelChangedEvent, (_, e) =>
         {
-            if (ZoomRequested is not { } zoom || e.KeyModifiers != KeyModifiers.Control || e.Delta.Y == 0) return;
-            zoom(Math.Clamp(EditorFontSize + Math.Sign(e.Delta.Y) * 0.5, 9, 24));
+            if (ZoomRequested is not { } zoom || e.KeyModifiers != KeyModifiers.Control) return;
             e.Handled = true;
+            if (e.Delta.Y != 0)
+                zoom(Math.Clamp(EditorFontSize + Math.Sign(e.Delta.Y) * 0.5, 9, 24));
         }, RoutingStrategies.Tunnel);
         _editor.AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -122,7 +124,28 @@ internal sealed class CodeEditorView : Grid
     internal double EditorFontSize
     {
         get => _editor.FontSize;
-        set => _editor.FontSize = value;
+        set
+        {
+            var previousSize = _editor.FontSize;
+            if (previousSize == value) return;
+
+            var view = _editor.TextArea.TextView;
+            if (!_editor.IsAttachedToVisualTree() || !_editor.IsEffectivelyVisible
+                || view.FindAncestorOfType<ScrollViewer>() is not { } scroll || scroll.Offset == default)
+            {
+                _editor.FontSize = value;
+                return;
+            }
+
+            // Keep the top document line in view, rather than the same pixel offset at a different font size.
+            var offset = scroll.Offset;
+            var line = view.GetDocumentLineByVisualTop(offset.Y).LineNumber;
+            var withinLine = offset.Y - view.GetVisualTopByDocumentLine(line);
+            var scale = value / previousSize;
+            _editor.FontSize = value;
+            _editor.UpdateLayout(); // Refresh the scroll extent before setting the new offset.
+            scroll.Offset = new Vector(offset.X * scale, view.GetVisualTopByDocumentLine(line) + withinLine * scale);
+        }
     }
 
     internal bool IsDirty => !string.Equals(_editor.Text, TextEol.ToLf(_baseline.Text), StringComparison.Ordinal);
