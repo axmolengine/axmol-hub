@@ -114,14 +114,18 @@ internal sealed class WorkspaceView : Grid, IDisposable
     private bool _closingTabs;
     private bool _browserObscured;
     private int _openMenus;
+    private bool _assistantMode = true;
+    private readonly List<MenuItem> _assistantToolMenuItems = [];
     private double _editorFontSize = CodeEditorView.DefaultWorkspaceFontSize;
     private enum TabCloseScope { Single, All, Others, Right }
     internal Control TabStrip { get; }
     internal Control? VisibleTreeSplitter => _splitter.IsEffectivelyVisible ? _splitter : null;
+    internal bool HasOpenDocuments => _state?.Documents.Count > 0;
     internal event Action<string>? FileRequested;
     internal event Action<string>? ToolRequested;
     internal event Action? OpenRequested;
     internal event Action? OpenFolderRequested;
+    internal event Action? DocumentsEmptied;
     internal event Action<string, int, int>? DocumentActivated;
     internal event Action<string, int, int>? DocumentCursorMoved;
 
@@ -168,6 +172,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
             var item = new MenuItem { Tag = key };
             item.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension(caption));
             item.Click += (_, _) => { if (key == "files") ShowFiles(); else OpenTool(key); };
+            if (key is "repo" or "plan") _assistantToolMenuItems.Add(item);
             menu.Items.Add(item);
         }
         TrackMenu(menu);
@@ -440,11 +445,30 @@ internal sealed class WorkspaceView : Grid, IDisposable
             editor.GoToPosition(line, column, suppressNavigationEvent, deferBringIntoView);
     }
 
+    internal void SetAssistantMode(bool assistantMode)
+    {
+        if (_assistantMode == assistantMode) return;
+        _assistantMode = assistantMode;
+        foreach (var item in _assistantToolMenuItems) item.IsVisible = assistantMode;
+        if (_state is not null)
+        {
+            if (!assistantMode && _state.Selected is "plan" or "repo")
+                _state.Selected = _state.Documents.FirstOrDefault()?.Path ?? _state.Browsers.FirstOrDefault()?.TabId;
+            else if (assistantMode && _state.Selected is null)
+                ChooseRemaining(_state);
+            Render();
+        }
+    }
+
+    internal bool CloseActiveSearchIfOpen()
+        => _state?.Documents.Find(document => document.Path == _state.Selected)?.Content is CodeEditorView editor
+           && editor.CloseSearchIfOpen();
+
     private void Render()
     {
         if (_state is null) return;
         _content.Content = null;
-        if (_state.Selected is "plan" or "repo")
+        if (_assistantMode && _state.Selected is "plan" or "repo")
         {
             _inspector.SelectTab(_state.Selected);
             _content.Content = _inspector;
@@ -504,11 +528,14 @@ internal sealed class WorkspaceView : Grid, IDisposable
         _tabsState = state;
         _tabRows.Children.Clear();
         _tabs.Clear();
-        foreach (var tool in new[] { "plan", "repo" })
+        if (_assistantMode)
         {
-            if (!state.Tools.Contains(tool)) continue;
-            AddTab(tool, null, tool == "plan" ? "InspectorTabPlan" : "InspectorTabChanges", () => OpenTool(tool),
-                () => _ = CloseTabsAsync(state, tool));
+            foreach (var tool in new[] { "plan", "repo" })
+            {
+                if (!state.Tools.Contains(tool)) continue;
+                AddTab(tool, null, tool == "plan" ? "InspectorTabPlan" : "InspectorTabChanges", () => OpenTool(tool),
+                    () => _ = CloseTabsAsync(state, tool));
+            }
         }
         foreach (var browser in state.Browsers)
             AddTab(browser.TabId, null, "WorkspaceBrowserNewTab", () => SelectBrowser(state, browser),
@@ -691,8 +718,8 @@ internal sealed class WorkspaceView : Grid, IDisposable
         _overflow.IsVisible = _overflowMenu.Items.Count > 0;
     }
 
-    private static string[] TabIds(State state)
-        => new[] { "plan", "repo" }.Where(state.Tools.Contains)
+    private string[] TabIds(State state)
+        => (_assistantMode ? new[] { "plan", "repo" }.Where(state.Tools.Contains) : [])
             .Concat(state.Browsers.Select(browser => browser.TabId))
             .Concat(state.Documents.Select(document => document.Path)).ToArray();
 
@@ -754,7 +781,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
         }
     }
 
-    private static string[] CloseTargets(State state, string id, TabCloseScope scope)
+    private string[] CloseTargets(State state, string id, TabCloseScope scope)
     {
         var ids = TabIds(state);
         var index = Array.IndexOf(ids, id);
@@ -804,11 +831,12 @@ internal sealed class WorkspaceView : Grid, IDisposable
         finally { _closingTabs = false; }
     }
 
-    private static void ChooseRemaining(State state, int documentIndex = 0)
+    private void ChooseRemaining(State state, int documentIndex = 0)
     {
         state.Selected = state.Documents.Count > 0
             ? state.Documents[Math.Clamp(documentIndex, 0, state.Documents.Count - 1)].Path
-            : state.Tools.Contains("repo") ? "repo" : state.Tools.Contains("plan") ? "plan"
+            : _assistantMode && state.Tools.Contains("repo") ? "repo"
+            : _assistantMode && state.Tools.Contains("plan") ? "plan"
             : state.Browsers.FirstOrDefault()?.TabId;
     }
 
@@ -830,6 +858,8 @@ internal sealed class WorkspaceView : Grid, IDisposable
         state.Documents.RemoveAt(index);
         UnsubscribeDocument(document);
         if (state.Selected == document.Path) ChooseRemaining(state, index);
+        if (!_assistantMode && state.Documents.Count == 0 && ReferenceEquals(state, _state))
+            DocumentsEmptied?.Invoke();
         return true;
     }
 

@@ -338,6 +338,9 @@ public sealed partial class ChatWorkspace : IDisposable
             ? _execution.WorkspaceOnlyScope(workspaceRoot)
             : _execution.WorkspaceOnlyScope(null);
     }
+
+    internal WorkspaceToolScope WorkspaceOnlyScope(string? workspaceRoot)
+        => _execution.WorkspaceOnlyScope(workspaceRoot);
     /// <summary>
     /// The directories the user has designated as workspaces, oldest first — the list the sidebar hangs a group on.
     /// It is kept apart from the sessions that work in those directories on purpose: a group is a place somebody

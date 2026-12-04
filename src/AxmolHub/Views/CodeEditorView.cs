@@ -66,6 +66,12 @@ internal sealed class CodeEditorView : Grid
         }, RoutingStrategies.Tunnel);
         _editor.AddHandler(KeyDownEvent, (_, e) =>
         {
+            if (e.Key == Key.Escape && _editor.SearchPanel.IsOpened)
+            {
+                _editor.SearchPanel.Close();
+                e.Handled = true;
+                return;
+            }
             if (ZoomRequested is { } zoom && e.KeyModifiers == KeyModifiers.Control && e.Key is Key.D0 or Key.NumPad0)
             {
                 zoom(DefaultWorkspaceFontSize);
@@ -73,15 +79,44 @@ internal sealed class CodeEditorView : Grid
                 return;
             }
             var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-            if (e.Key != Key.S || e.KeyModifiers != modifier) return;
-            Save();
-            e.Handled = true;
+            if (e.Key == Key.S && e.KeyModifiers == modifier)
+            {
+                Save();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.F && e.KeyModifiers == modifier)
+            {
+                OpenSearch(replace: false);
+                e.Handled = true;
+                return;
+            }
+            var replaceRequested = (e.Key == Key.H && e.KeyModifiers == modifier)
+                || (OperatingSystem.IsMacOS() && e.Key == Key.F && e.KeyModifiers == (KeyModifiers.Meta | KeyModifiers.Alt));
+            if (replaceRequested)
+            {
+                OpenSearch(replace: !_editor.IsReadOnly);
+                e.Handled = true;
+            }
         }, RoutingStrategies.Tunnel);
         _status = new TextBlock { Margin = new Thickness(8, 4), TextWrapping = TextWrapping.Wrap, IsVisible = false };
         Children.Add(_editor);
         Grid.SetRow(_status, 1);
         Children.Add(_status);
         UpdateStatus();
+    }
+
+    internal void OpenSearch(bool replace = false)
+    {
+        _editor.SearchPanel.IsReplaceMode = replace && !_editor.IsReadOnly;
+        _editor.SearchPanel.Open();
+    }
+
+    internal bool CloseSearchIfOpen()
+    {
+        if (!_editor.SearchPanel.IsOpened) return false;
+        _editor.SearchPanel.Close();
+        return true;
     }
 
     internal double EditorFontSize
@@ -116,6 +151,10 @@ internal sealed class CodeEditorView : Grid
         var paste = Add("paste", "PasteText", _editor.Paste, new KeyGesture(Key.V, modifier));
         var selectAll = Add("selectAll", "CodeSelectAll", _editor.SelectAll, new KeyGesture(Key.A, modifier));
         menu.Items.Add(new Separator());
+        var find = Add("find", "CodeFind", () => OpenSearch(replace: false), new KeyGesture(Key.F, modifier));
+        var replace = Add("replace", "CodeReplace", () => OpenSearch(replace: true), OperatingSystem.IsMacOS()
+            ? new KeyGesture(Key.F, KeyModifiers.Meta | KeyModifiers.Alt) : new KeyGesture(Key.H, modifier));
+        menu.Items.Add(new Separator());
         var save = Add("save", "CodeSave", () => Save(), new KeyGesture(Key.S, modifier));
         var reload = Add("reload", "CodeReload", () => _ = ReloadAsync());
         menu.Items.Add(new Separator());
@@ -128,6 +167,8 @@ internal sealed class CodeEditorView : Grid
             copy.IsEnabled = !_editor.TextArea.Selection.IsEmpty && _editor.CanCopy;
             paste.IsEnabled = !_editor.IsReadOnly && _editor.CanPaste;
             selectAll.IsEnabled = _editor.Document.TextLength > 0;
+            find.IsEnabled = true;
+            replace.IsVisible = !_editor.IsReadOnly;
             save.IsEnabled = CanSave;
             reload.IsEnabled = !_saving && _canRead();
         };

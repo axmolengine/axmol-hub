@@ -1030,7 +1030,7 @@
        own Height and ExtendClientAreaTitleBarHeightHint carry, and the self-check asserts the measured bar
        against it — a bar that changed height without this row following it would leave a seam of shell showing
        under the pane. -->
-  <Grid x:Name="ShellRoot" Grid.Row="0" Grid.RowSpan="2" RowDefinitions="32,*" ColumnDefinitions="Auto,*,Auto">
+  <Grid x:Name="ShellRoot" Grid.Row="0" Grid.RowSpan="2" RowDefinitions="32,*,Auto,Auto,Auto" ColumnDefinitions="Auto,*,Auto">
 
     <!-- ==================== Title bar ====================
          The app's own title bar, reaching both window edges because the platform's chrome no longer occupies
@@ -1174,7 +1174,7 @@
                     Margin="0" IsVisible="False" />
 
     <!-- ==================== Sidebar ==================== -->
-    <Grid x:Name="SidebarColumn" Grid.Row="1" Grid.Column="0" ColumnDefinitions="*,5">
+    <Grid x:Name="SidebarColumn" Grid.Row="1" Grid.RowSpan="4" Grid.Column="0" ColumnDefinitions="*,5">
       <Border x:Name="Sidebar" Grid.Column="0" Classes="pane-resize-divider"
               Classes.resize-hover="{Binding #ResizeGrip.IsPointerOver}"
               Background="{DynamicResource Hub.SurfaceChrome}"
@@ -1357,48 +1357,46 @@
     </Grid>
 
     <!-- ==================== Content ==================== -->
-    <Grid x:Name="ContentArea" Grid.Row="1" Grid.Column="1" RowDefinitions="*,Auto,Auto,Auto">
+    <Grid x:Name="ContentArea" Grid.Row="1" Grid.Column="1" RowDefinitions="Auto,*">
+      <!-- An on-demand system permission hint takes its own row, never covering the composer. -->
+      <Border x:Name="MacComputerPermissionBanner" IsVisible="False" Margin="24,14,24,0"
+              Padding="14,10" CornerRadius="6" ClipToBounds="True"
+              Background="{DynamicResource Hub.SurfaceAlt}"
+              BorderBrush="{DynamicResource Hub.Border}" BorderThickness="1">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Spacing="8">
+            <TextBlock x:Name="MacComputerPermissionText" TextWrapping="Wrap"
+                       Foreground="{DynamicResource Hub.TextSecondary}" FontSize="12" />
+            <WrapPanel Orientation="Horizontal">
+              <Button x:Name="MacComputerScreenSettings" Classes="strip" Margin="0,0,8,0"
+                      Content="{DynamicResource MacComputerOpenScreenSettings}" />
+              <Button x:Name="MacComputerAccessibilitySettings" Classes="strip" Margin="0,0,8,0"
+                      Content="{DynamicResource MacComputerOpenAccessibilitySettings}" />
+              <Button x:Name="MacComputerPermissionRecheck" Classes="strip"
+                      Content="{DynamicResource MacComputerRecheck}" />
+            </WrapPanel>
+          </StackPanel>
+          <Button x:Name="MacComputerPermissionDismiss" Grid.Column="1" Classes="icon-ghost"
+                  Content="×" VerticalAlignment="Top" Margin="8,0,0,0"
+                  ToolTip.Tip="{DynamicResource CloseWindow}" />
+        </Grid>
+      </Border>
+      <ContentControl x:Name="PageHost" Grid.Row="1" Margin="24,14,24,0" />
+    </Grid>
 
-      <Grid Grid.Row="0" RowDefinitions="Auto,*">
-        <!-- An on-demand system permission hint takes its own row, never covering the composer. -->
-        <Border x:Name="MacComputerPermissionBanner" IsVisible="False" Margin="24,14,24,0"
-                Padding="14,10" CornerRadius="6" ClipToBounds="True"
-                Background="{DynamicResource Hub.SurfaceAlt}"
-                BorderBrush="{DynamicResource Hub.Border}" BorderThickness="1">
-          <Grid ColumnDefinitions="*,Auto">
-            <StackPanel Spacing="8">
-              <TextBlock x:Name="MacComputerPermissionText" TextWrapping="Wrap"
-                         Foreground="{DynamicResource Hub.TextSecondary}" FontSize="12" />
-              <WrapPanel Orientation="Horizontal">
-                <Button x:Name="MacComputerScreenSettings" Classes="strip" Margin="0,0,8,0"
-                        Content="{DynamicResource MacComputerOpenScreenSettings}" />
-                <Button x:Name="MacComputerAccessibilitySettings" Classes="strip" Margin="0,0,8,0"
-                        Content="{DynamicResource MacComputerOpenAccessibilitySettings}" />
-                <Button x:Name="MacComputerPermissionRecheck" Classes="strip"
-                        Content="{DynamicResource MacComputerRecheck}" />
-              </WrapPanel>
-            </StackPanel>
-            <Button x:Name="MacComputerPermissionDismiss" Grid.Column="1" Classes="icon-ghost"
-                    Content="×" VerticalAlignment="Top" Margin="8,0,0,0"
-                    ToolTip.Tip="{DynamicResource CloseWindow}" />
-          </Grid>
-        </Border>
-        <ContentControl x:Name="PageHost" Grid.Row="1" Margin="24,14,24,0" />
-      </Grid>
+    <!-- Draw the divider at the top of the status strip, spanning under both content and inspector. -->
+    <Border x:Name="LogResizeGrip" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" IsVisible="False" Classes="pane-resize-divider"
+            Classes.resize-hover="{Binding IsPointerOver, RelativeSource={RelativeSource Self}}"
+            Height="10" Margin="10,0" Background="Transparent" BorderThickness="0,0,0,1"
+            Cursor="SizeNorthSouth" />
 
-      <!-- Draw the divider at the top of the status strip, with a wider hit area above it. -->
-      <Border x:Name="LogResizeGrip" Grid.Row="1" IsVisible="False" Classes="pane-resize-divider"
-              Classes.resize-hover="{Binding IsPointerOver, RelativeSource={RelativeSource Self}}"
-              Height="10" Margin="10,0" Background="Transparent" BorderThickness="0,0,0,1"
-              Cursor="SizeNorthSouth" />
+    <!-- Join the resize divider to the log body without framing the collapsed status strip. -->
+    <Border Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="10,0" IsVisible="{Binding #LogBody.IsVisible}"
+            IsHitTestVisible="False" BorderBrush="{DynamicResource Hub.BorderStrong}"
+            BorderThickness="1,0" />
 
-      <!-- Join the resize divider to the log body without framing the collapsed status strip. -->
-      <Border Grid.Row="2" Margin="10,0" IsVisible="{Binding #LogBody.IsVisible}"
-              IsHitTestVisible="False" BorderBrush="{DynamicResource Hub.BorderStrong}"
-              BorderThickness="1,0" />
-
-      <!-- Slim status strip. -->
-      <Grid x:Name="StatusStrip" Grid.Row="2" Height="28" Classes.log-open="{Binding #LogBody.IsVisible}"
+    <!-- Slim status strip spanning the full right-hand bottom (page + inspector). -->
+    <Grid x:Name="StatusStrip" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Height="28" Classes.log-open="{Binding #LogBody.IsVisible}"
             ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto">
         <Ellipse x:Name="StatusDot" Grid.Column="0" Width="6" Height="6" VerticalAlignment="Center" />
         <!-- Keep the progress hover lane behind the text, separate from the edge track. -->
@@ -1462,45 +1460,43 @@
                      IsVisible="False" Minimum="0" Maximum="100" />
       </Grid>
 
-      <!-- Log body, shown by the strip chevron or auto-expanded on failure. -->
-      <Border x:Name="LogBody" Grid.Row="3" IsVisible="False"
-              Margin="10,0,10,10" ClipToBounds="True">
-        <Border.Styles>
-          <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
-        </Border.Styles>
-        <Grid x:Name="LogContent" Height="190">
-          <Border Background="{DynamicResource Hub.SurfaceSunken}" BorderBrush="{DynamicResource Hub.BorderStrong}"
-                  BorderThickness="1,0,1,1" CornerRadius="0,0,4,4" Padding="0" ClipToBounds="True">
-            <ae:TextEditor x:Name="ActivityLog" IsReadOnly="True" WordWrap="False"
-                           FontFamily="{StaticResource Hub.Font.Mono}" FontSize="11"
-                           Foreground="{DynamicResource Hub.TextPrimary}" Background="Transparent"
-                           ScrollViewer.AllowAutoHide="False"
-                           HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
-          </Border>
-        </Grid>
-      </Border>
-
-      <!-- The queue's list, lifted from the strip slot and pointing up at it. It is a Popup rather than a
-           MenuFlyout because Avalonia 12's flyouts host menu items only, and a row here is a title, a
-           measurement and a progress track. Light-dismissed like the assistant's context popover: the list
-           is a reading, and clicking anywhere else is how a person stops reading it.
-           The rows are built in code (MainWindow.RenderTaskRows) from the queue's own items. -->
-      <Popup x:Name="TaskPopup" IsLightDismissEnabled="True">
-        <Border Classes="task-popover">
-          <DockPanel>
-            <TextBlock DockPanel.Dock="Top" Classes="task-title"
-                       Text="{DynamicResource TaskListTitle}" Margin="16,14,16,10" />
-            <!-- Bounded on purpose: the ScrollViewer is the fill child of the DockPanel with a ceiling, so a
-                 long batch scrolls instead of pushing the popover past the window. A StackPanel handed the
-                 list infinite height and the scroll would never engage. -->
-            <ScrollViewer MaxHeight="280" Padding="16,0,16,14">
-              <StackPanel x:Name="TaskRows" Spacing="10" ClipToBounds="True" />
-            </ScrollViewer>
-          </DockPanel>
+    <!-- Log body, shown by the strip chevron or auto-expanded on failure, spanning the full right-hand bottom. -->
+    <Border x:Name="LogBody" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" IsVisible="False"
+            Margin="10,0,10,10" ClipToBounds="True">
+      <Border.Styles>
+        <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
+      </Border.Styles>
+      <Grid x:Name="LogContent" Height="190">
+        <Border Background="{DynamicResource Hub.SurfaceSunken}" BorderBrush="{DynamicResource Hub.BorderStrong}"
+                BorderThickness="1,0,1,1" CornerRadius="0,0,4,4" Padding="0" ClipToBounds="True">
+          <ae:TextEditor x:Name="ActivityLog" IsReadOnly="True" WordWrap="False"
+                         FontFamily="{StaticResource Hub.Font.Mono}" FontSize="11"
+                         Foreground="{DynamicResource Hub.TextPrimary}" Background="Transparent"
+                         ScrollViewer.AllowAutoHide="False"
+                         HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
         </Border>
-      </Popup>
+      </Grid>
+    </Border>
 
-    </Grid>
+    <!-- The queue's list, lifted from the strip slot and pointing up at it. It is a Popup rather than a
+         MenuFlyout because Avalonia 12's flyouts host menu items only, and a row here is a title, a
+         measurement and a progress track. Light-dismissed like the assistant's context popover: the list
+         is a reading, and clicking anywhere else is how a person stops reading it.
+         The rows are built in code (MainWindow.RenderTaskRows) from the queue's own items. -->
+    <Popup x:Name="TaskPopup" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" IsLightDismissEnabled="True">
+      <Border Classes="task-popover">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Classes="task-title"
+                     Text="{DynamicResource TaskListTitle}" Margin="16,14,16,10" />
+          <!-- Bounded on purpose: the ScrollViewer is the fill child of the DockPanel with a ceiling, so a
+               long batch scrolls instead of pushing the popover past the window. A StackPanel handed the
+               list infinite height and the scroll would never engage. -->
+          <ScrollViewer MaxHeight="280" Padding="16,0,16,14">
+            <StackPanel x:Name="TaskRows" Spacing="10" ClipToBounds="True" />
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Popup>
 
     <!-- ==================== Inspector ====================
          The right-hand review pane: the plan in full, and the diff of every file this conversation changed.

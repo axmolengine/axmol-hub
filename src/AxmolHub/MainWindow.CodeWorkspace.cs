@@ -24,7 +24,8 @@ public partial class MainWindow
 
     private Control? BuildWorkspaceContent()
     {
-        if (_chatPanel?.BuildInspectorContent(_inspectorTab, _inspectorTurn) is not InspectorPanel inspector) return null;
+        var panel = _chatPanel ??= CreateChatPanel();
+        if (panel.BuildInspectorContent(_inspectorTab, _inspectorTurn) is not InspectorPanel inspector) return null;
         if (_workspaceView is null)
         {
             _workspaceView = new WorkspaceView(this, inspector, WriteLog, () => _browserHistory);
@@ -38,6 +39,10 @@ public partial class MainWindow
             };
             _workspaceView.OpenRequested += ShowWorkspace;
             _workspaceView.OpenFolderRequested += () => _ = OpenWorkspaceFolderAsync();
+            _workspaceView.DocumentsEmptied += () =>
+            {
+                if (_currentKey != "Assistant") CloseInspector();
+            };
             _workspaceView.DocumentActivated += OnWorkspaceDocumentActivated;
             _workspaceView.DocumentCursorMoved += OnWorkspaceDocumentCursorMoved;
             SettingsOverlayHost.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) SyncWorkspaceBrowserOverlay(); };
@@ -55,6 +60,7 @@ public partial class MainWindow
         }
         var conversationId = _chat.ActiveConversation?.Id ?? "";
         var root = _chat.ActiveWorkspaceRoot;
+        _workspaceView.SetAssistantMode(_currentKey == "Assistant");
         _workspaceView.SetContext(root, () => _chat.EditorScopeFor(conversationId, root));
         return _workspaceView;
     }

@@ -1925,6 +1925,13 @@ public sealed partial class HubWorkspace : IDisposable
         return Task.CompletedTask;
     });
 
+    /// <summary>Opens a single file in an external editor, jumping to optional 1-based line and column.</summary>
+    public void OpenFileInExternalEditor(EditorBinding binding, string filePath, int? line = null, int? column = null)
+    {
+        var (fileName, arguments) = CodeEditors.LaunchFilePlan(binding, filePath, line, column);
+        _runner.Launch(fileName, arguments);
+    }
+
     /// <summary>
     /// Records the global default editor and returns whether the path was accepted.
     /// The caller gets the verdict because "select an editor" failing silently is how a saved application came to

@@ -203,9 +203,12 @@ public partial class MainWindow
     /// It does nothing when the column is closed or on another page. The pane requests a missing repository
     /// snapshot when needed, coalesces in-flight reads, and reuses the result on subsequent repaints.
     /// </summary>
+    private bool CanShowInspectorOnCurrentPage
+        => _currentKey == "Assistant" || _workspaceView?.HasOpenDocuments == true;
+
     internal void RefreshInspector()
     {
-        if (!_inspectorOpen || _currentKey != "Assistant" || _chatPanel is null) return;
+        if (!_inspectorOpen || !CanShowInspectorOnCurrentPage || _chatPanel is null) return;
         SetInspectorPane(BuildWorkspaceContent());
     }
 
@@ -222,9 +225,10 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Applies the three gates at once: the inspector shows only on the assistant page, only while
-    /// open, and only while it is not lifted out of the column — where the column would hand the same pane to two
-    /// hosts at once. The grip rides with the column, so there is never a floating handle beside a hidden pane.
+    /// <summary>Applies the three gates at once: the inspector shows on the assistant page (or on workbench pages
+    /// while code documents are open), only while open, and only while it is not lifted out of the column — where
+    /// the column would hand the same pane to two hosts at once. The grip rides with the column, so there is never
+    /// a floating handle beside a hidden pane.
     ///
     /// This is also the one place the title bar's two right-hand buttons are told what they are. The arrow shows
     /// exactly when there is a column to lift (so it is absent both when the column is shut and when the pane has
@@ -235,12 +239,14 @@ public partial class MainWindow
     /// stand aside while the pane is lifted so the strip can take their place.</summary>
     private void SetInspectorColumnVisible()
     {
-        var show = _inspectorOpen && _currentKey == "Assistant" && !_inspectorExpanded;
+        var pageAllows = CanShowInspectorOnCurrentPage;
+        var show = _inspectorOpen && pageAllows && !_inspectorExpanded;
         // The one rule the column may not break: a column on screen has a pane in it. Every way of getting here
         // except an explicit <see cref="OpenInspector"/> — a restored open flag, a page navigation, coming back
         // out of the lifted state — used to be able to show the chrome with nothing inside, and the header and the
         // tabs all stem from the pane, so what was on screen was an empty strip at the window's edge.
         if (show) EnsureInspectorPane();
+        _workspaceView?.SetAssistantMode(_currentKey == "Assistant");
         InspectorColumn.IsVisible = show;
         InspectorResizeGrip.IsVisible = show;
         // The pane's left border, continued up through the bar at the pane's own x (see the InspectorEdgeDivider
@@ -253,7 +259,7 @@ public partial class MainWindow
         // is the whole reason the two controls beside it stand aside: the strip is drawn where they were, and a
         // drawer the reader could not see is worse than one that comes back with the column it belongs to. Every
         // route in and out of the lifted state ends here, so leaving the assistant page puts all three back.
-        InspectorTabSlot.IsVisible = _inspectorOpen && _currentKey == "Assistant";
+        InspectorTabSlot.IsVisible = _inspectorOpen && pageAllows;
         _workspaceView?.SetPaneShown(InspectorTabSlot.IsVisible);
         Grid.SetColumn(InspectorTabSlot, _inspectorExpanded ? 0 : 2);
         Grid.SetColumnSpan(InspectorTabSlot, _inspectorExpanded ? 3 : 1);
@@ -264,8 +270,8 @@ public partial class MainWindow
         SyncTitleZones();
         // The drawer button belongs to the page, not to the column: while the pane is lifted the column is
         // legitimately empty, and a button that flipped off there would leave the person no way back to the column
-        // at all. On another page there is nothing for it to show or hide, and nothing to lift either.
-        InspectorToggle.IsVisible = _currentKey == "Assistant";
+        // at all. On another page there is nothing for it to show or hide unless code documents are open.
+        InspectorToggle.IsVisible = pageAllows;
         InspectorExpandToggle.IsVisible = show;
         SyncPageHostMargin();
         SyncInspectorDrawerChrome();
@@ -343,7 +349,7 @@ public partial class MainWindow
     /// while off-page skipped <see cref="RefreshInspector"/>.</summary>
     private void SyncInspectorForPage(bool enteredAssistant)
     {
-        if (_currentKey != "Assistant") RestoreInspector();
+        if (!CanShowInspectorOnCurrentPage) RestoreInspector();
         var hadPane = InspectorPane is not null;
         SetInspectorColumnVisible();
         if (enteredAssistant && hadPane) RefreshInspector();
@@ -395,6 +401,11 @@ public partial class MainWindow
         if (SettingsOverlayHost.IsVisible || NewWorkspaceOverlayHost.IsVisible || GlobalSearchOverlayHost.IsVisible) return;
         if (PictureViewerHost.IsVisible) return;
         if (!_inspectorExpanded) return;
+        if (_workspaceView?.CloseActiveSearchIfOpen() == true)
+        {
+            e.Handled = true;
+            return;
+        }
         RestoreInspector();
         e.Handled = true;
     }

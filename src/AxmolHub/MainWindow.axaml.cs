@@ -2135,8 +2135,13 @@ public partial class MainWindow : Window
     private bool _logRefreshing;
     private int _logRefreshVersion;
 
+    private bool _activityLogInitialized;
+
     private void InitializeActivityLog()
     {
+        if (_activityLogInitialized) return;
+        _activityLogInitialized = true;
+
         ActivityLog.Options.EnableHyperlinks = false;
         ActivityLog.Options.EnableEmailHyperlinks = false;
         ActivityLog.Options.AcceptsTab = false;
@@ -2147,6 +2152,7 @@ public partial class MainWindow : Window
         ActivityLog.TextArea.Margin = new Thickness(8, 6, 8, 6);
         CodeSurface.ApplySelection(ActivityLog, "Hub.Selection");
         ActivityLog.TextArea.TextView.LineTransformers.Add(new LogColors(this));
+        ActivityLog.TextArea.TextView.AddHandler(PointerPressedEvent, OnActivityLogPointerPressed, RoutingStrategies.Tunnel);
         ActivityLog.ActualThemeVariantChanged += (_, _) => ActivityLog.TextArea.TextView.Redraw();
         ActivityLog.TemplateApplied += (_, e) =>
         {
@@ -2175,6 +2181,139 @@ public partial class MainWindow : Window
         }, RoutingStrategies.Tunnel);
     }
 
+    private bool TryGetActivityLogDiagnostic(PointerEventArgs e, out LogDiagnosticLocation location)
+    {
+        location = default;
+        var position = ActivityLog.GetPositionFromPoint(e.GetPosition(ActivityLog));
+        if (position is null || position.Value.Line < 1 || position.Value.Line > ActivityLog.Document.LineCount)
+            return false;
+        var docLine = ActivityLog.Document.GetLineByNumber(position.Value.Line);
+        if (docLine.Length == 0) return false;
+        var lineText = ActivityLog.Document.GetText(docLine);
+        return HubLog.TryParseDiagnosticLocation(lineText, out location);
+    }
+
+    private void OnActivityLogPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.ClickCount != 2 || !e.GetCurrentPoint(ActivityLog.TextArea.TextView).Properties.IsLeftButtonPressed)
+            return;
+        if (!TryGetActivityLogDiagnostic(e, out var location))
+            return;
+
+        e.Handled = true;
+        OpenActivityLogDiagnostic(location);
+    }
+
+    private string? ResolveActivityLogDiagnosticPath(string rawPath)
+    {
+        try
+        {
+            if (Path.IsPathRooted(rawPath))
+            {
+                var full = Path.GetFullPath(rawPath);
+                return File.Exists(full) ? full : null;
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+
+        foreach (var root in EnumerateDiagnosticSearchRoots())
+        {
+            try
+            {
+                var candidate = Path.GetFullPath(Path.Combine(root, rawPath));
+                if (File.Exists(candidate)) return candidate;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+            }
+        }
+        return null;
+    }
+
+    private IEnumerable<string> EnumerateDiagnosticSearchRoots()
+    {
+        var seen = new HashSet<string>(
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal);
+
+        bool Accept(string? root) => !string.IsNullOrWhiteSpace(root) && seen.Add(root);
+
+        if (Accept(_workspace.BuildingProjectPath)) yield return _workspace.BuildingProjectPath!;
+        if (Accept(_workspace.SelectedProject?.Path)) yield return _workspace.SelectedProject!.Path;
+        if (Accept(_chat.ActiveWorkspaceRoot)) yield return _chat.ActiveWorkspaceRoot!;
+        foreach (var project in _workspace.State.Projects)
+            if (Accept(project.Path)) yield return project.Path;
+        foreach (var engine in _workspace.State.Engines)
+            if (Accept(engine.Path)) yield return engine.Path;
+    }
+
+    private void OpenActivityLogDiagnostic(LogDiagnosticLocation location)
+    {
+        var fullPath = ResolveActivityLogDiagnosticPath(location.FilePath);
+        if (fullPath is null)
+        {
+            ShowFeedback(UserFeedback.Warning(
+                string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    HubStrings.Get("LogDiagnosticFileNotFound"), location.FilePath),
+                "log-diagnostic-open:" + location.FilePath));
+            return;
+        }
+
+        var binding = _workspace.EffectiveEditor();
+        if (binding is { Preset.Id: CodeEditors.BuiltInId })
+        {
+            OpenActivityLogFileInBuiltInEditor(fullPath, location.Line, location.Column);
+            return;
+        }
+
+        if (binding is not null)
+        {
+            try
+            {
+                _workspace.OpenFileInExternalEditor(binding, fullPath, location.Line, location.Column);
+            }
+            catch (Exception ex)
+            {
+                ShowFeedback(UserFeedback.Error(ex.Message, "log-diagnostic-open"));
+            }
+            return;
+        }
+
+        OpenPath(fullPath);
+    }
+
+    private void OpenActivityLogFileInBuiltInEditor(string fullPath, int? line, int? column)
+    {
+        using var batch = BeginNavigationHistoryBatch();
+        var conversationId = _chat.ActiveConversation?.Id ?? "";
+        var root = _chat.ActiveWorkspaceRoot;
+        var activeScope = _chat.EditorScopeFor(conversationId, root);
+        var inActiveScope = WorkspacePaths.ResolveRead(activeScope.Sandbox, fullPath, activeScope.Guards).IsAllowed;
+        var directory = Path.GetDirectoryName(fullPath);
+        Func<WorkspaceToolScope> scopeFor = inActiveScope
+            ? () => _chat.EditorScopeFor(conversationId, root)
+            : () => _chat.WorkspaceOnlyScope(directory);
+
+        var failure = CodeFileWindow.ShowEditor(this, fullPath, scopeFor, RefreshInspector);
+        if (failure is not null)
+        {
+            ShowFeedback(UserFeedback.Warning(HubStrings.Get(failure), "log-diagnostic-open"));
+            return;
+        }
+
+        ShowWorkspace();
+        var resolved = _workspaceView?.SelectedDocumentPath ?? fullPath;
+        if (inActiveScope && root is { Length: > 0 }) RecordWorkspaceRecentFile(root, resolved);
+        if (line is > 0)
+            _workspaceView?.GoToPosition(resolved, line, column, suppressNavigationEvent: true, deferBringIntoView: true);
+        var position = _workspaceView?.GetDocumentPosition(resolved) ?? (Math.Max(1, line ?? 1), Math.Max(1, column ?? 1));
+        batch.CommitFile(resolved, position.Line, position.Column, explicitJump: true);
+    }
+
     private sealed class LogColors(MainWindow owner) : DocumentColorizingTransformer
     {
         protected override void ColorizeLine(DocumentLine line)
@@ -2190,11 +2329,13 @@ public partial class MainWindow : Window
                 if (diagnostics[mid].End <= offset) low = mid + 1;
                 else high = mid;
             }
-            if (low == diagnostics.Length || diagnostics[low].Start > offset) return;
-            var key = diagnostics[low].Level == HubLog.Level.Error ? "Hub.DangerText" : "Hub.LogWarning";
-            if (Application.Current?.TryGetResource(key, owner.ActivityLog.ActualThemeVariant, out var value) == true
-                && value is IBrush brush)
-                ChangeLinePart(line.Offset, line.EndOffset, element => element.TextRunProperties.SetForegroundBrush(brush));
+            if (low < diagnostics.Length && diagnostics[low].Start <= offset)
+            {
+                var key = diagnostics[low].Level == HubLog.Level.Error ? "Hub.DangerText" : "Hub.LogWarning";
+                if (Application.Current?.TryGetResource(key, owner.ActivityLog.ActualThemeVariant, out var value) == true
+                    && value is IBrush brush)
+                    ChangeLinePart(line.Offset, line.EndOffset, element => element.TextRunProperties.SetForegroundBrush(brush));
+            }
         }
     }
 
@@ -2433,7 +2574,7 @@ public partial class MainWindow : Window
         LogResizeGrip.PointerMoved += OnLogGripMoved;
         LogResizeGrip.PointerReleased += OnLogGripReleased;
         LogResizeGrip.PointerCaptureLost += (_, _) => SetPaneGrabbing(LogResizeGrip, ref _logGrabbing, false);
-        ContentArea.SizeChanged += (_, _) => ApplyLogHeight();
+        ClientRoot.SizeChanged += (_, _) => ApplyLogHeight();
 
         // Apply persisted state: width first, then collapsed so a collapsed sidebar really starts at zero.
         Sidebar.Width = Math.Clamp(_preferences.SidebarWidth, SidebarMin, SidebarMax);
@@ -2958,14 +3099,15 @@ public partial class MainWindow : Window
 
     private void ApplyLogHeight()
     {
-        if (!LogBody.IsVisible || ContentArea.Bounds.Height <= 0) return;
+        var availableHeight = ShellRoot.Bounds.Height - TitleBar.Height;
+        if (!LogBody.IsVisible || availableHeight <= 0) return;
 
         // Leave room for the page and the strip, grip, and drawer chrome at the window's current size.
         var chrome = LogBody.Margin.Top + LogBody.Margin.Bottom
             + LogBody.BorderThickness.Top + LogBody.BorderThickness.Bottom
             + LogBody.Padding.Top + LogBody.Padding.Bottom
             + LogContent.Margin.Top + LogContent.Margin.Bottom;
-        var maxHeight = Math.Max(LogMinHeight, ContentArea.Bounds.Height - StatusStrip.Height
+        var maxHeight = Math.Max(LogMinHeight, availableHeight - StatusStrip.Height
             - LogResizeGrip.Height - chrome - LogMinPageHeight);
         LogContent.Height = Math.Clamp(_logPreferredHeight, LogMinHeight, maxHeight);
     }

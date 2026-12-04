@@ -43,13 +43,14 @@ public sealed class CodeFileWindow : Window
     }
 
     internal static string? ShowEditor(Window? owner, string relativePath,
-        Func<WorkspaceToolScope> scopeFor, Action? saved = null, TextFileSnapshot? preloaded = null)
+        Func<WorkspaceToolScope> scopeFor, Action? saved = null, TextFileSnapshot? preloaded = null,
+        int? line = null, int? column = null, bool standaloneWindow = false)
     {
         if (string.IsNullOrWhiteSpace(relativePath)) return "InspectorOpenFileUnavailable";
         var initialScope = scopeFor();
         var read = WorkspacePaths.ResolveRead(initialScope.Sandbox, relativePath, initialScope.Guards);
         if (!read.IsAllowed) return "InspectorOpenFileUnavailable";
-        var shell = owner as MainWindow;
+        var shell = standaloneWindow ? null : owner as MainWindow;
         if (shell?.SelectWorkspaceDocument(read.Full) == true) return null;
         var baseline = preloaded ?? TextFile.Read(read.Full, TextFile.MaxEditorBytes);
         if (baseline.State != TextFileState.Text) return "InspectorOpenFileUnavailable";
@@ -79,6 +80,8 @@ public sealed class CodeFileWindow : Window
         }
         var window = new CodeFileWindow(read.Full, editor);
         if (owner is null) window.Show(); else window.Show(owner);
+        if (line is > 0)
+            editor.GoToPosition(line, column, suppressNavigationEvent: true, deferBringIntoView: true);
         return null;
     }
 

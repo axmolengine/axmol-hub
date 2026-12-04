@@ -293,6 +293,52 @@ public static class CodeEditors
             ? ("/usr/bin/open", ["-a", path, folder])
             : (path, [folder]);
 
+    /// <summary>
+    /// Builds the command and arguments to open a specific source file in an external editor, navigating to
+    /// an optional 1-based line and column when the editor supports it.
+    /// </summary>
+    public static (string FileName, string[] Arguments) LaunchFilePlan(
+        EditorBinding binding, string filePath, int? line = null, int? column = null)
+    {
+        var hasLine = line is > 0;
+        var lineValue = hasLine ? line!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
+        var columnValue = hasLine && column is > 0
+            ? column!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : null;
+        var isBundle = LaunchFor(binding.Path) == EditorLaunch.MacBundle;
+
+        string[] editorArgs = binding.Preset.Id switch
+        {
+            "vscode" or "vscode-insiders" or "cursor" or "vscodium" => hasLine
+                ? ["--goto", FormatColonLocation(filePath, lineValue!, columnValue)]
+                : [filePath],
+            "zed" => hasLine
+                ? [FormatColonLocation(filePath, lineValue!, columnValue)]
+                : [filePath],
+            "rider" or "clion" or "androidstudio" => hasLine
+                ? columnValue is not null
+                    ? ["--line", lineValue!, "--column", columnValue, filePath]
+                    : ["--line", lineValue!, filePath]
+                : [filePath],
+            "visualstudio" => hasLine
+                ? ["/Edit", filePath, "/Command", $"Edit.GoTo {lineValue}"]
+                : ["/Edit", filePath],
+            _ => [filePath],
+        };
+
+        if (!isBundle)
+            return (binding.Path, editorArgs);
+
+        // macOS `open -a <bundle> <file>` opens a plain document directly; `--args` forwards switches such as
+        // `--goto` or `--line` to the application executable when line navigation is requested.
+        return editorArgs.Length == 1 && string.Equals(editorArgs[0], filePath, StringComparison.Ordinal)
+            ? ("/usr/bin/open", ["-a", binding.Path, filePath])
+            : ("/usr/bin/open", ["-a", binding.Path, "--args", .. editorArgs]);
+    }
+
+    private static string FormatColonLocation(string filePath, string line, string? column)
+        => column is not null ? $"{filePath}:{line}:{column}" : $"{filePath}:{line}";
+
 
     /// <summary>
     /// Which editor a request uses: the reserved per-target-family slot, then the global default, then the first

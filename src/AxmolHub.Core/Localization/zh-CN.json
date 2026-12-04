@@ -46,6 +46,8 @@
   "CodeRedo": "重做",
   "CodeSelectAll": "全选",
   "CodeSave": "保存",
+  "CodeFind": "查找",
+  "CodeReplace": "替换",
   "CodeReload": "重新加载",
   "CodeDiscard": "不保存",
   "CodeDiscardClose": "不保存并关闭",
@@ -1531,5 +1533,6 @@
   "GlobalSearchNoWorkspaceForFiles": "当前会话未关联工作区，选择一个工作区或打开文件夹即可搜索其中的文件。",
   "NavigateBackTip": "后退 ({0})",
   "NavigateForwardTip": "前进 ({0})",
-  "ConversationLoadFailed": "无法打开此会话：会话文件已损坏或不可读。"
+  "ConversationLoadFailed": "无法打开此会话：会话文件已损坏或不可读。",
+  "LogDiagnosticFileNotFound": "无法从日志打开文件：磁盘上找不到 {0}。"
 }
