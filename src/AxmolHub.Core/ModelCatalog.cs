@@ -36,6 +36,7 @@ public static class ModelCatalog
     public static IReadOnlyDictionary<string, JsonElement>? RequestOptionsFor(ModelProvider? provider, string? modelName)
     {
         if (provider is null || string.IsNullOrWhiteSpace(modelName)) return null;
+        if (IsThinkingUnsupported(provider, modelName)) return null;
         var name = modelName.Trim();
         if (provider.ReasoningModels.TryGetValue(name, out var declared) && declared.RequestOptions.Count > 0)
             return declared.RequestOptions;
@@ -160,7 +161,7 @@ public static class ModelCatalog
     private static IReadOnlyList<string> DetectedEffortsFor(ModelProvider? provider, string? modelName)
     {
         var reasoning = ReasoningFor(provider, modelName);
-        if (reasoning is null) return [];
+        if (reasoning is null || reasoning.ThinkingSupported == false) return [];
         var offered = new List<string>(reasoning.Efforts);
         // An entry that declared no tier of its own is the evidence-only one Hub writes for a model whose endpoint
         // publishes none, so starting from what has already been tried would shrink the menu to exactly that list:
@@ -197,6 +198,7 @@ public static class ModelCatalog
     {
         var reasoning = ReasoningFor(provider, modelName);
         if (reasoning is null) return true;
+        if (reasoning.ThinkingSupported == false) return false;
         return EffortsFor(provider, modelName).Count == 0
                && reasoning.RejectedEfforts.Count < ReasoningEffortLadder.Length;
     }
@@ -208,8 +210,12 @@ public static class ModelCatalog
         if (string.IsNullOrEmpty(effort) || effort == ChatReasoningEfforts.Default) return false;
         return CustomReasoningEfforts(provider, modelName) is { } custom
             ? custom.Contains(effort, StringComparer.OrdinalIgnoreCase)
-            : !WasRefused(provider, modelName, effort);
+            : !IsThinkingUnsupported(provider, modelName) && !WasRefused(provider, modelName, effort);
     }
+
+    private static bool IsThinkingUnsupported(ModelProvider? provider, string? modelName)
+        => CustomReasoningEfforts(provider, modelName) is null
+           && ReasoningFor(provider, modelName)?.ThinkingSupported == false;
 
     private static bool WasRefused(ModelProvider? provider, string? modelName, string effort)
         => ReasoningFor(provider, modelName)?.RejectedEfforts.Contains(effort, StringComparer.OrdinalIgnoreCase) == true;
@@ -223,6 +229,7 @@ public static class ModelCatalog
     /// <summary>The detected ladder, without the user's override, for previewing a return to detection.</summary>
     public static IReadOnlyList<string> DetectedReasoningEfforts(ModelProvider? provider, string? modelName)
     {
+        if (ReasoningFor(provider, modelName)?.ThinkingSupported == false) return [];
         var gptEfforts = GptEffortsFor(modelName);
         if (gptEfforts is not null)
             return gptEfforts.Where(effort => !WasRefused(provider, modelName, effort)).ToList();
@@ -303,6 +310,39 @@ public static class ModelCatalog
             if (effort is { Length: > 0 } level && level != ChatReasoningEfforts.Default
                 && message.Contains(level, StringComparison.OrdinalIgnoreCase)) return level;
         return null;
+    }
+
+    /// <summary>Whether an endpoint error rejects thinking or reasoning parameters for the model as a whole.</summary>
+    public static bool DeclinedThinking(string? message)
+    {
+        if (string.IsNullOrEmpty(message) || ContextOverflow.IsContextOverflow(message)) return false;
+        if (!message.Contains("thinking", StringComparison.OrdinalIgnoreCase)
+            && !message.Contains("reasoning_effort", StringComparison.OrdinalIgnoreCase)
+            && !message.Contains("reasoning", StringComparison.OrdinalIgnoreCase)) return false;
+        if (message.Contains("does not support thinking", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("doesn't support thinking", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("does not support reasoning", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("doesn't support reasoning", StringComparison.OrdinalIgnoreCase))
+            return true;
+        // A refusal naming a specific value or listing allowed values is about one tier, not whole-model support.
+        if (message.Contains("supported values", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("valid values", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("must be one of", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("unsupported value", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("invalid value", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("value '", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("value \"", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return message.Contains("does not support", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("doesn't support", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("not supported", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("unsupported", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("unknown parameter", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("unknown field", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("invalid parameter", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("unrecognized", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("not allowed", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("extra_forbidden", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>The ladder, strongest first — used to tell "this model refused every tier we know" from

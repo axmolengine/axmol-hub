@@ -516,6 +516,18 @@ internal static class AiSessionsChecks
             throw new Exception("An authentication failure was read as a model declining a reasoning tier.");
         if (ModelCatalog.RejectedEffortOf("reasoning_effort is not supported by this model", ["low"])is not null)
             throw new Exception("A refusal naming the field but not the asked-for value invented an answer.");
+        if (!ModelCatalog.DeclinedThinking("\"simdsoft-coder:latest\" does not support thinking")
+            || !ModelCatalog.DeclinedThinking("\"qwen-max\" does not support thinking")
+            || !ModelCatalog.DeclinedThinking("reasoning_effort is not supported by this model")
+            || ModelCatalog.DeclinedThinking("Incorrect API key provided: sk-abcdef")
+            || ModelCatalog.DeclinedThinking("Error: value 'ultra' is not supported for field reasoning_effort")
+            || ModelCatalog.DeclinedThinking("Unsupported value: 'xhigh'. Supported values are: 'low', 'medium', 'high'."))
+            throw new Exception("Whole-model thinking refusal classification drifted.");
+        var noThinking = ProviderWith("simdsoft-coder:latest", new AiModelReasoning { ThinkingSupported = false });
+        if (ModelCatalog.SupportsReasoningEffort(noThinking, "simdsoft-coder:latest")
+            || ModelCatalog.MaySendEffort(noThinking, "simdsoft-coder:latest", ChatReasoningEfforts.Medium)
+            || ModelCatalog.ResolveReasoningEffort(noThinking, "simdsoft-coder:latest", ChatReasoningEfforts.Medium) != ChatReasoningEfforts.Default)
+            throw new Exception("A model marked ThinkingSupported=false still offered or sent reasoning effort.");
         Console.WriteLine("PASS: reasoning tiers come from evidence — proved by a reply, closed by a refusal, never by an unrelated error.");
         // Pipeline: turn <-> ChatMessage conversion is lossless, and streaming yields the fake text.
         var turns = new List<ChatTurn>

@@ -189,7 +189,9 @@ internal static class AiCopilotChecks
         Assert(shown.TrainedContext == 262144 && shown.ParameterContext == 8192, "the trained window and the pinned num_ctx are read as two different facts");
         Assert(shown.Resolve(null) == new OllamaWindow(8192, CapabilitySource.EndpointReported), "the Modelfile's num_ctx is the window, not the 262144 the weights were trained for");
         Assert(shown.Resolve(4096) == new OllamaWindow(4096, CapabilitySource.EndpointReported), "a window the server reports for the model it has loaded outranks the Modelfile");
-        Assert(shown.DeclaresCapabilities && !shown.Vision, "a capabilities list that does not name vision is an answer, not silence");
+        Assert(shown.DeclaresCapabilities && !shown.Vision && !shown.Thinking, "a capabilities list that leaves out vision and thinking is an answer, not silence");
+        var thinkingShown = OllamaModelsSource.ParseShow(Encoding.UTF8.GetBytes("""{"capabilities":["completion","tools","thinking"]}"""));
+        Assert(thinkingShown.DeclaresCapabilities && thinkingShown.Thinking, "a capabilities list containing thinking reports thinking support");
         var pinned = OllamaModelsSource.Merge(new ModelCapabilities { ContextTokens = 256000, Source = CapabilitySource.ManifestDeclared }, shown.Resolve(null), shown);
         Assert(pinned.ContextTokens == 8192 && pinned.Source == CapabilitySource.EndpointReported, "the server's own number replaces the preset's 256000 and says where it came from");
         Assert(!pinned.AcceptsInput("image"), "a model whose capability list leaves vision out is not handed a screenshot");

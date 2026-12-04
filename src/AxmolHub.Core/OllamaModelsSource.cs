@@ -24,10 +24,12 @@ public readonly record struct OllamaWindow(int Tokens, CapabilitySource Source);
 /// show answer that describes the window the server will actually give a request.</param>
 /// <param name="Vision">Whether the model declares the <c>vision</c> capability. Meaningful only when
 /// <see cref="DeclaresCapabilities"/> is true: an old server answers nothing here, and silence is not "no".</param>
+/// <param name="Thinking">Whether the model declares the <c>thinking</c> capability. Meaningful only when
+/// <see cref="DeclaresCapabilities"/> is true.</param>
 public sealed record OllamaModelFacts(
-    int? TrainedContext, int? ParameterContext, bool Vision, bool DeclaresCapabilities)
+    int? TrainedContext, int? ParameterContext, bool Vision, bool DeclaresCapabilities, bool Thinking = false)
 {
-    public static readonly OllamaModelFacts Empty = new(null, null, false, false);
+    public static readonly OllamaModelFacts Empty = new(null, null, false, false, false);
 
     /// <summary>
     /// The window this model gets, most authoritative answer first: what the server reported for the model it has
@@ -123,6 +125,8 @@ public sealed class OllamaModelsSource : IModelCapabilitySource, IRuntimeModelWi
         var running = await RunningAsync(client, provider, cancellationToken).ConfigureAwait(false);
         var capabilities = new Dictionary<string, ModelCapabilities>(StringComparer.OrdinalIgnoreCase);
         foreach (var (name, caps) in listed.Capabilities) capabilities[name] = caps;
+        var reasoning = new Dictionary<string, AiModelReasoning>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, profile) in listed.Reasoning) reasoning[name] = profile.Clone();
 
         var shown = 0;
         foreach (var name in listed.Models)
@@ -134,9 +138,15 @@ public sealed class OllamaModelsSource : IModelCapabilitySource, IRuntimeModelWi
             // than the preset's hosted fallback, and the run itself asks /api/ps again before it is built.
             var loaded = running.TryGetValue(NormalizeName(name), out var at) ? at : (int?)null;
             capabilities[name] = Merge(capabilities.GetValueOrDefault(name), facts.Resolve(loaded), facts);
+            if (facts.DeclaresCapabilities)
+            {
+                var profile = reasoning.GetValueOrDefault(name) ?? new AiModelReasoning();
+                profile.ThinkingSupported = facts.Thinking;
+                reasoning[name] = profile;
+            }
         }
 
-        return new ModelCapabilityBatch(listed.Models, listed.Reasoning, capabilities, null);
+        return new ModelCapabilityBatch(listed.Models, reasoning, capabilities, null);
     }
 
     /// <summary>
@@ -254,8 +264,8 @@ public sealed class OllamaModelsSource : IModelCapabilitySource, IRuntimeModelWi
 
             var trained = TrainedContext(document.RootElement);
             var pinned = PinnedContext(document.RootElement);
-            var vision = DeclaresVision(document.RootElement, out var declares);
-            return new OllamaModelFacts(trained, pinned, vision, declares);
+            ReadCapabilities(document.RootElement, out var vision, out var thinking, out var declares);
+            return new OllamaModelFacts(trained, pinned, vision, declares, thinking);
         }
     }
 
@@ -296,21 +306,23 @@ public sealed class OllamaModelsSource : IModelCapabilitySource, IRuntimeModelWi
         return null;
     }
 
-    /// <summary>Whether the model takes a picture, from the <c>capabilities</c> array a recent server publishes.
-    /// <paramref name="declared"/> separates "this server describes its models" from "this server said nothing",
-    /// which is the difference between an accurate empty modality list and a guess that takes screenshots away
-    /// from a model that can see them.</summary>
-    private static bool DeclaresVision(JsonElement root, out bool declared)
+    /// <summary>Reads <c>vision</c> and <c>thinking</c> from the <c>capabilities</c> array a recent server publishes.
+    /// <paramref name="declared"/> separates "this server describes its models" from "this server said nothing".</summary>
+    private static void ReadCapabilities(JsonElement root, out bool vision, out bool thinking, out bool declared)
     {
+        vision = false;
+        thinking = false;
         declared = false;
         if (!root.TryGetProperty("capabilities", out var capabilities)
-            || capabilities.ValueKind != JsonValueKind.Array) return false;
+            || capabilities.ValueKind != JsonValueKind.Array) return;
         declared = true;
         foreach (var entry in capabilities.EnumerateArray())
-            if (entry.ValueKind == JsonValueKind.String
-                && string.Equals(entry.GetString(), "vision", StringComparison.OrdinalIgnoreCase))
-                return true;
-        return false;
+        {
+            if (entry.ValueKind != JsonValueKind.String) continue;
+            var capability = entry.GetString();
+            if (string.Equals(capability, "vision", StringComparison.OrdinalIgnoreCase)) vision = true;
+            else if (string.Equals(capability, "thinking", StringComparison.OrdinalIgnoreCase)) thinking = true;
+        }
     }
 
     /// <summary>One running model's window, or nothing. <c>context_length</c> is the runtime window and

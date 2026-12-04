@@ -3503,12 +3503,38 @@ internal sealed partial class ChatExecutionCoordinator
                 replyRecorded = true;
                 return recovered;
             }
-            // A refusal naming the reasoning field and the tier asked for is information about the model, not
-            // only a failed turn: recorded, that tier stops being offered, and the fail-open above stays cheap.
+            // A refusal naming the reasoning field or rejecting thinking is information about the model, not
+            // only a failed turn: record it and retry once on the downgraded ladder when no manual override pins it.
+            var choice = new ChatModelOption(request.Value.Provider, request.Value.ModelName);
             var effortAsked = request.Value.Reasoning;
-            var refused = ModelCatalog.RejectedEffortOf(ex.Message, [effortAsked]);
-            if (refused is not null) await Providers.NoteReasoningEvidenceAsync(run.ConversationId,
-                new ChatModelOption(request.Value.Provider, request.Value.ModelName), refused, rejected: true);
+            var sentThinking = effortAsked is { Length: > 0 } && effortAsked != ChatReasoningEfforts.Default
+                || ModelCatalog.IsThinkingMode(request.Value.Provider, request.Value.ModelName);
+            var parameterRejection = ProviderFailure.StatusOf(ex) is null or 400 or 422
+                && run.LiveText.Length == 0 && run.LiveReasoning.Length == 0;
+            var canAutoFallback = mayRecover && parameterRejection
+                && ModelCatalog.CustomReasoningEfforts(choice.Provider, choice.ModelName) is null;
+            if (parameterRejection && sentThinking && ModelCatalog.DeclinedThinking(ex.Message))
+            {
+                await Providers.NoteThinkingUnsupportedAsync(run.ConversationId, choice).ConfigureAwait(false);
+                if (canAutoFallback)
+                {
+                    Audit(run.ConversationId, $"Thinking unsupported on {choice.ModelName}; disabling reasoning and retrying once");
+                    var recovered = await StreamSegmentAsync(run, mayRecover: false).ConfigureAwait(false);
+                    replyRecorded = true;
+                    return recovered;
+                }
+            }
+            else if (parameterRejection && ModelCatalog.RejectedEffortOf(ex.Message, [effortAsked]) is { } refused)
+            {
+                await Providers.NoteReasoningEvidenceAsync(run.ConversationId, choice, refused, rejected: true).ConfigureAwait(false);
+                if (canAutoFallback)
+                {
+                    Audit(run.ConversationId, $"Reasoning tier {refused} declined on {choice.ModelName}; retrying with fallback");
+                    var recovered = await StreamSegmentAsync(run, mayRecover: false).ConfigureAwait(false);
+                    replyRecorded = true;
+                    return recovered;
+                }
+            }
             // The catch-all is where a log earns its keep: everything the narrower branches did not name arrives
             // here, and the type is the part the person cannot see on screen.
             Audit(run.ConversationId,

@@ -919,9 +919,12 @@ internal sealed partial class ChatProviderCoordinator
 
         provider.Normalize();
         var declared = AiProviderManifest.CreateBuiltIn(providerId);
-        provider.ReasoningModels = MergeReasoningModels(declared?.ReasoningModels, result.ReasoningModels);
+        var knownModels = result.Models.Concat(provider.Models.Select(model => model.Name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var mergedReasoning = MergeRuntimeReasoning(cachedEntry?.ReasoningModels, result.ReasoningModels, knownModels);
+        provider.ReasoningModels = MergeReasoningModels(declared?.ReasoningModels, mergedReasoning);
         provider.ModelCapabilities = ReportedCapabilities(result.Capabilities);
-        _modelLists.Save(ModelCacheId(providerId), result.Models, result.ReasoningModels, result.Capabilities);
+        _modelLists.Save(ModelCacheId(providerId), result.Models, mergedReasoning, result.Capabilities);
         SaveProviders();
         return result;
 
@@ -1298,9 +1301,42 @@ internal sealed partial class ChatProviderCoordinator
         return backedOff;
     }
 
-    internal async Task NoteReasoningEvidenceAsync(string conversationId, ChatModelOption choice, string? effort, bool rejected)
+    internal Task NoteReasoningEvidenceAsync(string conversationId, ChatModelOption choice, string? effort, bool rejected)
     {
-        if (effort is not { Length: > 0 } level || level == ChatReasoningEfforts.Default) return;
+        if (effort is not { Length: > 0 } level || level == ChatReasoningEfforts.Default) return Task.CompletedTask;
+        return UpdateReasoningCacheAsync(conversationId, choice, observed =>
+        {
+            var bucket = rejected ? observed.RejectedEfforts : observed.ObservedEfforts;
+            var changed = false;
+            if (!bucket.Contains(level, StringComparer.OrdinalIgnoreCase))
+            {
+                bucket.Add(level);
+                changed = true;
+            }
+            if (!rejected && observed.ThinkingSupported != true)
+            {
+                observed.ThinkingSupported = true;
+                changed = true;
+            }
+            return changed;
+        }, $"Reasoning {(rejected ? "refused" : "confirmed")}: {level} on {choice.ModelName}", refreshSelection: rejected);
+    }
+
+    internal Task NoteThinkingUnsupportedAsync(string conversationId, ChatModelOption choice)
+        => UpdateReasoningCacheAsync(conversationId, choice, observed =>
+        {
+            if (observed.ThinkingSupported == false) return false;
+            observed.ThinkingSupported = false;
+            return true;
+        }, $"Thinking unsupported: {choice.ModelName}", refreshSelection: true);
+
+    private async Task UpdateReasoningCacheAsync(
+        string conversationId,
+        ChatModelOption choice,
+        Func<AiModelReasoning, bool> mutate,
+        string auditMessage,
+        bool refreshSelection)
+    {
         await Execution.ApplyOnUiAsync(() =>
         {
             var provider = choice.Provider;
@@ -1312,9 +1348,7 @@ internal sealed partial class ChatProviderCoordinator
                     reasoning[name] = profile.Clone();
 
             var observed = reasoning.GetValueOrDefault(choice.ModelName) ?? new AiModelReasoning();
-            var bucket = rejected ? observed.RejectedEfforts : observed.ObservedEfforts;
-            if (bucket.Contains(level, StringComparer.OrdinalIgnoreCase)) return;
-            bucket.Add(level);
+            if (!mutate(observed)) return;
             reasoning[choice.ModelName] = observed;
 
             // Capabilities ride along: the same entry holds the windows the gateway reported, and Save replaces
@@ -1323,7 +1357,8 @@ internal sealed partial class ChatProviderCoordinator
             _modelLists.Save(ModelCacheId(provider.Id), cache?.Models ?? [], reasoning, cache?.Capabilities);
             provider.ReasoningModels = MergeReasoningModels(
                 AiProviderManifest.CreateBuiltIn(provider.Id)?.ReasoningModels, reasoning);
-            Execution.Audit(conversationId, $"Reasoning {(rejected ? "refused" : "confirmed")}: {level} on {choice.ModelName}");
+            if (refreshSelection) Sessions.RefreshReasoningConfiguration(provider.Id, choice.ModelName);
+            Execution.Audit(conversationId, auditMessage);
             Execution.Changed?.Invoke();
         }).ConfigureAwait(false);
     }
@@ -1396,6 +1431,35 @@ internal sealed partial class ChatProviderCoordinator
         return result;
     }
 
+    private static Dictionary<string, AiModelReasoning> MergeRuntimeReasoning(
+        IReadOnlyDictionary<string, AiModelReasoning>? cached,
+        IReadOnlyDictionary<string, AiModelReasoning>? fetched,
+        IReadOnlySet<string> knownModels)
+    {
+        var result = new Dictionary<string, AiModelReasoning>(StringComparer.OrdinalIgnoreCase);
+        if (fetched is not null)
+            foreach (var (name, profile) in fetched)
+                result[name] = profile.Clone();
+        if (cached is null) return result;
+        foreach (var (name, prior) in cached)
+        {
+            if (!knownModels.Contains(name)
+                || (prior.ObservedEfforts.Count == 0 && prior.RejectedEfforts.Count == 0 && prior.ThinkingSupported is null))
+                continue;
+            var target = result.GetValueOrDefault(name) ?? new AiModelReasoning();
+            foreach (var effort in prior.ObservedEfforts)
+                if (!target.ObservedEfforts.Contains(effort, StringComparer.OrdinalIgnoreCase))
+                    target.ObservedEfforts.Add(effort);
+            foreach (var effort in prior.RejectedEfforts)
+                if (!target.RejectedEfforts.Contains(effort, StringComparer.OrdinalIgnoreCase))
+                    target.RejectedEfforts.Add(effort);
+            // Fresh endpoint declarations win; keep runtime-learned support only when the endpoint stayed silent.
+            target.ThinkingSupported ??= prior.ThinkingSupported;
+            result[name] = target;
+        }
+        return result;
+    }
+
     private static Dictionary<string, AiModelReasoning> MergeReasoningModels(
         IReadOnlyDictionary<string, AiModelReasoning>? declared,
         IReadOnlyDictionary<string, AiModelReasoning>? fetched)
@@ -1403,7 +1467,7 @@ internal sealed partial class ChatProviderCoordinator
         var result = new Dictionary<string, AiModelReasoning>(StringComparer.OrdinalIgnoreCase);
         if (declared is not null)
             foreach (var (name, profile) in declared)
-                result[name] = profile;
+                result[name] = profile.Clone();
 
         if (fetched is not null)
         {
@@ -1416,7 +1480,11 @@ internal sealed partial class ChatProviderCoordinator
                         ? [.. profile.Efforts]
                         : declaredProfile is null ? [] : [.. declaredProfile.Efforts],
                     DefaultEffort = profile.DefaultEffort ?? declaredProfile?.DefaultEffort,
-                    RequestOptions = declaredProfile?.RequestOptions ?? [],
+                    RequestOptions = declaredProfile?.RequestOptions.ToDictionary(
+                        pair => pair.Key, pair => pair.Value.Clone(), StringComparer.Ordinal) ?? [],
+                    ObservedEfforts = [.. profile.ObservedEfforts],
+                    RejectedEfforts = [.. profile.RejectedEfforts],
+                    ThinkingSupported = profile.ThinkingSupported ?? declaredProfile?.ThinkingSupported,
                 };
             }
         }

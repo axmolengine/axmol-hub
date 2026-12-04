@@ -299,6 +299,9 @@ public sealed class AiModelReasoning
     /// </summary>
     public List<string> RejectedEfforts { get; set; } = [];
 
+    /// <summary>Explicit thinking support: true when confirmed, false when unsupported, null when unknown.</summary>
+    public bool? ThinkingSupported { get; set; }
+
     /// <summary>A copy with its own lists. Every merge and every cache round-trip uses it, because two
     /// <see cref="AiModelReasoning"/> objects sharing one list would let a later observation rewrite an
     /// earlier provider's profile.</summary>
@@ -310,6 +313,7 @@ public sealed class AiModelReasoning
             StringComparer.Ordinal),
         ObservedEfforts = [.. ObservedEfforts],
         RejectedEfforts = [.. RejectedEfforts],
+        ThinkingSupported = ThinkingSupported,
     };
 }
 
@@ -616,6 +620,7 @@ public static class AiProviderManifest
                             option => option.Key,
                             option => option.Value.Clone(),
                             StringComparer.Ordinal),
+                        ThinkingSupported = pair.Value.ThinkingSupported,
                     },
                     StringComparer.OrdinalIgnoreCase),
                 // No model is seeded. The manifest deliberately does not name one: a name written into a
