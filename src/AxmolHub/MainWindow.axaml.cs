@@ -531,17 +531,17 @@ public partial class MainWindow : Window
         // seam that kept the old one would have the assistant hold the gate of a workspace nobody is looking at.
     }
 
-    private ChatWorkspace.HubReadOnlySnapshot CreateReadOnlyChatSnapshot()
+    private HubReadOnlySnapshot CreateReadOnlyChatSnapshot()
         => new(
             _workspace.State.Projects
-                .Select(project => new ChatWorkspace.HubProjectSummary(
+                .Select(project => new HubProjectSummary(
                     project.Name, project.Path, project.Version, project.Platform, project.Configuration, project.BuildStatus))
                 .ToArray(),
             _workspace.State.Engines
-                .Select(engine => new ChatWorkspace.HubEngineSummary(engine.Version, engine.Channel))
+                .Select(engine => new HubEngineSummary(engine.Version, engine.Channel))
                 .ToArray(),
             _workspace.Components
-                .Select(component => new ChatWorkspace.HubToolchainSummary(
+                .Select(component => new HubToolchainSummary(
                     component.Name, component.Status.ToString(), component.Executable is not null))
                 .ToArray());
 

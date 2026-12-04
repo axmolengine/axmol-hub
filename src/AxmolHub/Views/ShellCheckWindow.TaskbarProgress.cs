@@ -34,7 +34,7 @@ internal sealed class ShellTaskbarProgressChecks(Action<bool, string> check)
         using var chat = new ChatWorkspace(Path.Combine(scratchRoot, "taskbar-progress"));
         // Agent mode refuses to build its tool list without a Hub snapshot; an empty one is enough here because
         // this check is about the window's activity indicator, not about what the assistant can read.
-        chat.HubSnapshotProvider = () => new ChatWorkspace.HubReadOnlySnapshot([], [], []);
+        chat.HubSnapshotProvider = () => new HubReadOnlySnapshot([], [], []);
         var provider = chat.AddProvider("Activity fixture", "http://localhost:11438/v1", "activity-model", null, out _)!
             ?? throw new InvalidOperationException("Could not create activity fixture");
         chat.SelectChatModel(provider.Id, "activity-model");

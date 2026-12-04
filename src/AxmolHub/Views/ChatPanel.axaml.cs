@@ -1885,7 +1885,7 @@ public partial class ChatPanel : UserControl
             var projectItem = new MenuItem { Header = project.Name, Tag = project };
             projectItem.Click += (_, _) =>
             {
-                if (projectItem.Tag is ChatWorkspace.HubProjectSummary selected)
+                if (projectItem.Tag is HubProjectSummary selected)
                     AddProjectAttachment(selected, t);
             };
             addProject.Items.Add(projectItem);
@@ -2063,7 +2063,7 @@ public partial class ChatPanel : UserControl
         _ => HubStrings.Get("ChatFileNotText"),
     };
 
-    private void AddProjectAttachment(ChatWorkspace.HubProjectSummary project, ComposerTarget? target = null)
+    private void AddProjectAttachment(HubProjectSummary project, ComposerTarget? target = null)
     {
         var details = string.Format(
             System.Globalization.CultureInfo.CurrentCulture,

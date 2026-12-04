@@ -123,6 +123,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                     ? "The agent could not attach the Hub workspace MCP server for this session; use native read-only exploration. "
                     : "If the agent offers hub-workspace MCP tools, prefer workspace_map, fs_list, fs_find and fs_grep to locate files. ")
                 + "If a path does not exist, search for its name or symbol instead of guessing another path. "
+                + "A path outside the workspace — another project, a reference checkout — is reachable only through hub-workspace fs_request_access: call it once with the absolute path the user named and let its card decide, instead of asking in prose. "
                 + "Hub permits read/search tools in Plan mode; if the agent cannot identify a tool as read-only, use the supplied overview or another available read-only tool. "
                 + "Do not repeatedly retry a denied command or delegate ordinary exploration to a subagent. "
                 + "If exploration tools are unavailable, use the supplied workspace structure and report any remaining limitation.\n\n" + promptText;

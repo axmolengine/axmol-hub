@@ -83,6 +83,10 @@ public sealed record WorkspaceToolScope(
 {
     // Installation identities for version matching. These paths confer no filesystem access.
     internal IReadOnlyList<EngineEntry> Engines { get; init; } = [];
+    // The read-only Hub state the snapshot tools answer from, as a delegate so a scope can be built before the
+    // window exists (the MCP catalog) or with nothing behind it (a check). Null reads as "this build has no Hub
+    // snapshot", which the tool bodies refuse in words rather than guessing at an empty list.
+    internal Func<HubReadOnlySnapshot?>? Snapshot { get; init; }
     /// <summary>Optional on-demand loader for SHA-256 verified official release API indexes (used only as a
     /// clearly labeled reference fallback when local engine source is absent or an explicit version is requested).</summary>
     internal Func<string, CancellationToken, Task<AxmolOfficialIndexResult>>? FetchOfficialApiIndex { get; init; }

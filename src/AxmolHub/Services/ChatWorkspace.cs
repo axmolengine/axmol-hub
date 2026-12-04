@@ -1121,10 +1121,6 @@ public sealed partial class ChatWorkspace : IDisposable
         public override string ToString() => $"{Provider.Name} · {ModelName}";
     }
 
-    internal sealed record HubReadOnlySnapshot(IReadOnlyList<HubProjectSummary> Projects, IReadOnlyList<HubEngineSummary> Engines, IReadOnlyList<HubToolchainSummary> Toolchains);
-    internal sealed record HubProjectSummary(string Name, string Path, string EngineVersion, string Platform, string Configuration, string BuildStatus);
-    internal sealed record HubEngineSummary(string Version, string Channel);
-    internal sealed record HubToolchainSummary(string Name, string Status, bool Detected);
     public void Dispose() => _execution.Dispose();
     internal static class ChatModePrompt
     {

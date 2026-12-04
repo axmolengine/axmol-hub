@@ -535,8 +535,10 @@ internal sealed class ShellApprovalsChecks
             // naming policy advertises `oldString` and the call comes back as "missing required parameter" —
             // which reads like a model bug, not like a registration bug, so it is pinned here.
             var agentTools = ChatTools.CreateFor(ChatModes.Agent, new ChatToolScope(
-                chat.HubSnapshotProvider?.Invoke(),
-                new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "schema", [], null, null)));
+                new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "schema", [], null, null)
+                {
+                    Snapshot = () => chat.HubSnapshotProvider?.Invoke(),
+                }));
             var schema = string.Join("\n", agentTools.OfType<Microsoft.Extensions.AI.AIFunction>()
                 .Select(tool => tool.JsonSchema.GetRawText()));
             // What this line guards is "no name is declared twice" — the incident was 22 entries for 21 names, and
@@ -658,8 +660,10 @@ internal sealed class ShellApprovalsChecks
                     "审批卡点名了目标命中的那条窗口，而不是一句「要截屏」（实际「" + titled + "」）");
             }
             var planTools = ChatTools.CreateFor(ChatModes.Plan, new ChatToolScope(
-                chat.HubSnapshotProvider?.Invoke(),
-                new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "schema", [], null, null)));
+                new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "schema", [], null, null)
+                {
+                    Snapshot = () => chat.HubSnapshotProvider?.Invoke(),
+                }));
             var localBrowserScope = WorkspaceToolScope.Empty with
             {
                 Browser = new BrowserBridge(() => true, (_, _) => new Uri("http://127.0.0.1:8080/app.html"),

@@ -147,19 +147,24 @@ public sealed record AcpSessionUpdateEvent(
 /// <summary>One step of an ACP <c>plan</c> update. The list is replaced whole on every update, never patched.</summary>
 public sealed record AcpPlanEntry(string Content, string Status);
 
+/// <summary>Which of Hub's own tools a call is, if any. The two differ in more than a flag: a read-only tool is
+/// no-card work, while an access request reaches past the sandbox and the card it shows is the decision.</summary>
+public enum AcpHubTool { None, ReadOnly, AccessRequest }
+
 /// <summary>
 /// What one ACP tool call is, resolved in one place. ACP names a call three ways — a programmatic
 /// <c>name</c>, a human <c>title</c> and a coarse <c>kind</c> — and any of them may be missing, so no caller
 /// may grade a call from one field alone: the transcript's name, the Plan-mode gate and the risk ladder all read
 /// this record instead.
 /// </summary>
-public sealed record AcpToolIdentity(string ToolName, string Kind, string Title, bool IsHubReadOnlyTool)
+public sealed record AcpToolIdentity(string ToolName, string Kind, string Title, AcpHubTool HubTool)
 {
     /// <summary>The MCP server name Hub advertises to the CLI.</summary>
     public const string HubServerName = "hub-workspace";
 
-    /// <summary>Whether Plan mode may let the call run: Hub's own workspace tools, or a kind that only reads.</summary>
-    public bool ReadsOnly => IsHubReadOnlyTool || Kind is "read" or "search" or "think" or "fetch";
+    /// <summary>Whether a read-only turn may let the call run: Hub serves it — so Hub's own gate decides, and
+    /// refusing an access request here would leave no way to open a path the user named — or the kind only reads.</summary>
+    public bool AllowedWhileReadOnly => HubTool != AcpHubTool.None || Kind is "read" or "search" or "think" or "fetch";
 
     public static AcpToolIdentity Resolve(string? name, string? title, string? kind)
     {
@@ -169,14 +174,16 @@ public sealed record AcpToolIdentity(string ToolName, string Kind, string Title,
             hubTool ?? ToolNameOf(normalizedKind),
             normalizedKind,
             string.IsNullOrWhiteSpace(title) ? "Agent action" : title.Trim(),
-            hubTool is not null);
+            hubTool is null ? AcpHubTool.None
+            : WorkspaceExplorationFunctions.ReadOnlyToolNames.Contains(hubTool) ? AcpHubTool.ReadOnly
+            : AcpHubTool.AccessRequest);
     }
 
     /// <summary>
-    /// The workspace tool a namespaced CLI call refers to (<c>hub-workspace/fs_read</c>,
+    /// The Hub tool a namespaced CLI call refers to (<c>hub-workspace/fs_read</c>,
     /// <c>mcp_hub-workspace_fs_read</c>, <c>mcp__hub-workspace__fs_read</c>), or null. A bare name is not
-    /// evidence: another server is free to expose a tool called <c>fs_read</c>, and Plan mode may not hand it the
-    /// trust this server earned.
+    /// evidence: another server is free to expose a tool called <c>fs_read</c>, and a read-only mode may not hand it
+    /// the trust this server earned.
     /// </summary>
     private static string? HubWorkspaceToolOf(string? value)
     {
@@ -184,7 +191,7 @@ public sealed record AcpToolIdentity(string ToolName, string Kind, string Title,
         var at = value.IndexOf(HubServerName, StringComparison.OrdinalIgnoreCase);
         if (at < 0) return null;
         var rest = value[(at + HubServerName.Length)..].TrimStart('_', '-', '/', '.', ':', ' ');
-        return WorkspaceExplorationFunctions.ReadOnlyToolNames.FirstOrDefault(tool =>
+        return WorkspaceExplorationFunctions.HubToolNames.FirstOrDefault(tool =>
             rest.Equals(tool, StringComparison.OrdinalIgnoreCase)
             || (rest.Length > tool.Length && rest.StartsWith(tool, StringComparison.OrdinalIgnoreCase)
                                         && rest[tool.Length] is '_' or '-' or '/' or '.' or ':' or ' '));
@@ -610,7 +617,15 @@ public static class AcpParsers
     {
         var identity = AcpToolIdentity.Resolve(request.ToolCall.Name, request.ToolCall.Title, request.ToolCall.Kind);
         // Hub serves these itself, so their risk is known rather than guessed from a CLI's coarse label.
-        if (identity.IsHubReadOnlyTool) return ToolRisk.ReadOnly;
+        switch (identity.HubTool)
+        {
+            case AcpHubTool.ReadOnly:
+                return ToolRisk.ReadOnly;
+            // An access request reaches past the sandbox, so it asks in every mode — the card is the mechanism and
+            // the grant it produces is the point.
+            case AcpHubTool.AccessRequest:
+                return ToolRisk.SystemCommand;
+        }
         switch (identity.Kind)
         {
             case "read":

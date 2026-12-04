@@ -26,8 +26,8 @@ internal static class ChatTools
     public static IReadOnlyList<AITool> CreateFor(string mode, ChatToolScope scope) => mode switch
     {
         ChatModes.Ask => [.. AskWebTools(scope)],
-        ChatModes.Plan => [.. ReadOnlyTools(scope), .. WebTools(scope), .. AccessTools(scope), .. AskingTools(scope)],
-        _ => [.. ReadOnlyTools(scope), .. WebTools(scope), .. AccessTools(scope), .. ActingTools(scope),
+        ChatModes.Plan => [.. HubTools(scope), .. WebTools(scope), .. AskingTools(scope)],
+        _ => [.. HubTools(scope), .. WebTools(scope), .. ActingTools(scope),
               .. AskingTools(scope), .. PlanTaskTools(scope)],
     };
 
@@ -355,46 +355,18 @@ internal static class ChatTools
         Description = description,
     };
 
-    private static IReadOnlyList<AITool> ReadOnlyTools(ChatToolScope scope)
+    /// <summary>
+    /// Hub's own tools — the read-only declarations plus the one access request — which every mode that may look at
+    /// the workspace gets. The list itself lives in <see cref="WorkspaceExplorationFunctions"/> so the ACP
+    /// workspace MCP server serves the same declarations; the guard stays here because "no snapshot" is a fact
+    /// about how this request was built, not about a tool.
+    /// </summary>
+    private static IReadOnlyList<AITool> HubTools(ChatToolScope scope)
     {
-        var snapshot = scope.Snapshot
-                       ?? throw new InvalidOperationException("The Hub read-only tool snapshot is unavailable.");
-        var tools = new WorkspaceTools(scope.Workspace);
-
-        return
-        [
-            AIFunctionFactory.Create(
-                (Func<string>)(() => JsonSerializer.Serialize(snapshot.Projects.Select(project => new
-                {
-                    project.Name,
-                    project.Path,
-                    project.EngineVersion,
-                    project.Platform,
-                    project.Configuration,
-                    project.BuildStatus,
-                }))),
-                Options(ToolNames.ProjectList,
-                    "List the Axmol projects registered in Hub — each one is a workspace with a locked engine "
-                    + "version and a build target. A workspace is any directory, so being a project only adds those "
-                    + "attributes.")),
-            AIFunctionFactory.Create(
-                (Func<string>)(() => JsonSerializer.Serialize(snapshot.Engines)),
-                Options(ToolNames.EngineList, "List installed Axmol engine versions and channels.")),
-            AIFunctionFactory.Create(
-                (Func<string>)(() => JsonSerializer.Serialize(snapshot.Toolchains)),
-                Options(ToolNames.ToolchainStatus,
-                    "Read the latest already-known toolchain detection status; does not run probes or change anything.")),
-            .. WorkspaceExplorationFunctions.Create(scope.Workspace),
-            AIFunctionFactory.Create(tools.ListSessions, Options(ToolNames.ListSessions)),
-            AIFunctionFactory.Create(tools.ReadSession, Options(ToolNames.ReadSession)),
-            AIFunctionFactory.Create(tools.BrowserReadAsync, Options(ToolNames.BrowserRead)),
-            AIFunctionFactory.Create(tools.BrowserScreenshotAsync, Options(ToolNames.BrowserScreenshot)),
-        ];
+        if (scope.Workspace.Snapshot is null)
+            throw new InvalidOperationException("The Hub read-only tool snapshot is unavailable.");
+        return WorkspaceExplorationFunctions.Create(scope.Workspace);
     }
-
-    private static IEnumerable<AITool> AccessTools(ChatToolScope scope)
-        => [AIFunctionFactory.Create(new WorkspaceTools(scope.Workspace).FsRequestAccess,
-            Options(ToolNames.FsRequestAccess))];
 
     private static IReadOnlyList<AITool> ActingTools(ChatToolScope scope)
     {

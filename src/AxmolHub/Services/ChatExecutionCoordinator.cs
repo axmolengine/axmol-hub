@@ -393,7 +393,6 @@ internal sealed partial class ChatExecutionCoordinator
             : OperatingSystem.IsMacOS() ? MacOsComputerUse.InputBridge()
             : OperatingSystem.IsLinux() ? LinuxComputerUse.InputBridge() : null;
         return new ChatToolScope(
-            snapshot,
             new WorkspaceToolScope(
                 root,
                 guards,
@@ -498,6 +497,9 @@ internal sealed partial class ChatExecutionCoordinator
                 // one rather than dropped, and every other stale entry is left out of both.
                 Sandbox = SandboxOf(session, root, guards),
                 Engines = engines,
+                // Read through a delegate for the reason the snapshot exists at all: a tool call can be answered
+                // after the request that offered it, and the answer has to describe the Hub the card was shown in.
+                Snapshot = () => snapshot,
                 FetchOfficialApiIndex = (version, ct) =>
                 {
                     var prefs = PreferencesProvider?.Invoke();
@@ -4556,7 +4558,7 @@ internal sealed partial class ChatExecutionCoordinator
         return collapsed.Length <= 60 ? collapsed : collapsed[..59].TrimEnd() + "…";
     }
     private static IReadOnlyList<string> ProjectPaths(ChatToolScope scope)
-        => scope.Snapshot?.Projects.Select(project => project.Path).ToArray() ?? [];
+        => scope.Workspace.Snapshot?.Invoke()?.Projects.Select(project => project.Path).ToArray() ?? [];
 
     /// <summary>
     /// The sandbox one call is graded against: the session's workspace, the directories it may write, the

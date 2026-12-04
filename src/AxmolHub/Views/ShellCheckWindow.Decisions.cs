@@ -3204,11 +3204,17 @@ internal sealed partial class ShellDecisionsChecks
             // The other axis: switched off means the model is never told the capability exists. Asserted on the
             // declaration list rather than on a parked call, because a tool that is declared and then ignored
             // would still let the model ask into a void — and that is the failure this cell exists to catch.
-            var offScope = new ChatToolScope(chat.HubSnapshotProvider?.Invoke(),
-                new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "ask-off", [], null, null),
+            var offScope = new ChatToolScope(
+                new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "ask-off", [], null, null)
+                {
+                    Snapshot = () => chat.HubSnapshotProvider?.Invoke(),
+                },
                 AskUserEnabled: false);
-            var onScope = new ChatToolScope(chat.HubSnapshotProvider?.Invoke(),
-                new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "ask-on", [], null, null));
+            var onScope = new ChatToolScope(
+                new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "ask-on", [], null, null)
+                {
+                    Snapshot = () => chat.HubSnapshotProvider?.Invoke(),
+                });
             Check(offScope.AskUserEnabled == false && onScope.AskUserEnabled
                   && new[] { ChatModes.Plan, ChatModes.Agent }.All(mode =>
                       !ChatTools.CreateFor(mode, offScope).Any(tool => tool.Name == AskUserTool.ToolName)

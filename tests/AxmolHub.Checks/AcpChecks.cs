@@ -222,7 +222,7 @@ internal static class AcpChecks
             {
                 // What a card would have been shown for. A read-only identity is allowed without asking, so a
                 // Plan turn that reaches a card at all is the failure this flag reports.
-                if (!AcpToolIdentity.Resolve(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.Kind).ReadsOnly)
+                if (!AcpToolIdentity.Resolve(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.Kind).AllowedWhileReadOnly)
                     permissionPrompted = true;
                 return Task.FromResult(AcpParsers.SelectOption(req.Options, approved: true, alwaysAllow: false));
             },
@@ -427,8 +427,19 @@ internal static class AcpChecks
             await mcp.SendRequestAsync("initialize", new { protocolVersion = "2024-11-05", capabilities = new { } }, deadline.Token);
             var catalog = await mcp.SendRequestAsync("tools/list", new { }, deadline.Token);
             var names = catalog.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToArray();
-            if (!names.Contains(ToolNames.WorkspaceMap) || names.Contains(ToolNames.FsWrite))
-                throw new Exception("The MCP catalog must offer exploration, not writing.");
+            // Hub's own read-only knowledge, not just the workspace walkers: another session's transcript, the
+            // project/engine/toolchain records and the one access request are all things the native pipeline can
+            // look up, and an external agent must not be the only one that cannot.
+            foreach (var expected in new[]
+                     {
+                         ToolNames.WorkspaceMap, ToolNames.ProjectList, ToolNames.EngineList, ToolNames.ToolchainStatus,
+                         ToolNames.ListSessions, ToolNames.ReadSession, ToolNames.BrowserRead, ToolNames.BrowserScreenshot,
+                         ToolNames.FsRequestAccess,
+                     })
+                if (!names.Contains(expected))
+                    throw new Exception($"The MCP catalog is missing '{expected}'.");
+            if (names.Contains(ToolNames.FsWrite) || names.Contains(ToolNames.RunCommand))
+                throw new Exception("The MCP catalog must offer reads and one access request, not writing.");
 
             Task<JsonElement> Call(string name, object arguments) => mcp.SendRequestAsync("tools/call", new { name, arguments }, deadline.Token);
             static string Text(JsonElement result) => result.GetProperty("content")[0].GetProperty("text").GetString()!;
@@ -451,6 +462,9 @@ internal static class AcpChecks
             var outside = await Call(ToolNames.FsRead, new { path = Path.Combine(Path.GetDirectoryName(Environment.CurrentDirectory)!, "external-assets", "a.png") });
             var write = await Call(ToolNames.FsWrite, new { path = "hello.txt", content = "not allowed" });
             if (!Failed(outside) || !Failed(write)) throw new Exception("MCP escaped the workspace or allowed a write.");
+            // The access request is wired but never guesses: a relative path can only be refused.
+            var relative = await Call(ToolNames.FsRequestAccess, new { path = "relative-dir" });
+            if (!Failed(relative)) throw new Exception("fs_request_access accepted a relative path.");
         }
         catch (Exception ex)
         {
@@ -662,6 +676,7 @@ internal static class AcpChecks
                                          ("hub-workspace fs_find", "search", "allow"),
                                          ("hub-workspace fs_find", "other", "allow"),
                                          ("mcp_hub-workspace_memory_read", "other", "allow"),
+                                         ("mcp_hub-workspace_fs_request_access", "other", "allow"),
                                          ("some-other-server fs_read", "other", "deny"),
                                      })
                             {

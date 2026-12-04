@@ -80,7 +80,7 @@ internal sealed class ShellProvidersChecks
         // The shape production builds: the mode flag is never set outside these fixtures, and setting it here
         // would have measured a configuration no user can reach.
         ChatToolScope WebScope(bool enabled) => new(
-            new ChatWorkspace.HubReadOnlySnapshot([], [], []), scoped, DeepSeekWebApiEnabled: enabled);
+            scoped with { Snapshot = () => new HubReadOnlySnapshot([], [], []) }, DeepSeekWebApiEnabled: enabled);
         var offTools = ChatTools.CreateFor(ChatModes.Agent, WebScope(enabled: false));
         var namesOff = offTools.Select(tool => tool.Name).ToArray();
         var namesOn = ChatTools.CreateFor(ChatModes.Agent, WebScope(enabled: true))

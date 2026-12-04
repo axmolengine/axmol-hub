@@ -124,15 +124,26 @@ internal sealed class AcpWorkspaceMcp : IDisposable
                     protocolVersion = requested is "2024-11-05" or "2025-03-26" or "2025-06-18" or "2025-11-25" ? requested : "2024-11-05",
                     capabilities = new { tools = new { } },
                     serverInfo = new { name = AcpToolIdentity.HubServerName, version = "1.0.0" },
-                    instructions = "Explore a workspace with workspace_map, fs_list, fs_find and fs_grep before opening files. These tools are read-only; do not guess paths.",
+                    instructions = "Explore a workspace with workspace_map, fs_list, fs_find and fs_grep before opening "
+                                   + "files; the project/engine/toolchain, session and browser-tab lists read Hub's own "
+                                   + "records. Those tools are read-only; fs_request_access asks the person to open one "
+                                   + "absolute path they named and changes no file. Do not guess paths.",
                 };
             case "ping":
                 return new { };
             case "tools/list":
                 Volatile.Write(ref _catalogSeen, 1);
-                return new { tools = WorkspaceExplorationFunctions.Create(WorkspaceToolScope.Empty)
-                    .Select(f => new { name = f.Name, description = f.Description, inputSchema = f.JsonSchema,
-                        annotations = new { readOnlyHint = true } }).ToArray() };
+                return new
+                {
+                    tools = WorkspaceExplorationFunctions.Create(WorkspaceToolScope.Empty)
+                        .Select(f => new
+                        {
+                            name = f.Name,
+                            description = f.Description,
+                            inputSchema = f.JsonSchema,
+                            annotations = new { readOnlyHint = WorkspaceExplorationFunctions.ReadOnlyToolNames.Contains(f.Name) },
+                        }).ToArray(),
+                };
             case "tools/call":
                 break;
             default:

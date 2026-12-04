@@ -15,7 +15,6 @@ namespace AxmolHub;
 /// is answered regardless of what this says when the answer arrives.
 /// </summary>
 internal sealed record ChatToolScope(
-    ChatWorkspace.HubReadOnlySnapshot? Snapshot,
     WorkspaceToolScope Workspace,
     bool AskUserEnabled = true,
     bool PlanTasksEnabled = false,
@@ -24,5 +23,5 @@ internal sealed record ChatToolScope(
     System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<DeepSeekWebApiCall>>? DeepSeekWebCalls = null,
     System.Collections.Concurrent.ConcurrentDictionary<string, string>? SearchProviders = null)
 {
-    public static ChatToolScope Empty { get; } = new(null, WorkspaceToolScope.Empty);
+    public static ChatToolScope Empty { get; } = new(WorkspaceToolScope.Empty);
 }

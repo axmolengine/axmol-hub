@@ -12,7 +12,7 @@ internal static class AcpTurnModePolicy
     public static bool AllowsPermission(this AcpTurnMode mode, AcpToolIdentity identity) => mode switch
     {
         AcpTurnMode.Agent => true,
-        AcpTurnMode.Plan or AcpTurnMode.ReadOnlyHelper => identity.ReadsOnly,
+        AcpTurnMode.Plan or AcpTurnMode.ReadOnlyHelper => identity.AllowedWhileReadOnly,
         // Ask reads the web exactly as the native mode does — ACP's `fetch` kind is "retrieving external data" and
         // touches no workspace — while everything that could reach one (a file read, a search whose target the
         // kind cannot name, a command) stays refused.
