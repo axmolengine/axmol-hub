@@ -691,6 +691,17 @@ internal sealed class ShellApprovalsChecks
                   && ChatTools.RiskOf(AskUserTool.ToolName, null, WorkspaceToolScope.Empty) == ToolRisk.AskUser,
                 "Ask 不给工作区工具；计划给只读工具、提问和一次访问申请，web_search 走只读自动执行，本地 web_fetch 走沙箱命令审批档");
 
+            // The prompt is the only place the model learns which tools it has: a mode that declares the web pair
+            // while its prompt lists only workspace reads gets "I cannot fetch" as the answer — which is what a
+            // person then reads instead of the page they asked about.
+            var planPrompt = ChatWorkspace.ChatModePrompt.For(ChatModes.Plan);
+            var spawnedPrompt = ChatWorkspace.ChatModePrompt.ForSpawnedReadOnly();
+            Check(planPrompt.Contains(ToolNames.WebSearch, StringComparison.Ordinal)
+                  && planPrompt.Contains(ToolNames.WebFetch, StringComparison.Ordinal)
+                  && spawnedPrompt.Contains(ToolNames.WebSearch, StringComparison.Ordinal)
+                  && spawnedPrompt.Contains(ToolNames.WebFetch, StringComparison.Ordinal),
+                "只读模式的提示词点名了它实际拥有的 web 工具（读网页不改工作区，本地抓取可能要一张审批卡）");
+
             // The agent prompt carries the working discipline the tools cannot enforce: verify with the project's
             // own command before claiming a result, and re-run into a file when the output was cut short. It also
             // has to stay the *general* prompt — engine-specific instructions are a layer injected elsewhere, and
