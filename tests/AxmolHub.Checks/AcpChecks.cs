@@ -337,7 +337,7 @@ internal static class AcpChecks
             bridge.BeginTurn(AcpTurnMode.Plan, () => scope, null, null, default);
             var planWrite = JsonSerializer.SerializeToElement(await bridge.HandleRequestAsync("tools/call", writeCall.RootElement, default));
             if (!planWrite.GetProperty("isError").GetBoolean()
-                || !planWrite.GetProperty("content")[0].GetProperty("text").GetString()!.Contains("Plan mode", StringComparison.Ordinal))
+                || !planWrite.GetProperty("content")[0].GetProperty("text").GetString()!.Contains("not one of the tools", StringComparison.Ordinal))
                 throw new Exception("Plan mode offered a write tool over MCP.");
             bridge.EndTurn();
 

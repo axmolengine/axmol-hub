@@ -170,7 +170,7 @@ internal sealed class AcpWorkspaceMcp : IDisposable
             : WorkspaceExplorationFunctions.ReadOnly(scope);
         var function = declarations.FirstOrDefault(f => f.Name == name);
         if (function is null)
-            return Result($"'{name}' is not one of the tools the {active.Mode} mode offers.", true);
+            return Result($"'{name}' is not one of the tools this turn offers.", true);
         var arguments = new AIFunctionArguments();
         if (AcpParsers.TryObject(args, "arguments", out var input))
             foreach (var item in input.EnumerateObject()) arguments[item.Name] = item.Value.Clone();

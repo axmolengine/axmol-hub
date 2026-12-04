@@ -8,6 +8,10 @@ namespace AxmolHub.Agent;
 /// The read-only declarations Hub offers an assistant, in one place: the native AI pipeline and the ACP workspace
 /// MCP server both serve this list, so "what Hub can look up" cannot mean two different things depending on which
 /// agent is asking. The bodies are <see cref="WorkspaceTools"/> methods (Core), bound to names and a scope.
+///
+/// <para>Approval for a call rides on the CLI's own <c>session/request_permission</c>: an MCP <c>tools/call</c>
+/// carries no id Hub can match to a card, so a CLI that never asks runs the tool without one. The list is offered
+/// on that understanding — Hub's gate decides when it is consulted, and is not a sandbox around the tool.</para>
 /// </summary>
 internal static class WorkspaceExplorationFunctions
 {

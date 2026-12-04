@@ -415,7 +415,8 @@ internal sealed partial class ChatExecutionCoordinator
                 // Hub's own mode decided, not the person. The card says so, because the CLI's report of this
                 // decision is "user denied permission" — a sentence about someone who never saw it.
                 var callId = refused.ToolCall.ToolCallId;
-                var preview = $"Refused by Hub {mode} mode (kind: {identity.Kind}).\n" + FormatAcpPermissionPreview(refused);
+                var preview = string.Format(HubStrings.Get("AcpRefusedByMode"), mode, identity.Kind) + "\n"
+                              + FormatAcpPermissionPreview(refused);
                 Audit(run.ConversationId, $"Refused by Hub {mode} mode (acp) {identity.ToolName} · kind={identity.Kind}");
                 await ApplyOnUiAsync(() =>
                 {
