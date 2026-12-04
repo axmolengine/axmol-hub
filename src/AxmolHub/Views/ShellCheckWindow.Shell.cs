@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
@@ -603,6 +604,30 @@ internal sealed class ShellLayoutChecks
         Dispatcher.UIThread.RunJobs();
         var rowActions = projects.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains("project-row-action")).ToArray();
         Check(rowActions.Length >= 6 && rowActions.Count(button => button.Tag is ProjectEntry entry && entry == projectB) == 3 && rowActions.Where(button => button.Tag is ProjectEntry).All(button => button.Content is not null), "项目行在键盘选择后只显示构建/运行/更多动作，编辑器入口收在菜单里");
+        // Exercise the shared layout with and without a reserved vertical scrollbar track.
+        var projectGrid = projects.GridForCheck;
+        var originalBarVisibility = projectGrid.VerticalScrollBarVisibility;
+        var headersPanel = NamedDescendant<Control>(projectGrid, "PART_ColumnHeadersPresenter")!;
+        var rowsPanel = NamedDescendant<Control>(projectGrid, "PART_RowsPresenter")!;
+        var projectVBar = NamedDescendant<Control>(projectGrid, "PART_VerticalScrollbar")!;
+        var geometry = new List<string>();
+        var aligned = true;
+        foreach (var visibility in new[] { ScrollBarVisibility.Visible, ScrollBarVisibility.Disabled })
+        {
+            projectGrid.VerticalScrollBarVisibility = visibility;
+            shell.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            shell.UpdateLayout();
+            var headerRight = headersPanel.TranslatePoint(new Point(headersPanel.Bounds.Width, 0), projectGrid)?.X;
+            var rowRight = rowsPanel.TranslatePoint(new Point(rowsPanel.Bounds.Width, 0), projectGrid)?.X;
+            var barLeft = projectVBar.TranslatePoint(default, projectGrid)?.X;
+            geometry.Add($"{visibility}: {headerRight}/{rowRight}/{barLeft}");
+            aligned &= headerRight is { } h && rowRight is { } r && Math.Abs(h - r) <= 0.5
+                && (visibility == ScrollBarVisibility.Disabled ? !projectVBar.IsVisible
+                    : projectVBar.IsVisible && barLeft is { } b && Math.Abs(r - b) <= 0.5);
+        }
+        projectGrid.VerticalScrollBarVisibility = originalBarVisibility;
+        Check(aligned, "项目列表表头与表体在滚动条出现或隐藏时都使用同一视口（" + string.Join("; ", geometry) + "）");
         projects.SearchForCheck.Text = "FIXTURE-PROJECT-ALPHA";
         // The rows are read after the dispatcher pass that applies the filter: the box raises its change event
         // there rather than inside the setter, and the read before it would see the unfiltered list. Same

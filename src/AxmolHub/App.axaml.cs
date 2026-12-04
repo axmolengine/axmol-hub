@@ -30,9 +30,8 @@ public partial class App : Application
         }
     }
 
-    /// <summary>DataGrid's Fluent template lets PART_RowsPresenter span across the scrollbar tracks (local
-    /// Grid.RowSpan=2, Grid.ColumnSpan=3) and leaves ClipToBounds=False, so rows paint underneath Hub's
-    /// always-visible scrollbars. Clamp and clip the presenter and keep both scrollbars in dedicated tracks.</summary>
+    /// <summary>Keep DataGrid content out of the scrollbar tracks. Headers and rows must end at the same
+    /// column so they measure star widths against the same viewport.</summary>
     private static void OnDataGridTemplateApplied(DataGrid grid, TemplateAppliedEventArgs e)
     {
         if (e.NameScope.Find<Control>("PART_RowsPresenter") is not { } rowsPresenter)
@@ -64,8 +63,20 @@ public partial class App : Application
         if (e.NameScope.Find<ScrollBar>("PART_VerticalScrollbar") is { } vScroll
             && FindDirectChild(vScroll, root) is { } vHost)
         {
-            var colSpan = Grid.GetColumn(vHost) - rowsCol;
-            if (colSpan >= 1) Grid.SetColumnSpan(rowsPresenter, colSpan);
+            var trackColumn = Grid.GetColumn(vHost);
+            var rowColumnSpan = trackColumn - rowsCol;
+            if (rowColumnSpan >= 1) Grid.SetColumnSpan(rowsPresenter, rowColumnSpan);
+
+            if (e.NameScope.Find<Control>("PART_ColumnHeadersPresenter") is { } headersPresenter
+                && ReferenceEquals(headersPresenter.Parent, root))
+            {
+                var headerColumnSpan = trackColumn - Grid.GetColumn(headersPresenter);
+                if (headerColumnSpan >= 1)
+                {
+                    Grid.SetColumnSpan(headersPresenter, headerColumnSpan);
+                    headersPresenter.ClipToBounds = true;
+                }
+            }
         }
     }
 
