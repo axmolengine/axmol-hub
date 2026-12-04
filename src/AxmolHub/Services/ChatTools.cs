@@ -27,7 +27,7 @@ internal static class ChatTools
     {
         ChatModes.Ask => [.. AskWebTools(scope)],
         ChatModes.Plan => [.. ReadOnlyHubTools(scope), .. WebTools(scope), .. AskingTools(scope)],
-        _ => [.. HubTools(scope), .. WebTools(scope), .. ActingTools(scope),
+        _ => [.. WebTools(scope), .. HubTools(scope), .. ActingTools(scope),
               .. AskingTools(scope), .. PlanTaskTools(scope)],
     };
 
@@ -119,7 +119,7 @@ internal static class ChatTools
         ToolNames.WebSearch => ToolRisk.ReadOnly,
         ToolNames.WebFetch when scope.DeepSeekWeb is not null => ToolRisk.ReadOnly,
         ToolNames.WebFetch => ToolRisk.WorkspaceCommand,
-        ToolNames.BrowserOpen => ToolRisk.WorkspaceCommand,
+        ToolNames.BrowserOpen => BrowserOpenRisk(argumentsJson),
         ToolNames.BrowserAct => BrowserActRisk(argumentsJson, scope),
         // Asking for a directory is asking for a place nobody has agreed to yet, so it sits on the tier that always
         // asks. It stays there whatever the path is: the card *is* the mechanism, and a
@@ -224,6 +224,22 @@ internal static class ChatTools
         var path = ArgumentOf(argumentsJson, name == ToolNames.FsMove ? "source" : "path");
         if (path is null) return ToolRisk.SystemCommand;
         return WorkspaceTools.ManagementMayBreakCache(scope, path) ? ToolRisk.CacheBreak : ToolRisk.WorkspaceWrite;
+    }
+
+    /// <summary>
+    /// Local workspace HTML and loopback dev servers stay on the sandbox tier; public websites and unknown
+    /// targets escalate to <see cref="ToolRisk.SystemCommand"/> so <c>web_search</c> and <c>web_fetch</c>
+    /// remain the low-friction path for ordinary web reading.
+    /// </summary>
+    private static ToolRisk BrowserOpenRisk(string? argumentsJson)
+    {
+        var url = ArgumentOf(argumentsJson, "url")?.Trim();
+        if (string.IsNullOrEmpty(url)) return ToolRisk.SystemCommand;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && url.Contains("://", StringComparison.Ordinal))
+            return WorkspaceBrowserPolicy.IsLocalTarget(uri) && !uri.IsUnc
+                ? ToolRisk.WorkspaceCommand
+                : ToolRisk.SystemCommand;
+        return ToolRisk.WorkspaceCommand;
     }
 
     /// <summary>
