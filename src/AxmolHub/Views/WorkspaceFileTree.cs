@@ -43,7 +43,6 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
     internal event Action? CloseRequested;
     internal event Action<string>? FileRequested;
     internal event Action? OpenFolderRequested;
-    internal MenuFlyout ActionsMenu { get; } = new();
 
     internal WorkspaceFileTree(string? root, Func<WorkspaceToolScope> scopeFor)
     {
@@ -61,18 +60,19 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         };
         ToolTip.SetTip(name, root);
         header.Children.Add(name);
+        var actionsMenu = new MenuFlyout();
         var actions = new Button { Name = "WorkspaceFileActions", Content = HubActionIcon.More(),
-            Width = 28, Height = 28, Margin = default, Classes = { "viewer-action" }, Flyout = ActionsMenu };
+            Width = 28, Height = 28, Margin = default, Classes = { "viewer-action" }, Flyout = actionsMenu };
         actions.Bind(ToolTip.TipProperty, new DynamicResourceExtension("WorkspaceActions"));
         var open = new MenuItem { Name = "WorkspaceOpenOtherFolder" };
         open.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension(
             root is { Length: > 0 } ? "WorkspaceOpenOtherFolder" : "GroupNewWorkspaceTip"));
         open.Click += (_, _) => OpenFolderRequested?.Invoke();
-        ActionsMenu.Items.Add(open);
+        actionsMenu.Items.Add(open);
         var refresh = new MenuItem { Name = "WorkspaceRefreshFiles", IsEnabled = root is { Length: > 0 } };
         refresh.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension("WorkspaceRefreshFiles"));
         refresh.Click += (_, _) => _ = RefreshAsync();
-        ActionsMenu.Items.Add(refresh);
+        actionsMenu.Items.Add(refresh);
         Grid.SetColumn(actions, 1);
         header.Children.Add(actions);
         _close = ActionButton("WorkspaceCloseFiles", "Hub.Icon.Close");

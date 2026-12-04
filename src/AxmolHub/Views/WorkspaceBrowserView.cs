@@ -49,7 +49,6 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
     private TaskCompletionSource<NavigationOutcome>? _navigationWaiter;
     internal event Action? Released;
     internal Task Ready => _initializing ? _initialized.Task : Task.CompletedTask;
-    internal MenuFlyout ZoomMenu => _zoomMenu;
     internal double ZoomFactor => _zoom;
     private Uri? _requested;
     private volatile Uri? _committedUri;

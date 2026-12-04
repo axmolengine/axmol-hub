@@ -113,7 +113,6 @@ internal sealed class WorkspaceView : Grid, IDisposable
     private bool _sizing;
     private bool _closingTabs;
     private bool _browserObscured;
-    private int _openMenus;
     private bool _assistantMode = true;
     private readonly List<MenuItem> _assistantToolMenuItems = [];
     private double _editorFontSize = CodeEditorView.DefaultWorkspaceFontSize;
@@ -175,8 +174,6 @@ internal sealed class WorkspaceView : Grid, IDisposable
             if (key is "repo" or "plan") _assistantToolMenuItems.Add(item);
             menu.Items.Add(item);
         }
-        TrackMenu(menu);
-        TrackMenu(_overflowMenu);
         plus.Flyout = menu;
         Grid.SetColumn(plus, 2);
         _tabGrid.Children.Add(plus);
@@ -234,7 +231,6 @@ internal sealed class WorkspaceView : Grid, IDisposable
         tree.CloseRequested += HideFiles;
         tree.FileRequested += path => FileRequested?.Invoke(path);
         tree.OpenFolderRequested += () => OpenFolderRequested?.Invoke();
-        TrackMenu(tree.ActionsMenu);
         _states[key] = created;
         return created;
     }
@@ -254,7 +250,6 @@ internal sealed class WorkspaceView : Grid, IDisposable
                     SelectBrowser(state, target);
             });
         var browser = new WorkspaceBrowserView(_log, host);
-        TrackMenu(browser.ZoomMenu);
         state.Browsers.Add(browser);
         browser.StateChanged += b => { PublishBrowserSnapshot(state); SyncBrowserTab(b); };
         browser.Released += () => _body.Children.Remove(browser);
@@ -749,7 +744,6 @@ internal sealed class WorkspaceView : Grid, IDisposable
             menu.Opened += (_, _) => item.IsEnabled = !_closingTabs && ReferenceEquals(state, _state)
                 && CloseTargets(state, id, scope).Length > 0;
         }
-        TrackMenu(menu);
         return menu;
 
         void AddPathCopy(bool relative)
@@ -942,25 +936,13 @@ internal sealed class WorkspaceView : Grid, IDisposable
         SyncBrowsers();
     }
 
-    private bool BrowserObscured => _browserObscured || _openMenus > 0 || (_drawer && _state?.TreeVisible == true);
+    private bool BrowserObscured => _browserObscured || (_drawer && _state?.TreeVisible == true);
 
     private void SyncBrowsers()
     {
         foreach (var state in _states.Values)
             foreach (var browser in state.Browsers)
                 browser.SetActive(ReferenceEquals(state, _state) && state.Selected == browser.TabId, BrowserObscured);
-    }
-
-    private void TrackMenu(MenuFlyout menu)
-    {
-        menu.Opened += (_, _) => { _openMenus++; SyncBrowsers(); };
-        menu.Closed += (_, _) => { _openMenus = Math.Max(0, _openMenus - 1); SyncBrowsers(); };
-    }
-
-    private void TrackMenu(ContextMenu menu)
-    {
-        menu.Opened += (_, _) => { _openMenus++; SyncBrowsers(); };
-        menu.Closed += (_, _) => { _openMenus = Math.Max(0, _openMenus - 1); SyncBrowsers(); };
     }
 
     internal Task BrowsersReady => Task.WhenAll(_body.Children.OfType<WorkspaceBrowserView>().Select(browser => browser.Ready));
@@ -1169,7 +1151,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
                     "The browser tab is not in the visible workspace. Open its workspace before taking a screenshot.");
             if (BrowserObscured)
                 return new BrowserScreenshotResult(false, browser.TabId, null, null, null,
-                    "The embedded browser is covered. Close the overlay, menu, or file drawer before taking a screenshot.");
+                    "The embedded browser is covered. Close the overlay or file drawer before taking a screenshot.");
             if (!browser.IsNativeVisible) SelectBrowser(state!, browser);
             return await browser.CaptureScreenshotAsync(request.Timeout, cancellationToken);
         });
