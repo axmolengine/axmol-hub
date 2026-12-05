@@ -28,12 +28,6 @@ internal static class HostShellChecks
         Check(HostPowerShellInstaller.ParseHashes(utf16, $"powershell-{version}-osx-arm64.pkg") == osxDigest, "The lowercase osx asset name in the same file still resolves (mixed case is the official fact)");
         Check(HostPowerShellInstaller.ParseHashes(utf16, $"PowerShell-{version}-win-x86.msi")is null, "An asset the digest file does not list returns no digest");
         Check(HostPowerShellInstaller.ParseHashes(utf16, $"PowerShell-{version}-WIN-X64.MSI") == msiDigest, "Asset matching ignores case, so Hub's spelling cannot fail on capitalization alone");
-        // The macOS/Linux entrance the user specified is that one command; Hub's only job is to run it where a TTY
-        // exists. Any "while-we're-here rewrite" (different curl arguments, dropping the outer bash -c, adding -y)
-        // counts as replacing the command.
-        Check(HostPowerShellInstaller.BootstrapCommand == "/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/axmolengine/axmol/dev/1k/pwshi.sh)\"", "The bootstrap command is the engine's own, character for character");
-        Check(HostPowerShellInstaller.BootstrapScript.Contains(HostPowerShellInstaller.BootstrapCommand, StringComparison.Ordinal) && HostPowerShellInstaller.BootstrapScript.StartsWith("#!/bin/bash", StringComparison.Ordinal), "The script written to disk contains exactly that command, not a rewritten lookalike");
-        Check(!HostPowerShellInstaller.BootstrapScript.Any(c => c >= '一' && c <= '鿿'), "The bootstrap script carries no CJK: its terminal window may open on a host without Chinese fonts");
         Check(HostPowerShellInstaller.WingetArguments.SequenceEqual(["install", "--id", "Microsoft.PowerShell", "--source", "winget", "--accept-source-agreements", "--accept-package-agreements", "--silent", "--disable-interactivity"]), "The winget argument list is unchanged; --disable-interactivity is required because Hub's child has no console");
         // Probe: no spawn, no network, and every status means something self-consistent. The 200ms budget is a guard
         // for the future — whoever slips `pwsh --version` into this path adds one process per page refresh.
@@ -67,15 +61,6 @@ internal static class HostShellChecks
         }
 
         Check(await HostPowerShell.ProbeVersionAsync(shellRunner, new HostShellStatus(HostShellState.Missing)) == new HostShellStatus(HostShellState.Missing), "没有可执行文件时这一步直接返回，不去起一个必然失败的进程");
-        // Linux terminal choice: injected resolution keeps the check host-independent.
-        Check(HostPowerShellInstaller.TerminalLaunch("/tmp/install-pwsh.sh", _ => null) is null,
-            "With no Linux terminal, Hub hands back the official command instead of claiming an install failed");
-        var linuxLaunch = HostPowerShellInstaller.TerminalLaunch("/tmp/install-pwsh.sh",
-            candidate => candidate is "x-terminal-emulator" or "konsole" ? "/usr/bin/" + candidate : null);
-        Check(linuxLaunch is { } launch && launch.Executable == "/usr/bin/x-terminal-emulator"
-              && launch.Arguments.SequenceEqual(["--", "/bin/bash", "/tmp/install-pwsh.sh"]),
-            "The Debian terminal alternative takes priority and receives the bootstrap as separate arguments");
-
         // Interactive directory terminal plans: pure cross-platform resolution with injected lookups.
         var winDir = @"C:\Projects\My Game\";
         var winPlans = TerminalLauncher.CandidatesFor(
@@ -128,12 +113,13 @@ internal static class HostShellChecks
             }), root, root);
             Check(planInstaller.Plan() == (planned ? HostShellMethod.Winget : HostShellMethod.GitHubMsi), "Windows plans winget when it is on PATH and the official MSI when it is not (this host: " + (planned ? "winget present" : "no winget") + ")");
         }
-        else if (OperatingSystem.IsMacOS())
+        else if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
         {
             using var planClient = new HttpClient(new FixtureHandler(utf16));
             var planInstaller = new HostPowerShellInstaller(planClient, shellRunner, new DownloadManager(planClient, _ => { }), root, root);
-            Check(planInstaller.Plan() == HostShellMethod.MacOsGuiScript,
-                "macOS PowerShell installation plans the GUI bootstrap instead of launching a terminal");
+            Check(planInstaller.Plan() == HostShellMethod.UnixGuiScript,
+                "Unix PowerShell installation uses the managed GUI bootstrap");
+            await CheckLinuxBootstrapAsync(root, shellRunner);
         }
 
         // Official package resolution: every failure lands in Problems instead of throwing (offline / rate-limited /
@@ -145,7 +131,7 @@ internal static class HostShellChecks
             // built-in version, while the hashes request still receives it → the digests do resolve. That exercises
             // exactly the "must still be installable when the API is unavailable" path.
             var package = await HostPowerShellInstaller.ResolveWindowsPackageAsync(hashesOnly, "x64");
-            Check(package.Version == version, "Falls back to the built-in version " + version + " when the GitHub API cannot be reached (same pin as pwshi.sh)");
+            Check(package.Version == version, "Falls back to the built-in MSI version " + version + " when the GitHub API cannot be reached");
             Check(package.Usable && package.MsiUrl!.EndsWith(msiAsset, StringComparison.Ordinal), "The fallback version still arrives with a digest and a URL: " + package.MsiUrl);
             Check(package.Problems.Count > 0, "Falling back is itself reported, so nobody thinks an outdated pin was the latest release");
         }
@@ -224,6 +210,56 @@ internal static class HostShellChecks
         Console.WriteLine($"{count} host-shell checks passed. No installers or password dialogs were run.");
     }
 
+    private static async Task CheckLinuxBootstrapAsync(string root, ProcessRunner runner)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        var bootstrap = Path.Combine(root, "PowerShell bootstrap.sh");
+        var sudo = Path.Combine(root, "bootstrap-sudo");
+        File.WriteAllText(bootstrap, """
+            sudo_cmd=$(command -v sudo)
+            $sudo_cmd dpkg -i "$HOME/.1kiss/powershell_fixture.deb"
+            $sudo_cmd apt install -f --allow-unauthenticated --yes powershell
+            printf '%s\n' continued
+            """ + "\n");
+        File.WriteAllText(sudo, """
+            #!/bin/sh
+            [ -x "$SUDO_ASKPASS" ] && [ -f "$AX_HUB_SETUP_ACTIVE" ] || exit 4
+            if [ "$*" = "-A DEBIAN_FRONTEND=noninteractive /usr/bin/dpkg --unpack $HOME/.1kiss/powershell_fixture.deb" ]; then
+                printf '%s\n' package-unpacked
+                exit 0
+            fi
+            [ "$*" = '-A DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -f --yes powershell -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold' ] || exit 3
+            printf '%s\n' package-started
+            for attempt in 1 2 3 4 5; do
+                if [ -e "$AX_HUB_SETUP_STOP" ]; then
+                    printf '%s\n' package-finished
+                    exit 0
+                fi
+                /bin/sleep 1
+            done
+            exit 5
+            """ + "\n");
+        File.SetUnixFileMode(sudo, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var unpacked = false;
+        var finished = false;
+        var continued = false;
+        var cancelled = false;
+        try
+        {
+            await UnixSetupSession.RunPowerShellBootstrapAsync(runner, sudo, stop.Token, bootstrap, line =>
+            {
+                if (line == "package-unpacked") unpacked = true;
+                if (line == "package-started") stop.Cancel();
+                if (line == "package-finished") finished = true;
+                if (line == "continued") continued = true;
+            });
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { cancelled = true; }
+        Check(unpacked && cancelled && finished && !continued,
+            "Linux's bootstrap resolves GUI sudo, preserves apt verification, and waits for package management on cancel");
+    }
+
     private static async Task CheckLinuxSetupAsync(string root, string pwsh)
     {
         if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
@@ -236,7 +272,7 @@ internal static class HostShellChecks
             Write-Host 'Install Axmol Linux dependencies (one-time)? (y/N)' -NoNewline
             $depends = Read-Host
             if ($depends -eq 'y' -and $args[1] -ne 'manual') { sudo apt-get install --allow-unauthenticated --yes example-package }
-            Write-Output "setup=$hub, $wsl/$depends, $($args[1])"
+            Write-Output "setup=$hub, $wsl/$depends [$($args -join '|')]"
             """;
         File.WriteAllText(setup, TextEol.ToLf(fixture));
         File.WriteAllText(sudo, "#!/bin/sh\nprintf 'sudo %s\\n' \"$*\"\n");
@@ -245,18 +281,18 @@ internal static class HostShellChecks
         const string platform = "cli’s 'target'";
         var (first, installed) = await UnixSetupSession.RunLinuxSetupAsync(runner, pwsh, setup,
             new SetupOptions(platform), true, sudo, CancellationToken.None);
-        Check(first.ExitCode == 0 && installed && first.Output.Contains($"setup=True, n/y, {platform}", StringComparison.Ordinal)
+        Check(first.ExitCode == 0 && installed && first.Output.Contains($"setup=True, n/y [-p|{platform}]", StringComparison.Ordinal)
               && first.Output.Contains("sudo -A -v", StringComparison.Ordinal)
               && first.Output.Contains("sudo -A DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install --yes example-package", StringComparison.Ordinal),
             "Linux only accepts the dependency prompt, verifies packages and passes the CLI platform verbatim. " + first.Error.Trim());
 
         var (repeat, repeatedInstall) = await UnixSetupSession.RunLinuxSetupAsync(runner, pwsh, setup,
-            new SetupOptions(platform), false, sudo, CancellationToken.None);
+            new SetupOptions(), false, sudo, CancellationToken.None);
         var (manual, manualInstall) = await UnixSetupSession.RunLinuxSetupAsync(runner, pwsh, setup,
             new SetupOptions("manual"), true, sudo, CancellationToken.None);
-        Check(repeat.ExitCode == 0 && !repeatedInstall && repeat.Output.Contains("n/n", StringComparison.Ordinal)
+        Check(repeat.ExitCode == 0 && !repeatedInstall && repeat.Output.Contains("setup=True, n/n []", StringComparison.Ordinal)
               && !repeat.Output.Contains("sudo -A", StringComparison.Ordinal) && manual.ExitCode == 0 && !manualInstall,
-            "Repeated setup does not authenticate, and a script that skips installing dependencies cannot earn a receipt");
+            "Default setup omits the platform; repeated setup does not authenticate or earn a receipt without installing dependencies");
 
         File.WriteAllText(sudo, """
             #!/bin/sh
@@ -295,5 +331,12 @@ internal static class HostShellChecks
             new SetupOptions(platform), true, sudo, CancellationToken.None);
         Check(unknown.ExitCode != 0 && !unknownInstall && !unknown.Output.Contains("sudo -A", StringComparison.Ordinal),
             "An unknown Linux setup prompt is rejected before authenticating");
+
+        File.WriteAllText(setup, "param([switch]$updateAdt)\nWrite-Output 'legacy setup ran'\n");
+        var (legacy, legacyInstall) = await UnixSetupSession.RunLinuxSetupAsync(runner, pwsh, setup,
+            new SetupOptions(platform), true, sudo, CancellationToken.None);
+        Check(legacy.ExitCode == 2 && legacy.Error.Trim() == EngineCommandLine.UnsupportedSetupMessage
+              && !legacyInstall && !legacy.Output.Contains("legacy setup ran", StringComparison.Ordinal),
+            "An engine without -hub is rejected before any setup code can run");
     }
 }

@@ -6,19 +6,13 @@ using System.Text.RegularExpressions;
 namespace AxmolHub.Core;
 
 /// <summary>
-/// Which road this install will take. <see cref="HostPowerShellInstaller.Plan"/> answers it before anything
-/// happens, because the user needs to know whether to expect a UAC prompt, a graphical sudo prompt,
-/// a terminal, or a command they must run themselves.
+/// Selects the installer and the elevation prompt described before confirmation.
 /// </summary>
 public enum HostShellMethod
 {
     Winget,
     GitHubMsi,
-    MacOsGuiScript,
-    TerminalScript,
-
-    /// <summary>No terminal program Hub can hand this to, so the command goes back to the user verbatim.</summary>
-    NoTerminal,
+    UnixGuiScript,
 }
 
 public enum HostShellInstallOutcome
@@ -26,14 +20,8 @@ public enum HostShellInstallOutcome
     /// <summary>Installed, and the re-probe confirms pwsh is there.</summary>
     Ready,
 
-    /// <summary>Handed to a terminal window. Hub cannot read that window's output, so the outcome is decided by the next re-check.</summary>
-    LaunchedInTerminal,
-
-    /// <summary>The user answered "No" to elevation. Not a failure — a retryable state.</summary>
+    /// <summary>The user answered "No" to Windows elevation.</summary>
     Declined,
-
-    /// <summary>No terminal available; the verbatim command is returned for the user to run.</summary>
-    NoTerminal,
 
     Failed,
 }
@@ -46,18 +34,13 @@ public sealed record HostShellInstallResult(HostShellInstallOutcome Outcome, Hos
     public string ResultKey => Outcome switch
     {
         HostShellInstallOutcome.Ready => "HostShellReady",
-        HostShellInstallOutcome.LaunchedInTerminal => "HostShellInTerminal",
         HostShellInstallOutcome.Declined => "HostShellUacDeclined",
-        HostShellInstallOutcome.NoTerminal => "HostShellNoTerminal",
         _ => "HostShellFailed",
     };
 }
 
 /// <summary>
-/// An install that did not leave pwsh on the machine. It carries the verdict rather than a pre-written
-/// sentence, because the two things a user can still do depend on which road failed: a declined UAC is retried,
-/// a host with no terminal has to run <see cref="HostPowerShellInstaller.BootstrapCommand"/> by hand, and the
-/// page must be able to tell those apart without re-deriving them from a message string.
+/// A host installation failure with the installer outcome and the result of probing PowerShell afterward.
 /// </summary>
 public sealed class HostShellInstallException : Exception
 {
@@ -97,26 +80,19 @@ public sealed record WindowsPowerShellPackage(string? Version, string? MsiUrl, s
 /// <item><b>Windows without winget</b>: <c>PowerShell-&lt;ver&gt;-win-&lt;arch&gt;.msi</c> from the official GitHub
 /// release, verified against the <c>hashes.sha256</c> that release ships, then handed to an elevated
 /// <c>msiexec</c>.</item>
-/// <item><b>macOS</b>: the official <c>1k/pwshi.sh</c> bootstrap, with a process-local GUI sudo prompt.</item>
-/// <item><b>Linux</b>: the same bootstrap in a terminal, where sudo can request a password.
-/// Distribution and package decisions stay in the engine script.</item>
+/// <item><b>macOS / Linux</b>: the official upstream <c>1k/pwshi.sh</c> bootstrap with a process-local GUI sudo
+/// prompt. Host installation is independent of the selected engine version.</item>
 /// </list>
 /// </summary>
 public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runner, DownloadManager downloads, string cacheRoot, string logRoot)
 {
     public const string WingetId = "Microsoft.PowerShell";
 
-    /// <summary>Used when <c>releases/latest</c> cannot be reached. Deliberately the same value
-    /// <c>1k/pwshi.sh</c> pins as its default, so the two roads cannot install two different versions;
-    /// a release download URL is built from the version, so this stays reachable without the API.</summary>
+    /// <summary>Pinned Windows MSI fallback when <c>releases/latest</c> cannot be reached.</summary>
     public const string FallbackVersion = "7.6.6";
 
     /// <summary>The official engine PowerShell bootstrap, shared by both Unix hosts.</summary>
     public const string BootstrapUrl = "https://raw.githubusercontent.com/axmolengine/axmol/dev/1k/pwshi.sh";
-
-    /// <summary>Kept character-for-character as the engine documents it (an assertion guards this). Rewriting it
-    /// into <c>curl | sh</c>, or adding flags, would be a different command than the one asked for.</summary>
-    public const string BootstrapCommand = "/bin/bash -c \"$(curl -fsSL " + BootstrapUrl + ")\"";
 
     /// <summary>All six arguments appear in <c>winget install --help</c>. <c>--disable-interactivity</c> is
     /// required, not cosmetic: Hub's child process has no console, so any confirmation prompt would park the
@@ -128,8 +104,7 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
     public HostShellMethod Plan()
     {
         if (OperatingSystem.IsWindows()) return WingetOnPath() ? HostShellMethod.Winget : HostShellMethod.GitHubMsi;
-        if (OperatingSystem.IsMacOS()) return HostShellMethod.MacOsGuiScript;
-        return TerminalLaunch(ScriptPath) is not null ? HostShellMethod.TerminalScript : HostShellMethod.NoTerminal;
+        return HostShellMethod.UnixGuiScript;
     }
 
     /// <summary>Whether something named winget is on PATH. <b>This is not "whether it works"</b>: the App
@@ -137,10 +112,8 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
     /// version number, which happens in <see cref="InstallAsync"/>.</summary>
     public static bool WingetOnPath() => OperatingSystem.IsWindows() && CommandShells.Resolve("winget") is not null;
 
-    /// <summary>Where the bootstrap lands: the data root's cache, kept around so the user can rerun it by hand.</summary>
-    public string ScriptPath => Path.Combine(cacheRoot, "install-pwsh.sh");
-
-    public async Task<HostShellInstallResult> InstallAsync(IProgress<DownloadProgress>? progress = null, CancellationToken cancellation = default)
+    public async Task<HostShellInstallResult> InstallAsync(IProgress<DownloadProgress>? progress = null,
+        CancellationToken cancellation = default)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -153,24 +126,16 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
             return await GitHubMsiAsync(progress, cancellation);
         }
 
-        if (OperatingSystem.IsMacOS()) return await MacOsGuiScriptAsync(cancellation);
-        return await TerminalScriptAsync(cancellation);
+        return await UnixGuiScriptAsync(cancellation);
     }
 
     /// <summary>The sentence next to the button: which road, and what it will cost.</summary>
-    public string MethodKey(HostShellMethod method) => method switch
+    public static string MethodKey(HostShellMethod method) => method switch
     {
         HostShellMethod.Winget => "HostShellMethodWinget",
         HostShellMethod.GitHubMsi => "HostShellMethodMsi",
-        HostShellMethod.MacOsGuiScript => "HostShellMethodMacOsGui",
-        HostShellMethod.TerminalScript => "HostShellMethodTerminal",
-        _ => "HostShellNoTerminal",
+        _ => "HostShellMethodUnixGui",
     };
-
-    /// <summary>What the confirmation dialog has to disclose up front, one sentence per platform.</summary>
-    public string ConfirmationKey()
-        => OperatingSystem.IsWindows() ? "HostShellConfirmWindows"
-            : OperatingSystem.IsMacOS() ? "HostShellConfirmMacOs" : "HostShellConfirmUnix";
 
     // ───────────────────────── Windows: winget ─────────────────────────
 
@@ -373,109 +338,18 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
         return target;
     }
 
-    // ───────────────────────── macOS: the engine's script, with GUI sudo ─────────────────────────
-
-    private async Task<HostShellInstallResult> MacOsGuiScriptAsync(CancellationToken cancellation)
+    private async Task<HostShellInstallResult> UnixGuiScriptAsync(CancellationToken cancellation)
     {
-        runner.Write("Running the official PowerShell bootstrap with GUI sudo: " + BootstrapUrl);
-        var result = await UnixSetupSession.RunMacOsBootstrapAsync(runner, BootstrapUrl, cancellation).ConfigureAwait(false);
+        runner.Write("Running the PowerShell bootstrap with GUI sudo: " + BootstrapUrl);
+        var result = await UnixSetupSession.RunPowerShellBootstrapAsync(runner,
+            UnixSetupSession.ResolveSystemTool("sudo"), cancellation).ConfigureAwait(false);
         await HostEnvironment.RefreshAsync(cancellation).ConfigureAwait(false);
         var status = await HostPowerShell.ProbeVersionAsync(runner, HostPowerShell.Probe(), cancellation).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
         var ready = result.ExitCode == 0 && status.State == HostShellState.Ready;
-        var detail = result.ExitCode == 0 ? status.Describe() : $"PowerShell bootstrap exit {result.ExitCode}; see the log for details.";
+        var detail = result.Error.Trim();
+        if (detail.Length == 0 && result.ExitCode != 0) detail = $"PowerShell bootstrap exited with code {result.ExitCode}.";
         return new(ready ? HostShellInstallOutcome.Ready : HostShellInstallOutcome.Failed,
-            HostShellMethod.MacOsGuiScript, detail, result.ExitCode) { VerifiedStatus = status };
-    }
-
-    // ───────────────────────── Linux: the engine's script, in a terminal ─────────────────────────
-
-    private async Task<HostShellInstallResult> TerminalScriptAsync(CancellationToken cancellation)
-    {
-        await File.WriteAllTextAsync(ScriptPath, BootstrapScript, new UTF8Encoding(false), cancellation);
-        TryMakeExecutable(ScriptPath);
-
-        var launch = TerminalLaunch(ScriptPath);
-        if (launch is null) return new(HostShellInstallOutcome.NoTerminal, HostShellMethod.NoTerminal, BootstrapCommand);
-
-        runner.Write($"Handing the engine's own bootstrap to a terminal window: {BootstrapCommand}");
-        runner.Launch(launch.Value.Executable, launch.Value.Arguments);
-        return new(HostShellInstallOutcome.LaunchedInTerminal, HostShellMethod.TerminalScript, BootstrapCommand);
-    }
-
-    /// <summary>
-    /// The script body. <b>The user-facing line is deliberately English</b>: this window opens on a machine
-    /// that may have no CJK font (Hub already learned that lesson in <see cref="CjkFontNotice"/>), where
-    /// Chinese would render as boxes. The command itself is the engine's, not one character altered;
-    /// <c>pwshi.sh</c> starts with a <c>check_pwsh</c> early exit, so running it twice is safe. Public so an
-    /// assertion can keep watching that what lands on disk really is that command.
-    /// </summary>
-    public static string BootstrapScript => string.Join('\n',
-        "#!/bin/bash",
-        "# Axmol Hub wrote this bootstrap: it is the engine's own command, verbatim.",
-        "# It calls sudo, so it has to run in a terminal with a TTY.",
-        BootstrapCommand,
-        "echo",
-        "echo 'Axmol Hub: go back to the app and press Re-check to confirm pwsh is in place.'",
-        "") + "\n";
-
-    /// <summary>Terminal names and how each accepts a command are not a POSIX standard, hence a small table;
-    /// the first usable one wins. When none exists this returns null and the caller hands the verbatim command
-    /// back to the user — honest, rather than throwing an exception that pretends an install was attempted.
-    /// <paramref name="resolve"/> makes the rule assertable on any host by injecting a fake PATH.</summary>
-    public static (string Executable, string[] Arguments)? TerminalLaunch(string script, Func<string, string?>? resolve = null)
-    {
-        resolve ??= CommandShells.Resolve;
-        foreach (var terminal in LinuxTerminals)
-        {
-            var found = resolve(terminal.Name);
-            if (found is null) continue;
-            string[] tail = terminal.Joined
-                ? [terminal.Marker, $"/bin/bash '{script}'"]
-                : [terminal.Marker, "/bin/bash", script];
-            return (found, tail);
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// <see cref="Marker"/> is each terminal's own separator, taken from their manpages:
-    /// <c>x-terminal-emulator</c>/<c>gnome-terminal</c>/<c>mate-terminal</c>/<c>tilix</c> use <c>--</c>,
-    /// <c>konsole</c>/<c>lxterminal</c>/<c>xterm</c>/<c>alacritty</c>/<c>kitty</c> use <c>-e</c>.
-    /// <see cref="Joined"/> marks the one exception that wants the whole command line as <b>one</b> argument
-    /// (<c>xfce4-terminal --command="…"</c>); passing it split would make it treat <c>/bin/bash</c> as a title.
-    /// Table order is priority: <c>x-terminal-emulator</c> is the Debian-family alternatives entry point, i.e.
-    /// closest to the terminal the user chose for themselves.
-    /// </summary>
-    private static readonly (string Name, string Marker, bool Joined)[] LinuxTerminals =
-    [
-        ("x-terminal-emulator", "--", false),
-        ("gnome-terminal", "--", false),
-        ("mate-terminal", "--", false),
-        ("tilix", "--", false),
-        ("konsole", "-e", false),
-        ("xfce4-terminal", "--command", true),
-        ("lxterminal", "-e", false),
-        ("xterm", "-e", false),
-        ("alacritty", "-e", false),
-        ("kitty", "-e", false),
-    ];
-
-    private static void TryMakeExecutable(string script)
-    {
-        if (OperatingSystem.IsWindows()) return;
-        try
-        {
-            File.SetUnixFileMode(script,
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-        }
-        catch (Exception)
-        {
-            // The script is run as `bash <script>`, so it executes even without the mode bit; this only makes
-            // it runnable by hand too.
-        }
+            HostShellMethod.UnixGuiScript, detail, result.ExitCode) { VerifiedStatus = status };
     }
 }

@@ -8,7 +8,7 @@ internal static class InstallToolsCommand
         var hub = new StateStore(root).Load();
         var engineEntry = hub.Engines.FirstOrDefault(candidate => candidate.Path == hub.DefaultEnginePath) ?? hub.Engines.FirstOrDefault() ?? throw new InvalidOperationException("Import an Axmol engine first.");
         var commandLine = EngineCli(new ProcessRunner(Console.WriteLine));
-        var platform = args.Length > 1 && !args[1].StartsWith("--") ? args[1] : "win32";
+        var platform = args.Length > 1 && !args[1].StartsWith("--") ? args[1] : null;
         var outcome = await new EngineSetupService(commandLine, root).RunAsync(engineEntry, new SetupOptions(platform));
         Console.WriteLine($"{engineEntry}: {outcome.Describe()}");
         if (!outcome.Succeeded)

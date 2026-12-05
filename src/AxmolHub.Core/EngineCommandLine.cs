@@ -97,12 +97,18 @@ public sealed class EngineCommandLine(ProcessRunner runner)
         return "& $env:AX_HUB_ENGINE_ENTRY " + string.Join(' ', tokens) + "; exit $LASTEXITCODE";
     }
 
+    internal const string UnsupportedSetupMessage = "This engine setup.ps1 does not support -hub.";
+
     // Inspect the top-level parameter, not comments or a nested function's parameters.
-    internal const string SetupScriptInspection = """
+    internal const string SetupScriptInspection = $$"""
         $axHubTokens = $null; $axHubErrors = $null
         $axHubAst = [System.Management.Automation.Language.Parser]::ParseFile($env:AX_HUB_SETUP_PATH, [ref]$axHubTokens, [ref]$axHubErrors)
-        if ($axHubErrors.Count -gt 0 -or $null -eq $axHubAst.ParamBlock -or 'hub' -notin @($axHubAst.ParamBlock.Parameters.Name.VariablePath.UserPath)) {
-            [Console]::Error.WriteLine('This engine setup.ps1 does not support -hub. Refusing to risk persistent environment changes.')
+        if ($axHubErrors.Count -gt 0) {
+            [Console]::Error.WriteLine(($axHubErrors -join "`n"))
+            exit 2
+        }
+        if ($null -eq $axHubAst.ParamBlock -or 'hub' -notin @($axHubAst.ParamBlock.Parameters.Name.VariablePath.UserPath)) {
+            [Console]::Error.WriteLine('{{UnsupportedSetupMessage}}')
             exit 2
         }
         """;

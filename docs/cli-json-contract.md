@@ -96,6 +96,9 @@
 `plan` 的载荷描述**引擎 cmdline 调用**（`subCommand` + `arguments`）。JSON 保留逻辑操作 `subCommand: "build"`；
 实际调用和文本输出使用默认构建命令 `axmol <arguments>`，不是 Hub 自己拼的 CMake 命令。
 
+`install-tools` 省略 `platform` 时不传 `-p`，由引擎选择本机平台，返回的 `platform` 为 `"host"`。
+显式传入平台时仍按该平台运行 setup。
+
 `mirror` 的 `available` 是**从引擎树读出的数据**（v3 取自 `1k/sources.json` 里声明的镜像名，
 v2 固定为 `github` / `gitee`），不是 Hub 的常量表；不带 `mirror-id` 时只查询，`available`
 为空表示该引擎的镜像方式无法识别（既没有 `1k/.env` 也没有 `1k/.gitee` 的对应布局）。

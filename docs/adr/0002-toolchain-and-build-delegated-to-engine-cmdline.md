@@ -35,9 +35,8 @@ ADR-0001 把 Hub 定位成「环境与构建服务」，其中一条是**工具�
 | `axslcc` | 1.14.0 | 3.99.2 |
 | `min_sdk` | 17 | 23 |
 
-而引擎侧的机制是完备的：`1k/1kiss.ps1` 负责「检测 → 缺失则安装」，`setup.ps1` 与 `axmol build`
-两条路径最终都汇入它；**除 Visual Studio 与 Xcode 只检测（VS 缺失仅告警、Xcode 缺失抛错）外，
-其余工具一律自动安装**。
+引擎的 `setup.ps1` 与 `axmol build` 都委派给 `1k/1kiss.ps1`，按目标检测并准备所需工具。
+Visual Studio 和 Xcode 由用户自行安装，引擎只检测这两个 IDE。Android 构建使用 Android 命令行工具，不依赖 Android Studio。
 
 ## 2. 决策
 
@@ -48,12 +47,14 @@ ADR-0001 把 Hub 定位成「环境与构建服务」，其中一条是**工具�
 3. **明确 setup 的全局副作用**：Hub 调用 `setup.ps1 -hub`，`AX_ROOT` 与 `PATH` 只在 setup 进程中设置，
    不写入用户环境、shell profile 或 `launchctl`；Windows 上必要时仍会把当前用户执行策略设为
    `Bypass`（弹 UAC）。直接运行 `setup.ps1`（不带 `-hub`）仍沿用引擎官方行为，持久化 `AX_ROOT` 与
-   cmdline `PATH`。Hub 遇到不支持 `-hub` 的旧引擎脚本会失败关闭，不会悄悄回退到持久化环境变量的调用方式。
+   cmdline `PATH`。Hub 遇到不支持 `-hub` 的旧引擎脚本会提示更新或手动运行，不会回退到持久化环境变量的调用方式。
+   在官方 2.11.x 标签中，v2.11.0–v2.11.5 不支持 `-hub`，v2.11.6 已支持；Hub 检查脚本本身而不是写死版本。
+   macOS 和 Linux 可从 setup 引导安装 PowerShell；主机安装程序独立于所选引擎版本，验证后仍需单独确认运行 setup。
 4. **Hub 不再自持工具链**：`WindowsToolchainInstaller`、四份工具链包清单、`ToolchainDetector`
    整体退役。
 5. **`1k/build.profiles` 是工具版本唯一的真源**。Hub 只读它，用于**显示期望版本**。
-6. **工具链页只显示状态**：解析 `build.profiles` + 按 axmol 自身的安装规则探测
-   `<engine>/tools/external`，给出「期望 vs 实装」。安装需要用户主动点「运行引擎 setup.ps1」。
+6. **检测与安装相互独立**：「组件详情」的目标仅用于检测。运行引擎 setup 时不传 `-p`，由引擎选择本机平台；
+   在 Windows、macOS、Linux 上，只有在确认框勾选了 Android 或 Wasm 才追加 `-p android` 或 `-p wasm` 的独立调用。
 
 ## 3. 真源表
 

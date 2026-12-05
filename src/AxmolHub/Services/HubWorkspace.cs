@@ -324,18 +324,8 @@ public sealed partial class HubWorkspace : IDisposable
     /// </summary>
     public HostShellStatus HostShell { get; private set; } = new(HostShellState.Unknown);
 
-    /// <summary>True between "Hub handed the bootstrap to a terminal window" and "the user pressed Re-check".
-    /// The button becomes a re-check for exactly this stretch: the install is out of Hub's hands, and the only
-    /// thing that can end the wait is a probe the user decides to run.</summary>
-    public bool HostShellAwaitingTerminal { get; private set; }
-
-    /// <summary>The installer, exposed only so the page can state which road it is about to take <b>before</b>
-    /// asking for confirmation — the three roads cost different things (UAC, a sudo password, nothing Hub can do).</summary>
+    /// <summary>The installer the confirmation dialog describes before the user approves it.</summary>
     public HostShellMethod HostShellPlan => _hostShellInstaller.Plan();
-
-    public string HostShellConfirmationKey => _hostShellInstaller.ConfirmationKey();
-
-    public string HostShellMethodKey(HostShellMethod method) => _hostShellInstaller.MethodKey(method);
 
     public string LastError { get; private set; } = "";
     public bool LastFailureInLog { get; private set; }
@@ -620,20 +610,11 @@ public sealed partial class HubWorkspace : IDisposable
         await HubDialog.ShowAsync(Owner, HubStrings.Get("OperationFailed"), message);
     }
 
-    /// <summary>
-    /// The host-shell failure text, assembled from the verdict instead of a message string. Two of its branches
-    /// are the reason it needs a type of its own: a declined elevation is retried by pressing the same button,
-    /// while "no terminal on this host" has exactly one answer — the engine's command, printed so it can be
-    /// copied. Neither is expressible through the generic <c>HubStrings.Get(ex.Message)</c> path, and showing the
-    /// command is the difference between Hub admitting a limit and pretending an install failed.
-    /// </summary>
     private static string HostShellErrorText(HostShellInstallException error)
     {
-        var sentence = string.Format(HubStrings.Get(error.TextKey), HostPowerShellInstaller.BootstrapCommand);
-        var technical = error.Result.Outcome == HostShellInstallOutcome.NoTerminal ? "" : error.Result.Detail;
-        return sentence + "\n\n" + error.Status.Describe()
-               + (technical.Length > 0 ? "\n" + technical : "")
-               + "\n\n" + HubStrings.Get("ErrorHint");
+        var technical = error.Result.Detail;
+        return HubStrings.Get(error.TextKey) + "\n\n" + error.Status.Describe()
+               + (technical.Length > 0 ? "\n" + technical : "");
     }
 
     /// <summary>
@@ -2002,8 +1983,11 @@ public sealed partial class HubWorkspace : IDisposable
         return _engineToolchain.InspectAsync(engine, target.Id, token);
     }
 
-    public async Task VerifyToolchainsAsync() =>
-        await ExecuteAsync("Verify toolchains", async token => UpdateTools(await DetectAsync(token)));
+    public Task VerifyToolchainsAsync() => ExecuteAsync("Verify toolchains", async token =>
+    {
+        await RefreshHostShellAsync(token);
+        UpdateTools(await DetectAsync(token));
+    });
 
     public async Task ChangeToolTargetAsync(BuildTarget? target)
     {
@@ -2025,40 +2009,39 @@ public sealed partial class HubWorkspace : IDisposable
     /// <c>AX_ROOT</c> and <c>PATH</c> remain process-local; on Windows setup may still change the
     /// current user's PowerShell execution policy, so callers must **confirm with the user first**.
     /// </summary>
-    public async Task RunEngineSetupAsync(string? platform = null)
+    internal Task RunEngineSetupAsync(bool installAndroid = false, bool installWasm = false)
     {
-        // The engine's own setup.ps1 is minutes of installs, and Hub cannot say how long: it is the third
-        // change that takes a row. The identity is per engine version because that is what the row is about,
-        // and pressing it again for the same version must not stack a second row.
-        await RunTaskAsync($"engine:setup:{ToolEngine?.Version ?? "none"}", "Run engine setup",
-            ToolEngine?.Version, async (task, token) =>
+        var selectedEngine = ToolEngine;
+        return RunTaskAsync($"engine:setup:{selectedEngine?.Version ?? "none"}", "Run engine setup",
+            selectedEngine?.Version, async (task, token) =>
         {
-            var engine = ToolEngine ?? throw new InvalidOperationException("Import an Axmol engine first.");
-            var target = ToolTarget ?? BuildTargets.All[0];
-            if (platform is null && !target.CanBuildOn(BuildTargets.Host))
-            {
-                throw new PlatformNotSupportedException(HubStrings.Get("RequiresHost") + string.Join(" / ", target.Hosts));
-            }
+            var engine = selectedEngine ?? throw new InvalidOperationException("Import an Axmol engine first.");
+            // Without -p, the engine picks the host platform. The probe target never controls installation.
+            await RunSetupStepAsync(null);
+            if (installAndroid) await RunSetupStepAsync("android");
+            if (installWasm) await RunSetupStepAsync("wasm");
+            UpdateTools(await DetectAsync(token));
 
-            var effective = platform ?? AxmolCommandMap.Target(target).Platform;
-            var result = await _setup.RunAsync(engine, new SetupOptions(effective), token, OwnLines(task), OwnCommand(task));
-            Log.Write($"{effective}: {result.Describe()}");
-            if (result.Outcome == SetupOutcome.NeedsPowerShell)
+            async Task RunSetupStepAsync(string? platform)
             {
-                // The host-shell card above the setup button is the recovery path.
-                HostShell = HostPowerShell.Probe();
-                HostShellChanged?.Invoke();
-            }
+                token.ThrowIfCancellationRequested();
+                var target = platform ?? "host";
+                Log.Write($"Engine setup: {target}");
+                var result = await _setup.RunAsync(engine, new SetupOptions(platform), token, OwnLines(task), OwnCommand(task));
+                Log.Write($"{target}: {result.Describe()}");
+                if (result.Outcome == SetupOutcome.NeedsPowerShell) SetHostShell(HostPowerShell.Probe());
 
-            // When developer mode is off, setup.ps1 exits 0 but installs nothing — that fake success must be reported as failure.
-            if (!result.Succeeded)
-            {
+                // Check the classified outcome before continuing; exit 0 can mean no tools were prepared.
+                if (result.Succeeded) return;
                 if (result.Outcome == SetupOutcome.Failed && result.ExitCode != 0)
                     throw new ProcessFailedException(result.Describe(), result.ExitCode, result.Output, result.Error);
-                throw new InvalidOperationException(result.Outcome == SetupOutcome.Failed && result.Error.Length > 0
-                    ? result.Error : result.Describe());
+                throw new InvalidOperationException(result.Outcome switch
+                {
+                    SetupOutcome.UnsupportedHubSetup => "EngineSetupUnsupported",
+                    SetupOutcome.Failed when result.Error.Length > 0 => result.Error,
+                    _ => result.Describe(),
+                });
             }
-            UpdateTools(await DetectAsync(token));
         });
     }
 
@@ -2100,87 +2083,63 @@ public sealed partial class HubWorkspace : IDisposable
         }
     }
 
-    /// <summary>
-    /// Re-probes the host PowerShell and resolves the version. Together with
-    /// <see cref="CompleteHostShellVersionAsync"/> this is the only place a pwsh process is started (once,
-    /// ~190 ms measured); the page constructor and <c>Refresh()</c> use the process-free
-    /// <see cref="HostPowerShell.Probe"/>.
-    /// </summary>
-    public async Task RefreshHostShellAsync()
+    private void SetHostShell(HostShellStatus status)
     {
-        await ExecuteAsync("Check PowerShell 7", async token =>
-        {
-            await HostEnvironment.RefreshAsync(token);
-            var probed = HostPowerShell.Probe();
-            Log.Write(probed.Describe());
-            HostShell = await HostPowerShell.ProbeVersionAsync(_runner, probed, token);
-            HostShellAwaitingTerminal = false;
-            HostShellChanged?.Invoke();
-            Log.Write(HostShell.Describe());
-        });
-    }
-
-    /// <summary>
-    /// Installs PowerShell 7 on this machine. The confirmation names how this platform requests elevation.
-    ///
-    /// Success is decided by the probe afterwards, never by an installer's exit code — the same distrust
-    /// <see cref="EngineSetupService"/> applies to <c>setup.ps1</c> exiting 0 having installed nothing.
-    /// </summary>
-    public async Task InstallHostShellAsync()
-    {
-        var preflight = BeginTaskStatus(HubStrings.Get("Install PowerShell 7"));
-        try
-        {
-            await HostEnvironment.EnsureAsync();
-            HostShell = HostPowerShell.Probe();
-            HostShellChanged?.Invoke();
-        }
-        catch (Exception ex)
-        {
-            await ReportFailureAsync(ex, preflight);
-            return;
-        }
-        SetTaskStatus(HubStrings.Get("Ready"), preflight, StatusPhase.Ready);
-
-        // Only the MSI road exposes byte progress. The other installers stay under the mutating gate.
-        if (HostShellPlan != HostShellMethod.GitHubMsi)
-        {
-            await ExecuteAsync("Install PowerShell 7", token => InstallHostShellAsync(token, DownloadProgress()));
-            return;
-        }
-
-        await EnqueueTask("hostshell:msi", "TaskHostShell", null, "Install PowerShell 7",
-            (item, token) => InstallHostShellAsync(token, ByteProgress(item)));
-    }
-
-    private async Task InstallHostShellAsync(CancellationToken token, IProgress<DownloadProgress> progress)
-    {
-        Log.Write($"Installing the host PowerShell; planned road: {HostShellPlan}.");
-        var result = await _hostShellInstaller.InstallAsync(progress, token);
-        Log.Write($"{result.Method}: {result.Detail}");
-        if (result.VerifiedStatus is { } verified) HostShell = verified;
-        else
-        {
-            await HostEnvironment.RefreshAsync(token);
-            HostShell = await HostPowerShell.ProbeVersionAsync(_runner, HostPowerShell.Probe(), token);
-        }
+        HostShell = status;
         HostShellChanged?.Invoke();
-        Log.Write(HostShell.Describe());
-        if (result.Outcome == HostShellInstallOutcome.LaunchedInTerminal)
+        Log.Write(status.Describe());
+    }
+
+    internal async Task<bool> IsHostShellMissingAsync()
+    {
+        if (HostPowerShell.Probe().State != HostShellState.Missing) return false;
+        await HostEnvironment.EnsureAsync();
+        var status = HostPowerShell.Probe();
+        if (status.State != HostShellState.Missing) return false;
+        SetHostShell(status);
+        return true;
+    }
+
+    private async Task RefreshHostShellAsync(CancellationToken token)
+    {
+        await HostEnvironment.RefreshAsync(token);
+        SetHostShell(await HostPowerShell.ProbeVersionAsync(_runner, HostPowerShell.Probe(), token));
+    }
+
+    /// <summary>Installs PowerShell after confirmation. Returns true only when this install completed and the
+    /// probe found a supported PowerShell, so setup cannot continue on refusal, cancellation or failure.</summary>
+    internal async Task<bool> InstallHostShellAsync()
+    {
+        var plan = HostShellPlan;
+        var ready = false;
+        async Task InstallAsync(CancellationToken token, IProgress<DownloadProgress> progress)
         {
-            // Hub handed the script to a terminal it cannot read. Reporting that as a completed install
-            // would be a false success, and reporting it as a failure would be a false alarm: the status
-            // line says where it went and what to press afterwards.
-            SetStatus(HubStrings.Get("HostShellInTerminal"));
-            HostShellAwaitingTerminal = true;
-            HostShellChanged?.Invoke();
-            return;
+            Log.Write($"Installing the host PowerShell; planned road: {plan}.");
+            var result = await _hostShellInstaller.InstallAsync(progress, token);
+            Log.Write($"{result.Method}: {result.Detail}");
+            if (result.VerifiedStatus is { } verified) SetHostShell(verified);
+            else await RefreshHostShellAsync(token);
+            token.ThrowIfCancellationRequested();
+            if (result.Outcome != HostShellInstallOutcome.Ready)
+                throw new HostShellInstallException(result, HostShell);
+            ready = HostShell.State == HostShellState.Ready;
         }
 
-        if (result.Outcome != HostShellInstallOutcome.Ready)
+        switch (plan)
         {
-            throw new HostShellInstallException(result, HostShell);
+            case HostShellMethod.GitHubMsi:
+                await EnqueueTask("hostshell:msi", "TaskHostShell", null, "Install PowerShell 7",
+                    (item, token) => InstallAsync(token, ByteProgress(item)));
+                break;
+            case HostShellMethod.UnixGuiScript:
+                await RunTaskAsync("hostshell:unix", "TaskHostShell", null,
+                    (_, token) => InstallAsync(token, DownloadProgress()), retryable: false);
+                break;
+            default:
+                await ExecuteAsync("Install PowerShell 7", token => InstallAsync(token, DownloadProgress()));
+                break;
         }
+        return ready;
     }
 
     // ───────────────────────── Android devices ─────────────────────────

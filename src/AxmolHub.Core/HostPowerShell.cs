@@ -59,12 +59,8 @@ public sealed record HostShellStatus(HostShellState State, string? Executable = 
 /// The <b>read-only</b> half of the host shell: what exists, where, and whether it is new enough. Installing
 /// lives in <see cref="HostPowerShellInstaller"/>.
 ///
-/// Why Hub needs the answer at all: the engine's <c>setup.ps1</c> begins with
-/// `if ! command -v pwsh; then $scriptdir/1k/pwshi.sh; fi; pwsh setup.ps1`, i.e. the engine treats pwsh as a
-/// <b>host prerequisite that must already exist</b>. But Hub starts setup through
-/// `pwsh -File setup.ps1` (<see cref="EngineCommandLine"/>), so that bash header never runs on
-/// Hub's path — on a host without pwsh the process cannot even be created. Hub therefore has to answer the
-/// question itself instead of waiting for a script that never gets to speak.
+/// Hub launches PowerShell directly to check and run engine setup, so it never runs the Bash header of
+/// <c>setup.ps1</c>. The host prerequisite is detected and installed before that launch.
 ///
 /// Two traps on this path, both handled here:
 /// <list type="number">
@@ -125,6 +121,7 @@ public static class HostPowerShell
         {
             var result = await runner.RunAsync(executable, ["--version"], AppContext.BaseDirectory,
                 cancellation: cancellation, timeout: TimeSpan.FromSeconds(20), firstLineOnly: true);
+            if (result.ExitCode != 0) return current with { Detail = $"`pwsh --version` exited with code {result.ExitCode}" };
             var version = Normalize(ToolVersion.Extract(result.Output));
             if (version is null) return current with { Detail = "`pwsh --version` printed no version" };
             return current with { State = Evaluate(version), Version = version, Detail = null };

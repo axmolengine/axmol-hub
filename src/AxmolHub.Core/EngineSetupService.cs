@@ -20,8 +20,11 @@ public enum SetupOutcome
     /// <summary>Requires elevation (changing the execution policy / installing tools); the UAC prompt was not accepted.</summary>
     NeedsElevation,
 
-    /// <summary>The engine's own bash bootstrap entry point (when Unix has no pwsh).</summary>
+    /// <summary>PowerShell is needed to run setup.</summary>
     NeedsPowerShell,
+
+    /// <summary>The script lacks the switch that prevents persistent environment changes.</summary>
+    UnsupportedHubSetup,
 
     Cancelled,
     Failed,
@@ -37,6 +40,7 @@ public sealed record SetupResult(SetupOutcome Outcome, int ExitCode, string Outp
         SetupOutcome.DeveloperModeBlocked => "Windows Developer Mode is off. setup.ps1 opened the settings page and exited 0 without preparing tools. Enable it and run setup again.",
         SetupOutcome.NeedsElevation => "setup.ps1 needs elevation (execution policy or tool install) and the UAC prompt was not accepted.",
         SetupOutcome.NeedsPowerShell => "setup.ps1 needs PowerShell 7 (pwsh) on this host before it can prepare tools.",
+        SetupOutcome.UnsupportedHubSetup => EngineCommandLine.UnsupportedSetupMessage + " Update the engine before running setup from Hub.",
         SetupOutcome.Cancelled => "Engine setup was cancelled.",
         _ => $"Engine setup failed (exit {ExitCode}).",
     };
@@ -52,7 +56,7 @@ public sealed record SetupResult(SetupOutcome Outcome, int ExitCode, string Outp
 ///
 /// The one exception sits outside the engine tree and is a precondition of this class rather than part of it:
 /// the host's own PowerShell (<see cref="HostPowerShellInstaller"/>). <c>setup.ps1</c> needs pwsh to exist
-/// before it can do anything, and on Hub's invocation path nothing installs it — see <see cref="RunAsync"/>.
+/// before it can do anything. Installation, if needed, is a separate confirmed operation before <see cref="RunAsync"/>.
 /// </summary>
 public sealed class EngineSetupService(EngineCommandLine commandLine, string stateRoot)
 {
@@ -135,7 +139,8 @@ public sealed class EngineSetupService(EngineCommandLine commandLine, string sta
         }
 
         var text = result.Output + "\n" + result.Error;
-        var outcome = Classify(result.ExitCode, text);
+        var outcome = result.ExitCode == 2 && result.Error.Trim() == EngineCommandLine.UnsupportedSetupMessage
+            ? SetupOutcome.UnsupportedHubSetup : Classify(result.ExitCode, text);
         cancellation.ThrowIfCancellationRequested();
         if (linuxFirstRun && dependenciesInstalled && outcome == SetupOutcome.Success)
             WriteLinuxReceipt(engine, machine);

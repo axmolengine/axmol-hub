@@ -46,16 +46,17 @@ internal sealed class UnixSetupSession : IDisposable
         return (process, File.Exists(session.InstalledPath));
     }
 
-    internal static async Task<ProcessResult> RunMacOsBootstrapAsync(ProcessRunner runner, string bootstrapUrl,
-        CancellationToken cancellation)
+    internal static async Task<ProcessResult> RunPowerShellBootstrapAsync(ProcessRunner runner,
+        string? sudo, CancellationToken cancellation, string? localFixture = null, Action<string>? onLine = null)
     {
-        if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
         cancellation.ThrowIfCancellationRequested();
         using var session = new UnixSetupSession();
-        var environment = await session.PrepareAskpassAsync("/usr/bin/sudo", MacOsPasswordCommand, cancellation).ConfigureAwait(false);
-        return await runner.RunAsync("/bin/bash", ["-c", MacOsBootstrapCommand, "axmolhub-pwsh", bootstrapUrl,
-                Path.Combine(session._directory, "pwshi.sh")], session._directory,
-            cancellation: cancellation, overrides: environment, unsetEnvironment: ["BASH_ENV"],
+        var passwordCommand = OperatingSystem.IsMacOS() ? MacOsPasswordCommand : LinuxPasswordCommand();
+        var environment = await session.PrepareAskpassAsync(sudo, passwordCommand, cancellation).ConfigureAwait(false);
+        return await runner.RunAsync("/bin/bash", ["-p", "-c", BootstrapCommand, "axmolhub-pwsh",
+                localFixture ?? "", HostPowerShellInstaller.BootstrapUrl, Path.Combine(session._directory, "pwshi.sh")],
+            session._directory, cancellation: cancellation, overrides: environment, onLine: onLine,
             deferStop: () => session.RequestStop(runner)).ConfigureAwait(false);
     }
 
@@ -101,18 +102,45 @@ internal sealed class UnixSetupSession : IDisposable
         APPLESCRIPT
         """;
 
-    // Source the official bootstrap in this bash so validation and installation sudo calls have the
-    // same parent. The script owns all package decisions; the wrapper only handles authentication and stop.
-    private const string MacOsBootstrapCommand = """
+    // Source the bootstrap so its direct sudo calls and Linux's `command -v sudo` both resolve to the
+    // same function. The engine owns the downloads and package decisions; this only vets and runs sudo.
+    private const string BootstrapCommand = """
         PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
         export PATH
         sudo() {
-            case "$1" in
-                -v) ;;
-                xattr) shift; set -- /usr/bin/xattr "$@" ;;
-                installer) shift; set -- /usr/sbin/installer "$@" ;;
+            case "$1:$2:$#" in
+                xattr:-rd:4) set -- /usr/bin/xattr "$2" "$3" "$4" ;;
+                installer:-pkg:5) set -- /usr/sbin/installer "$2" "$3" "$4" "$5" ;;
+                apt-get:update:2) set -- /usr/bin/apt-get update ;;
+                apt-get:install:4)
+                    [ "$3:$4" = '-y:curl' ] || exit 2
+                    set -- DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y curl ;;
+                dpkg:-i:3)
+                    case "$3" in
+                        "$HOME"/.1kiss/powershell_*.deb)
+                            # Let the following apt fix-broken step resolve dependencies and configure PowerShell.
+                            set -- DEBIAN_FRONTEND=noninteractive /usr/bin/dpkg --unpack "$3" ;;
+                        "$HOME"/.1kiss/libicu*.deb)
+                            set -- DEBIAN_FRONTEND=noninteractive /usr/bin/dpkg --force-confdef --force-confold -i "$3" ;;
+                        *) exit 2 ;;
+                    esac ;;
+                apt:install:5|apt:install:6)
+                    # Do not carry --allow-unauthenticated from older engine bootstraps.
+                    case "$*" in
+                        'apt install -f --yes powershell'|'apt install -f --allow-unauthenticated --yes powershell') ;;
+                        *) exit 2 ;;
+                    esac
+                    set -- DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -f --yes powershell \
+                        -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold ;;
+                ln:-s:4)
+                    [ "$3:$4" = "$HOME/.1kiss/powershell/pwsh:/usr/local/bin/pwsh" ] || exit 2
+                    set -- /usr/bin/ln -s "$3" "$4" ;;
                 *) printf '%s\n' 'Axmol Hub: unexpected privileged PowerShell bootstrap command.' >&2; exit 2 ;;
             esac
+            if [ -z "$AX_HUB_SETUP_SUDO" ]; then
+                printf '%s\n' 'Axmol Hub: installing PowerShell requires system sudo.' >&2
+                exit 1
+            fi
             local status=0
             : > "$AX_HUB_SETUP_ACTIVE" || exit 1
             if [ ! -e "$AX_HUB_SETUP_STOP" ]; then
@@ -122,9 +150,11 @@ internal sealed class UnixSetupSession : IDisposable
             [ ! -e "$AX_HUB_SETUP_STOP" ] || exit 1
             [ "$status" -eq 0 ] || exit "$status"
         }
-        sudo -v
-        /usr/bin/curl --disable --proto '=https' --proto-redir '=https' -fsSL "$1" -o "$2" || exit $?
-        bootstrap=$2
+        bootstrap=$1
+        if [ -z "$bootstrap" ]; then
+            bootstrap=$3
+            /usr/bin/curl --disable --proto '=https' --proto-redir '=https' -fsSL "$2" -o "$bootstrap" || exit $?
+        fi
         set --
         . "$bootstrap"
         """;

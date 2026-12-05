@@ -17,18 +17,10 @@ internal static class PwshReleaseReportChecks
         Console.WriteLine($"plan       : {reportInstaller.Plan()}");
         Console.WriteLine($"winget     : {(HostPowerShellInstaller.WingetOnPath() ? CommandShells.Resolve("winget") : "not on PATH")}");
         Console.WriteLine($"arguments  : {string.Join(' ', HostPowerShellInstaller.WingetArguments)}");
-        Console.WriteLine($"bootstrap  : {HostPowerShellInstaller.BootstrapCommand}");
-        if (OperatingSystem.IsMacOS())
+        if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
         {
-            Console.WriteLine("needs sudo : the bootstrap requests authentication through a system dialog");
-            return;
-        }
-        if (OperatingSystem.IsLinux())
-        {
-            var terminal = HostPowerShellInstaller.TerminalLaunch(reportInstaller.ScriptPath);
-            Console.WriteLine($"terminal   : {(terminal is null ? "none found: the UI hands the command above back to you" : string.Join(' ', [terminal.Value.Executable, ..terminal.Value.Arguments]))}");
-            Console.WriteLine("needs sudo   : pwshi.sh calls sudo, which Hub's TTY-less child process cannot answer (see HostPowerShellInstaller)");
-            Console.WriteLine($"{count} checks passed.");
+            Console.WriteLine($"bootstrap  : {HostPowerShellInstaller.BootstrapUrl}");
+            Console.WriteLine("needs sudo : the bootstrap requests authentication through a graphical prompt");
             return;
         }
 

@@ -222,11 +222,8 @@ internal static class Program
         }
 
         // ---------------------------------------------------------------------------
-        // Host PowerShell 7: the probe's decision rules plus the decisions of the three install paths. Self-contained
-        // return, no network (FixtureHandler injected), no child processes, no changes to the host — so CI can run it.
-        // A "real install once" would change the whole machine, the category OpsCheck skips; the assertions here only
-        // guarantee the **verdict** is right: the hand that installs onto the host must first be provable offline as
-        // never guessing.
+        // Host PowerShell 7: probe and installer decisions, plus Unix subprocess wiring with fake sudo.
+        // No network, package management, or changes to the host.
         // ---------------------------------------------------------------------------
         if (args.Contains("--check-host-shell"))
         {

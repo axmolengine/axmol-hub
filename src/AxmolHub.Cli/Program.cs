@@ -138,7 +138,7 @@ async Task<int> RunAsync(string[] arguments, string verb, bool asJson, Cancellat
         return Emit(true, 0, new MirrorPayload(mirrorEngine.Version, mirrorEngine.Path, EngineMirror.Current(mirrorEngine), available));
     }
 
-    if (arguments.Length < 3)
+    if (arguments.Length < (verb == "install-tools" ? 2 : 3))
     {
         throw new ArgumentException("Missing arguments. Run help.");
     }
@@ -180,8 +180,7 @@ async Task<int> RunAsync(string[] arguments, string verb, bool asJson, Cancellat
         var hub = store.Load();
         var installEngine = hub.Engines.FirstOrDefault(candidate => candidate.Path == hub.DefaultEnginePath) ?? hub.Engines.FirstOrDefault()
             ?? throw new InvalidOperationException("Import an Axmol engine first (its setup.ps1 prepares the toolchain).");
-        var hostTarget = BuildTargets.All.FirstOrDefault(candidate => candidate.CanBuildOn(BuildTargets.Host)) ?? BuildTargets.All[0];
-        var platformArg = arguments.Length > 2 ? arguments[2] : AxmolCommandMap.Target(hostTarget).Platform;
+        var platformArg = arguments.Length > 2 ? arguments[2] : null;
         var outcome = await new EngineSetupService(commandLine, store.Root).RunAsync(installEngine, new SetupOptions(platformArg), stop.Token);
         if (!asJson)
         {
@@ -189,7 +188,7 @@ async Task<int> RunAsync(string[] arguments, string verb, bool asJson, Cancellat
         }
 
         return Emit(outcome.Succeeded, outcome.Succeeded ? 0 : 1,
-            new SetupPayload(installEngine.Version, platformArg, outcome.Outcome.ToString(), outcome.ExitCode));
+            new SetupPayload(installEngine.Version, platformArg ?? "host", outcome.Outcome.ToString(), outcome.ExitCode));
     }
 
     if (verb == "verify")

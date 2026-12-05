@@ -62,7 +62,6 @@ public static class AxmolCommandMap
         _ => throw new InvalidDataException($"No axmol platform is mapped for target: {target.Id}"),
     };
 
-    /// <summary>Platform module id → the engine <c>-p</c> platform name (module preparation = <c>setup.ps1 -p &lt;platform&gt;</c>).</summary>
     /// <summary>
     /// The configuration switch. The engine uses the <c>n</c> in <c>-O&lt;n&gt;</c> as an index to pick the
     /// build type (<c>1k/1kiss.ps1</c>: <c>@('Debug','MinSizeRel','RelWithDebInfo','Release')[$options.O]</c>):

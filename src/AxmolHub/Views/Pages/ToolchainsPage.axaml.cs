@@ -21,10 +21,7 @@ public sealed record ToolRow(string Name, string Status, string Summary, string?
 /// <c>&lt;engine&gt;/tools/external</c>. Installing those is not Hub's job — when needed, run the
 /// engine's own <c>setup.ps1</c> (the button at the bottom of the page).
 ///
-/// The card above it is the one deliberate exception, and it is not a toolchain: pwsh is the host shell that
-/// <c>setup.ps1</c> itself refuses to run without, and on Hub's invocation path nothing installs it
-/// (see <see cref="HostPowerShell"/>). Installing PowerShell therefore belongs to Hub; installing engine
-/// tools still does not.
+/// PowerShell is a host prerequisite. It can be installed separately or, on Unix, before running setup.
 /// </summary>
 public partial class ToolchainsPage : UserControl
 {
@@ -96,15 +93,14 @@ public partial class ToolchainsPage : UserControl
 
         RunEngineSetupButton.Click += async (_, _) => await RunEngineSetupAsync();
         VerifyButton.Click += async (_, _) => await _workspace.VerifyToolchainsAsync();
-        InstallPwshButton.Click += async (_, _) => await HostShellActionAsync();
+        InstallPwshButton.Click += async (_, _) => await InstallHostShellAsync();
 
         Reload();
         _ready = true;
     }
 
     /// <summary>
-    /// Runs the engine setup after confirmation. On a Mac without pwsh, confirm and install the host
-    /// shell first. Hub passes -hub to keep AX_ROOT and PATH process-local.
+    /// On Unix, confirm and install missing PowerShell first, then confirm setup separately.
     /// </summary>
     private async Task RunEngineSetupAsync()
     {
@@ -122,24 +118,35 @@ public partial class ToolchainsPage : UserControl
             return;
         }
 
-        // Installing the host shell is a separate, explicitly confirmed action. A selected engine's
-        // setup script cannot be checked for -hub support until PowerShell has been installed.
-        if (engine is not null && OperatingSystem.IsMacOS() && HostPowerShell.Probe().Executable is null)
+        if (engine is not null && await _workspace.IsHostShellMissingAsync())
         {
-            await InstallHostShellAsync();
-            if (_workspace.HostShell.State != HostShellState.Ready || _workspace.RefuseIfBusy()) return;
-            engine = _workspace.ToolchainEngine;
+            if (_workspace.RefuseIfBusy() || _workspace.ToolchainEngine?.Path != engine.Path) return;
+            if (OperatingSystem.IsWindows())
+            {
+                await HubDialog.ShowAsync(_workspace.Owner, HubStrings.Get("RunEngineSetup"),
+                    HubStrings.Get("EngineSetupNeedsPowerShell"));
+                return;
+            }
+
+            if (!await InstallHostShellAsync(beforeSetup: true) || _workspace.RefuseIfBusy()) return;
         }
 
-        var prompt = engine is null
-            ? HubStrings.Get("EngineSetupHint")
-            : engine + "\n\n" + HubStrings.Get("EngineSetupHint");
-        if (await HubDialog.ShowAsync(_workspace.Owner, HubStrings.Get("RunEngineSetup"), prompt, HubDialogButtons.OkCancel) != HubDialogResult.Ok)
+        if (_workspace.ToolchainEngine?.Path != engine?.Path) return;
+        var hint = HubStrings.Get("EngineSetupHint");
+        if (OperatingSystem.IsLinux()) hint += "\n\n" + HubStrings.Get("EngineSetupConfirmLinux");
+        if (OperatingSystem.IsWindows()) hint += "\n\n" + HubStrings.Get("EngineSetupConfirmWindows");
+        var prompt = engine is null ? hint : engine + "\n\n" + hint;
+        var android = new CheckBox { Content = HubStrings.Get("EngineSetupInstallAndroid"), IsChecked = false };
+        var wasm = new CheckBox { Content = HubStrings.Get("EngineSetupInstallWasm"), IsChecked = false };
+        var options = new StackPanel { Spacing = 4, Children = { android, wasm } };
+        if (await HubDialog.ShowAsync(_workspace.Owner, HubStrings.Get("RunEngineSetup"), prompt,
+                HubDialogButtons.OkCancel, options: options) != HubDialogResult.Ok)
         {
             return;
         }
 
-        await _workspace.RunEngineSetupAsync();
+        if (_workspace.ToolchainEngine?.Path == engine?.Path)
+            await _workspace.RunEngineSetupAsync(android.IsChecked == true, wasm.IsChecked == true);
     }
 
     /// <summary>The toolchains-page portion of the WPF <c>Refresh()</c>.</summary>
@@ -179,9 +186,6 @@ public partial class ToolchainsPage : UserControl
     /// The host-shell card. The sentence is built here rather than bound: like the tools table it must be
     /// recomputed on a language switch (a <c>DynamicResource</c> on a formatted string would not re-format), and
     /// the executable path is a fact, not copy, so it is appended after localization instead of put in a key.
-    ///
-    /// One button carries three labels — install, re-check, or hidden — because a second control for the same
-    /// job would double the page's chrome for no extra meaning.
     /// </summary>
     private void ReloadHostShell()
     {
@@ -199,62 +203,18 @@ public partial class ToolchainsPage : UserControl
         };
         HostShellStatus.Text = status.Executable is { Length: > 0 } path ? sentence + "\n" + path : sentence;
         InstallPwshButton.IsVisible = status.Installable;
-        // `more` is a promise in this shell: it marks a button whose click opens a dialog first. While Hub is
-        // waiting on a terminal the button re-probes and opens nothing, so the affordance has to come off —
-        // otherwise the page promises a confirmation it never shows.
-        var awaiting = _workspace.HostShellAwaitingTerminal;
-        InstallPwshButton.Content = HubStrings.Get(awaiting ? "Verify" : "InstallPowerShell7");
-        if (awaiting)
-        {
-            InstallPwshButton.Classes.Remove("more");
-        }
-        else
-        {
-            InstallPwshButton.Classes.Add("more");
-        }
     }
 
-    /// <summary>
-    /// The button's two jobs. While Hub is waiting on a terminal window it owns nothing to cancel, so the same
-    /// control re-probes; otherwise it confirms first because the installer changes the host.
-    /// </summary>
-    private async Task HostShellActionAsync()
+    private async Task<bool> InstallHostShellAsync(bool beforeSetup = false)
     {
-        if (_workspace.HostShellAwaitingTerminal)
-        {
-            await _workspace.RefreshHostShellAsync();
-            return;
-        }
+        if (_workspace.RefuseIfBusy() || _workspace.Owner is not { } owner) return false;
 
-        await InstallHostShellAsync();
-    }
+        var prompt = HubStrings.Get(HostPowerShellInstaller.MethodKey(_workspace.HostShellPlan));
+        if (beforeSetup) prompt += "\n\n" + HubStrings.Get("HostShellBeforeSetup");
+        if (await HubDialog.ShowAsync(owner, HubStrings.Get("InstallPowerShell7"), prompt, HubDialogButtons.OkCancel) != HubDialogResult.Ok)
+            return false;
 
-    /// <summary>
-    /// Installs the host PowerShell, after the same kind of confirmation <see cref="RunEngineSetupAsync"/> uses:
-    /// the dialog names the road and the side effects, then hands over. In verification mode there is no owner
-    /// window to host a dialog, so the confirmation is skipped rather than awaited forever.
-    /// </summary>
-    private async Task InstallHostShellAsync()
-    {
-        if (_workspace.Owner is null)
-        {
-            await _workspace.InstallHostShellAsync();
-            return;
-        }
-
-        if (_workspace.RefuseIfBusy())
-        {
-            return;
-        }
-
-        var plan = _workspace.HostShellPlan;
-        var prompt = HubStrings.Get(_workspace.HostShellMethodKey(plan)) + "\n\n" + HubStrings.Get(_workspace.HostShellConfirmationKey);
-        if (await HubDialog.ShowAsync(_workspace.Owner, HubStrings.Get("InstallPowerShell7"), prompt, HubDialogButtons.OkCancel) != HubDialogResult.Ok)
-        {
-            return;
-        }
-
-        await _workspace.InstallHostShellAsync();
+        return await _workspace.InstallHostShellAsync();
     }
 
     private void ReloadTools()

@@ -255,7 +255,7 @@ internal sealed class ShellLayoutChecks
         var setup = NamedDescendant<Button>(page, "RunEngineSetupButton");
         var setupCard = setup?.GetVisualAncestors().OfType<Border>().FirstOrDefault();
         Check(setup is not null && setupCard is not null && Grid.GetRow(setupCard) == 4,
-            "「运行引擎 setup.ps1」那条卡被挤到第 4 行，仍然在页面上（没被新卡顶掉）");
+            "「运行引擎 setup」那条卡被挤到第 4 行，仍然在页面上（没被新卡顶掉）");
 
         // Inject each of the four states in turn: the copy and the button's visibility must agree with
         // HostShellStatus's verdict. An enum switch missing a branch only ever shows up here — on a real
@@ -283,18 +283,6 @@ internal sealed class ShellLayoutChecks
             Check(button!.IsVisible == (state != HostShellState.Ready),
                 $"「{state}」时按钮{(state == HostShellState.Ready ? "隐藏（已就绪不该再推销安装）" : "可见")}（实际 IsVisible={button.IsVisible}）");
         }
-
-        // After the hand-off to the terminal the same button changes identity: Hub holds nothing cancellable
-        // at that point, so all it can offer is a re-probe.
-        page.SetHostShellForCheck(new HostShellStatus(HostShellState.Missing), awaitingTerminal: true);
-        Dispatcher.UIThread.RunJobs();
-        Check(Equals(button!.Content, HubTexts.Get("Verify", HubStrings.Language)),
-            "终端转交期间按钮变成「重新检测」，复用已有文案键而不是再造一个（实际「" + button.Content + "」）");
-        // `more` is a promise in this shell: clicking it pops a confirmation first. Re-check does not pop one,
-        // so the promise must be withdrawn — this "icon still there but behavior changed" mismatch can only be
-        // caught by asserting the class and the label together.
-        Check(!button!.Classes.Contains("more"),
-            "变成「重新检测」时摘掉 more 类（它还弹确认框的话就是在撒谎）");
 
         page.SetHostShellForCheck(new HostShellStatus(HostShellState.Missing));
         Dispatcher.UIThread.RunJobs();
