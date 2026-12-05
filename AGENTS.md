@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Axmol Hub is a desktop app for general-purpose AI-assisted programming and Axmol engine, project, and toolchain management. Read and edit code, run commands, or build C++ and Lua games and apps in one place — on Windows, Linux, and macOS.
+
 ## General Rule
 
 - **Extend the existing implementation; do not build a parallel one.** Before adding a feature, find the code that already owns the behavior. Reuse or extend it so shared rules, validation, and state handling have one source of truth. Keep platform or protocol adapters thin.
