@@ -182,7 +182,7 @@ async Task<int> RunAsync(string[] arguments, string verb, bool asJson, Cancellat
             ?? throw new InvalidOperationException("Import an Axmol engine first (its setup.ps1 prepares the toolchain).");
         var hostTarget = BuildTargets.All.FirstOrDefault(candidate => candidate.CanBuildOn(BuildTargets.Host)) ?? BuildTargets.All[0];
         var platformArg = arguments.Length > 2 ? arguments[2] : AxmolCommandMap.Target(hostTarget).Platform;
-        var outcome = await new EngineSetupService(commandLine).RunAsync(installEngine, new SetupOptions(platformArg), stop.Token);
+        var outcome = await new EngineSetupService(commandLine, store.Root).RunAsync(installEngine, new SetupOptions(platformArg), stop.Token);
         if (!asJson)
         {
             Console.WriteLine($"{installEngine}: {outcome.Describe()}");

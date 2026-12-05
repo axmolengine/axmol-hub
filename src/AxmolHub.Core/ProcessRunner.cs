@@ -330,12 +330,15 @@ public sealed class ProcessRunner(Action<string> log)
     }
 
     public void Write(string message) => log(message);
+    /// <param name="deferStop">Optional cooperative stop hook, called on cancellation or idle timeout.
+    /// Return true only when killing the child could interrupt an operation it must finish; the runner waits
+    /// for that child to exit instead of killing its tree.</param>
     public async Task<ProcessResult> RunAsync(string executable, IEnumerable<string> arguments,
         string workingDirectory, IReadOnlyDictionary<string, string>? environment = null,
         CancellationToken cancellation = default, TimeSpan? timeout = null, IReadOnlyList<string>? sensitiveValues = null,
         IReadOnlyDictionary<string, string>? overrides = null, bool firstLineOnly = false,
         Action<string>? onLine = null, RawStdoutCapture? rawStdout = null, string? standardInput = null,
-        IReadOnlyList<string>? unsetEnvironment = null)
+        IReadOnlyList<string>? unsetEnvironment = null, Func<bool>? deferStop = null)
     {
         var start = await CreateStartInfoAsync(executable, arguments, workingDirectory,
             environment, overrides, unsetEnvironment, cancellation).ConfigureAwait(false);
@@ -376,6 +379,18 @@ public sealed class ProcessRunner(Action<string> log)
                 : ReadBytesAsync(process.StandardOutput, rawStdout, MarkOutput);
             var error = ReadAsync(process.StandardError, true, Redact, MarkOutput, errorSink, firstLineOnly, onLine);
 
+            async Task<bool> StopOrWaitAsync()
+            {
+                if (deferStop?.Invoke() != true) return StopProcess(process);
+                // Unix setup has signalled its child to stop once the active sudo command returns.
+                // A normal user cannot safely kill a root process. Keep owning the task until it exits.
+                const string message = "Waiting for sudo to return before stopping setup.";
+                log(message);
+                onLine?.Invoke(message);
+                await process.WaitForExitAsync().ConfigureAwait(false);
+                return true;
+            }
+
             if (idleTimeout == Infinite)
             {
                 // No idle deadline, but cancellation still owns the child, not just the wait.
@@ -387,7 +402,7 @@ public sealed class ProcessRunner(Action<string> log)
                 {
                     try
                     {
-                        if (!StopProcess(process))
+                        if (!await StopOrWaitAsync().ConfigureAwait(false))
                             throw new TimeoutException($"Could not stop {executable} (pid {process.Id}) within {KillGrace}.");
                     }
                     catch (InvalidOperationException) when (process.HasExited)
@@ -431,14 +446,11 @@ public sealed class ProcessRunner(Action<string> log)
                             executable);
                     }
 
-                    // Either way the process has to be ended before anything is reported, and both waits after that
-                    // are bounded: a process that survives its kill never exits and never closes the pipes it holds,
-                    // so waiting on it — or on the readers that serve it — would hang this call for as long as it
-                    // lives. The captured text is the answer; the exit code is not knowable.
-                    var survivedKill = !StopProcess(process);
-                    var drained = Task.WhenAll(output, error);
-                    if (survivedKill) await Task.WhenAny(drained, Task.Delay(DrainGrace)).ConfigureAwait(false);
-                    else await drained.ConfigureAwait(false);
+                    // Even after the parent exits, descendants may still hold its pipes. Stop and drain
+                    // without claiming that a still-running system package command was cancelled.
+                    var survivedKill = !await StopOrWaitAsync().ConfigureAwait(false);
+                    if (survivedKill) await Task.WhenAny(Task.WhenAll(output, error), Task.Delay(DrainGrace)).ConfigureAwait(false);
+                    else await DrainAfterExitAsync(output, error, outputSink, errorSink, executable).ConfigureAwait(false);
                     var (stoppedOutput, stoppedError) = (SnapshotOf(outputSink), SnapshotOf(errorSink));
                     if (cancellation.IsCancellationRequested)
                     {

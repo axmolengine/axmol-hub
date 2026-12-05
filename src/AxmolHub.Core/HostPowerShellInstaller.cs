@@ -7,13 +7,14 @@ namespace AxmolHub.Core;
 
 /// <summary>
 /// Which road this install will take. <see cref="HostPowerShellInstaller.Plan"/> answers it before anything
-/// happens, because the roads do not cost the same thing: a UAC prompt, a sudo password in a terminal window,
-/// and "Hub cannot do this" are different promises to the user.
+/// happens, because the user needs to know whether to expect a UAC prompt, a graphical sudo prompt,
+/// a terminal, or a command they must run themselves.
 /// </summary>
 public enum HostShellMethod
 {
     Winget,
     GitHubMsi,
+    MacOsGuiScript,
     TerminalScript,
 
     /// <summary>No terminal program Hub can hand this to, so the command goes back to the user verbatim.</summary>
@@ -39,6 +40,9 @@ public enum HostShellInstallOutcome
 
 public sealed record HostShellInstallResult(HostShellInstallOutcome Outcome, HostShellMethod Method, string Detail = "", int ExitCode = 0)
 {
+    /// <summary>Whether this result came with a completed host probe, avoiding another shell launch.</summary>
+    internal HostShellStatus? VerifiedStatus { get; init; }
+
     public string ResultKey => Outcome switch
     {
         HostShellInstallOutcome.Ready => "HostShellReady",
@@ -84,9 +88,8 @@ public sealed record WindowsPowerShellPackage(string? Version, string? MsiUrl, s
 }
 
 /// <summary>
-/// Installs PowerShell 7 on the host. <b>This is the one place where Hub changes the machine rather than the
-/// engine tree</b>, and it changes only PowerShell itself: the engine's toolchain is still installed by the
-/// engine's own <c>1k/1kiss.ps1</c> into <c>&lt;engine&gt;/tools/external</c> (see <see cref="EngineSetupService"/>).
+/// Installs PowerShell 7 on the host. The engine's separate setup action prepares its toolchains and, on Linux,
+/// may install system dependencies (see <see cref="EngineSetupService"/>).
 ///
 /// Every road defers to how the engine officially does it — Hub invents no installer of its own:
 /// <list type="bullet">
@@ -94,12 +97,9 @@ public sealed record WindowsPowerShellPackage(string? Version, string? MsiUrl, s
 /// <item><b>Windows without winget</b>: <c>PowerShell-&lt;ver&gt;-win-&lt;arch&gt;.msi</c> from the official GitHub
 /// release, verified against the <c>hashes.sha256</c> that release ships, then handed to an elevated
 /// <c>msiexec</c>.</item>
-/// <item><b>macOS / Linux</b>: the engine's own <c>1k/pwshi.sh</c> bootstrap, run verbatim. It calls
-/// <c>sudo</c> (<c>installer -pkg</c> / <c>dpkg -i</c> / <c>ln -s /usr/local/bin</c>), and Hub's child processes
-/// redirect both streams with <c>CreateNoWindow</c> (<see cref="ProcessRunner"/>) — <b>no TTY means sudo cannot
-/// read a password</b>, so the script must run in a real terminal window. Distribution differences
-/// (apt/dpkg/libicu/tar) stay entirely inside that script; Hub reimplements none of it, because a second
-/// implementation would fork the engine's source of truth.</item>
+/// <item><b>macOS</b>: the official <c>1k/pwshi.sh</c> bootstrap, with a process-local GUI sudo prompt.</item>
+/// <item><b>Linux</b>: the same bootstrap in a terminal, where sudo can request a password.
+/// Distribution and package decisions stay in the engine script.</item>
 /// </list>
 /// </summary>
 public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runner, DownloadManager downloads, string cacheRoot, string logRoot)
@@ -111,7 +111,7 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
     /// a release download URL is built from the version, so this stays reachable without the API.</summary>
     public const string FallbackVersion = "7.6.6";
 
-    /// <summary>The engine's own PowerShell bootstrap. Hub only arranges for it to run somewhere with a TTY.</summary>
+    /// <summary>The official engine PowerShell bootstrap, shared by both Unix hosts.</summary>
     public const string BootstrapUrl = "https://raw.githubusercontent.com/axmolengine/axmol/dev/1k/pwshi.sh";
 
     /// <summary>Kept character-for-character as the engine documents it (an assertion guards this). Rewriting it
@@ -128,6 +128,7 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
     public HostShellMethod Plan()
     {
         if (OperatingSystem.IsWindows()) return WingetOnPath() ? HostShellMethod.Winget : HostShellMethod.GitHubMsi;
+        if (OperatingSystem.IsMacOS()) return HostShellMethod.MacOsGuiScript;
         return TerminalLaunch(ScriptPath) is not null ? HostShellMethod.TerminalScript : HostShellMethod.NoTerminal;
     }
 
@@ -152,6 +153,7 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
             return await GitHubMsiAsync(progress, cancellation);
         }
 
+        if (OperatingSystem.IsMacOS()) return await MacOsGuiScriptAsync(cancellation);
         return await TerminalScriptAsync(cancellation);
     }
 
@@ -160,13 +162,15 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
     {
         HostShellMethod.Winget => "HostShellMethodWinget",
         HostShellMethod.GitHubMsi => "HostShellMethodMsi",
+        HostShellMethod.MacOsGuiScript => "HostShellMethodMacOsGui",
         HostShellMethod.TerminalScript => "HostShellMethodTerminal",
         _ => "HostShellNoTerminal",
     };
 
     /// <summary>What the confirmation dialog has to disclose up front, one sentence per platform.</summary>
     public string ConfirmationKey()
-        => OperatingSystem.IsWindows() ? "HostShellConfirmWindows" : "HostShellConfirmUnix";
+        => OperatingSystem.IsWindows() ? "HostShellConfirmWindows"
+            : OperatingSystem.IsMacOS() ? "HostShellConfirmMacOs" : "HostShellConfirmUnix";
 
     // ───────────────────────── Windows: winget ─────────────────────────
 
@@ -369,7 +373,22 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
         return target;
     }
 
-    // ───────────────────────── macOS / Linux: the engine's script, in a terminal ─────────────────────────
+    // ───────────────────────── macOS: the engine's script, with GUI sudo ─────────────────────────
+
+    private async Task<HostShellInstallResult> MacOsGuiScriptAsync(CancellationToken cancellation)
+    {
+        runner.Write("Running the official PowerShell bootstrap with GUI sudo: " + BootstrapUrl);
+        var result = await UnixSetupSession.RunMacOsBootstrapAsync(runner, BootstrapUrl, cancellation).ConfigureAwait(false);
+        await HostEnvironment.RefreshAsync(cancellation).ConfigureAwait(false);
+        var status = await HostPowerShell.ProbeVersionAsync(runner, HostPowerShell.Probe(), cancellation).ConfigureAwait(false);
+        cancellation.ThrowIfCancellationRequested();
+        var ready = result.ExitCode == 0 && status.State == HostShellState.Ready;
+        var detail = result.ExitCode == 0 ? status.Describe() : $"PowerShell bootstrap exit {result.ExitCode}; see the log for details.";
+        return new(ready ? HostShellInstallOutcome.Ready : HostShellInstallOutcome.Failed,
+            HostShellMethod.MacOsGuiScript, detail, result.ExitCode) { VerifiedStatus = status };
+    }
+
+    // ───────────────────────── Linux: the engine's script, in a terminal ─────────────────────────
 
     private async Task<HostShellInstallResult> TerminalScriptAsync(CancellationToken cancellation)
     {
@@ -407,15 +426,6 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
     public static (string Executable, string[] Arguments)? TerminalLaunch(string script, Func<string, string?>? resolve = null)
     {
         resolve ??= CommandShells.Resolve;
-        if (OperatingSystem.IsMacOS())
-        {
-            // Only osascript can tell Terminal to actually run a command. `open -a Terminal file` depends on
-            // what .sh is associated with, which may just load the script into an editor and run nothing.
-            var osascript = resolve("osascript");
-            return osascript is null ? null
-                : (osascript, ["-e", "tell application \"Terminal\" to activate", "-e", $"tell application \"Terminal\" to do script \"bash '{script}'\""]);
-        }
-
         foreach (var terminal in LinuxTerminals)
         {
             var found = resolve(terminal.Name);

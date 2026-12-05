@@ -54,7 +54,7 @@ public sealed record SetupResult(SetupOutcome Outcome, int ExitCode, string Outp
 /// the host's own PowerShell (<see cref="HostPowerShellInstaller"/>). <c>setup.ps1</c> needs pwsh to exist
 /// before it can do anything, and on Hub's invocation path nothing installs it — see <see cref="RunAsync"/>.
 /// </summary>
-public sealed class EngineSetupService(EngineCommandLine commandLine)
+public sealed class EngineSetupService(EngineCommandLine commandLine, string stateRoot)
 {
     // The two markers below are taken from verbatim setup.ps1 text, not guessed:
     //   setup.ps1:128  'axmol: Developer Mode is currently disabled on this Windows 10+ device.'
@@ -63,12 +63,49 @@ public sealed class EngineSetupService(EngineCommandLine commandLine)
     private const string ElevationMarker = "please click 'YES' on UAC dialog";
     private const string PowerShellMarker = "pwshi.sh";
 
-    /// <summary>Whether this tree has already been set up (something exists under <c>tools/external</c>).</summary>
-    public static bool IsPrepared(EngineEntry engine)
+    // Keep host-specific setup receipts outside the engine tree. A partial tools/external download
+    // says nothing about successful Linux dependency installation.
+    private static string EnginePath(EngineEntry engine) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(engine.Path));
+
+    private static string EngineToken(EngineEntry engine) => ProjectService.EngineInstallationToken(engine with { Path = EnginePath(engine) });
+
+    private string ReceiptPath(EngineEntry engine)
     {
-        var root = EngineToolchain.ToolRoot(engine);
-        return Directory.Exists(root) && Directory.EnumerateDirectories(root).Any();
+        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(EnginePath(engine))));
+        return Path.Combine(stateRoot, "engine-setup", key + ".json");
     }
+
+    private sealed record LinuxSetupReceipt(string EngineToken, string Machine, DateTimeOffset CompletedAt);
+
+    private static string MachineIdentity
+    {
+        get
+        {
+            // Some minimal distributions have no machine-id yet; do not make setup depend on it.
+            try
+            {
+                if (File.Exists("/etc/machine-id"))
+                {
+                    var id = File.ReadAllText("/etc/machine-id").Trim();
+                    if (id.Length > 0) return id;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Fall back to MachineName when /etc/machine-id is unreadable or a broken symlink.
+            }
+            return Environment.MachineName;
+        }
+    }
+
+    internal bool IsLinuxInitialized(EngineEntry engine, string machine)
+    {
+        var receipt = StateStore.ReadJson<LinuxSetupReceipt>(ReceiptPath(engine));
+        return receipt?.EngineToken == EngineToken(engine) && receipt.Machine == machine;
+    }
+
+    internal void WriteLinuxReceipt(EngineEntry engine, string machine)
+        => StateStore.WriteJson(ReceiptPath(engine), new LinuxSetupReceipt(EngineToken(engine), machine, DateTimeOffset.UtcNow));
 
     public async Task<SetupResult> RunAsync(EngineEntry engine, SetupOptions options, CancellationToken cancellation = default,
         Action<string>? onLine = null, Action<string, string>? onCommand = null)
@@ -78,25 +115,31 @@ public sealed class EngineSetupService(EngineCommandLine commandLine)
             return new(SetupOutcome.Failed, 0, "", $"Engine tree has no setup.ps1: {engine.Path}");
         }
 
+        // A data directory may be copied to another host; never inherit that host's initialization.
+        var machine = OperatingSystem.IsLinux() ? MachineIdentity : "";
+        var linuxFirstRun = OperatingSystem.IsLinux() && !IsLinuxInitialized(engine, machine);
         ProcessResult result;
+        bool dependenciesInstalled;
         try
         {
-            result = await commandLine.RunSetupAsync(engine, options, cancellation, onLine: onLine, onCommand: onCommand);
+            (result, dependenciesInstalled) = await commandLine.RunSetupAsync(engine, options, linuxFirstRun, cancellation, onLine, onCommand);
+        }
+        catch (PowerShellRequiredException ex)
+        {
+            return new(SetupOutcome.NeedsPowerShell, 1, "", ex.Message);
         }
         catch (System.ComponentModel.Win32Exception ex) when (!OperatingSystem.IsWindows())
         {
-            // setup.ps1 is a bash/PowerShell polyglot whose header reads
-            // `if ! command -v pwsh; then $scriptdir/1k/pwshi.sh; fi; pwsh setup.ps1` — but Hub starts it as
-            // `pwsh -File setup.ps1` (EngineCommandLine), so that header never runs here and the
-            // script cannot self-heal. On a Unix host without pwsh the process simply cannot be created, and no
-            // engine text containing "pwshi.sh" is ever printed: the marker-based Classify() below would have
-            // nothing to see. Naming the cause at the only point where it is still observable is what turns
-            // "Failed to start process" into an actionable verdict — the host-shell card installs the fix.
+            // If pwsh disappeared after probing, the same host-shell action is the way to recover.
             return new(SetupOutcome.NeedsPowerShell, ex.NativeErrorCode, "", $"pwsh could not be started for setup.ps1: {ex.Message}");
         }
 
         var text = result.Output + "\n" + result.Error;
-        return new(Classify(result.ExitCode, text), result.ExitCode, result.Output, result.Error);
+        var outcome = Classify(result.ExitCode, text);
+        cancellation.ThrowIfCancellationRequested();
+        if (linuxFirstRun && dependenciesInstalled && outcome == SetupOutcome.Success)
+            WriteLinuxReceipt(engine, machine);
+        return new(outcome, result.ExitCode, result.Output, result.Error);
     }
 
     /// <summary>

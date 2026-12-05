@@ -22,7 +22,7 @@ public sealed class EngineCommandLine(ProcessRunner runner)
         if (OperatingSystem.IsWindows() && status.State == HostShellState.Unknown)
             status = await HostPowerShell.ProbeVersionAsync(runner, status, cancellation).ConfigureAwait(false);
         if (status.Executable is null || (OperatingSystem.IsWindows() && status.State != HostShellState.Ready))
-            throw new InvalidOperationException($"PowerShell 7 (pwsh {HostPowerShell.MinimumVersion} or later) is required to run Axmol. {status.Describe()}");
+            throw new PowerShellRequiredException($"PowerShell 7 (pwsh {HostPowerShell.MinimumVersion} or later) is required to run Axmol. {status.Describe()}");
         return status.Executable;
     }
 
@@ -97,44 +97,48 @@ public sealed class EngineCommandLine(ProcessRunner runner)
         return "& $env:AX_HUB_ENGINE_ENTRY " + string.Join(' ', tokens) + "; exit $LASTEXITCODE";
     }
 
+    // Inspect the top-level parameter, not comments or a nested function's parameters.
+    internal const string SetupScriptInspection = """
+        $axHubTokens = $null; $axHubErrors = $null
+        $axHubAst = [System.Management.Automation.Language.Parser]::ParseFile($env:AX_HUB_SETUP_PATH, [ref]$axHubTokens, [ref]$axHubErrors)
+        if ($axHubErrors.Count -gt 0 -or $null -eq $axHubAst.ParamBlock -or 'hub' -notin @($axHubAst.ParamBlock.Parameters.Name.VariablePath.UserPath)) {
+            [Console]::Error.WriteLine('This engine setup.ps1 does not support -hub. Refusing to risk persistent environment changes.')
+            exit 2
+        }
+        """;
+
     /// <summary>
-    /// The official environment-preparation entry point <c>setup.ps1</c>.
-    ///
-    /// **Deliberately does not throw**: the caller must classify by the engine's output — with Developer
-    /// Mode off, setup.ps1 does <c>exit 0</c> yet installs nothing; relying on exceptions alone cannot catch
-    /// this false success.
-    /// Passes <c>-hub</c> so engine setup keeps <c>AX_ROOT</c> and <c>PATH</c> process-local.
-    /// Timeout semantics = 10 minutes of no output counts as a stall (the <see cref="ProcessRunner"/> default);
-    /// while setup downloads a GB-scale toolchain it never times out as long as it keeps printing progress,
-    /// so no total time cap is set.
+    /// Runs the engine's official setup with <c>-hub</c>, which keeps AX_ROOT and PATH process-local.
+    /// Returns the exit status and original output for the service to classify. On Linux it also reports
+    /// whether a system package install actually completed, not just whether the whole script exited 0.
     /// </summary>
-    public async Task<ProcessResult> RunSetupAsync(EngineEntry engine, SetupOptions options, CancellationToken cancellation = default,
-        Action<string>? onLine = null, Action<string, string>? onCommand = null)
+    internal async Task<(ProcessResult Process, bool LinuxDependenciesInstalled)> RunSetupAsync(
+        EngineEntry engine, SetupOptions options, bool linuxFirstRun, CancellationToken cancellation,
+        Action<string>? onLine, Action<string, string>? onCommand)
     {
         await HostEnvironment.EnsureAsync(cancellation).ConfigureAwait(false);
         StateStore.ValidateEngine(engine.Path, engine.Channel);
         var shell = await ShellAsync(cancellation).ConfigureAwait(false);
         var setupScript = Path.Combine(engine.Path, "setup.ps1");
+        if (OperatingSystem.IsLinux())
+            return await UnixSetupSession.RunLinuxSetupAsync(runner, shell, setupScript, options, linuxFirstRun,
+                UnixSetupSession.ResolveSystemTool("sudo"), cancellation, onLine, onCommand).ConfigureAwait(false);
+
         var prefix = new List<string> { "-NonInteractive" };
         if (OperatingSystem.IsWindows()) prefix.AddRange(["-ExecutionPolicy", "Bypass"]);
-        // Parse the script without executing it. A string search can mistake a comment or a nested
-        // function parameter for -hub; the PowerShell AST checks the script's actual top-level parameters.
-        const string inspect = "$tokens=$null; $errors=$null; "
-            + "$ast=[System.Management.Automation.Language.Parser]::ParseFile($env:AX_HUB_SETUP_PATH,[ref]$tokens,[ref]$errors); "
-            + "if($errors.Count -gt 0 -or $null -eq $ast.ParamBlock -or 'hub' -notin @($ast.ParamBlock.Parameters.Name.VariablePath.UserPath)) "
-            + "{ [Console]::Error.WriteLine('This engine setup.ps1 does not support -hub. Refusing to risk persistent environment changes.'); exit 2 }";
         var environment = new Dictionary<string, string> { ["AX_ROOT"] = engine.Path, ["AX_HUB_SETUP_PATH"] = setupScript };
-        var inspection = await runner.RunAsync(shell, prefix.Concat(["-Command", inspect]), engine.Path,
+        var inspection = await runner.RunAsync(shell, prefix.Concat(["-Command", SetupScriptInspection]), engine.Path,
             environment: null, cancellation, overrides: environment).ConfigureAwait(false);
-        if (inspection.ExitCode != 0) return inspection;
+        if (inspection.ExitCode != 0) return (inspection, false);
 
         environment.Remove("AX_HUB_SETUP_PATH");
         var arguments = prefix.Concat(SetupScriptArguments(setupScript, options)).ToArray();
         runner.Write($"axmol setup: {string.Join(' ', arguments)}");
         onCommand?.Invoke(TextEol.ToLf(shell + " " + string.Join(" ", arguments.Select(
             argument => System.Text.Json.JsonSerializer.Serialize(argument)))), TextEol.ToLf(engine.Path));
-        return await runner.RunAsync(shell, arguments, engine.Path, environment: null, cancellation,
+        var result = await runner.RunAsync(shell, arguments, engine.Path, environment: null, cancellation,
             overrides: environment, onLine: onLine).ConfigureAwait(false);
+        return (result, false);
     }
 
     /// <summary>Builds arguments for the engine's setup script, including its no-persistent-AX_ROOT switch.</summary>
@@ -146,3 +150,5 @@ public sealed class EngineCommandLine(ProcessRunner runner)
         return arguments;
     }
 }
+
+internal sealed class PowerShellRequiredException(string message) : InvalidOperationException(message);

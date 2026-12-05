@@ -153,7 +153,7 @@ public sealed partial class HubWorkspace : IDisposable
 
         _runner = new ProcessRunner(Log.Write);
         _commandLine = new EngineCommandLine(_runner);
-        _setup = new EngineSetupService(_commandLine);
+        _setup = new EngineSetupService(_commandLine, Store.Root);
         _prebuiltState = new EnginePrebuiltState(Store.Root);
         _engineBuild = new EngineBuildService(_runner, _commandLine, _prebuiltState);
         _projects = new ProjectService(_runner, _commandLine, _prebuiltState);
@@ -320,8 +320,7 @@ public sealed partial class HubWorkspace : IDisposable
     /// <summary>
     /// The host's PowerShell 7, as last probed. <b>Deliberately never persisted</b>: <c>hub-state.json</c> is the
     /// engine and project registry, while pwsh can be installed or removed outside Hub between two frames, so a
-    /// stored verdict would be a lie the next run. The same reasoning makes
-    /// <see cref="EngineSetupService.IsPrepared"/> re-read the disk every time.
+    /// stored verdict would be a lie the next run.
     /// </summary>
     public HostShellStatus HostShell { get; private set; } = new(HostShellState.Unknown);
 
@@ -2046,9 +2045,7 @@ public sealed partial class HubWorkspace : IDisposable
             Log.Write($"{effective}: {result.Describe()}");
             if (result.Outcome == SetupOutcome.NeedsPowerShell)
             {
-                // The host-shell card directly above this button is the fix, so it must be showing the reason the
-                // dialog just gave. Re-probing is a filesystem walk: cheap at the one moment it matters, and it
-                // needs no chained confirmation dialog (the error dialog already named the cause).
+                // The host-shell card above the setup button is the recovery path.
                 HostShell = HostPowerShell.Probe();
                 HostShellChanged?.Invoke();
             }
@@ -2124,9 +2121,7 @@ public sealed partial class HubWorkspace : IDisposable
     }
 
     /// <summary>
-    /// Installs PowerShell 7 on this machine. The one operation in Hub that writes outside the engine tree and
-    /// the only one whose confirmation has to name the road it will take (UAC prompt, sudo password in a
-    /// terminal window, or "Hub cannot do this here").
+    /// Installs PowerShell 7 on this machine. The confirmation names how this platform requests elevation.
     ///
     /// Success is decided by the probe afterwards, never by an installer's exit code — the same distrust
     /// <see cref="EngineSetupService"/> applies to <c>setup.ps1</c> exiting 0 having installed nothing.
@@ -2147,12 +2142,7 @@ public sealed partial class HubWorkspace : IDisposable
         }
         SetTaskStatus(HubStrings.Get("Ready"), preflight, StatusPhase.Ready);
 
-        // Only the MSI road is a download, so only it goes on the queue. <see cref="HostShellPlan"/> answers
-        // MSI exactly when nothing named winget is on PATH, and <c>InstallAsync</c>'s own rule then has no
-        // other road to take — so this branch cannot flip after the decision. The other two stay under the
-        // lock: winget is a subprocess Hub cannot meter, and the terminal bootstrap hands a script to a
-        // window Hub can neither read nor close. A queue row for either would show numbers it does not have
-        // and a cancel that stops nothing.
+        // Only the MSI road exposes byte progress. The other installers stay under the mutating gate.
         if (HostShellPlan != HostShellMethod.GitHubMsi)
         {
             await ExecuteAsync("Install PowerShell 7", token => InstallHostShellAsync(token, DownloadProgress()));
@@ -2168,8 +2158,12 @@ public sealed partial class HubWorkspace : IDisposable
         Log.Write($"Installing the host PowerShell; planned road: {HostShellPlan}.");
         var result = await _hostShellInstaller.InstallAsync(progress, token);
         Log.Write($"{result.Method}: {result.Detail}");
-        await HostEnvironment.RefreshAsync(token);
-        HostShell = await HostPowerShell.ProbeVersionAsync(_runner, HostPowerShell.Probe(), token);
+        if (result.VerifiedStatus is { } verified) HostShell = verified;
+        else
+        {
+            await HostEnvironment.RefreshAsync(token);
+            HostShell = await HostPowerShell.ProbeVersionAsync(_runner, HostPowerShell.Probe(), token);
+        }
         HostShellChanged?.Invoke();
         Log.Write(HostShell.Describe());
         if (result.Outcome == HostShellInstallOutcome.LaunchedInTerminal)

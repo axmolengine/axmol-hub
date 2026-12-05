@@ -103,9 +103,8 @@ public partial class ToolchainsPage : UserControl
     }
 
     /// <summary>
-    /// Running the engine setup **requires confirmation first**: on Windows it may persistently change the
-    /// current user's PowerShell execution policy and request elevation. Hub passes -hub to keep AX_ROOT and
-    /// PATH process-local.
+    /// Runs the engine setup after confirmation. On a Mac without pwsh, confirm and install the host
+    /// shell first. Hub passes -hub to keep AX_ROOT and PATH process-local.
     /// </summary>
     private async Task RunEngineSetupAsync()
     {
@@ -121,6 +120,15 @@ public partial class ToolchainsPage : UserControl
         if (_workspace.RefuseIfBusy())
         {
             return;
+        }
+
+        // Installing the host shell is a separate, explicitly confirmed action. A selected engine's
+        // setup script cannot be checked for -hub support until PowerShell has been installed.
+        if (engine is not null && OperatingSystem.IsMacOS() && HostPowerShell.Probe().Executable is null)
+        {
+            await InstallHostShellAsync();
+            if (_workspace.HostShell.State != HostShellState.Ready || _workspace.RefuseIfBusy()) return;
+            engine = _workspace.ToolchainEngine;
         }
 
         var prompt = engine is null
@@ -208,9 +216,7 @@ public partial class ToolchainsPage : UserControl
 
     /// <summary>
     /// The button's two jobs. While Hub is waiting on a terminal window it owns nothing to cancel, so the same
-    /// control re-probes; otherwise it confirms first, because this is the one action in Hub that changes the
-    /// machine rather than a project, and the three roads cost different things (a UAC prompt, a sudo password,
-    /// or a command Hub cannot run for you).
+    /// control re-probes; otherwise it confirms first because the installer changes the host.
     /// </summary>
     private async Task HostShellActionAsync()
     {

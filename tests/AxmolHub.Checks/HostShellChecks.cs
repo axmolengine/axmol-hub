@@ -67,31 +67,14 @@ internal static class HostShellChecks
         }
 
         Check(await HostPowerShell.ProbeVersionAsync(shellRunner, new HostShellStatus(HostShellState.Missing)) == new HostShellStatus(HostShellState.Missing), "没有可执行文件时这一步直接返回，不去起一个必然失败的进程");
-        // Terminal choice: a fake PATH is injected, so this case runs on any host.
-        Check(HostPowerShellInstaller.TerminalLaunch("/tmp/install-pwsh.sh", _ => null)is null, "With no terminal at all this returns null so the UI can hand the command back, instead of throwing a fake install failure");
-        if (OperatingSystem.IsMacOS())
-        {
-            var mac = HostPowerShellInstaller.TerminalLaunch("/tmp/install-pwsh.sh", name => name == "osascript" ? "/usr/bin/osascript" : null);
-            Check(mac is not null && mac.Value.Executable == "/usr/bin/osascript" && mac.Value.Arguments.Any(argument => argument.Contains("do script") && argument.Contains("/tmp/install-pwsh.sh")), "macOS drives Terminal through osascript: `open -a Terminal` depends on what .sh is associated with and may only load it into an editor");
-        }
-        else
-        {
-            foreach (var(name, expectation)in new (string, Func<string[], bool>)[]
-            {
-                ("gnome-terminal", arguments => arguments[0] == "--" && arguments[^1] == "/tmp/install-pwsh.sh"),
-                ("xterm", arguments => arguments[0] == "-e" && arguments[^1] == "/tmp/install-pwsh.sh"),
-                ("xfce4-terminal", arguments => arguments.Length == 2 && arguments[0] == "--command" && arguments[1].Contains("/tmp/install-pwsh.sh")),
-            }
-
-            )
-            {
-                var launch = HostPowerShellInstaller.TerminalLaunch("/tmp/install-pwsh.sh", candidate => candidate == name ? "/usr/bin/" + name : null);
-                Check(launch is not null && expectation(launch.Value.Arguments), ($"{name} receives the script in its own argument form (-- / -e / --command all differ)"));
-            }
-
-            var order = HostPowerShellInstaller.TerminalLaunch("/tmp/install-pwsh.sh", name => name is "x-terminal-emulator" or "konsole" ? "/usr/bin/" + name : null);
-            Check(order?.Executable == "/usr/bin/x-terminal-emulator", "When several exist the table order wins, and x-terminal-emulator is the Debian alternatives entry, closest to the user's own choice");
-        }
+        // Linux terminal choice: injected resolution keeps the check host-independent.
+        Check(HostPowerShellInstaller.TerminalLaunch("/tmp/install-pwsh.sh", _ => null) is null,
+            "With no Linux terminal, Hub hands back the official command instead of claiming an install failed");
+        var linuxLaunch = HostPowerShellInstaller.TerminalLaunch("/tmp/install-pwsh.sh",
+            candidate => candidate is "x-terminal-emulator" or "konsole" ? "/usr/bin/" + candidate : null);
+        Check(linuxLaunch is { } launch && launch.Executable == "/usr/bin/x-terminal-emulator"
+              && launch.Arguments.SequenceEqual(["--", "/bin/bash", "/tmp/install-pwsh.sh"]),
+            "The Debian terminal alternative takes priority and receives the bootstrap as separate arguments");
 
         // Interactive directory terminal plans: pure cross-platform resolution with injected lookups.
         var winDir = @"C:\Projects\My Game\";
@@ -144,6 +127,13 @@ internal static class HostShellChecks
             {
             }), root, root);
             Check(planInstaller.Plan() == (planned ? HostShellMethod.Winget : HostShellMethod.GitHubMsi), "Windows plans winget when it is on PATH and the official MSI when it is not (this host: " + (planned ? "winget present" : "no winget") + ")");
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            using var planClient = new HttpClient(new FixtureHandler(utf16));
+            var planInstaller = new HostPowerShellInstaller(planClient, shellRunner, new DownloadManager(planClient, _ => { }), root, root);
+            Check(planInstaller.Plan() == HostShellMethod.MacOsGuiScript,
+                "macOS PowerShell installation plans the GUI bootstrap instead of launching a terminal");
         }
 
         // Official package resolution: every failure lands in Problems instead of throwing (offline / rate-limited /
@@ -214,7 +204,96 @@ internal static class HostShellChecks
         Check(childEnv["PATH"]!.Contains(fakeCmdline, StringComparison.Ordinal) && childEnv["AX_ROOT"] == fakeEngine,
             "HostEnvironment.ApplyWorkspaceEngine appends tools/cmdline and fills unset AX_ROOT");
 
-        Console.WriteLine($"{count} checks passed. Every host-shell verdict is provable offline; a real install is read-only previewed by --pwsh-release-report.");
-        return;
+        // Exercise the real prompt and process wiring with a fake sudo so no package manager or
+        // password dialog can run. String checks cannot catch a misplaced automatic yes.
+        if ((OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) && hostShell.Executable is { } pwsh)
+            await CheckLinuxSetupAsync(root, pwsh);
+
+        var setupStateRoot = Path.Combine(root, "setup-receipt-test");
+        if (Directory.Exists(setupStateRoot)) Directory.Delete(setupStateRoot, recursive: true);
+        var setupService = new EngineSetupService(new EngineCommandLine(shellRunner), setupStateRoot);
+        var engineNoSlash = new EngineEntry("3.0.0", fakeEngine.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), "release");
+        var engineWithSlash = new EngineEntry("3.0.0", engineNoSlash.Path + Path.DirectorySeparatorChar, "release");
+        Check(!setupService.IsLinuxInitialized(engineNoSlash, "machine-a"),
+            "Linux system dependencies are not assumed installed without a receipt");
+        setupService.WriteLinuxReceipt(engineNoSlash, "machine-a");
+        Check(setupService.IsLinuxInitialized(engineWithSlash, "machine-a")
+              && !setupService.IsLinuxInitialized(engineNoSlash, "machine-b"),
+            "A Linux receipt matches the same engine with a trailing separator but not a different machine");
+
+        Console.WriteLine($"{count} host-shell checks passed. No installers or password dialogs were run.");
+    }
+
+    private static async Task CheckLinuxSetupAsync(string root, string pwsh)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        var setup = Path.Combine(root, "fake-engine", "setup.ps1");
+        var sudo = Path.Combine(root, "fake-sudo");
+        const string fixture = """
+            param([switch]$hub)
+            Write-Host 'Are want remove host windows path from WSL? (Y/n)' -NoNewline
+            $wsl = Read-Host
+            Write-Host 'Install Axmol Linux dependencies (one-time)? (y/N)' -NoNewline
+            $depends = Read-Host
+            if ($depends -eq 'y' -and $args[1] -ne 'manual') { sudo apt-get install --allow-unauthenticated --yes example-package }
+            Write-Output "setup=$hub, $wsl/$depends, $($args[1])"
+            """;
+        File.WriteAllText(setup, TextEol.ToLf(fixture));
+        File.WriteAllText(sudo, "#!/bin/sh\nprintf 'sudo %s\\n' \"$*\"\n");
+        File.SetUnixFileMode(sudo, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var runner = new ProcessRunner(_ => { });
+        const string platform = "cli’s 'target'";
+        var (first, installed) = await UnixSetupSession.RunLinuxSetupAsync(runner, pwsh, setup,
+            new SetupOptions(platform), true, sudo, CancellationToken.None);
+        Check(first.ExitCode == 0 && installed && first.Output.Contains($"setup=True, n/y, {platform}", StringComparison.Ordinal)
+              && first.Output.Contains("sudo -A -v", StringComparison.Ordinal)
+              && first.Output.Contains("sudo -A DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install --yes example-package", StringComparison.Ordinal),
+            "Linux only accepts the dependency prompt, verifies packages and passes the CLI platform verbatim. " + first.Error.Trim());
+
+        var (repeat, repeatedInstall) = await UnixSetupSession.RunLinuxSetupAsync(runner, pwsh, setup,
+            new SetupOptions(platform), false, sudo, CancellationToken.None);
+        var (manual, manualInstall) = await UnixSetupSession.RunLinuxSetupAsync(runner, pwsh, setup,
+            new SetupOptions("manual"), true, sudo, CancellationToken.None);
+        Check(repeat.ExitCode == 0 && !repeatedInstall && repeat.Output.Contains("n/n", StringComparison.Ordinal)
+              && !repeat.Output.Contains("sudo -A", StringComparison.Ordinal) && manual.ExitCode == 0 && !manualInstall,
+            "Repeated setup does not authenticate, and a script that skips installing dependencies cannot earn a receipt");
+
+        File.WriteAllText(sudo, """
+            #!/bin/sh
+            [ "$2" != -v ] || exit 0
+            printf '%s\n' package-started
+            for attempt in 1 2 3 4 5; do
+                if [ -e "$AX_HUB_SETUP_STOP" ]; then
+                    printf '%s\n' package-finished
+                    exit 0
+                fi
+                /bin/sleep 1
+            done
+            exit 3
+            """ + "\n");
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var finished = false;
+        var setupContinued = false;
+        var cancelled = false;
+        try
+        {
+            await UnixSetupSession.RunLinuxSetupAsync(runner, pwsh, setup, new SetupOptions(platform), true, sudo, stop.Token,
+                line =>
+                {
+                    if (line == "package-started") stop.Cancel();
+                    if (line == "package-finished") finished = true;
+                    if (line.StartsWith("setup=", StringComparison.Ordinal)) setupContinued = true;
+                });
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { cancelled = true; }
+        Check(cancelled && finished && !setupContinued,
+            "Stopping Linux setup waits for the active system package command and does not continue setup");
+
+        File.WriteAllText(setup, TextEol.ToLf(fixture.Replace("Are want remove host windows path from WSL? (Y/n)",
+            "Unrecognized setup prompt (Y/n)", StringComparison.Ordinal)));
+        var (unknown, unknownInstall) = await UnixSetupSession.RunLinuxSetupAsync(runner, pwsh, setup,
+            new SetupOptions(platform), true, sudo, CancellationToken.None);
+        Check(unknown.ExitCode != 0 && !unknownInstall && !unknown.Output.Contains("sudo -A", StringComparison.Ordinal),
+            "An unknown Linux setup prompt is rejected before authenticating");
     }
 }

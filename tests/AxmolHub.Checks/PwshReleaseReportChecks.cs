@@ -18,7 +18,12 @@ internal static class PwshReleaseReportChecks
         Console.WriteLine($"winget     : {(HostPowerShellInstaller.WingetOnPath() ? CommandShells.Resolve("winget") : "not on PATH")}");
         Console.WriteLine($"arguments  : {string.Join(' ', HostPowerShellInstaller.WingetArguments)}");
         Console.WriteLine($"bootstrap  : {HostPowerShellInstaller.BootstrapCommand}");
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsMacOS())
+        {
+            Console.WriteLine("needs sudo : the bootstrap requests authentication through a system dialog");
+            return;
+        }
+        if (OperatingSystem.IsLinux())
         {
             var terminal = HostPowerShellInstaller.TerminalLaunch(reportInstaller.ScriptPath);
             Console.WriteLine($"terminal   : {(terminal is null ? "none found: the UI hands the command above back to you" : string.Join(' ', [terminal.Value.Executable, ..terminal.Value.Arguments]))}");
