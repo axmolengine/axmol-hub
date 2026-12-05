@@ -68,7 +68,7 @@ public static class EngineIndex
     public const int MaxBytes = 1024 * 1024;
 
     private static readonly JsonSerializerOptions Json = StateStore.ReadOptions;
-    private static readonly Regex VersionPattern = new(@"^\d+\.\d+\.\d+$", RegexOptions.CultureInvariant);
+    private static readonly Regex VersionPattern = new(@"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant);
     private static readonly Regex DigestPattern = new("^[a-fA-F0-9]{64}$", RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -81,6 +81,11 @@ public static class EngineIndex
     private static readonly Dictionary<string, string> Channels = new(StringComparer.OrdinalIgnoreCase)
     {
         ["lts"] = EngineReleases.LtsChannel,
+        ["preview"] = EngineReleases.PreviewChannel,
+        ["beta"] = EngineReleases.PreviewChannel,
+        ["alpha"] = EngineReleases.PreviewChannel,
+        ["rc"] = EngineReleases.PreviewChannel,
+        ["prerelease"] = EngineReleases.PreviewChannel,
     };
 
     /// <summary>
@@ -137,19 +142,8 @@ public static class EngineIndex
         // Nothing left = the index is unusable. Prefer falling back to a complete but slightly stale built-in manifest.
         if (packages.Count == 0) return new(null, problems.Count > 0 ? problems : ["Engine index lists no usable release."]);
 
-        // The official install list only includes stable releases.
-        var stable = packages.Where(package => !IsPrerelease(document, package.Version)).ToList();
-        if (stable.Count == 0) return new(null, ["Engine index lists no stable release."]);
-        if (stable.Count != packages.Count)
-        {
-            problems.Add($"Ignored {packages.Count - stable.Count} prerelease version(s).");
-        }
-
-        return new(new PackageManifest { Packages = stable }, problems);
+        return new(new PackageManifest { Packages = packages }, problems);
     }
-
-    private static bool IsPrerelease(EngineIndexDocument document, string version) =>
-        document.Versions.FirstOrDefault(item => item.Version == version)?.Prerelease == true;
 
     /// <summary>Converts one index record into a <see cref="PackageEntry"/>; returns false with a reason when it does not conform.</summary>
     private static bool TryConvert(EngineIndexVersion version, out PackageEntry? package, out string problem)
@@ -157,14 +151,22 @@ public static class EngineIndex
         package = null;
         if (!VersionPattern.IsMatch(version.Version))
         {
-            problem = $"Ignored version '{version.Version}': not an exact x.y.z version.";
+            problem = $"Ignored version '{version.Version}': not an exact x.y.z or semver prerelease version.";
             return false;
         }
 
-        if (!Channels.TryGetValue(version.Channel ?? "", out var channel))
+        string channel;
+        if (!Channels.TryGetValue(version.Channel ?? "", out channel!))
         {
-            problem = $"Ignored {version.Version}: unknown channel '{version.Channel}'.";
-            return false;
+            if (version.Prerelease)
+            {
+                channel = EngineReleases.PreviewChannel;
+            }
+            else
+            {
+                problem = $"Ignored {version.Version}: unknown channel '{version.Channel}'.";
+                return false;
+            }
         }
 
         var artifact = ChooseArtifact(version);
@@ -173,6 +175,10 @@ public static class EngineIndex
             problem = $"Ignored {version.Version}: no usable release asset.";
             return false;
         }
+
+        var isPrerelease = version.Prerelease
+            || channel == EngineReleases.PreviewChannel
+            || version.Version.Contains('-');
 
         package = new PackageEntry
         {
@@ -190,6 +196,8 @@ public static class EngineIndex
             Destination = $"engines/{channel}/{version.Version}",
             Format = "zip",
             DownloadBytes = artifact.Size,
+            ReleaseDate = string.IsNullOrWhiteSpace(version.ReleaseDate) ? null : version.ReleaseDate.Trim(),
+            Prerelease = isPrerelease,
         };
         problem = "";
         return true;

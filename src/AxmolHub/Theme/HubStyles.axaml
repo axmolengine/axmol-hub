@@ -660,4 +660,108 @@
     <Setter Property="Background" Value="Transparent" />
   </Style>
 
+  <!-- ==================== Engine version picker dialog ==================== -->
+  <Style Selector="Border.engine-version-card">
+    <Setter Property="Background" Value="{DynamicResource Hub.ProviderSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="16,13" />
+  </Style>
+  <Style Selector="Border.engine-version-card:pointerover">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+  </Style>
+
+  <Style Selector="Button.engine-tab">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0,6,0,10" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.engine-tab /template/ Border#Frame">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Button.engine-tab TextBlock.tab-label">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="FontWeight" Value="Medium" />
+  </Style>
+  <Style Selector="Button.engine-tab:pointerover TextBlock.tab-label">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+  </Style>
+  <Style Selector="Button.engine-tab.active TextBlock.tab-label">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Button.engine-release-notes">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="4,2" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.engine-release-notes /template/ Border#Frame">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Button.engine-release-notes TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="Button.engine-release-notes Path">
+    <Setter Property="Stroke" Value="{DynamicResource Hub.TextSecondary}" />
+  </Style>
+  <Style Selector="Button.engine-release-notes:pointerover TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+  </Style>
+  <Style Selector="Button.engine-release-notes:pointerover Path">
+    <Setter Property="Stroke" Value="{DynamicResource Hub.TextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.engine-installed-state">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="MinWidth" Value="76" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.engine-installed-state:disabled /template/ Border#Frame">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Button.engine-installed-state:disabled TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
+  </Style>
+
+  <Style Selector="Button.engine-source-picker">
+    <Setter Property="Background" Value="{DynamicResource Hub.Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.engine-source-picker:pointerover /template/ Border#Frame">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
+  </Style>
+
 </Styles>

@@ -111,6 +111,8 @@ public static class DownloadSources
         Format = package.Format,
         DownloadBytes = package.DownloadBytes,
         InstalledBytes = package.InstalledBytes,
+        ReleaseDate = package.ReleaseDate,
+        Prerelease = package.Prerelease,
     };
 
     /// <summary>

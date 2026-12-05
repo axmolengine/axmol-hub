@@ -704,13 +704,26 @@ public sealed partial class HubWorkspace : IDisposable
         // the second time at least doesn't require hunting from scratch.
         var preferred = SelectedEngine?.Version;
         var release = await EngineVersionDialog.PickAsync(Owner, _releases, preferred, RefreshEngineIndexAsync,
-            Preferences.DownloadSource, engine => EngineIsTransferring(engine.Version, engine.Channel));
+            Preferences.DownloadSource, engine => EngineIsTransferring(engine.Version, engine.Channel),
+            Preferences.CustomDownloadSource, SetDownloadSource);
         if (release is null)
         {
             return null;
         }
 
         return await InstallEngineAsync(release.Version);
+    }
+
+    /// <summary>Persists the global engine download source and notifies pages (e.g. Settings) so they stay in sync.</summary>
+    public void SetDownloadSource(string source, string? custom = null)
+    {
+        var normalized = DownloadSources.Normalize(source);
+        var trimmed = custom is null ? Preferences.CustomDownloadSource : custom.Trim();
+        if (trimmed is { Length: 0 }) trimmed = null;
+        Preferences.DownloadSource = normalized;
+        Preferences.CustomDownloadSource = trimmed;
+        PreferencesStore.Save(Preferences);
+        Refresh();
     }
 
     /// <summary>The installable official engine versions. Remote index first; the built-in manifest when the pull fails.</summary>

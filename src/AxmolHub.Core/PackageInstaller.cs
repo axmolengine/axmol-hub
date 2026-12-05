@@ -22,6 +22,8 @@ public sealed class PackageEntry
     public string Format { get; set; } = "zip";
     public long? DownloadBytes { get; set; }
     public long? InstalledBytes { get; set; }
+    public string? ReleaseDate { get; set; }
+    public bool Prerelease { get; set; }
 }
 
 public sealed class PackageInstaller(DownloadManager downloads, string root, Action<string> log)
@@ -56,7 +58,9 @@ public sealed class PackageInstaller(DownloadManager downloads, string root, Act
             if (package.Id.StartsWith("axmol-", StringComparison.Ordinal))
             {
                 var engine = StateStore.ValidateEngine(contents, package.Channel);
-                if (engine.Version != package.Version) throw new InvalidDataException("Downloaded engine version does not match manifest.");
+                var matches = engine.Version == package.Version
+                    || (package.Prerelease && engine.Version == EngineReleases.BaseVersion(package.Version));
+                if (!matches) throw new InvalidDataException("Downloaded engine version does not match manifest.");
             }
             else if (!File.Exists(SafePath(contents, package.VerifyFile))) throw new InvalidDataException("Package executable is missing.");
             StateStore.WriteJson(Path.Combine(contents, ".hub-install.json"), new { package.Id, package.Version, package.Sha256, package.Url, InstallationId = Guid.NewGuid().ToString("N") });
