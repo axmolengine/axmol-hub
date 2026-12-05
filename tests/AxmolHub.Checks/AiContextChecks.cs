@@ -8,6 +8,29 @@ internal static class AiContextChecks
 {
     internal static async Task RunAsync(string root, string[] args)
     {
+        var hostOsCases = new (string Platform, Version Version, string? Description, string? Desktop, string? KdeVersion, string Expected)[]
+        {
+            ("Windows", new(10, 0, 26100, 0), null, null, null, "Host OS: Windows NT 10.0.26100"),
+            ("macOS", new(15, 5), null, null, null, "Host OS: macOS 15.5"),
+            ("Linux", new(6, 8, 0, 52), "Ubuntu 24.04.1 LTS", "ubuntu:GNOME", null,
+                "Host OS: Ubuntu 24.04.1 LTS (Linux); GNOME; kernel 6.8.0.52"),
+            ("Linux", new(6, 1, 0), "Debian GNU/Linux 12 (bookworm)", "KDE", "5",
+                "Host OS: Debian Linux 12 (bookworm); KDE Plasma 5; kernel 6.1.0"),
+            ("Linux", new(6, 12, 1), "Arch Linux", "XFCE", null,
+                "Host OS: Arch Linux; Xfce; kernel 6.12.1"),
+            ("Linux", new(6, 11, 0), "Fedora Linux 41 (Workstation Edition)", null, null,
+                "Host OS: Fedora Linux 41 (Workstation Edition); kernel 6.11.0"),
+            ("Linux", new(0, 0), "Linux 6.5.0 buildhost", "/private/desktop", null, "Host OS: Linux"),
+            ("Linux", new(6, 1, 0), new string('界', 40), null, null, "Host OS: Linux; kernel 6.1.0"),
+        };
+        foreach (var (platform, version, description, desktop, kdeVersion, expected) in hostOsCases)
+        {
+            var line = HostOsContext.Format(platform, version, description, desktop, kdeVersion: kdeVersion);
+            if (line != expected || TokenWeighing.Units(line) + 2 > 32 * ContextTrimmer.CharactersPerToken)
+                throw new Exception($"Unexpected or oversized host OS line: '{line}'.");
+        }
+        Console.WriteLine("PASS: host OS context formats runtime facts, omits unsafe or absent fields, and stays within budget.");
+
         // The diff is what the user approves, so headers and caps are asserted as text: a wrong hunk header is not
         // cosmetic, it is a preview that does not describe what lands on disk.
         if (FileDiff.Unified("same\n", "same\n", "a.txt").Length != 0)

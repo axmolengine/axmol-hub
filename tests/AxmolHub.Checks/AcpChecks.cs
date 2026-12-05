@@ -8,6 +8,9 @@ using AxmolHub.Core;
 
 internal static class AcpChecks
 {
+    private const string HostContext = "Host OS: Ubuntu 24.04 (Linux); kernel 6.8.0";
+    private const string ProjectContext = HostContext + "\n\nFixture project instructions: inspect layout first.";
+
     internal static async Task RunAsync(string root)
     {
         var acpRoot = Path.Combine(root, "acp-checks");
@@ -230,7 +233,7 @@ internal static class AcpChecks
 
         await foreach (var text in runner.RunPooledTurnAsync(testProvider, workspaceDir, null, "default",
                            "propose the edit", [], scope, callbacks, AcpTurnMode.Plan, mcpLaunch: mcpLaunch,
-                           contextText: "Fixture project instructions: inspect layout first."))
+                           contextText: ProjectContext))
             chunks.Append(text);
         if (boundSession is null || PlanTaskParser.Parse(chunks.ToString()).Count != 1 || permissionPrompted
             || observedWrites.Count != 0 || File.Exists(Path.Combine(workspaceDir, "hello.txt")))
@@ -239,7 +242,7 @@ internal static class AcpChecks
         chunks.Clear();
 
         await foreach (var text in runner.RunPooledTurnAsync(testProvider, workspaceDir, null, "default",
-                           "ask question", [], scope, callbacks, AcpTurnMode.Ask, mcpLaunch: mcpLaunch))
+                           "ask question", [], scope, callbacks, AcpTurnMode.Ask, mcpLaunch: mcpLaunch, contextText: HostContext))
             chunks.Append(text);
         if (permissionPrompted || chunks.ToString() != "Answered from conversation.")
             throw new Exception("The ACP ask turn must block workspace reads and permissions.");
@@ -257,7 +260,7 @@ internal static class AcpChecks
                            turnMode: AcpTurnMode.Agent,
                            requestedEffort: ChatReasoningEfforts.XHigh,
                            mcpLaunch: mcpLaunch,
-                           contextText: "Fixture project instructions: inspect layout first."))
+                           contextText: ProjectContext))
         {
             chunks.Append(text);
         }
@@ -300,7 +303,8 @@ internal static class AcpChecks
         // A planning agent can answer with plan updates alone; the checklist is the reply, not a dropped frame.
         chunks.Clear();
         await foreach (var text in runner.RunPooledTurnAsync(testProvider, workspaceDir, planSession, "default",
-                           "plan update only", [], scope, new AcpTurnCallbacks(), AcpTurnMode.Plan, mcpLaunch: mcpLaunch))
+                           "plan update only", [], scope, new AcpTurnCallbacks(), AcpTurnMode.Plan, mcpLaunch: mcpLaunch,
+                           contextText: ProjectContext))
             chunks.Append(text);
         if (PlanTaskParser.Parse(chunks.ToString()).Count != 2
             || !chunks.ToString().Contains("- [x] Inspect layout/Inspector.cs", StringComparison.Ordinal))
@@ -645,6 +649,8 @@ internal static class AcpChecks
                     }
                     if (promptText.Contains("plan update only", StringComparison.Ordinal))
                     {
+                        if (promptText.Contains(HostContext, StringComparison.Ordinal))
+                            throw new AcpRpcException(-32000, "Unchanged host context was repeated on a warm ACP turn.");
                         await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
                         {
                             sessionId = sid,
@@ -674,9 +680,10 @@ internal static class AcpChecks
                         if (!mcpServers.TryGetValue(sid, out var server))
                             throw new AcpRpcException(-32000, "No Hub workspace MCP descriptor was supplied.");
                         if (isPlan && (!promptText.Contains("layout/Inspector.cs", StringComparison.Ordinal)
-                                       || !promptText.Contains("Fixture project instructions", StringComparison.Ordinal))
-                            || isAsk && promptText.Contains("[Current workspace structure from Hub", StringComparison.Ordinal))
-                            throw new AcpRpcException(-32000, "Workspace overview or project instructions missing in Plan, or overview leaked into Ask.");
+                                       || !promptText.Contains(ProjectContext, StringComparison.Ordinal))
+                            || isAsk && (!promptText.Contains(HostContext, StringComparison.Ordinal)
+                                         || promptText.Contains("[Current workspace structure from Hub", StringComparison.Ordinal)))
+                            throw new AcpRpcException(-32000, "Plan or Ask did not receive the expected host and workspace context.");
                         if (isPlan)
                         {
                             // Hub's own workspace tools are read-only by construction, whatever coarse kind the
@@ -751,7 +758,7 @@ internal static class AcpChecks
                         },
                     }, ct).ConfigureAwait(false);
 
-                    if (!isPlan && !isAsk && !promptText.Contains("Fixture project instructions", StringComparison.Ordinal))
+                    if (!isPlan && !isAsk && !promptText.Contains(ProjectContext, StringComparison.Ordinal))
                     {
                         // The prior Ask created a new session in the fixture; loading the earlier Plan session
                         // must restore its project context on the next Agent turn.

@@ -19,6 +19,7 @@ internal sealed partial class ChatExecutionCoordinator
     internal ChatExecutionCoordinator(string dataRoot)
     {
         _dataRoot = dataRoot;
+        HostOsContext.WarmUp();
     }
 
     private readonly string _dataRoot;
@@ -301,6 +302,8 @@ internal sealed partial class ChatExecutionCoordinator
         if (conversation?.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Assistant
                 && turn.PlanApprovalState == PlanApprovalStates.Approved)?.Plan?.Tasks is { Count: > 0 })
             mode += " An approved plan task list is visible above the composer. Use update_plan_task to mark the current step in_progress before starting it, and completed only after its work and checks succeed; leave future steps pending. Do not mark every task complete at once.";
+        var host = HostOsContext.Line;
+        mode += "\n\n" + host;
         var axmol = AxmolWorkspaceSection(conversation, normalizedMode);
         var charter = ProjectCharterSection(conversation?.WorkspaceRoot);
         var summary = "";
@@ -336,7 +339,7 @@ internal sealed partial class ChatExecutionCoordinator
                 + (conversation.GoalWaitingFor.Count > 0 ? "\nPending dependencies: " + string.Join(", ", conversation.GoalWaitingFor)
                     + ". Their results arrive as notifications; do not poll or spend requests waiting." : "");
         return new ContextPrompt(mode + axmol + goal + charter + summary + memory + commit, mode + axmol + goal + commit,
-            charter, summary, memory, normalizedMode == ChatModes.Ask ? summary : axmol + charter + summary + memory);
+            charter, summary, memory, host + (normalizedMode == ChatModes.Ask ? summary : axmol + charter + summary + memory));
     }
 
     private static readonly System.Net.Http.HttpClient OfficialIndexHttpClient = new() { Timeout = TimeSpan.FromSeconds(45) };
