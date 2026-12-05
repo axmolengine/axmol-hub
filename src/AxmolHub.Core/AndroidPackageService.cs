@@ -55,8 +55,6 @@ public sealed class AndroidPackageService(ProcessRunner runner, string toolsRoot
     {
         var target = BuildTargets.Get(project.Platform);
         if (target.Family != "android") throw new InvalidOperationException("Android packaging requires an Android target.");
-        // The version-validation boundary comes from verifiedRecipes in recipe-manifest.json, no longer a hard-coded version number.
-        PackagingRecipes.RequireVerified(engine, PackagingRecipes.AndroidPackaging);
         var stage = StageDirectory(project); Directory.CreateDirectory(stage);
         RejectLinks(stage);
         var source = Path.Combine(project.Path, "proj.android/app");

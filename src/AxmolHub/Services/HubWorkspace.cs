@@ -64,7 +64,7 @@ public sealed partial class HubWorkspace : IDisposable
     /// output directory a rebuild wants to write into.
     /// </summary>
     private readonly Dictionary<string, int> _launchedApps = new(StringComparer.OrdinalIgnoreCase);
-    private readonly TaskCompletionSource _engineIndexReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task<bool>? _engineIndexRefreshTask;
 
     /// <summary>
     /// The engine version catalog. **Must be the same instance**: after the remote index is pulled
@@ -171,7 +171,7 @@ public sealed partial class HubWorkspace : IDisposable
         CompleteHostShellVersionAsync();
 
         _releases = new EngineReleases(Store.Root, Manifests);
-        RefreshEngineIndexAsync();
+        _ = RefreshEngineIndexAsync();
 
         // Stall recorder: when the user reports "window not responding", the log must show how long
         // and when it stalled. Always on, and only writes when genuinely stalled (2-second threshold
@@ -185,13 +185,12 @@ public sealed partial class HubWorkspace : IDisposable
     }
 
     /// <summary>
-    /// Pulls the remote version index once at startup; on failure it keeps using the built-in
-    /// manifest.
+    /// Refreshes the remote version index for startup and the install picker, sharing any request
+    /// already in progress. A failed refresh keeps the current list, or the built-in manifest if no
+    /// remote index has been fetched yet.
     ///
-    /// **Not awaited**: the main window must come up immediately. The index only affects "which
-    /// versions the engines page lists", and making the user wait on the network for optional
-    /// information is unacceptable (offline it would wait until timeout). So this is
-    /// fire-and-forget, and once done it repaints the UI via <see cref="Changed"/>.
+    /// Startup does not await this: the main window must come up immediately. Once done it repaints
+    /// the UI via <see cref="Changed"/>; the install picker awaits the result to update its own list.
     ///
     /// Timeout is hard-capped: <see cref="_http"/> is deliberately
     /// <see cref="Timeout.InfiniteTimeSpan"/> (gigabyte-scale downloads must be able to crawl), but
@@ -207,18 +206,26 @@ public sealed partial class HubWorkspace : IDisposable
     /// window. Locally it measures tens of milliseconds, but in proxied environments it can blow up
     /// to seconds, and none of it shows in the log.
     /// </summary>
-    private async void RefreshEngineIndexAsync()
+    private Task<bool> RefreshEngineIndexAsync() => _engineIndexRefreshTask is { IsCompleted: false } pending
+        ? pending
+        : _engineIndexRefreshTask = FetchEngineIndexAsync();
+
+    private async Task<bool> FetchEngineIndexAsync()
     {
+        var refreshed = false;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var url = new Uri(EngineIndex.DefaultUrl);
             var result = await Task.Run(() => EngineIndex.FetchAsync(_http, url, timeout.Token), timeout.Token);
             _releases.Adopt(result);
-            foreach (var problem in _releases.Problems) Log.Write("Engine index: " + problem, HubLog.Level.Warning);
-            Log.Write(result.Manifest is null
-                ? "Engine index unavailable; using the built-in manifest."
-                : $"Engine index applied: {_releases.All().Count} release(s).");
+            foreach (var problem in result.Problems) Log.Write("Engine index: " + problem, HubLog.Level.Warning);
+            refreshed = result.Manifest is not null;
+            Log.Write(refreshed
+                ? $"Engine index applied: {_releases.All().Count} release(s)."
+                : _releases.UsingRemoteIndex
+                    ? "Engine index unavailable; keeping the current remote list."
+                    : "Engine index unavailable; using the built-in manifest.");
         }
         catch (Exception ex)
         {
@@ -227,11 +234,10 @@ public sealed partial class HubWorkspace : IDisposable
             Log.Write("Engine index failed: " + ex.Message, HubLog.Level.Error);
         }
 
-        _engineIndexReady.TrySetResult();
-
         // Background thread → UI thread. Touching controls cross-thread throws, so go back via
         // Dispatcher.
         Dispatcher.UIThread.Post(() => Refresh());
+        return refreshed;
     }
 
     // ───────────────────────── Services and state ─────────────────────────
@@ -717,8 +723,8 @@ public sealed partial class HubWorkspace : IDisposable
         // Pre-select the currently selected engine version: when installing the same version twice,
         // the second time at least doesn't require hunting from scratch.
         var preferred = SelectedEngine?.Version;
-        var release = await EngineVersionDialog.PickAsync(Owner, _releases, preferred, Preferences.DownloadSource,
-            engine => EngineIsTransferring(engine.Version, engine.Channel));
+        var release = await EngineVersionDialog.PickAsync(Owner, _releases, preferred, RefreshEngineIndexAsync,
+            Preferences.DownloadSource, engine => EngineIsTransferring(engine.Version, engine.Channel));
         if (release is null)
         {
             return null;
@@ -754,11 +760,11 @@ public sealed partial class HubWorkspace : IDisposable
             "Install official engine",
             async (item, token) =>
             {
-                // A website link names a version from the current online catalog. Wait until the
-                // startup refresh has either adopted it or definitively fallen back to the built-in list.
-                if (downloadSourceOverride is not null)
+                // A website link names a version from the current online catalog. Wait for any
+                // startup or manual refresh to finish before resolving that version.
+                if (downloadSourceOverride is not null && _engineIndexRefreshTask is { } refresh)
                 {
-                    await _engineIndexReady.Task;
+                    await refresh;
                 }
 
                 var catalog = Releases();

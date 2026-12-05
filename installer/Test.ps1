@@ -96,7 +96,7 @@ try {
     # 2. Installed payload is complete: Velopack puts the app under current\, the outer layer is the stable-path launch stub.
     $taskCurrent = Join-Path $taskInstall 'current'
     foreach ($taskFile in @($taskMainExe, 'coreclr.dll', 'hostfxr.dll', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/Velopack.txt',
-            'manifests/engine-manifest.json', 'manifests/recipe-manifest.json', 'manifests/android-gradle-verification.xml')) {
+            'manifests/engine-manifest.json', 'manifests/android-gradle-verification.xml')) {
         if (-not (Test-Path -LiteralPath (Join-Path $taskCurrent $taskFile))) { throw "Missing installed file: $taskFile" }
     }
     $taskInstallHook = Start-Process -FilePath (Join-Path $taskCurrent $taskMainExe) -ArgumentList @('--veloapp-install', $Version) -WindowStyle Hidden -Wait -PassThru

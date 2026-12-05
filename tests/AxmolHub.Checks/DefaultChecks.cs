@@ -364,15 +364,6 @@ internal static class DefaultChecks
         }
 
         {
-            // The packaging recipe's version-verification boundary comes from the manifest (recipe-manifest.json),
-            // not from a literal in code: the same recipe must reach opposite verdicts on a declared and an
-            // undeclared engine version.
-            PackagingRecipes.RequireVerified(engine, PackagingRecipes.AndroidPackaging);
-            await Reject<InvalidOperationException>(() => Task.Run(() => PackagingRecipes.RequireVerified(engine with { Version = "99.0.0" }, PackagingRecipes.AndroidPackaging)), "Unverified engine version cannot borrow another version packaging recipe");
-            await Reject<InvalidOperationException>(() => Task.Run(() => PackagingRecipes.RequireVerified(engine, "recipe-that-is-not-declared")), "Recipe not declared for the engine version is refused");
-        }
-
-        {
             var androidRoot = Path.Combine(root, "android-fixture-" + Guid.NewGuid().ToString("N"));
             var entry = new ProjectEntry
             {

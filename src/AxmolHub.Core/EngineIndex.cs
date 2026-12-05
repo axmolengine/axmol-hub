@@ -76,8 +76,7 @@ public static class EngineIndex
     ///
     /// The channel participates in `RequiredEngine(project)` matching, and a project's channel is
     /// written in its .axmol-hub.json. Silently passing through an unknown channel name would create
-    /// an engine that "installs fine but matches no project". New channels must be registered here
-    /// explicitly, and the registration must confirm a matching profile in recipe-manifest (recipe verification).
+    /// an engine that cannot match its projects. Register new channels here explicitly.
     /// </summary>
     private static readonly Dictionary<string, string> Channels = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -138,8 +137,7 @@ public static class EngineIndex
         // Nothing left = the index is unusable. Prefer falling back to a complete but slightly stale built-in manifest.
         if (packages.Count == 0) return new(null, problems.Count > 0 ? problems : ["Engine index lists no usable release."]);
 
-        // Prereleases stay out of the list: they have no verified recipe profile, so "add modules" would fail closed.
-        // The check is kept so a prerelease in a future index never silently slips into the stable list.
+        // The official install list only includes stable releases.
         var stable = packages.Where(package => !IsPrerelease(document, package.Version)).ToList();
         if (stable.Count == 0) return new(null, ["Engine index lists no stable release."]);
         if (stable.Count != packages.Count)

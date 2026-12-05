@@ -17,9 +17,7 @@
     <ProjectReference Include="../../src/AxmolHub.Core/AxmolHub.Core.csproj" />
     <ProjectReference Include="../../src/AxmolHub.Agent/AxmolHub.Agent.csproj" />
   </ItemGroup>
-  <!-- Same deployment layout as the three exe projects: PackagingRecipes reads the verification
-       boundary from AppContext.BaseDirectory/manifests, and the behaviour checks must see the very
-       manifests the product sees, otherwise the assertions never test the real code path. -->
+  <!-- Use the product's deployed manifest layout for behavior checks. -->
   <ItemGroup>
     <Content Include="../../manifests/*.json" Link="manifests/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../manifests/*.xml" Link="manifests/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

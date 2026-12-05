@@ -550,15 +550,12 @@ public sealed class AiProviderManifestDocument
 /// <item>OrcaRouter's OSS partner review scans the public repository for <c>orcarouter</c> inside
 /// configuration files (<c>.toml/.json/.yaml/…</c>) — a README or a C# source file does not count, so the
 /// provider declaration must live in a real JSON file in the repo.</item>
-/// <item>The repo already ships data as <c>manifests/*.json</c> (engine-manifest, recipe-manifest); a
-/// provider list is the same shape of "facts that change without a code release".</item>
+/// <item>The repo already ships catalog data under <c>manifests/</c> as JSON, including the engine manifest.</item>
 /// <item>Adding OpenAI / DeepSeek / Ollama later is then one more JSON entry — no enum, no factory change,
 /// no new Hub release.</item>
 /// </list>
 ///
-/// The manifest is resolved against the app output directory, the same layout <see cref="PackagingRecipes"/>
-/// uses: the three exe projects copy <c>manifests/*.json</c> next to themselves, and Core stays a plain
-/// library with no data of its own.
+/// Executable projects copy <c>manifests/*.json</c> into their output directory, where this class resolves the manifest.
 /// </summary>
 public static class AiProviderManifest
 {

@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace AxmolHub.Core;
 
 /// <summary>
@@ -24,11 +22,9 @@ namespace AxmolHub.Core;
 /// time. So "which versions are installable" was moved from code into data, and the UI only picks.
 /// </summary>
 /// <param name="root">The Hub data root. Used to determine whether a version is already installed in this data directory.</param>
-/// <param name="manifests">The manifest directory. The built-in engine manifest and module manifests both live here.</param>
+/// <param name="manifests">The directory containing the built-in engine manifest.</param>
 public sealed class EngineReleases(string root, string manifests)
 {
-    private static readonly JsonSerializerOptions Json = StateStore.ReadOptions;
-
     /// <summary>The official LTS channel. Compared against each package's <c>channel</c> field in the manifest.</summary>
     public const string LtsChannel = "official-lts";
 
@@ -68,13 +64,11 @@ public sealed class EngineReleases(string root, string manifests)
     public IReadOnlyList<EngineRelease> All()
     {
         var manifest = Active;
-        var verified = VerifiedEngineVersions();
         return manifest.Packages
             .OrderByDescending(package => package.Version, Comparer<string>.Create(CompareVersions))
             .Select(package => new EngineRelease(
                 package,
-                Directory.Exists(PackageInstaller.SafePath(root, package.Destination)),
-                verified.Contains(package.Version)))
+                Directory.Exists(PackageInstaller.SafePath(root, package.Destination))))
             .ToArray();
     }
 
@@ -85,21 +79,6 @@ public sealed class EngineReleases(string root, string manifests)
     /// <summary>The latest LTS. Throws when the manifest is empty — that's missing data, not a result the user can choose.</summary>
     public EngineRelease LatestLts() => All().FirstOrDefault(release => release.Channel == LtsChannel)
         ?? throw new InvalidDataException("Engine manifest declares no official LTS release.");
-
-    /// <summary>
-    /// Engine versions that have a verified packaging recipe.
-    ///
-    /// When the manifest is missing, returns an empty set and does **not** throw: this is only used to show a
-    /// hint on the selection UI; the real gate is in <see cref="PackagingRecipes.RequireVerified"/>, which
-    /// remains fail closed. A hint position should not be able to freeze the whole selection UI.
-    /// </summary>
-    private HashSet<string> VerifiedEngineVersions()
-    {
-        var path = Path.Combine(manifests, "recipe-manifest.json");
-        if (!File.Exists(path)) return [];
-        var catalogue = JsonSerializer.Deserialize<RecipeManifest>(File.ReadAllText(path), Json);
-        return (catalogue?.Profiles ?? []).Select(profile => profile.EngineVersion).ToHashSet();
-    }
 
     /// <summary>Compares version numbers segment by segment as integers; non-numeric segments are treated as 0, so "2.11" is equivalent to "2.11.0".</summary>
     public static int CompareVersions(string left, string right)
@@ -121,12 +100,12 @@ public sealed class EngineReleases(string root, string manifests)
     private static int Segment(int[] segments, int index) => index < segments.Length ? segments[index] : 0;
 }
 
-/// <summary>One engine version in the manifest, together with the two read-only facts of "installed or not" and "packaging recipe verified or not".</summary>
-public sealed record EngineRelease(PackageEntry Package, bool Installed, bool RecipesVerified)
+/// <summary>One engine version in the manifest and its local installation status.</summary>
+public sealed record EngineRelease(PackageEntry Package, bool Installed)
 {
     public string Version => Package.Version;
     public string Channel => Package.Channel;
 
-    /// <summary>Compact identifier for the dropdown. Details (channel, size, recipe status) are shown separately by the UI.</summary>
+    /// <summary>Compact identifier for the version list.</summary>
     public override string ToString() => $"{Version} · {Channel}";
 }
