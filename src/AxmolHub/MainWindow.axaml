@@ -1465,6 +1465,7 @@
             Margin="10,0,10,10" ClipToBounds="True">
       <Border.Styles>
         <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
+        <StyleInclude Source="avares://AxmolHub/Theme/HubCodeSearchStyles.axaml" />
       </Border.Styles>
       <Grid x:Name="LogContent" Height="190">
         <Border Background="{DynamicResource Hub.SurfaceSunken}" BorderBrush="{DynamicResource Hub.BorderStrong}"
