@@ -515,6 +515,30 @@ public static class WorkspacePaths
     public static WorkspacePath ResolveDirectory(string? root, string? relative, WorkspaceGuards guards)
         => ResolveDirectory(WorkspaceSandbox.For(root), relative, guards);
 
+    /// <summary>Fast child-entry authorization for a direct entry of an already-resolved parent directory. Enforces
+    /// the same protected-location and link rules as <see cref="ResolveDirectory"/> and <see cref="ResolveRead"/>
+    /// without re-walking verified ancestors or re-statting ordinary entries returned by directory enumeration.</summary>
+    internal static bool IsAllowedChild(WorkspaceSandbox sandbox, string childFull, bool isDirectory,
+        FileAttributes attributes, WorkspaceGuards guards)
+    {
+        if (!isDirectory && sandbox.Files.Count > 0 && GrantedFileAt(sandbox, childFull) is not null)
+            return ResolveRead(sandbox, childFull, guards).IsAllowed;
+        if (RefusedAsProtected(sandbox, childFull, guards)) return false;
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            if (isDirectory) return false;
+            try
+            {
+                if (new FileInfo(childFull).LinkTarget is not null) return false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /// <summary>
     /// The directory a command would run in, checked before the shell starts. It is the same resolution every
     /// file tool goes through — so "this command stays inside a directory the person allowed" and "this command

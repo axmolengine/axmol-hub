@@ -10,7 +10,8 @@ using AxmolHub.Core;
 namespace AxmolHub;
 
 /// <summary>The same browser is docked or drawn as a drawer. Hiding it stops observation, not its browse state.
-/// Only expanded folders are listed; a search builds one path catalog, watched while the browser is visible.</summary>
+/// Browsing reads only expanded folders on demand with local ignore dimming; a search builds one path catalog lazily,
+/// watched while active or queried.</summary>
 internal sealed class WorkspaceFileTree : Grid, IDisposable
 {
     private readonly Func<WorkspaceToolScope> _scopeFor;
@@ -19,11 +20,14 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
     private readonly Dictionary<string, WorkspaceDirectoryListing> _directories = new(WorkspacePathComparer);
     private readonly HashSet<string> _expanded = new(WorkspacePathComparer);
     private readonly Dictionary<string, FileSystemWatcher> _watchers = new(WorkspacePathComparer);
+    private readonly HashSet<string> _dirtyDirectories = new(WorkspacePathComparer);
     private readonly DispatcherTimer _refreshTimer;
     private readonly DispatcherTimer _searchTimer;
+    private WorkspaceIgnoreRules? _ignoreRules;
+    private string? _browseScope;
+    private CancellationTokenSource? _browseCancellation;
     private CancellationTokenSource? _searchCancellation;
     private WorkspaceFileSearch? _searchResults;
-    private WorkspaceFileCatalog? _catalog;
     private Task<WorkspaceFileCatalog>? _catalogTask;
     private CancellationTokenSource? _catalogCancellation;
     private string? _catalogScope;
@@ -36,6 +40,8 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
     private bool _searching;
     private bool _active;
     private bool _disposed;
+    private bool _fullRefreshNeeded;
+    private bool _searchRefreshNeeded;
     private int _generation;
 
     internal static StringComparer WorkspacePathComparer => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
@@ -46,7 +52,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
 
     internal WorkspaceFileTree(string? root, Func<WorkspaceToolScope> scopeFor)
     {
-        _root = root;
+        _root = NormalizeRoot(root);
         _scopeFor = scopeFor;
         RowDefinitions = new RowDefinitions("Auto,Auto,*");
         ClipToBounds = true;
@@ -54,11 +60,13 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Margin = new Thickness(8) };
         var name = new TextBlock
         {
-            Text = root is { Length: > 0 } ? Path.GetFileName(Path.TrimEndingDirectorySeparator(root)) : HubStrings.Get("WorkspaceFiles"),
+            Text = _root is { Length: > 0 }
+                ? (Path.GetFileName(_root) is { Length: > 0 } leaf ? leaf : _root)
+                : HubStrings.Get("WorkspaceFiles"),
             TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        ToolTip.SetTip(name, root);
+        ToolTip.SetTip(name, _root);
         header.Children.Add(name);
         var actionsMenu = new MenuFlyout();
         var actions = new Button { Name = "WorkspaceFileActions", Content = HubActionIcon.More(),
@@ -66,10 +74,10 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         actions.Bind(ToolTip.TipProperty, new DynamicResourceExtension("WorkspaceActions"));
         var open = new MenuItem { Name = "WorkspaceOpenOtherFolder" };
         open.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension(
-            root is { Length: > 0 } ? "WorkspaceOpenOtherFolder" : "GroupNewWorkspaceTip"));
+            _root is { Length: > 0 } ? "WorkspaceOpenOtherFolder" : "GroupNewWorkspaceTip"));
         open.Click += (_, _) => OpenFolderRequested?.Invoke();
         actionsMenu.Items.Add(open);
-        var refresh = new MenuItem { Name = "WorkspaceRefreshFiles", IsEnabled = root is { Length: > 0 } };
+        var refresh = new MenuItem { Name = "WorkspaceRefreshFiles", IsEnabled = _root is { Length: > 0 } };
         refresh.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension("WorkspaceRefreshFiles"));
         refresh.Click += (_, _) => _ = RefreshAsync();
         actionsMenu.Items.Add(refresh);
@@ -97,7 +105,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
             RenderRows();
             if (_active && Query.Length > 0) _searchTimer.Start();
         };
-        var search = new Grid { Margin = new Thickness(8, 0, 8, 8), IsVisible = root is { Length: > 0 } };
+        var search = new Grid { Margin = new Thickness(8, 0, 8, 8), IsVisible = _root is { Length: > 0 } };
         search.Children.Add(_filter);
         var searchIcon = HubActionIcon.Create("Hub.Icon.Search");
         searchIcon.Width = searchIcon.Height = 12;
@@ -127,7 +135,20 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         Grid.SetRow(scroll, 2);
         Children.Add(scroll);
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        _refreshTimer.Tick += (_, _) => { _refreshTimer.Stop(); _ = RefreshAsync(); };
+        _refreshTimer.Tick += (_, _) => { _refreshTimer.Stop(); _ = FlushPendingRefreshAsync(); };
+    }
+
+    private static string? NormalizeRoot(string? root)
+    {
+        if (string.IsNullOrWhiteSpace(root)) return null;
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return Path.TrimEndingDirectorySeparator(root);
+        }
     }
 
     private static Button ActionButton(string tip, string icon)
@@ -150,6 +171,10 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         {
             ++_generation;
             _refreshTimer.Stop();
+            _dirtyDirectories.Clear();
+            _fullRefreshNeeded = false;
+            _searchRefreshNeeded = false;
+            CancelBrowse();
             CancelSearch();
             InvalidateCatalog();
             StopWatchers();
@@ -161,40 +186,51 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
     internal void Reveal(string path)
     {
         _selected = path;
+        List<string>? missing = null;
         if (!_searching && _root is { Length: > 0 })
         {
             var relative = Path.GetRelativePath(_root, path);
             if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             {
-                var parent = Path.GetDirectoryName(path);
+                var immediateParent = Path.GetDirectoryName(path);
+                var parent = immediateParent;
                 while (parent is not null && !WorkspacePathComparer.Equals(parent, _root))
                 {
                     _expanded.Add(parent);
+                    if (!_directories.ContainsKey(parent)) (missing ??= []).Add(parent);
                     parent = Path.GetDirectoryName(parent);
+                }
+                if (!_directories.ContainsKey(_root)) (missing ??= []).Add(_root);
+                if (immediateParent is not null
+                    && _directories.TryGetValue(immediateParent, out var listing)
+                    && !listing.Entries.Any(entry => WorkspacePathComparer.Equals(entry.Path, path)))
+                {
+                    (missing ??= []).Add(immediateParent);
                 }
             }
         }
         RenderRows();
-        if (_active && !_searching)
-        {
-            if (_searchWatcher is null) InvalidateCatalog();
-            _ = RefreshRowsAsync();
-        }
+        if (_active && !_searching && missing is { Count: > 0 })
+            _ = LoadDirectoriesAsync(missing, includeExpandedDescendants: false);
     }
 
     internal void RefreshScope()
     {
-        if (_catalogScope is null || _catalogScope == ScopeKey(_scopeFor())) return;
+        var key = ScopeKey(_scopeFor());
+        if ((_browseScope is null || _browseScope == key) && (_catalogScope is null || _catalogScope == key)) return;
         StopWatchers();
         _directories.Clear();
+        _dirtyDirectories.Clear();
         _searchResults = null;
+        ResetIgnoreRules();
+        InvalidateCatalog();
         _ = RefreshAsync();
     }
 
     internal Task RefreshAsync()
     {
         InvalidateCatalog();
-        return RefreshRowsAsync();
+        return RefreshVisibleAsync(resetIgnoreRules: true);
     }
 
     internal async Task<IReadOnlyList<WorkspaceDirectoryEntry>> GetFilesSnapshotAsync(CancellationToken cancellationToken)
@@ -205,6 +241,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         for (var attempt = 0; attempt < 2 && !_disposed; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            GetIgnoreRules(_scopeFor());
             EnsureSearchWatcher();
             var loading = CatalogAsync();
             var lifetime = _catalogCancellation!.Token;
@@ -222,27 +259,56 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         return [];
     }
 
-    private async Task RefreshRowsAsync()
+    private async Task FlushPendingRefreshAsync()
+    {
+        if (!_active) return;
+        if (_fullRefreshNeeded)
+        {
+            _fullRefreshNeeded = false;
+            _searchRefreshNeeded = false;
+            _dirtyDirectories.Clear();
+            await RefreshVisibleAsync(resetIgnoreRules: true);
+            return;
+        }
+
+        var refreshSearch = _searchRefreshNeeded;
+        _searchRefreshNeeded = false;
+        if (_dirtyDirectories.Count > 0)
+        {
+            var dirty = _dirtyDirectories.ToArray();
+            _dirtyDirectories.Clear();
+            await LoadDirectoriesAsync(dirty, includeExpandedDescendants: false);
+        }
+        if (refreshSearch && _active && Query.Length > 0)
+            await SearchAsync();
+    }
+
+    private async Task RefreshVisibleAsync(bool resetIgnoreRules)
     {
         if (!_active) return;
         if (_root is not { Length: > 0 }) { RenderRows(); return; }
         CancelSearch();
         _searchResults = null;
-        if (Query.Length > 0) RenderRows();
-        if (Query.Length > 0) EnsureSearchWatcher();
+        _dirtyDirectories.Clear();
+        _fullRefreshNeeded = false;
+        _searchRefreshNeeded = false;
+        if (Query.Length > 0)
+        {
+            RenderRows();
+            EnsureSearchWatcher();
+        }
+        if (resetIgnoreRules) ResetIgnoreRules();
         var generation = ++_generation;
+        var token = ResetBrowseCancellation();
+        var scope = _scopeFor();
+        var rules = GetIgnoreRules(scope);
         var expanded = _expanded.ToHashSet(WorkspacePathComparer);
-        // Observe before enumerating. A cached listing can already contain the selected file on reopen,
-        // and writes made while the new asynchronous read is in flight must not fall into a watch gap.
-        SyncWatchers(_root is { Length: > 0 } ? expanded.Append(_root) : []);
+        // Observe before enumerating so writes made while the asynchronous read is in flight do not fall into a watch gap.
+        SyncWatchers(expanded.Append(_root));
         if (_directories.Count == 0) Notice("WorkspaceReadingFiles");
-        var listings = new Dictionary<string, WorkspaceDirectoryListing>(WorkspacePathComparer);
+        Dictionary<string, WorkspaceDirectoryListing> listings;
         try
         {
-            var catalog = await CatalogAsync();
-            if (_root is not { Length: > 0 }) return;
-            if (!_active || generation != _generation || _catalogCancellation is null) return;
-            var lifetime = _catalogCancellation.Token;
             listings = await Task.Run(() =>
             {
                 var result = new Dictionary<string, WorkspaceDirectoryListing>(WorkspacePathComparer);
@@ -250,22 +316,176 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
                 pending.Push(_root);
                 while (pending.TryPop(out var directory))
                 {
-                    lifetime.ThrowIfCancellationRequested();
-                    var listing = catalog.Read(directory, lifetime);
+                    token.ThrowIfCancellationRequested();
+                    var listing = WorkspaceDirectoryReader.Read(scope, directory, token,
+                        isIgnored: rules.ForDirectory(directory));
                     result[directory] = listing;
                     foreach (var child in listing.Entries)
                         if (child.IsDirectory && expanded.Contains(child.Path)) pending.Push(child.Path);
                 }
                 return result;
-            });
+            }, token);
         }
         catch (OperationCanceledException) { return; }
         if (!_active || generation != _generation) return;
         _directories.Clear();
         foreach (var listing in listings) _directories.Add(listing.Key, listing.Value);
         RenderRows();
-        SyncWatchers(listings.Where(item => item.Value.Error is null).Select(item => item.Key));
+        SyncWatchers(VisibleWatchedDirectories());
+        // Catch folders expanded concurrently while this refresh was in flight.
+        var missingExpanded = MissingExpandedDirectories();
+        if (missingExpanded.Count > 0)
+            _ = LoadDirectoriesAsync(missingExpanded, includeExpandedDescendants: true);
         if (Query.Length > 0) await SearchAsync();
+    }
+
+    private async Task LoadDirectoriesAsync(IEnumerable<string> startDirectories, bool includeExpandedDescendants)
+    {
+        if (!_active || _root is not { Length: > 0 }) return;
+        var targets = startDirectories.Where(IsVisibleDirectory).Distinct(WorkspacePathComparer).ToArray();
+        if (targets.Length == 0) return;
+
+        var generation = _generation;
+        var token = EnsureBrowseToken();
+        var scope = _scopeFor();
+        var rules = GetIgnoreRules(scope);
+        var expanded = _expanded.ToHashSet(WorkspacePathComparer);
+        SyncWatchers(VisibleWatchedDirectories().Concat(targets));
+        Dictionary<string, WorkspaceDirectoryListing> loaded;
+        try
+        {
+            loaded = await Task.Run(() =>
+            {
+                var result = new Dictionary<string, WorkspaceDirectoryListing>(WorkspacePathComparer);
+                var pending = new Stack<string>(targets);
+                while (pending.TryPop(out var directory))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (result.ContainsKey(directory)) continue;
+                    var listing = WorkspaceDirectoryReader.Read(scope, directory, token,
+                        isIgnored: rules.ForDirectory(directory));
+                    result[directory] = listing;
+                    if (!includeExpandedDescendants) continue;
+                    foreach (var child in listing.Entries)
+                        if (child.IsDirectory && expanded.Contains(child.Path)) pending.Push(child.Path);
+                }
+                return result;
+            }, token);
+        }
+        catch (OperationCanceledException) { return; }
+        if (!_active || generation != _generation) return;
+
+        foreach (var item in loaded)
+        {
+            if (IsVisibleDirectory(item.Key)) _directories[item.Key] = item.Value;
+        }
+        PruneUnreachableDirectories();
+        RenderRows();
+        SyncWatchers(VisibleWatchedDirectories());
+    }
+
+    private bool IsVisibleDirectory(string directory)
+        => _root is { Length: > 0 }
+           && (WorkspacePathComparer.Equals(directory, _root) || _expanded.Contains(directory));
+
+    private void PruneUnreachableDirectories()
+    {
+        if (_root is not { Length: > 0 } || !_directories.ContainsKey(_root)) return;
+        var reachable = new HashSet<string>(WorkspacePathComparer);
+        var pending = new Stack<string>();
+        pending.Push(_root);
+        while (pending.TryPop(out var directory))
+        {
+            if (!reachable.Add(directory)) continue;
+            if (!_directories.TryGetValue(directory, out var listing)) continue;
+            foreach (var entry in listing.Entries)
+                if (entry.IsDirectory && _expanded.Contains(entry.Path)) pending.Push(entry.Path);
+        }
+        foreach (var stale in _directories.Keys.Where(key => !reachable.Contains(key)).ToArray())
+            _directories.Remove(stale);
+    }
+
+    private List<string> MissingExpandedDirectories()
+    {
+        var missing = new List<string>();
+        if (_root is not { Length: > 0 } || !_directories.ContainsKey(_root)) return missing;
+        var seen = new HashSet<string>(WorkspacePathComparer);
+        var pending = new Stack<string>();
+        pending.Push(_root);
+        while (pending.TryPop(out var directory))
+        {
+            if (!seen.Add(directory)) continue;
+            if (!_directories.TryGetValue(directory, out var listing))
+            {
+                missing.Add(directory);
+                continue;
+            }
+            foreach (var entry in listing.Entries)
+                if (entry.IsDirectory && _expanded.Contains(entry.Path)) pending.Push(entry.Path);
+        }
+        return missing;
+    }
+
+    private IEnumerable<string> VisibleWatchedDirectories()
+    {
+        if (_root is not { Length: > 0 }) yield break;
+        if (!_directories.ContainsKey(_root))
+        {
+            yield return _root;
+            yield break;
+        }
+        var seen = new HashSet<string>(WorkspacePathComparer);
+        var pending = new Stack<string>();
+        pending.Push(_root);
+        while (pending.TryPop(out var directory))
+        {
+            if (!seen.Add(directory)) continue;
+            if (_directories.TryGetValue(directory, out var listing))
+            {
+                if (listing.Error is not null) continue;
+                yield return directory;
+                foreach (var entry in listing.Entries)
+                    if (entry.IsDirectory && _expanded.Contains(entry.Path)) pending.Push(entry.Path);
+            }
+            else if (_expanded.Contains(directory))
+            {
+                yield return directory;
+            }
+        }
+    }
+
+    private void CancelBrowse()
+    {
+        _browseCancellation?.Cancel();
+        _browseCancellation?.Dispose();
+        _browseCancellation = null;
+    }
+
+    private CancellationToken ResetBrowseCancellation()
+    {
+        CancelBrowse();
+        _browseCancellation = new CancellationTokenSource();
+        return _browseCancellation.Token;
+    }
+
+    private CancellationToken EnsureBrowseToken()
+        => (_browseCancellation ??= new CancellationTokenSource()).Token;
+
+    private WorkspaceIgnoreRules GetIgnoreRules(WorkspaceToolScope scope)
+    {
+        var key = ScopeKey(scope);
+        if (_ignoreRules is null || _browseScope != key)
+        {
+            _browseScope = key;
+            _ignoreRules = new WorkspaceIgnoreRules(scope, _root!);
+        }
+        return _ignoreRules;
+    }
+
+    private void ResetIgnoreRules()
+    {
+        _ignoreRules = null;
+        _browseScope = null;
     }
 
     private void CancelSearch()
@@ -311,7 +531,6 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         _catalogCancellation?.Cancel();
         _catalogCancellation?.Dispose();
         _catalogCancellation = null;
-        _catalog = null;
         _catalogTask = null;
         _catalogScope = null;
     }
@@ -326,14 +545,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         var lifetime = new CancellationTokenSource();
         _catalogCancellation = lifetime;
         var token = lifetime.Token;
-        return _catalogTask = LoadAsync();
-
-        async Task<WorkspaceFileCatalog> LoadAsync()
-        {
-            var catalog = await Task.Run(() => WorkspaceFileCatalog.CreateAsync(scope, _root!, token));
-            if (_catalogCancellation == lifetime) _catalog = catalog;
-            return catalog;
-        }
+        return _catalogTask = Task.Run(() => WorkspaceFileCatalog.CreateAsync(scope, _root!, token));
     }
 
     private void EnsureSearchWatcher()
@@ -351,7 +563,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
             watcher.Deleted += OnChanged;
             watcher.Renamed += OnChanged;
             watcher.Changed += OnChanged;
-            watcher.Error += (_, _) => QueueRefresh();
+            watcher.Error += (_, _) => QueueFullRefresh();
             watcher.EnableRaisingEvents = true;
             _searchWatcher = watcher;
             InvalidateCatalog();
@@ -383,7 +595,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
                 watcher.Created += OnChanged;
                 watcher.Deleted += OnChanged;
                 watcher.Renamed += OnChanged;
-                watcher.Error += (_, _) => QueueRefresh();
+                watcher.Error += (_, _) => QueueFullRefresh();
                 watcher.EnableRaisingEvents = true;
                 _watchers.Add(directory, watcher);
             }
@@ -395,26 +607,69 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
     {
         var name = Path.GetFileName(args.FullPath);
         var relative = _root is null ? "" : Path.GetRelativePath(_root, args.FullPath).Replace('\\', '/');
-        var rulesChanged = name == ".gitignore" || relative is ".git/index" or ".git/info/exclude" or ".git/config"
-            or ".git/HEAD";
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var rulesChanged = WorkspacePathComparer.Equals(name, ".gitignore")
+            || relative.Equals(".git/index", comparison)
+            || relative.Equals(".git/info/exclude", comparison)
+            || relative.Equals(".git/config", comparison)
+            || relative.Equals(".git/HEAD", comparison);
         if (args.ChangeType == WatcherChangeTypes.Changed && !rulesChanged) return;
-        if (relative.StartsWith(".git/", StringComparison.Ordinal) && !rulesChanged) return;
-        if (!rulesChanged && args.ChangeType != WatcherChangeTypes.Renamed
-            && _catalog?.IgnoresChange(args.FullPath) == true) return;
-        QueueRefresh();
-    }
-    private void QueueRefresh() => Dispatcher.UIThread.Post(() =>
-    {
-        if (!_active)
+        if (relative.StartsWith(".git/", comparison) && !rulesChanged) return;
+
+        var rules = _ignoreRules;
+        var ignoredByGit = !rulesChanged && args.ChangeType != WatcherChangeTypes.Renamed
+            && rules?.IsIgnored(args.FullPath, Directory.Exists(args.FullPath)) == true;
+        var invalidatesCatalog = !ignoredByGit;
+        var parent = Path.GetDirectoryName(args.FullPath);
+        var oldParent = args is RenamedEventArgs renamed ? Path.GetDirectoryName(renamed.OldFullPath) : null;
+
+        Dispatcher.UIThread.Post(() =>
         {
+            if (_disposed) return;
             // Separate catalog invalidation from visible tree repainting so the command palette
             // always sees newly created, deleted, or renamed files even while the tree pane is closed.
-            InvalidateCatalog();
-            return;
-        }
+            if (invalidatesCatalog) InvalidateCatalog();
+            if (!_active) return;
+            if (rulesChanged)
+            {
+                _fullRefreshNeeded = true;
+                RestartRefreshTimer();
+                return;
+            }
+            var needsTimer = false;
+            if (parent is { Length: > 0 } && IsVisibleDirectory(parent))
+            {
+                _dirtyDirectories.Add(parent);
+                needsTimer = true;
+            }
+            if (oldParent is { Length: > 0 } && IsVisibleDirectory(oldParent))
+            {
+                _dirtyDirectories.Add(oldParent);
+                needsTimer = true;
+            }
+            if (invalidatesCatalog && Query.Length > 0)
+            {
+                _searchRefreshNeeded = true;
+                needsTimer = true;
+            }
+            if (needsTimer) RestartRefreshTimer();
+        });
+    }
+
+    private void QueueFullRefresh() => Dispatcher.UIThread.Post(() =>
+    {
+        if (_disposed) return;
+        InvalidateCatalog();
+        if (!_active) return;
+        _fullRefreshNeeded = true;
+        RestartRefreshTimer();
+    });
+
+    private void RestartRefreshTimer()
+    {
         _refreshTimer.Stop();
         _refreshTimer.Start();
-    });
+    }
 
     private void RenderRows()
     {
@@ -474,7 +729,8 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
                 RenderTransformOrigin = RelativePoint.Center, IsHitTestVisible = false,
             };
             arrow.Bind(Avalonia.Controls.Shapes.Path.DataProperty, new DynamicResourceExtension("Hub.Icon.ChevronRight"));
-            arrow.Bind(Avalonia.Controls.Shapes.Path.FillProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+            arrow.Bind(Avalonia.Controls.Shapes.Path.FillProperty,
+                new DynamicResourceExtension(entry.IsIgnored ? "Hub.TextTertiary" : "Hub.TextSecondary"));
             row.Children.Add(arrow);
         }
         else if (searching) row.Children.Add(FileTypeIcon(entry.Name));
@@ -482,6 +738,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         {
             Text = entry.Name, VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            Classes = { "workspace-file-label" },
         };
         Grid.SetColumn(label, 1);
         row.Children.Add(label);
@@ -514,14 +771,24 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
             CornerRadius = new CornerRadius(6), Classes = { "workspace-file-row" },
         };
         button.Classes.Set("selected", WorkspacePathComparer.Equals(_selected, entry.Path));
+        button.Classes.Set("ignored", !searching && entry.IsIgnored);
         ToolTip.SetTip(button, entry.Path);
         button.Click += (_, _) =>
         {
             if (entry.IsDirectory)
             {
-                if (!_expanded.Add(entry.Path)) _expanded.Remove(entry.Path);
-                if (_searchWatcher is null) InvalidateCatalog();
-                _ = RefreshRowsAsync();
+                if (_expanded.Remove(entry.Path))
+                {
+                    PruneUnreachableDirectories();
+                    SyncWatchers(VisibleWatchedDirectories());
+                    RenderRows();
+                }
+                else
+                {
+                    _expanded.Add(entry.Path);
+                    RenderRows();
+                    _ = LoadDirectoriesAsync([entry.Path], includeExpandedDescendants: true);
+                }
             }
             else
             {
@@ -596,6 +863,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         foreach (var watcher in _watchers.Values) watcher.Dispose();
         _watchers.Clear();
     }
+
     public void Dispose()
     {
         _disposed = true;
@@ -603,10 +871,12 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         else
         {
             // A palette snapshot can also own a catalog and watcher on an inactive tree.
+            CancelBrowse();
             InvalidateCatalog();
             StopWatchers();
         }
     }
+
     internal Button CloseButtonForCheck => _close;
     internal TextBox FilterForCheck => _filter;
     internal string? SelectedForCheck => _selected;

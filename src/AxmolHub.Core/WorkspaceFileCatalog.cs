@@ -1,22 +1,25 @@
+using System.Security;
+
 namespace AxmolHub.Core;
 
-/// <summary>A browser's visibility snapshot, with one lazily built filename list. Queries never enumerate disk.
-/// Git supplies tracked and nonignored names; the fallback prunes local ignore rules while walking.</summary>
+/// <summary>A lazily built search index of non-ignored workspace files for the file filter and command palette.
+/// Git supplies tracked and non-ignored names in a single stage query; the non-Git fallback prunes local ignore
+/// rules while walking.</summary>
 public sealed class WorkspaceFileCatalog
 {
     private readonly WorkspaceToolScope _scope;
     private readonly string _root;
-    private readonly HashSet<string>? _visible;
+    private readonly IReadOnlyList<string>? _gitFiles;
     private readonly WorkspaceIgnoreRules _ignore;
     private readonly object _gate = new();
     private Task<IReadOnlyList<WorkspaceDirectoryEntry>>? _files;
     private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
-    private WorkspaceFileCatalog(WorkspaceToolScope scope, string root, HashSet<string>? visible)
+    private WorkspaceFileCatalog(WorkspaceToolScope scope, string root, IReadOnlyList<string>? gitFiles)
     {
         _scope = scope;
         _root = root;
-        _visible = visible;
+        _gitFiles = gitFiles;
         _ignore = new(scope, root);
     }
 
@@ -27,83 +30,123 @@ public sealed class WorkspaceFileCatalog
         var resolved = WorkspacePaths.ResolveDirectory(scope.Sandbox, root, scope.Guards);
         if (!resolved.IsAllowed) return new(scope, root, null) { Error = resolved.Verdict.ToString() };
         var runner = new ProcessRunner(_ => { });
-        var names = await WorkspaceGitFiles.ReadAsync(scope, runner, root, cancellation).ConfigureAwait(false);
-        HashSet<string>? visible = null;
-        if (names is not null)
+        var seenRepos = new HashSet<string>(PathComparer) { root };
+        var gitFiles = await CollectGitFilesAsync(scope, runner, root, seenRepos, cancellation).ConfigureAwait(false);
+        return new(scope, root, gitFiles);
+    }
+
+    private static async Task<List<string>?> CollectGitFilesAsync(WorkspaceToolScope scope, ProcessRunner runner,
+        string root, HashSet<string> seenRepos, CancellationToken cancellation)
+    {
+        var index = await WorkspaceGitFiles.ReadIndexAsync(scope, runner, root, cancellation).ConfigureAwait(false);
+        if (index is null) return null;
+
+        var collected = new List<string>(index.Files.Count);
+        foreach (var name in index.Files)
         {
-            visible = new(PathComparer) { root };
-            // Include empty nonignored directories as well; Git's cached list itself contains only files.
-            var directories = await WorkspaceGitFiles.ReadAsync(scope, runner, root, cancellation, directories: true)
-                .ConfigureAwait(false);
-            foreach (var name in names.Concat(directories ?? []))
+            cancellation.ThrowIfCancellationRequested();
+            collected.Add(Path.GetFullPath(Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar))));
+        }
+
+        // Submodules appear as mode 160000 gitlinks and evaluate ignore rules inside their own repository.
+        foreach (var submodule in index.Submodules)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var subPath = Path.GetFullPath(Path.Combine(root, submodule.Replace('/', Path.DirectorySeparatorChar)));
+            if (!seenRepos.Add(subPath)) continue;
+            if (!WorkspacePaths.ResolveDirectory(scope.Sandbox, subPath, scope.Guards).IsAllowed) continue;
+
+            var subGit = Path.Combine(subPath, ".git");
+            List<string>? nested = Directory.Exists(subGit) || File.Exists(subGit)
+                ? await CollectGitFilesAsync(scope, runner, subPath, seenRepos, cancellation).ConfigureAwait(false)
+                : null;
+            if (nested is not null)
             {
-                cancellation.ThrowIfCancellationRequested();
-                var path = Path.GetFullPath(Path.Combine(root, name.TrimEnd('/').Replace('/', Path.DirectorySeparatorChar)));
-                // Preserve each listed path and its ancestors for shallow tree filtering.
-                for (var current = path; current is not null && PathComparer.Compare(current, root) != 0;
-                    current = Path.GetDirectoryName(current)) visible.Add(current);
+                collected.AddRange(nested);
+                continue;
             }
-            // A tracked directory is a submodule, whose files must use its own ignore rules rather than vanish.
-            foreach (var name in names)
+
+            foreach (var entry in WalkNonIgnoredFiles(scope, subPath, new(scope, subPath), cancellation))
+                collected.Add(entry.Path);
+        }
+
+        return collected;
+    }
+
+    private static List<WorkspaceDirectoryEntry> WalkNonIgnoredFiles(WorkspaceToolScope scope, string root,
+        WorkspaceIgnoreRules ignore, CancellationToken cancellation)
+    {
+        var files = new List<WorkspaceDirectoryEntry>();
+        var pending = new Queue<string>();
+        pending.Enqueue(root);
+        while (pending.TryDequeue(out var directory))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var listing = WorkspaceDirectoryReader.Read(scope, directory, cancellation,
+                isIgnored: ignore.ForDirectory(directory));
+            foreach (var entry in listing.Entries)
             {
-                var path = Path.GetFullPath(Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar)));
-                if (!Directory.Exists(path)
-                    || !WorkspacePaths.ResolveDirectory(scope.Sandbox, path, scope.Guards).IsAllowed) continue;
-                var nested = await CreateAsync(scope, path, cancellation).ConfigureAwait(false);
-                var children = nested._visible ?? (await nested.FilesAsync(cancellation).ConfigureAwait(false))
-                    .Select(entry => entry.Path).ToHashSet(PathComparer);
-                foreach (var child in children)
-                    for (var current = child; current is not null && !PathComparer.Equals(current, root);
-                        current = Path.GetDirectoryName(current)) visible.Add(current);
+                if (entry.IsIgnored) continue;
+                if (entry.IsDirectory) pending.Enqueue(entry.Path);
+                else files.Add(entry);
             }
         }
-        return new(scope, root, visible);
+        return files;
     }
 
     public string? Error { get; private init; }
-
-    public bool IsVisible(string path, bool directory)
-    {
-        if (PathComparer.Equals(path, _root)) return true;
-        // Paths are checked again by the shallow reader; visibility never grants access.
-        lock (_ignore) return _visible?.Contains(path) ?? !_ignore.IsIgnored(path, directory);
-    }
-
-    public bool IgnoresChange(string path)
-    {
-        lock (_ignore) return _visible?.Contains(path) != true && _ignore.IsIgnored(path, Directory.Exists(path));
-    }
-
-    public WorkspaceDirectoryListing Read(string directory, CancellationToken cancellation = default)
-        => WorkspaceDirectoryReader.Read(_scope, directory, cancellation, IsVisible);
 
     public Task<IReadOnlyList<WorkspaceDirectoryEntry>> FilesAsync(CancellationToken lifetime)
     {
         lock (_gate) return _files ??= Task.Run(() =>
         {
-            var files = new List<WorkspaceDirectoryEntry>();
-            if (_visible is not null)
+            List<WorkspaceDirectoryEntry> files;
+            if (_gitFiles is not null)
             {
-                foreach (var path in _visible)
+                files = new List<WorkspaceDirectoryEntry>(_gitFiles.Count);
+                var seen = new HashSet<string>(PathComparer);
+                var allowedDirs = new Dictionary<string, bool>(PathComparer) { [_root] = true };
+
+                bool IsDirectoryAllowed(string directory)
+                {
+                    if (allowedDirs.TryGetValue(directory, out var cached)) return cached;
+                    var parent = Path.GetDirectoryName(directory);
+                    if (parent is not null && !PathComparer.Equals(directory, _root) && !IsDirectoryAllowed(parent))
+                    {
+                        allowedDirs[directory] = false;
+                        return false;
+                    }
+                    var allowed = WorkspacePaths.ResolveDirectory(_scope.Sandbox, directory, _scope.Guards).IsAllowed;
+                    allowedDirs[directory] = allowed;
+                    return allowed;
+                }
+
+                foreach (var path in _gitFiles)
                 {
                     lifetime.ThrowIfCancellationRequested();
-                    if (!File.Exists(path)) continue;
-                    var resolved = WorkspacePaths.ResolveRead(_scope.Sandbox, path, _scope.Guards);
-                    if (resolved.IsAllowed) files.Add(new(Path.GetFileName(path), resolved.Full, false));
+                    if (!seen.Add(path)) continue;
+                    var parent = Path.GetDirectoryName(path);
+                    if (parent is null || !IsDirectoryAllowed(parent)) continue;
+                    FileAttributes attributes;
+                    try
+                    {
+                        attributes = new FileInfo(path).Attributes;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or ArgumentException)
+                    {
+                        continue;
+                    }
+                    if (attributes == (FileAttributes)(-1) || (attributes & FileAttributes.Directory) != 0) continue;
+                    if (!WorkspacePaths.IsAllowedChild(_scope.Sandbox, path, isDirectory: false, attributes, _scope.Guards))
+                        continue;
+                    files.Add(new(Path.GetFileName(path), path, false));
                 }
             }
             else
             {
-                var pending = new Queue<string>();
-                pending.Enqueue(_root);
-                while (pending.TryDequeue(out var directory))
-                {
-                    lifetime.ThrowIfCancellationRequested();
-                    foreach (var entry in Read(directory, lifetime).Entries)
-                        if (entry.IsDirectory) pending.Enqueue(entry.Path);
-                        else files.Add(entry);
-                }
+                files = WalkNonIgnoredFiles(_scope, _root, _ignore, lifetime);
             }
+
             return (IReadOnlyList<WorkspaceDirectoryEntry>)files
                 .OrderBy(entry => Path.GetRelativePath(_root, entry.Path).Count(c => c == Path.DirectorySeparatorChar))
                 .ThenBy(entry => entry.Path, StringComparer.OrdinalIgnoreCase).ToArray();

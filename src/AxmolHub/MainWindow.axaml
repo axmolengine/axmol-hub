@@ -739,12 +739,22 @@
     <Style Selector="Button.workspace-file-row">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
       <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Button.workspace-file-row TextBlock.workspace-file-label">
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextBody}" />
+    </Style>
+    <Style Selector="Button.workspace-file-row.ignored TextBlock.workspace-file-label">
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
     </Style>
     <Style Selector="Button.workspace-file-row.selected, Button.workspace-file-row:pointerover, Button.workspace-file-row:focus-visible">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+    </Style>
+    <Style Selector="Button.workspace-file-row.selected TextBlock.workspace-file-label, Button.workspace-file-row:pointerover TextBlock.workspace-file-label, Button.workspace-file-row:focus-visible TextBlock.workspace-file-label">
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <Style Selector="Button.workspace-file-row.ignored.selected TextBlock.workspace-file-label, Button.workspace-file-row.ignored:pointerover TextBlock.workspace-file-label, Button.workspace-file-row.ignored:focus-visible TextBlock.workspace-file-label">
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
     </Style>
     <Style Selector="Button.workspace-file-row:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="Transparent" />

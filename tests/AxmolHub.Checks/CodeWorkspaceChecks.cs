@@ -668,6 +668,114 @@ internal static class CodeWorkspaceChecks
             Require(new BrowserHistoryStore(data).Entries.Count == 2, "removal persisted");
             return Task.CompletedTask;
         });
+        await Claim("shallow directory listing dims ignored entries while search catalog keeps excluding them", async () =>
+        {
+            var treeRoot = Path.Combine(folder, "file-tree-repo");
+            Directory.CreateDirectory(Path.Combine(treeRoot, "src"));
+            Directory.CreateDirectory(Path.Combine(treeRoot, "tmp"));
+            File.WriteAllText(Path.Combine(treeRoot, ".gitignore"), "tmp/\n.env\n.env.*\n!.env.example\n");
+            File.WriteAllText(Path.Combine(treeRoot, "README.md"), "# readme\n");
+            File.WriteAllText(Path.Combine(treeRoot, "src", "main.cpp"), "int main() { return 0; }\n");
+            File.WriteAllText(Path.Combine(treeRoot, "tmp", "scratch.txt"), "ignored\n");
+            File.WriteAllText(Path.Combine(treeRoot, ".env"), "SECRET=1\n");
+            File.WriteAllText(Path.Combine(treeRoot, ".env.local"), "SECRET=2\n");
+            File.WriteAllText(Path.Combine(treeRoot, ".env.example"), "SECRET=\n");
+            File.WriteAllText(Path.Combine(treeRoot, "local-excluded.txt"), "excluded\n");
+
+            var treeScope = new WorkspaceToolScope(treeRoot, guards, guards.DataRoot, "tree-check", [], null, null);
+            var treeGit = CommandShells.Resolve("git");
+            var hasGit = treeGit is not null;
+            if (treeGit is not null)
+            {
+                var treeRunner = new ProcessRunner(_ => { });
+                var subOrigin = Path.Combine(folder, "file-tree-sub");
+                Directory.CreateDirectory(subOrigin);
+                File.WriteAllText(Path.Combine(subOrigin, "sub.h"), "#pragma once\n");
+                File.WriteAllText(Path.Combine(subOrigin, ".gitignore"), "ignored-in-sub.txt\n");
+                File.WriteAllText(Path.Combine(subOrigin, "ignored-in-sub.txt"), "skip\n");
+                await treeRunner.RunAsync(treeGit, ["init", "-b", "main"], subOrigin);
+                await treeRunner.RunAsync(treeGit, ["config", "user.name", "Axmol Hub Check"], subOrigin);
+                await treeRunner.RunAsync(treeGit, ["config", "user.email", "hub-check@example.invalid"], subOrigin);
+                await treeRunner.RunAsync(treeGit, ["add", "sub.h", ".gitignore"], subOrigin);
+                await treeRunner.RunAsync(treeGit, ["commit", "-m", "chore: sub baseline"], subOrigin);
+
+                await treeRunner.RunAsync(treeGit, ["init", "-b", "main"], treeRoot);
+                await treeRunner.RunAsync(treeGit, ["config", "user.name", "Axmol Hub Check"], treeRoot);
+                await treeRunner.RunAsync(treeGit, ["config", "user.email", "hub-check@example.invalid"], treeRoot);
+                File.WriteAllText(Path.Combine(treeRoot, ".git", "info", "exclude"), "local-excluded.txt\n");
+                await treeRunner.RunAsync(treeGit, ["add", ".gitignore", "README.md", ".env.example"], treeRoot);
+                await treeRunner.RunAsync(treeGit, ["commit", "-m", "chore: tree baseline"], treeRoot);
+                await treeRunner.RunAsync(treeGit, ["-c", "protocol.file.allow=always", "submodule", "add", subOrigin, "ext/sub"], treeRoot);
+                File.WriteAllText(Path.Combine(treeRoot, "ext", "sub", "ignored-in-sub.txt"), "skip\n");
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                var outsideFile = Path.Combine(folder, "outside-tree.txt");
+                File.WriteAllText(outsideFile, "outside\n");
+                File.CreateSymbolicLink(Path.Combine(treeRoot, "link.txt"), outsideFile);
+            }
+
+            var rules = new WorkspaceIgnoreRules(treeScope, treeRoot);
+            var rootListing = WorkspaceDirectoryReader.Read(treeScope, treeRoot, isIgnored: rules.ForDirectory(treeRoot));
+            Require(rootListing.Error is null, "root listing failed: " + rootListing.Error);
+            var byName = rootListing.Entries.ToDictionary(entry => entry.Name, StringComparer.Ordinal);
+            Require(!byName.ContainsKey(".git") && !byName.ContainsKey("link.txt"), "protected .git or symlink leaked into directory listing");
+            Require(byName["tmp"] is { IsDirectory: true, IsIgnored: true }, "ignored tmp directory missing or not dimmed");
+            Require(byName[".env"] is { IsDirectory: false, IsIgnored: true }
+                && byName[".env.local"] is { IsDirectory: false, IsIgnored: true }
+                && byName[".env.example"] is { IsDirectory: false, IsIgnored: false }
+                && byName["src"] is { IsDirectory: true, IsIgnored: false }
+                && byName["README.md"] is { IsDirectory: false, IsIgnored: false },
+                "shallow ignore dimming mismatched .gitignore rules");
+            if (hasGit)
+                Require(byName["local-excluded.txt"] is { IsDirectory: false, IsIgnored: true }, ".git/info/exclude rule not dimmed");
+
+            var tmpListing = WorkspaceDirectoryReader.Read(treeScope, Path.Combine(treeRoot, "tmp"),
+                isIgnored: rules.ForDirectory(Path.Combine(treeRoot, "tmp")));
+            Require(tmpListing.Entries.SingleOrDefault(e => e.Name == "scratch.txt") is { IsIgnored: true },
+                "entries inside an ignored folder were not dimmed");
+
+            var catalog = await WorkspaceFileCatalog.CreateAsync(treeScope, treeRoot);
+            Require(catalog.Error is null, "catalog failed: " + catalog.Error);
+            var indexed = (await catalog.FilesAsync(CancellationToken.None))
+                .Select(entry => Path.GetRelativePath(treeRoot, entry.Path).Replace('\\', '/'))
+                .ToHashSet(StringComparer.Ordinal);
+            Require(indexed.Contains("README.md") && indexed.Contains("src/main.cpp") && indexed.Contains(".env.example")
+                && !indexed.Contains("tmp/scratch.txt") && !indexed.Contains(".env") && !indexed.Contains(".env.local")
+                && !indexed.Contains("link.txt"),
+                "search catalog leaked ignored/linked files or missed visible files: " + string.Join(", ", indexed));
+            if (hasGit)
+            {
+                Require(!indexed.Contains("local-excluded.txt"), "search catalog leaked .git/info/exclude file");
+                Require(indexed.Contains("ext/sub/sub.h") && !indexed.Contains("ext/sub/ignored-in-sub.txt"),
+                    "search catalog did not index submodule with its own ignore rules: " + string.Join(", ", indexed));
+            }
+
+            // Verify non-Git fallback search pruning outside the host repository's own .git tree.
+            var plainRoot = Path.Combine(Path.GetTempPath(), $"hub-plain-tree-{Guid.NewGuid():N}");
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(plainRoot, "build"));
+                Directory.CreateDirectory(Path.Combine(plainRoot, "src"));
+                File.WriteAllText(Path.Combine(plainRoot, ".gitignore"), "build/\n*.log\n");
+                File.WriteAllText(Path.Combine(plainRoot, "build", "app.bin"), "bin\n");
+                File.WriteAllText(Path.Combine(plainRoot, "debug.log"), "log\n");
+                File.WriteAllText(Path.Combine(plainRoot, "src", "app.cs"), "// app\n");
+                var plainScope = new WorkspaceToolScope(plainRoot, guards, guards.DataRoot, "plain-tree-check", [], null, null);
+                var plainCatalog = await WorkspaceFileCatalog.CreateAsync(plainScope, plainRoot);
+                var plainIndexed = (await plainCatalog.FilesAsync(CancellationToken.None))
+                    .Select(entry => Path.GetRelativePath(plainRoot, entry.Path).Replace('\\', '/'))
+                    .ToHashSet(StringComparer.Ordinal);
+                Require(plainIndexed.Contains("src/app.cs") && !plainIndexed.Contains("build/app.bin")
+                    && !plainIndexed.Contains("debug.log"),
+                    "non-Git search fallback leaked ignored files: " + string.Join(", ", plainIndexed));
+            }
+            finally
+            {
+                if (Directory.Exists(plainRoot)) Directory.Delete(plainRoot, recursive: true);
+            }
+        });
         Console.WriteLine($"RESULT: {passed}/{total} code workspace checks passed");
         if (passed != total) Environment.ExitCode = 1;
     }
