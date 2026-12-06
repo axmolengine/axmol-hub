@@ -1271,6 +1271,7 @@
   "WorkspaceArchivedFeedbackFormat": "Archived {1} sessions in “{0}”; view or restore them in Settings → Archived sessions",
   "ArchiveWorkspace": "Archive workspace",
   "ArchiveWorkspaceConfirmFormat": "Archive “{0}” and its {1} sessions? They fold out of the list; nothing is deleted.",
+  "WorkspacePathCopied": "The workspace path is on the clipboard.",
   "EditWorkspacePath": "Edit path…",
   "EditWorkspacePathTitle": "New path for this workspace",
   "WorkspaceActions": "Workspace actions",

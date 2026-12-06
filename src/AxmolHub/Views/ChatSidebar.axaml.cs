@@ -69,7 +69,7 @@ public partial class ChatSidebar : UserControl
     internal Action? WorkspaceProjectsRequested { get; set; }
 
     /// <summary>
-    /// Where a text copy lands, when a check wants it. <see cref="CopyConversationIdAsync"/> writes the real clipboard
+    /// Where a text copy lands, when a check wants it. <see cref="CopySidebarTextAsync"/> writes the real clipboard
     /// unless this is set, so the suite can drive the menu item's own click handler — which is the only way to catch a
     /// row menu built in a loop that handed every row the same id — without throwing away what the person last copied.
     /// </summary>
@@ -598,7 +598,7 @@ public partial class ChatSidebar : UserControl
 
     /// <summary>
     /// What a group's ⋯ offers. Only a named workspace directory has management actions of its own: reveal in file
-    /// manager, repair a moved path, and archive or remove.
+    /// manager, copy or repair its path, and archive or remove.
     ///
     /// <para>Archive and remove are mutually exclusive: archiving a workspace with no sessions would confirm
     /// zero conversations, while removing one with active sessions would immediately regenerate the group from
@@ -610,6 +610,14 @@ public partial class ChatSidebar : UserControl
         if (bucket.WorkspaceRoot is not { Length: > 0 } root) return items;
 
         items.Add(FileRevealMenu.Create(GetOwner, () => root, directory: true, beforeReveal: CloseSidebarMenu));
+
+        var copy = new MenuItem { Header = HubStrings.Get("WorkspaceCopyPath") };
+        copy.Click += (_, _) =>
+        {
+            CloseSidebarMenu();
+            _ = CopySidebarTextAsync(root, "WorkspacePathCopied");
+        };
+        items.Add(copy);
 
         var edit = new MenuItem { Header = HubStrings.Get("EditWorkspacePath") };
         edit.Click += async (_, _) =>
@@ -883,16 +891,16 @@ public partial class ChatSidebar : UserControl
         menu.Items.Add(pinItem);
 
         var copyIdItem = new MenuItem { Header = HubStrings.Get("CopyConversationId") };
-        copyIdItem.Click += (_, _) => _ = CopyConversationTextAsync(summary.Id, "ConversationIdCopied");
+        copyIdItem.Click += (_, _) => _ = CopySidebarTextAsync(summary.Id, "ConversationIdCopied");
         menu.Items.Add(copyIdItem);
 
         var copyDeepLinkItem = new MenuItem { Header = HubStrings.Get("CopyConversationDeepLink") };
-        copyDeepLinkItem.Click += (_, _) => _ = CopyConversationTextAsync(
+        copyDeepLinkItem.Click += (_, _) => _ = CopySidebarTextAsync(
             $"axmolhub://sessions/{Uri.EscapeDataString(summary.Id)}", "ConversationDeepLinkCopied");
         menu.Items.Add(copyDeepLinkItem);
 
         var copyFilePathItem = new MenuItem { Header = HubStrings.Get("CopyConversationFilePath") };
-        copyFilePathItem.Click += (_, _) => _ = CopyConversationTextAsync(
+        copyFilePathItem.Click += (_, _) => _ = CopySidebarTextAsync(
             _chat.SessionFilePath(summary.Id), "ConversationFilePathCopied");
         menu.Items.Add(copyFilePathItem);
 
@@ -922,7 +930,7 @@ public partial class ChatSidebar : UserControl
     }
 
     /// <summary>Copies one row-specific value and reports success without interrupting the person who copied it.</summary>
-    private async System.Threading.Tasks.Task CopyConversationTextAsync(string text, string copiedMessageKey)
+    private async System.Threading.Tasks.Task CopySidebarTextAsync(string text, string copiedMessageKey)
     {
         try
         {

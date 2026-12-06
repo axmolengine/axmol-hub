@@ -1271,6 +1271,7 @@
   "WorkspaceArchivedFeedbackFormat": "已归档「{0}」的 {1} 个会话，可在「设置 → 已归档会话」中查看或恢复",
   "ArchiveWorkspace": "归档工作区",
   "ArchiveWorkspaceConfirmFormat": "归档「{0}」和它的 {1} 个对话？它们会从列表里收起，记录一条都不删。",
+  "WorkspacePathCopied": "工作区路径已复制到剪贴板。",
   "EditWorkspacePath": "编辑路径…",
   "EditWorkspacePathTitle": "这个工作区的新路径",
   "WorkspaceActions": "工作区操作",

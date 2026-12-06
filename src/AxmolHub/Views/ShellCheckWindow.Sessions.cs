@@ -501,11 +501,12 @@ internal sealed class ShellSessionsChecks
         // every row, and counting one too many or too few is a false pass.
         // Eight rows: the missing directory's ＋ was refused and added no draft or row. Drafts belonging to
         // existing directories stay off the list until their first message; their workspace headers remain.
-        // Three group items: reveal the directory, edit its path, and archive its sessions.
+        // Four group items: reveal the directory, copy or edit its path, and archive its sessions.
         var workspaceMenuTitles = sidebar.GroupMenuTitlesForCheck(keyA);
         Check(sidebar.SessionMenuCount == sidebar.SessionRowCountForCheck
               && sidebar.SessionRowCountForCheck == 8
-              && workspaceMenuTitles.Length == 3
+              && workspaceMenuTitles.Length == 4
+              && workspaceMenuTitles.Contains(HubStrings.Get("WorkspaceCopyPath"))
               && sidebar.GroupPlaceholderForCheck(keyMoved).Length == 0,
             "分组上的 ＋ 不计入会话行的操作菜单数，也不算成分组的菜单项；有会话的分组不带占位行（实际菜单 "
             + sidebar.SessionMenuCount + " / 行 " + sidebar.SessionRowCountForCheck
