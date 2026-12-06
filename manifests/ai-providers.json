@@ -9,7 +9,7 @@
       "descriptionZh": "OrcaRouter 是一个 OpenAI 兼容的路由服务，用一个端点、一把密钥调用上游多家模型。可用 OrcaRouter 账号登录，也可粘贴已有密钥。首次安装时默认写入。",
       "baseUrl": "https://api.orcarouter.ai/v1",
       "defaultEnabledModels": ["orcarouter/auto", "deepseek/deepseek-v4-flash-free"],
-      "maxContextTokens": 256000,
+      "maxContextTokens": 500000,
       "affiliate": true,
       "referralUrl": "https://www.orcarouter.ai/ref/ref_e3b6a1445aa97ab3c359",
       "authMethods": ["apiKey", "oauth"],
@@ -41,6 +41,7 @@
       "baseUrl": "https://api.anthropic.com/v1",
       "protocol": "messages",
       "capabilitySource": "anthropic-models",
+      "maxContextTokens": 500000,
       "authMethods": ["apiKey"],
       "keyValidation": { "type": "httpGetModels", "path": "/models" },
       "extraHeaders": {
@@ -53,6 +54,7 @@
       "description": "OpenRouter provides one OpenAI-compatible API for models from many providers. Sign in with your OpenRouter account, or paste an existing API key; Hub fetches the available models after you authenticate.",
       "descriptionZh": "OpenRouter 通过一个 OpenAI 兼容接口调用多家服务商的模型。可用 OpenRouter 账号登录，也可粘贴已有 API 密钥；鉴权后 Hub 会拉取可用模型列表。",
       "baseUrl": "https://openrouter.ai/api/v1",
+      "maxContextTokens": 500000,
       "authMethods": ["oauth", "apiKey"],
       "oauth": {
         "flow": "openrouterPkce",
@@ -74,7 +76,7 @@
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
       "apiKeyUrl": "https://aistudio.google.com/apikey",
       "defaultEnabledModels": ["gemini-4-neon", "gemini-4-carbon"],
-      "maxContextTokens": 1048576,
+      "maxContextTokens": 500000,
       "reasoningModels": {
         "gemini-4-neon": {
           "efforts": ["low", "medium", "high", "xhigh"],
@@ -98,7 +100,7 @@
       "descriptionZh": "通过官方开放的 Agent Client Protocol (ACP) 接入本机 Antigravity CLI（agy）。复用你本机 agy 的 Google 登录与订阅额度（含 Google AI Pro / Ultra），Hub 不接触或保存任何 Google 凭据。",
       "baseUrl": "",
       "defaultEnabledModels": ["gemini-4-neon", "gemini-4-carbon"],
-      "maxContextTokens": 1048576,
+      "maxContextTokens": 500000,
       "reasoningModels": {
         "gemini-4-neon": {
           "efforts": ["low", "medium", "high", "xhigh"],
@@ -153,7 +155,7 @@
       "descriptionZh": "小米 MiMo 的 OpenAI 兼容接口（按量付费，api.xiaomimimo.com）。在 MiMo 开放平台创建 sk- 开头的密钥，鉴权后从接口拉取可用模型列表。",
       "baseUrl": "https://api.xiaomimimo.com/v1",
       "defaultEnabledModels": ["mimo-v2.6-pro", "mimo-v2.6-flash"],
-      "maxContextTokens": 1048576,
+      "maxContextTokens": 500000,
       "authMethods": ["apiKey"],
       "keyValidation": { "type": "httpGetModels", "path": "/models" }
     },
@@ -164,7 +166,7 @@
       "descriptionZh": "小米 MiMo 套餐版（中国集群，token-plan-cn.xiaomimimo.com）：面向 AI 编程工具的固定订阅套餐，使用套餐页面 tp- 开头的密钥；按量付费的 sk- 密钥请使用普通 Xiaomi MiMo 预设。",
       "baseUrl": "https://token-plan-cn.xiaomimimo.com/v1",
       "defaultEnabledModels": ["mimo-v2.6-pro", "mimo-v2.6-flash"],
-      "maxContextTokens": 1048576,
+      "maxContextTokens": 500000,
       "authMethods": ["apiKey"],
       "keyValidation": { "type": "httpGetModels", "path": "/models" }
     },
@@ -176,8 +178,8 @@
       "baseUrl": "https://api.githubcopilot.com",
       "defaultEnabledModels": ["gpt-6-luna"],
       "_defaultEnabledModelsNote": "Enabled only if the account's catalog reports it, which is the whole point of naming GitHub's own chat default instead of a list: the picker set differs by plan, and a name the endpoint does not report is skipped rather than offered. Without any default the first sign-in would land on an empty model list.",
-      "maxContextTokens": 256000,
-      "_maxContextTokensNote": "This is the window of GitHub's own chat default (gpt-5-mini) and it is only a floor: the catalog this preset reads publishes max_context_window_tokens per model — kimi-k3 and gpt-5.4 report 1,048,576 and 1,050,000 — and a per-model number outranks a provider-level one in ContextBudget. Declaring it anyway is what keeps an offline first run from silently trimming every tool result to the 8192 fallback.",
+      "maxContextTokens": 500000,
+      "_maxContextTokensNote": "Used only when the model's window is unknown. The catalog's per-model max_context_window_tokens takes precedence whether it is higher or lower.",
       "capabilitySource": "github-copilot-models",
       "requestSemantics": "copilot",
       "extraHeaders": {
@@ -208,7 +210,7 @@
       "authMethods": ["none"],
       "capabilitySource": "ollama-models",
       "maxContextTokens": 256000,
-      "_maxContextTokensNote": "The number above is the last resort and nothing else: it stands only when the server cannot be asked at all, and it is deliberately the hosted fallback rather than an honest-looking 4096 because a guess that is too small would compact a conversation that fits. What a model actually gets is decided by the capability source named above, in this order: /api/ps reports the context_length of the model that is loaded right now; /api/show reports the Modelfile's num_ctx and the trained maximum; and when the server pins nothing the source falls back to the 4096 Ollama documents as its own default — smaller than the trained maximum on purpose, because Ollama truncates an oversized prompt from the front in silence instead of refusing it, so the window it will really serve is the only number worth sizing a request against. The run itself asks /api/ps once more before the first request of a message is built, so a model loaded with a raised num_ctx or OLLAMA_CONTEXT_LENGTH is followed without waiting for a catalog refresh. The per-model override in the model catalog still outranks all of it, for a server Hub cannot reach."
+      "_maxContextTokensNote": "The number above is the last resort and nothing else: it stands only when the server cannot be asked at all, and it deliberately retains the previous 256000 fallback rather than assuming 4096 because a guess that is too small would compact a conversation that fits. What a model actually gets is decided by the capability source named above, in this order: /api/ps reports the context_length of the model that is loaded right now; /api/show reports the Modelfile's num_ctx and the trained maximum; and when the server pins nothing the source falls back to the 4096 Ollama documents as its own default — smaller than the trained maximum on purpose, because Ollama truncates an oversized prompt from the front in silence instead of refusing it, so the window it will really serve is the only number worth sizing a request against. The run itself asks /api/ps once more before the first request of a message is built, so a model loaded with a raised num_ctx or OLLAMA_CONTEXT_LENGTH is followed without waiting for a catalog refresh. The per-model override in the model catalog still outranks all of it, for a server Hub cannot reach."
     }
   ]
 }

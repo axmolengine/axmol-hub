@@ -201,10 +201,12 @@ internal sealed partial class ChatProviderCoordinator
                 provider.ServerTools = [.. builtIn.ServerTools ?? []];
                 provider.Protocol = builtIn.Protocol;
                 provider.DeclaredProtocols = builtIn.DeclaredProtocols;
-                // ??= and not = : a persisted number is now a deliberate human setting — except where nothing was
-                // ever stored, which is what made an install run every model against 8192 while its own gateway
-                // published 128000 for the preset and the saved row said null.
-                provider.MaxContextTokens ??= builtIn.MaxContextTokens;
+                // Older saves persisted the shipped window alongside user settings. Refresh those defaults
+                // without touching other saved values or per-model overrides.
+                if (provider.MaxContextTokens is null || (provider.Id, provider.MaxContextTokens) is
+                    ("orcarouter", 128_000 or 256_000) or ("github-copilot", 264_000 or 256_000) or
+                    ("google-gemini" or "antigravity-cli-acp" or "xiaomi" or "xiaomi-token-plan-cn", 1_048_576))
+                    provider.MaxContextTokens = builtIn.MaxContextTokens;
             }
 
             cachedModelLists.TryGetValue(provider.Id, out var modelCache);

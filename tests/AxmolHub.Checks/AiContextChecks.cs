@@ -244,7 +244,7 @@ internal static class AiContextChecks
         if (overridden.OutputReserve < ContextBudget.MinimumOutputReserveTokens || overridden.OutputReserve * 4 > overridden.Tokens)
             throw new Exception($"A 4096-token model was left with no room to answer (reserve {overridden.OutputReserve}).");
         var unknown = ContextBudget.For(resolverProvider, "never-described");
-        if (unknown.Tokens != ContextBudget.FallbackTokens || unknown.Source != CapabilitySource.Fallback || unknown.IsDeclared)
+        if (unknown.Tokens != 500_000 || unknown.Source != CapabilitySource.Fallback || unknown.IsDeclared)
             throw new Exception($"An undescribed model did not fall back honestly ({unknown.Tokens}, {unknown.Source}).");
         var providerDeclared = new ModelProvider
         {

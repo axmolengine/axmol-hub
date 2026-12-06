@@ -23,12 +23,12 @@ internal static class AcpChecks
         if (!preset.IsAcp || preset.EffectiveAcpCommand != "agy" || preset.RequiresCredential
             || !preset.Acp!.Args.SequenceEqual(["acp"])
             || string.IsNullOrWhiteSpace(preset.Acp.EffectiveInstallCommand)
-            || preset.MaxContextTokens != 1048576
+            || preset.MaxContextTokens != 500_000
             || !preset.ReasoningModels.TryGetValue("gemini-4-neon", out var neonReasoning)
             || !neonReasoning.Efforts.Contains(ChatReasoningEfforts.XHigh)
             || !preset.ReasoningModels.TryGetValue("gemini-4-hydrogen", out var hydrogenReasoning)
             || !hydrogenReasoning.Efforts.Contains(ChatReasoningEfforts.XHigh))
-            throw new Exception("antigravity-cli-acp preset did not assemble expected agy ACP, 1M context, and xhigh reasoning config.");
+            throw new Exception("antigravity-cli-acp preset did not assemble expected agy ACP, 500k default context, and xhigh reasoning config.");
         if (ChatClientFactory.PathOf(ModelProtocols.Acp) != "acp (stdio)")
             throw new Exception("Unexpected ACP wire path label.");
         var refused = false;

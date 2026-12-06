@@ -196,14 +196,15 @@ internal sealed class ShellProvidersChecks
             Check(fresh.Providers.Count == 1, "全新安装只预置一个 provider（实际 " + fresh.Providers.Count + " 个）");
             Check(fresh.Providers[0].Id == AiProviderManifest.DefaultProviderId(),
                 "预置的是清单声明的默认 provider（实际「" + fresh.Providers[0].Id + "」）");
-            // A second workspace over the same root must not re-seed or duplicate: the saved file is
-            // authoritative once it exists.
+            // A saved provider keeps its row but refreshes the previously shipped context default.
+            fresh.Providers[0].MaxContextTokens = 256_000;
             fresh.SaveProviders();
         }
 
         using (var again = new ChatWorkspace(freshRoot))
         {
-            Check(again.Providers.Count == 1, "已有 providers.json 时不再重新播种（实际 " + again.Providers.Count + " 个）");
+            Check(again.Providers is [{ MaxContextTokens: 500_000 }],
+                "已有 providers.json 时不再重新播种，但旧版默认窗口更新为 500k（实际 " + again.Providers.Count + " 个）");
         }
 
         // ── The preset catalog and the picker's search ──
@@ -1207,16 +1208,14 @@ internal sealed class ShellProvidersChecks
         // chain was the root cause of "every model runs at 8192": the file stored null, load never backfilled
         // the manifest value, and every `?? 8192` fell through to that 2023-era number.
         //
-        // The number below is the 2026-10-13 retune's, and it happens to equal the fallback — which is why the
-        // second cell also demands IsDeclared. A window that reads 256,000 because the preset said so and one
-        // that reads it because nobody said anything are the same integer and opposite facts.
+        // The preset equals the shared fallback. IsDeclared distinguishes the manifest value from a guess.
         var presetProvider = shell.Chat.Providers.FirstOrDefault(
             candidate => candidate.Id == "orcarouter");
-        Check(presetProvider?.MaxContextTokens == 256000,
+        Check(presetProvider?.MaxContextTokens == 500_000,
             "内置预设声明的窗口不再被存档里的 null 抹掉（实际 "
             + (presetProvider?.MaxContextTokens?.ToString(System.Globalization.CultureInfo.CurrentCulture) ?? "空") + "）");
         var presetWindow = ContextBudget.For(presetProvider, presetProvider?.Model);
-        Check(presetWindow.Tokens == 256000 && presetWindow.IsDeclared
+        Check(presetWindow.Tokens == 500_000 && presetWindow.IsDeclared
               && presetWindow.ConversationRoom < presetWindow.Tokens - ContextBudget.MinimumOutputReserveTokens,
             "默认网关按它自己声明的窗口计，并先留出回答的那一份（窗口 "
             + presetWindow.Tokens.ToString("N0", System.Globalization.CultureInfo.CurrentCulture)
