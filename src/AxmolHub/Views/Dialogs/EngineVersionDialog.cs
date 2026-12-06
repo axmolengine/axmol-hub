@@ -166,14 +166,16 @@ public sealed class EngineVersionDialog : Window
         // Footer bar: download source dropdown on the left, index status + refresh on the right.
         var caret = new Avalonia.Controls.Shapes.Path
         {
+            // Hub.Icon.Caret's geometry is ~2:1 (11x5.4). Matching its aspect ratio prevents
+            // Stretch.Uniform from pinning the chevron to the top of a square box.
             Width = 10,
-            Height = 10,
+            Height = 5,
             Stretch = Stretch.Uniform,
             StrokeThickness = 1.6,
             StrokeLineCap = PenLineCap.Round,
             StrokeJoin = PenLineJoin.Round,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(2, 0, 0, 0),
+            Margin = new Thickness(2, 1, 0, 0),
         };
         if (Application.Current?.TryFindResource("Hub.Icon.Caret", null, out var caretRes) == true && caretRes is Geometry caretGeo)
             caret.Data = caretGeo;
