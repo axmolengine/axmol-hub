@@ -180,7 +180,7 @@ async Task<int> RunAsync(string[] arguments, string verb, bool asJson, Cancellat
         var hub = store.Load();
         var installEngine = hub.Engines.FirstOrDefault(candidate => candidate.Path == hub.DefaultEnginePath) ?? hub.Engines.FirstOrDefault()
             ?? throw new InvalidOperationException("Import an Axmol engine first (its setup.ps1 prepares the toolchain).");
-        var platformArg = arguments.Length > 2 ? arguments[2] : null;
+        var platformArg = arguments.Length > 2 && !string.IsNullOrWhiteSpace(arguments[2]) ? arguments[2] : null;
         var outcome = await new EngineSetupService(commandLine, store.Root).RunAsync(installEngine, new SetupOptions(platformArg), stop.Token);
         if (!asJson)
         {

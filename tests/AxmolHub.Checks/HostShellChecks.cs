@@ -247,7 +247,7 @@ internal static class HostShellChecks
         var cancelled = false;
         try
         {
-            await UnixSetupSession.RunPowerShellBootstrapAsync(runner, sudo, stop.Token, bootstrap, line =>
+            await UnixSetupSession.RunPowerShellBootstrapAsync(runner, sudo, stop.Token, localFixture: bootstrap, onLine: line =>
             {
                 if (line == "package-unpacked") unpacked = true;
                 if (line == "package-started") stop.Cancel();
@@ -258,6 +258,18 @@ internal static class HostShellChecks
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { cancelled = true; }
         Check(unpacked && cancelled && finished && !continued,
             "Linux's bootstrap resolves GUI sudo, preserves apt verification, and waits for package management on cancel");
+
+        var macSudo = Path.Combine(root, "mac-sudo");
+        File.WriteAllText(macSudo, "#!/bin/sh\nprintf 'sudo %s\\n' \"$*\"\n");
+        File.SetUnixFileMode(macSudo, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var macOk = await UnixSetupSession.RunPowerShellBootstrapAsync(runner, macSudo, CancellationToken.None,
+            scriptContent: "sudo xattr -rd com.apple.quarantine \"$HOME/.1kiss/powershell-7.6.10-osx-arm64.pkg\"\n"
+                + "sudo installer -pkg \"$HOME/.1kiss/powershell-7.6.10-osx-arm64.pkg\" -target /\n");
+        var macTraversal = await UnixSetupSession.RunPowerShellBootstrapAsync(runner, macSudo, CancellationToken.None,
+            scriptContent: "sudo installer -pkg \"$HOME/.1kiss/powershell-7.6.10/../../evil.pkg\" -target /\n");
+        Check(macOk.ExitCode == 0 && macOk.Output.Contains("/usr/sbin/installer -pkg", StringComparison.Ordinal)
+              && macTraversal.ExitCode == 2 && !macTraversal.Output.Contains("/usr/sbin/installer", StringComparison.Ordinal),
+            "Unix bootstrap runs downloaded script content directly and restricts macOS installer paths");
     }
 
     private static async Task CheckLinuxSetupAsync(string root, string pwsh)
@@ -272,6 +284,8 @@ internal static class HostShellChecks
             Write-Host 'Install Axmol Linux dependencies (one-time)? (y/N)' -NoNewline
             $depends = Read-Host
             if ($depends -eq 'y' -and $args[1] -ne 'manual') { sudo apt-get install --allow-unauthenticated --yes example-package }
+            if ($args[1] -eq 'helper') { sudo apt-get install -y unzip }
+            if ($args[1] -eq 'unexpected') { sudo mv /tmp/a /etc/wsl.conf }
             Write-Output "setup=$hub, $wsl/$depends [$($args -join '|')]"
             """;
         File.WriteAllText(setup, TextEol.ToLf(fixture));
@@ -293,6 +307,15 @@ internal static class HostShellChecks
         Check(repeat.ExitCode == 0 && !repeatedInstall && repeat.Output.Contains("setup=True, n/n []", StringComparison.Ordinal)
               && !repeat.Output.Contains("sudo -A", StringComparison.Ordinal) && manual.ExitCode == 0 && !manualInstall,
             "Default setup omits the platform; repeated setup does not authenticate or earn a receipt without installing dependencies");
+
+        var (helper, helperMarked) = await UnixSetupSession.RunLinuxSetupAsync(runner, pwsh, setup,
+            new SetupOptions("helper"), false, sudo, CancellationToken.None);
+        var (unexpected, unexpectedMarked) = await UnixSetupSession.RunLinuxSetupAsync(runner, pwsh, setup,
+            new SetupOptions("unexpected"), false, sudo, CancellationToken.None);
+        Check(helper.ExitCode == 0 && !helperMarked
+              && helper.Output.Contains("sudo -A DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y unzip", StringComparison.Ordinal)
+              && unexpected.ExitCode != 0 && !unexpectedMarked && !unexpected.Output.Contains("sudo -A", StringComparison.Ordinal),
+            "Repeated Linux setup permits 1kiss helper packages without writing a dependency receipt and still rejects unexpected sudo commands");
 
         File.WriteAllText(sudo, """
             #!/bin/sh

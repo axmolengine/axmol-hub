@@ -113,7 +113,7 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
     public static bool WingetOnPath() => OperatingSystem.IsWindows() && CommandShells.Resolve("winget") is not null;
 
     public async Task<HostShellInstallResult> InstallAsync(IProgress<DownloadProgress>? progress = null,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default, Action<string>? onLine = null)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -126,7 +126,7 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
             return await GitHubMsiAsync(progress, cancellation);
         }
 
-        return await UnixGuiScriptAsync(cancellation);
+        return await UnixGuiScriptAsync(onLine, cancellation);
     }
 
     /// <summary>The sentence next to the button: which road, and what it will cost.</summary>
@@ -338,11 +338,22 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
         return target;
     }
 
-    private async Task<HostShellInstallResult> UnixGuiScriptAsync(CancellationToken cancellation)
+    private async Task<HostShellInstallResult> UnixGuiScriptAsync(Action<string>? onLine, CancellationToken cancellation)
     {
+        runner.Write("Downloading the PowerShell bootstrap: " + BootstrapUrl);
+        var downloaded = await FetchBytesAsync(http, BootstrapUrl, cancellation).ConfigureAwait(false);
+        cancellation.ThrowIfCancellationRequested();
+        if (downloaded.Bytes is null)
+        {
+            var reason = string.Join(" ", downloaded.Problems);
+            var message = reason.Length > 0 ? $"Could not download {BootstrapUrl}: {reason}" : $"Could not download {BootstrapUrl}.";
+            return new(HostShellInstallOutcome.Failed, HostShellMethod.UnixGuiScript, message, 1);
+        }
+
         runner.Write("Running the PowerShell bootstrap with GUI sudo: " + BootstrapUrl);
         var result = await UnixSetupSession.RunPowerShellBootstrapAsync(runner,
-            UnixSetupSession.ResolveSystemTool("sudo"), cancellation).ConfigureAwait(false);
+            UnixSetupSession.ResolveSystemTool("sudo"), cancellation,
+            scriptContent: Decode(downloaded.Bytes), onLine: onLine).ConfigureAwait(false);
         await HostEnvironment.RefreshAsync(cancellation).ConfigureAwait(false);
         var status = await HostPowerShell.ProbeVersionAsync(runner, HostPowerShell.Probe(), cancellation).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();

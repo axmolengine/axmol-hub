@@ -2103,14 +2103,19 @@ public sealed partial class HubWorkspace : IDisposable
         Log.Write(status.Describe());
     }
 
-    internal async Task<bool> IsHostShellMissingAsync()
+    internal async Task<bool> NeedsHostShellInstallAsync()
     {
-        if (HostPowerShell.Probe().State != HostShellState.Missing) return false;
         await HostEnvironment.EnsureAsync();
         var status = HostPowerShell.Probe();
-        if (status.State != HostShellState.Missing) return false;
-        SetHostShell(status);
-        return true;
+        if (status.State == HostShellState.Unknown)
+        {
+            if (HostShell.Executable == status.Executable && HostShell.State is HostShellState.Ready or HostShellState.TooOld)
+                status = HostShell;
+            else
+                status = await HostPowerShell.ProbeVersionAsync(_runner, status);
+        }
+        if (status != HostShell) SetHostShell(status);
+        return status.State is HostShellState.Missing or HostShellState.TooOld;
     }
 
     private async Task RefreshHostShellAsync(CancellationToken token)
@@ -2125,10 +2130,10 @@ public sealed partial class HubWorkspace : IDisposable
     {
         var plan = HostShellPlan;
         var ready = false;
-        async Task InstallAsync(CancellationToken token, IProgress<DownloadProgress> progress)
+        async Task InstallAsync(CancellationToken token, IProgress<DownloadProgress> progress, Action<string>? onLine = null)
         {
             Log.Write($"Installing the host PowerShell; planned road: {plan}.");
-            var result = await _hostShellInstaller.InstallAsync(progress, token);
+            var result = await _hostShellInstaller.InstallAsync(progress, token, onLine);
             Log.Write($"{result.Method}: {result.Detail}");
             if (result.VerifiedStatus is { } verified) SetHostShell(verified);
             else await RefreshHostShellAsync(token);
@@ -2146,7 +2151,7 @@ public sealed partial class HubWorkspace : IDisposable
                 break;
             case HostShellMethod.UnixGuiScript:
                 await RunTaskAsync("hostshell:unix", "TaskHostShell", null,
-                    (_, token) => InstallAsync(token, DownloadProgress()), retryable: false);
+                    (item, token) => InstallAsync(token, DownloadProgress(), OwnLines(item)), retryable: false);
                 break;
             default:
                 await ExecuteAsync("Install PowerShell 7", token => InstallAsync(token, DownloadProgress()));

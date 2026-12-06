@@ -42,22 +42,37 @@ internal sealed class UnixSetupSession : IDisposable
             argument => System.Text.Json.JsonSerializer.Serialize(argument)))), TextEol.ToLf(workingDirectory));
         var process = await runner.RunAsync(shell, arguments, workingDirectory, cancellation: cancellation,
             overrides: environment, onLine: onLine, standardInput: firstRun ? "y\n" : "n\n",
-            deferStop: () => session.RequestStop(runner)).ConfigureAwait(false);
+            deferStop: () => session.RequestStop(runner, onLine)).ConfigureAwait(false);
         return (process, File.Exists(session.InstalledPath));
     }
 
     internal static async Task<ProcessResult> RunPowerShellBootstrapAsync(ProcessRunner runner,
-        string? sudo, CancellationToken cancellation, string? localFixture = null, Action<string>? onLine = null)
+        string? sudo, CancellationToken cancellation, string? localFixture = null, string? scriptContent = null,
+        Action<string>? onLine = null)
     {
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
         cancellation.ThrowIfCancellationRequested();
         using var session = new UnixSetupSession();
+        string bootstrapPath;
+        if (localFixture is { Length: > 0 })
+        {
+            bootstrapPath = localFixture;
+        }
+        else if (scriptContent is not null)
+        {
+            bootstrapPath = Path.Combine(session._directory, "pwshi.sh");
+            await File.WriteAllTextAsync(bootstrapPath, TextEol.ToLf(scriptContent), new UTF8Encoding(false), cancellation).ConfigureAwait(false);
+        }
+        else
+        {
+            throw new ArgumentException("Either localFixture or scriptContent is required.");
+        }
+
         var passwordCommand = OperatingSystem.IsMacOS() ? MacOsPasswordCommand : LinuxPasswordCommand();
         var environment = await session.PrepareAskpassAsync(sudo, passwordCommand, cancellation).ConfigureAwait(false);
-        return await runner.RunAsync("/bin/bash", ["-p", "-c", BootstrapCommand, "axmolhub-pwsh",
-                localFixture ?? "", HostPowerShellInstaller.BootstrapUrl, Path.Combine(session._directory, "pwshi.sh")],
+        return await runner.RunAsync("/bin/bash", ["-p", "-c", BootstrapCommand, "axmolhub-pwsh", bootstrapPath],
             session._directory, cancellation: cancellation, overrides: environment, onLine: onLine,
-            deferStop: () => session.RequestStop(runner)).ConfigureAwait(false);
+            deferStop: () => session.RequestStop(runner, onLine)).ConfigureAwait(false);
     }
 
     private async Task<Dictionary<string, string>> PrepareAskpassAsync(string? sudo, string passwordCommand, CancellationToken cancellation)
@@ -109,8 +124,20 @@ internal sealed class UnixSetupSession : IDisposable
         export PATH
         sudo() {
             case "$1:$2:$#" in
-                xattr:-rd:4) set -- /usr/bin/xattr "$2" "$3" "$4" ;;
-                installer:-pkg:5) set -- /usr/sbin/installer "$2" "$3" "$4" "$5" ;;
+                xattr:-rd:4)
+                    case "$3:$4" in
+                        com.apple.quarantine:"$HOME"/.1kiss/powershell-*.pkg)
+                            case "${4#"$HOME"/.1kiss/}" in */*) exit 2 ;; esac
+                            set -- /usr/bin/xattr "$2" "$3" "$4" ;;
+                        *) exit 2 ;;
+                    esac ;;
+                installer:-pkg:5)
+                    case "$3:$4:$5" in
+                        "$HOME"/.1kiss/powershell-*.pkg:-target:/)
+                            case "${3#"$HOME"/.1kiss/}" in */*) exit 2 ;; esac
+                            set -- /usr/sbin/installer "$2" "$3" "$4" "$5" ;;
+                        *) exit 2 ;;
+                    esac ;;
                 apt-get:update:2) set -- /usr/bin/apt-get update ;;
                 apt-get:install:4)
                     [ "$3:$4" = '-y:curl' ] || exit 2
@@ -118,9 +145,11 @@ internal sealed class UnixSetupSession : IDisposable
                 dpkg:-i:3)
                     case "$3" in
                         "$HOME"/.1kiss/powershell_*.deb)
+                            case "${3#"$HOME"/.1kiss/}" in */*) exit 2 ;; esac
                             # Let the following apt fix-broken step resolve dependencies and configure PowerShell.
                             set -- DEBIAN_FRONTEND=noninteractive /usr/bin/dpkg --unpack "$3" ;;
                         "$HOME"/.1kiss/libicu*.deb)
+                            case "${3#"$HOME"/.1kiss/}" in */*) exit 2 ;; esac
                             set -- DEBIAN_FRONTEND=noninteractive /usr/bin/dpkg --force-confdef --force-confold -i "$3" ;;
                         *) exit 2 ;;
                     esac ;;
@@ -151,25 +180,24 @@ internal sealed class UnixSetupSession : IDisposable
             [ "$status" -eq 0 ] || exit "$status"
         }
         bootstrap=$1
-        if [ -z "$bootstrap" ]; then
-            bootstrap=$3
-            /usr/bin/curl --disable --proto '=https' --proto-redir '=https' -fsSL "$2" -o "$bootstrap" || exit $?
-        fi
         set --
         . "$bootstrap"
         """;
 
     // The child publishes the active flag before checking our stop flag. Either it sees the stop
     // request and never launches sudo, or we see sudo is active and wait for it to return.
-    private bool RequestStop(ProcessRunner runner)
+    private bool RequestStop(ProcessRunner runner, Action<string>? onLine)
     {
         try { using var stop = File.Create(StopPath); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             runner.Write("Could not signal Unix setup to stop safely: " + ex.Message);
-            return true;
         }
-        return File.Exists(ActivePath);
+        if (!File.Exists(ActivePath)) return false;
+        const string message = "Waiting for sudo to return before stopping setup.";
+        runner.Write(message);
+        onLine?.Invoke(message);
+        return true;
     }
 
     private const string PowerShellPreamble = """
@@ -241,10 +269,14 @@ internal sealed class UnixSetupSession : IDisposable
 
         # Package installation is the only elevation handled here. In particular, answering no to a
         # mirror or WSL prompt cannot accidentally authorize a sudo command in those branches.
+        # 1k/1kiss.ps1 may still install small host helper packages (unzip, p7zip-full, nasm) on
+        # later runs after setup.ps1's one-time Linux dependency prompt has already been skipped.
         function sudo {
             $action = "$($args[0]) $($args[1])"
             $installs = $action -cin @('apt-get install', 'pacman -S', 'dnf install')
-            if (!$axHubState.Accepted -or (!$installs -and $action -cne 'apt-get update')) {
+            $helperInstall = ($args.Length -eq 4 -and $action -ceq 'apt-get install' -and $args[2] -ceq '-y' -and $args[3] -cin @('unzip', 'p7zip-full', 'nasm')) -or
+                ($args.Length -eq 5 -and $action -ceq 'pacman -S' -and $args[2] -ceq '--needed' -and $args[3] -ceq '--noconfirm' -and $args[4] -ceq 'unzip')
+            if (!$helperInstall -and (!$axHubState.Accepted -or (!$installs -and $action -cne 'apt-get update'))) {
                 throw 'Axmol Hub: unexpected privileged setup command. Run setup.ps1 -hub in a terminal to review it.'
             }
             $packageTool = "/usr/bin/$($args[0])"
@@ -256,7 +288,7 @@ internal sealed class UnixSetupSession : IDisposable
             } else {
                 Invoke-AxHubSudo $packageTool @packageArgs
             }
-            if ($installs) { [IO.File]::WriteAllText($env:AX_HUB_SETUP_INSTALLED, '') }
+            if ($installs -and !$helperInstall) { [IO.File]::WriteAllText($env:AX_HUB_SETUP_INSTALLED, '') }
         }
 
         if ($axHubFirst -and $axHubDependencyQuestions -eq 1) {

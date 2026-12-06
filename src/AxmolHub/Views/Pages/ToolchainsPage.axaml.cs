@@ -118,7 +118,7 @@ public partial class ToolchainsPage : UserControl
             return;
         }
 
-        if (engine is not null && await _workspace.IsHostShellMissingAsync())
+        if (engine is not null && await _workspace.NeedsHostShellInstallAsync())
         {
             if (_workspace.RefuseIfBusy() || _workspace.ToolchainEngine?.Path != engine.Path) return;
             if (OperatingSystem.IsWindows())

@@ -133,7 +133,7 @@ public sealed class EngineCommandLine(ProcessRunner runner)
         var prefix = new List<string> { "-NonInteractive" };
         if (OperatingSystem.IsWindows()) prefix.AddRange(["-ExecutionPolicy", "Bypass"]);
         var environment = new Dictionary<string, string> { ["AX_ROOT"] = engine.Path, ["AX_HUB_SETUP_PATH"] = setupScript };
-        var inspection = await runner.RunAsync(shell, prefix.Concat(["-Command", SetupScriptInspection]), engine.Path,
+        var inspection = await runner.RunAsync(shell, prefix.Concat(["-NoProfile", "-Command", SetupScriptInspection]), engine.Path,
             environment: null, cancellation, overrides: environment).ConfigureAwait(false);
         if (inspection.ExitCode != 0) return (inspection, false);
 

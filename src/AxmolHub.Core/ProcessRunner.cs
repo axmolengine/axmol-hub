@@ -382,11 +382,6 @@ public sealed class ProcessRunner(Action<string> log)
             async Task<bool> StopOrWaitAsync()
             {
                 if (deferStop?.Invoke() != true) return StopProcess(process);
-                // Unix setup has signalled its child to stop once the active sudo command returns.
-                // A normal user cannot safely kill a root process. Keep owning the task until it exits.
-                const string message = "Waiting for sudo to return before stopping setup.";
-                log(message);
-                onLine?.Invoke(message);
                 await process.WaitForExitAsync().ConfigureAwait(false);
                 return true;
             }
