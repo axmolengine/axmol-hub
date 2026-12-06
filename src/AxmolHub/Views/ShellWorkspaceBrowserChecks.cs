@@ -143,7 +143,6 @@ internal sealed partial class ShellDecisionsChecks
             view.CloseToolForCheck(quick.TabId);
             await WaitUntilAsync(() => quick.WebViewForCheck is null, maxTicks: 4000);
             released &= quick.DisposedForCheck && quick.WebViewForCheck is null;
-            shell.SelectWorkspaceDocument(Path.Combine(root, "src/main.cpp"));
             Console.WriteLine($"workspace browser: empty={empty}, multiple={multiple}, hidden={hidden}, retained={retained}, covered={covered}, drawer={drawer}, isolated={isolated}, local={local}, restricted={restricted}, assistant={assistant}, released={released}");
             return empty && multiple && hidden && retained && covered && drawer && isolated && local && restricted && assistant && released;
         }
