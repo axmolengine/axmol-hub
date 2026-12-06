@@ -13,6 +13,16 @@ public sealed record EngineListItem(EngineEntry Engine, bool IsDefault,
 
     public bool CanSetDefault => !IsDefault;
 
+    public string ChannelLabel => GetChannelLabel(Engine.Channel);
+
+    internal static string GetChannelLabel(string channel) => channel.ToLowerInvariant() switch
+    {
+        EngineReleases.LtsChannel => HubStrings.Get("EngineBadgeLts"),
+        EngineReleases.PreviewChannel => HubStrings.Get("EngineBadgePreview"),
+        "local" => HubStrings.Get("EngineChannelLocal"),
+        _ => channel,
+    };
+
     public string DisplayPath
     {
         get
@@ -114,7 +124,7 @@ public partial class InstallsPage : UserControl
             .Concat(state.Engines.Select(engine => engine.Channel)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(channel => channel, StringComparer.CurrentCultureIgnoreCase)
-                .Select(channel => new EngineFilterChoice(channel, channel)))
+                .Select(channel => new EngineFilterChoice(EngineListItem.GetChannelLabel(channel), channel)))
             .ToArray();
         ChannelFilter.SelectedItem = ChannelFilter.Items.Cast<EngineFilterChoice>()
             .FirstOrDefault(choice => choice.Value == previousChannel) ?? ChannelFilter.Items[0];
@@ -133,6 +143,7 @@ public partial class InstallsPage : UserControl
             .Where(engine => (needle.Length == 0
                     || engine.Version.Contains(needle, StringComparison.OrdinalIgnoreCase)
                     || engine.Channel.Contains(needle, StringComparison.OrdinalIgnoreCase)
+                    || EngineListItem.GetChannelLabel(engine.Channel).Contains(needle, StringComparison.OrdinalIgnoreCase)
                     || engine.Path.Contains(needle, StringComparison.OrdinalIgnoreCase))
                 && (channel.Length == 0 || engine.Channel.Equals(channel, StringComparison.OrdinalIgnoreCase)))
             .Select(engine =>

@@ -12,8 +12,8 @@ using AxmolHub.Core;
 namespace AxmolHub;
 
 /// <summary>
-/// The engine install picker: tabbed by Official releases / Pre-releases / Archive, grouped by major
-/// version, with per-row release notes and one-click install.
+/// The engine install picker: tabbed by Official releases / Pre-releases / Archive, with major-version
+/// groups on the Pre-releases and Archive tabs, per-row release notes, and one-click install.
 ///
 /// The list comes from <see cref="EngineReleases"/>: the remote index pulled at startup or refreshed
 /// here, or the built-in manifest when fetching fails. Versions aren't enumerated in code — where
@@ -428,7 +428,14 @@ public sealed class EngineVersionDialog : Window
             return;
         }
 
-        var recommendedVersion = _partitions.Stable.FirstOrDefault()?.Version;
+        if (_activeTab == ReleaseTab.Stable)
+        {
+            var recommendedVersion = releases[0].Version;
+            foreach (var release in releases)
+                _listHost.Children.Add(BuildReleaseCard(release, !release.Installed && release.Version == recommendedVersion));
+            return;
+        }
+
         var groups = releases
             .GroupBy(release => release.Major)
             .OrderByDescending(group => group.Key);
@@ -445,12 +452,7 @@ public sealed class EngineVersionDialog : Window
             });
 
             foreach (var release in group)
-            {
-                var isRecommended = _activeTab == ReleaseTab.Stable
-                    && !release.Installed
-                    && release.Version == recommendedVersion;
-                section.Children.Add(BuildReleaseCard(release, isRecommended));
-            }
+                section.Children.Add(BuildReleaseCard(release, isRecommended: false));
 
             _listHost.Children.Add(section);
         }

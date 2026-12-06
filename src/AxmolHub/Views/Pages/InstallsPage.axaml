@@ -54,7 +54,7 @@
       </Border>
       <Button Grid.Column="2" x:Name="ImportButton" Content="{DynamicResource ImportEngine}"
               Classes="quiet more" Margin="0,0,8,0" VerticalAlignment="Center" />
-      <Button Grid.Column="3" x:Name="InstallButton" Content="{DynamicResource InstallOfficial}"
+      <Button Grid.Column="3" x:Name="InstallButton" Content="{DynamicResource InstallEngine}"
               Classes="primary" VerticalAlignment="Center" />
     </Grid>
 
@@ -92,7 +92,7 @@
               <DataGridTemplateColumn.Header><TextBlock Text="{DynamicResource Channel}" /></DataGridTemplateColumn.Header>
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="local:EngineListItem">
-                  <TextBlock Text="{Binding Engine.Channel}" Margin="3,2" TextWrapping="NoWrap"
+                  <TextBlock Text="{Binding ChannelLabel}" Margin="3,2" TextWrapping="NoWrap"
                              TextTrimming="CharacterEllipsis" />
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
@@ -150,7 +150,7 @@
           <TextBlock x:Name="EmptyEngines" Classes="muted" TextWrapping="Wrap" HorizontalAlignment="Center" />
           <StackPanel x:Name="EmptyActions" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
             <Button Content="{DynamicResource ImportEngine}" Click="OnImportEngine" Classes="compact quiet more" Margin="0" />
-            <Button Content="{DynamicResource InstallOfficial}" Click="OnInstallEngine" Classes="compact primary" Margin="0" />
+            <Button Content="{DynamicResource InstallEngine}" Click="OnInstallEngine" Classes="compact primary" Margin="0" />
           </StackPanel>
           <Button x:Name="ClearFiltersButton" Content="{DynamicResource ClearSearch}" Click="OnClearFilters"
                   Classes="compact quiet" Margin="0" IsVisible="False" />
