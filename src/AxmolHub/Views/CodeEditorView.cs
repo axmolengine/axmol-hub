@@ -110,8 +110,15 @@ internal sealed class CodeEditorView : Grid
 
     internal void OpenSearch(bool replace = false)
     {
-        _editor.SearchPanel.IsReplaceMode = replace && !_editor.IsReadOnly;
-        _editor.SearchPanel.Open();
+        var panel = _editor.SearchPanel;
+        panel.IsReplaceMode = replace && !_editor.IsReadOnly;
+        panel.Open();
+        // Wait for the search box template and any context-menu focus restoration.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (panel.IsOpened && panel.IsAttachedToVisualTree() && panel.IsEffectivelyVisible)
+                panel.Reactivate();
+        }, DispatcherPriority.Input);
     }
 
     internal bool CloseSearchIfOpen()
