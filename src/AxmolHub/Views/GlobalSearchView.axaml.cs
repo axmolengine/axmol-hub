@@ -20,7 +20,7 @@ internal sealed record GlobalSearchAsyncResult(
     string? FooterHint = null);
 
 /// <summary>
-/// Floating command palette and universal search surface with scope pill switching (All / Files / Chats)
+/// Floating command palette and universal search surface with scope pill switching (All / Files / Chats / Settings)
 /// and two-phase progressive results (instant metadata + debounced background content/file search).
 /// </summary>
 public partial class GlobalSearchView : UserControl
@@ -121,8 +121,8 @@ public partial class GlobalSearchView : UserControl
     {
         var hasWorkspace = !string.IsNullOrWhiteSpace(_activeWorkspaceProvider());
         GlobalSearchScope[] order = hasWorkspace
-            ? [GlobalSearchScope.All, GlobalSearchScope.Files, GlobalSearchScope.Chats]
-            : [GlobalSearchScope.All, GlobalSearchScope.Chats];
+            ? [GlobalSearchScope.All, GlobalSearchScope.Files, GlobalSearchScope.Chats, GlobalSearchScope.Settings]
+            : [GlobalSearchScope.All, GlobalSearchScope.Chats, GlobalSearchScope.Settings];
         var currentIndex = Array.IndexOf(order, _scope);
         var nextIndex = currentIndex < 0
             ? 0
@@ -369,6 +369,7 @@ public partial class GlobalSearchView : UserControl
             AddScopeOption(menu, GlobalSearchScope.Files, GlobalSearchCatalog.PrimaryShortcut("P"));
         }
         AddScopeOption(menu, GlobalSearchScope.Chats, null);
+        AddScopeOption(menu, GlobalSearchScope.Settings, null);
 
         FlyoutBase.SetAttachedFlyout(ScopePillButton, menu);
         FlyoutBase.ShowAttachedFlyout(ScopePillButton);

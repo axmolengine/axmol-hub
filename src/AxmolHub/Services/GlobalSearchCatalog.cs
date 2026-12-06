@@ -8,6 +8,7 @@ internal enum GlobalSearchScope
     All,
     Files,
     Chats,
+    Settings,
 }
 
 internal enum GlobalSearchGroupKind
@@ -123,12 +124,15 @@ internal static class GlobalSearchCatalog
         string? TargetControl,
         string IconKey,
         string[] Aliases,
-        bool MacOsOnly = false);
+        bool MacOsOnly = false,
+        bool IsCategoryEntry = false,
+        bool RequiresGitHubPushSignIn = false);
 
     private static readonly SettingSpec[] SettingSpecs =
     [
         new("setting:appearance", "appearance", "SettingsCatAppearance", "SettingsCatAppearance", null, "Hub.Icon.Contrast",
-            ["appearance", "language", "theme", "外观", "语言", "主题"]),
+            ["appearance", "language", "theme", "外观", "语言", "主题"],
+            IsCategoryEntry: true),
         new("setting:language", "appearance", "SettingsCatAppearance", "Language", "LanguagePicker", "Hub.Icon.Globe",
             ["language", "locale", "i18n", "english", "chinese", "语言", "中文", "英文"]),
         new("setting:theme", "appearance", "SettingsCatAppearance", "Theme", "ThemePicker", "Hub.Icon.Sun",
@@ -140,7 +144,8 @@ internal static class GlobalSearchCatalog
             ["provider", "model", "api", "key", "endpoint", "openai", "claude", "anthropic", "gemini", "deepseek", "copilot", "oauth", "模型", "提供商", "密钥", "接口"]),
 
         new("setting:permission", "permission", "ToolPermission", "ToolPermission", "ToolApprovalPicker", "Hub.Icon.PermissionAsk",
-            ["permission", "tool", "approval", "safety", "权限", "工具", "审批"]),
+            ["permission", "tool", "approval", "safety", "权限", "工具", "审批"],
+            IsCategoryEntry: true),
         new("setting:approval-mode", "permission", "ToolPermission", "DefaultApprovalModeTitle", "ToolApprovalPicker", "Hub.Icon.PermissionAsk",
             ["approval", "ask", "auto", "full", "mode", "审批", "默认审批", "自动"]),
         new("setting:speed-tier", "permission", "ToolPermission", "DefaultSpeedTierTitle", "DefaultSpeedTierPicker", "Hub.Icon.Speed",
@@ -151,12 +156,19 @@ internal static class GlobalSearchCatalog
             ["trust", "grant", "revoke", "always allow", "trusted", "信任", "授权", "撤销"]),
         new("setting:spawn", "permission", "ToolPermission", "AllowSpawnSessions", "SpawnCheck", "Hub.Icon.Branch",
             ["spawn", "subagent", "sub-session", "parallel", "子会话", "子代理"]),
+        new("setting:spawn-limit", "permission", "ToolPermission", "MaxSpawnSessionsTitle", "SpawnLimitSlider", "Hub.Icon.Branch",
+            ["spawn", "limit", "max", "subagent", "sub-session", "helper", "parallel", "子会话", "上限", "数量"]),
         new("setting:questions", "permission", "ToolPermission", "AllowAssistantQuestions", "AskQuestionsCheck", "Hub.Icon.ChatModeAsk",
             ["question", "ask", "clarify", "提问", "询问"]),
         new("setting:web-fetch", "permission", "ToolPermission", "AllowWebFetch", "WebFetchCheck", "Hub.Icon.Globe",
             ["web", "fetch", "url", "http", "network", "网页", "抓取", "联网"]),
         new("setting:web-search", "permission", "ToolPermission", "AllowWebSearch", "WebSearchCheck", "Hub.Icon.Search",
             ["web", "search", "tavily", "exa", "tinyfish", "parallel", "keyless", "byok", "api key", "internet", "联网", "搜索"]),
+        new("setting:web-search-provider", "permission", "ToolPermission", "WebSearchProviderTitle", "WebSearchProviderPicker", "Hub.Icon.Search",
+            ["web", "search", "provider", "tavily", "exa", "tinyfish", "parallel", "byok", "api key", "搜索", "提供商"]),
+        new("setting:github-push", "permission", "ToolPermission", "GitPushCredentialsTitle", "GitHubPushSignOutButton", "Hub.Icon.Branch",
+            ["github", "git", "push", "credentials", "sign out", "token", "推送", "凭据", "退出"],
+            RequiresGitHubPushSignIn: true),
         new("setting:mac-permissions", "permission", "ToolPermission", "MacSystemPermissionsTitle", "MacSystemPermissionsGroup", "Hub.Icon.PermissionAsk",
             ["macos", "screen", "recording", "accessibility", "notification", "tcc", "屏幕录制", "辅助功能", "通知", "系统权限"],
             MacOsOnly: true),
@@ -175,7 +187,10 @@ internal static class GlobalSearchCatalog
             ["default", "engine", "默认引擎"]),
 
         new("setting:updates", "updates", "Updates", "Updates", "UpdateChannelPicker", "Hub.Icon.Refresh",
-            ["update", "version", "channel", "stable", "preview", "upgrade", "更新", "版本", "通道"]),
+            ["update", "version", "channel", "stable", "preview", "upgrade", "更新", "版本", "通道"],
+            IsCategoryEntry: true),
+        new("setting:update-channel", "updates", "Updates", "UpdateChannel", "UpdateChannelPicker", "Hub.Icon.Refresh",
+            ["update", "channel", "stable", "preview", "release", "更新通道", "稳定", "预览"]),
         new("setting:auto-download", "updates", "Updates", "AutoDownloadUpdates", "AutoDownloadCheck", "Hub.Icon.ArrowDown",
             ["auto", "download", "update", "自动下载", "更新"]),
 
@@ -190,6 +205,7 @@ internal static class GlobalSearchCatalog
     {
         GlobalSearchScope.Files => HubStrings.Get("GlobalSearchScopeFiles"),
         GlobalSearchScope.Chats => HubStrings.Get("GlobalSearchScopeChats"),
+        GlobalSearchScope.Settings => HubStrings.Get("GlobalSearchScopeSettings"),
         _ => HubStrings.Get("GlobalSearchScopeAll"),
     };
 
@@ -201,6 +217,7 @@ internal static class GlobalSearchCatalog
                 SessionGroupKey.LabelFor(activeWorkspaceRoot)),
         GlobalSearchScope.Files => HubStrings.Get("GlobalSearchPlaceholderFilesNoWorkspace"),
         GlobalSearchScope.Chats => HubStrings.Get("GlobalSearchPlaceholderChats"),
+        GlobalSearchScope.Settings => HubStrings.Get("GlobalSearchPlaceholderSettings"),
         _ => HubStrings.Get("GlobalSearchPlaceholder"),
     };
 
@@ -325,6 +342,27 @@ internal static class GlobalSearchCatalog
                 groups,
                 matchedChatIds,
                 NeedsContentSearch: ConversationSearchIndex.ShouldSearchContent(query),
+                NeedsFileSearch: false,
+                BannerHint: null,
+                EmptyHintOverride: null);
+        }
+
+        if (scope == GlobalSearchScope.Settings)
+        {
+            var settingItems = BuildSettingItems(context, showWhenEmpty: true);
+            var matchedSettings = FilterAndRank(settingItems, tokens, settingItems.Count);
+            if (matchedSettings.Count > 0)
+            {
+                groups.Add(new GlobalSearchGroup(
+                    GlobalSearchGroupKind.Settings,
+                    HubStrings.Get("GlobalSearchGroupSettings"),
+                    matchedSettings));
+            }
+
+            return new GlobalSearchSyncResult(
+                groups,
+                matchedChatIds,
+                NeedsContentSearch: false,
                 NeedsFileSearch: false,
                 BannerHint: null,
                 EmptyHintOverride: null);
@@ -832,15 +870,17 @@ internal static class GlobalSearchCatalog
         return items;
     }
 
-    private static List<GlobalSearchItem> BuildSettingItems(Context context)
+    private static List<GlobalSearchItem> BuildSettingItems(Context context, bool showWhenEmpty = false)
     {
         var items = new List<GlobalSearchItem>(SettingSpecs.Length);
         var isMac = OperatingSystem.IsMacOS();
+        var hasGitHubPushSignIn = context.Chat.HasGitHubPushSignIn();
         var priority = 0;
 
         foreach (var spec in SettingSpecs)
         {
             if (spec.MacOsOnly && !isMac) continue;
+            if (spec.RequiresGitHubPushSignIn && !hasGitHubPushSignIn) continue;
 
             var title = HubStrings.Get(spec.TitleKey);
             var categoryLabel = HubStrings.Get(spec.CategoryTitleKey);
@@ -870,7 +910,7 @@ internal static class GlobalSearchCatalog
                 SecondaryText: secondary,
                 ShortcutHint: null,
                 Keywords: [.. keywords],
-                ShowWhenEmpty: false,
+                ShowWhenEmpty: showWhenEmpty && !spec.IsCategoryEntry,
                 BasePriority: priority++,
                 Execute: () => context.OpenSettings(category, target)));
         }
