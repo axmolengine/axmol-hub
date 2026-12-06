@@ -284,6 +284,9 @@ public sealed partial class HubWorkspace : IDisposable
     /// <summary>Status bar text.</summary>
     public event Action<StatusUpdate>? StatusChanged;
 
+    /// <summary>A project build attempt started after preflight and any confirmation dialogs.</summary>
+    public event Action? ProjectBuildStarted;
+
     /// <summary>An operation failed: the main window expands the log panel in response.</summary>
     public event Action? Failed;
 
@@ -1440,6 +1443,7 @@ public sealed partial class HubWorkspace : IDisposable
                 var engine = RequiredEngine(project);
                 if (chosen.UsePrebuilt is bool usePrebuilt)
                     ApplyPrebuiltPreference(project, engine, usePrebuilt);
+                if (!configureOnly) ProjectBuildStarted?.Invoke();
 
                 if (project.Platform == "windows-x64")
                 {
