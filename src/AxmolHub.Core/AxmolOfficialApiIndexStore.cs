@@ -138,17 +138,12 @@ public static class AxmolOfficialApiIndexStore
 
     internal static string RewriteIndexUrl(string officialUrl, string sourceId, string? customUrl)
     {
-        var normalized = DownloadSources.Normalize(sourceId);
-        if (normalized == DownloadSources.AtomGitId)
-            return DownloadSources.Rewrite(officialUrl, "", DownloadSources.AtomGitId, null);
-        // Only apply a custom mirror when it is a bare origin proxy (not an engine-zip {version} template).
-        if (normalized == DownloadSources.CustomId
-            && !string.IsNullOrWhiteSpace(customUrl)
-            && !customUrl.Contains(DownloadSources.VersionToken, StringComparison.Ordinal))
-        {
-            return DownloadSources.Rewrite(officialUrl, "", DownloadSources.CustomId, customUrl);
-        }
-        return officialUrl;
+        // Saved {version} templates target engine archives rather than API indexes.
+        if (DownloadSources.Normalize(sourceId) == DownloadSources.CustomId
+            && customUrl?.Contains(DownloadSources.VersionToken, StringComparison.Ordinal) == true)
+            return officialUrl;
+
+        return DownloadSources.Rewrite(officialUrl, "", sourceId, customUrl);
     }
 
     private static string ArchiveCachePath(string cacheDir, AxmolApiIndexManifestEntry entry)

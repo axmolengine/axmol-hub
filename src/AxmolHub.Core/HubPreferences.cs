@@ -27,7 +27,7 @@ public sealed class HubPreferences
     /// </summary>
     public string DownloadSource { get; set; } = DownloadSources.GitHubId;
 
-    /// <summary>The URL for <see cref="DownloadSources.CustomId"/>: a <c>{version}</c> template or a bare https origin.</summary>
+    /// <summary>The HTTPS organization base URL for <see cref="DownloadSources.CustomId"/>. Existing origins and <c>{version}</c> templates remain supported.</summary>
     public string? CustomDownloadSource { get; set; }
 
     /// <summary>

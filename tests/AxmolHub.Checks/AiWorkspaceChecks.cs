@@ -194,10 +194,12 @@ internal static class AiWorkspaceChecks
         if (!revokedWithOfficial.StartsWith("Not authorized"))
             throw new Exception("Revoked external engine silently fell back to official API index without explicit version request.");
 
-        // Mirror rewriting preserves path for AtomGit and bare origin custom mirrors, while skipping {version} zip templates.
+        // Organization base URLs preserve the API index repository; saved engine templates are skipped.
         var assetUrl = officialBuilt.Entry.Url;
-        if (!AxmolOfficialApiIndexStore.RewriteIndexUrl(assetUrl, DownloadSources.AtomGitId, null).StartsWith("https://atomgit.com/")
-            || !AxmolOfficialApiIndexStore.RewriteIndexUrl(assetUrl, DownloadSources.CustomId, "https://mirror.example").StartsWith("https://mirror.example/")
+        var atomGitAsset = assetUrl.Replace("https://github.com/axmolengine/", "https://atomgit.com/simdsoft/", StringComparison.Ordinal);
+        if (AxmolOfficialApiIndexStore.RewriteIndexUrl(assetUrl, DownloadSources.AtomGitId, null) != atomGitAsset
+            || AxmolOfficialApiIndexStore.RewriteIndexUrl(assetUrl, DownloadSources.CustomId, "https://atomgit.com/simdsoft/") != atomGitAsset
+            || !AxmolOfficialApiIndexStore.RewriteIndexUrl(assetUrl, DownloadSources.CustomId, "https://mirror.example").StartsWith("https://mirror.example/axmolengine/axmol-hub/", StringComparison.Ordinal)
             || AxmolOfficialApiIndexStore.RewriteIndexUrl(assetUrl, DownloadSources.CustomId, "https://mirror.example/axmol-{version}.zip") != assetUrl)
             throw new Exception("Official API index mirror rewriting mishandled AtomGit or custom mirror rules.");
 

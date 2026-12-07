@@ -352,8 +352,8 @@
 
         <!-- ─────────────── Engine download source ───────────────
              Where the engine release package comes from. It is **not** the engine's own dependency mirror
-             (that lives in the engine tree, switched on the engines page) — this only decides the host Hub
-             downloads the zip from. The three labels are written in code
+             (that lives in the engine tree, switched on the engines page) — this selects the organization
+             base URL Hub downloads from. The three labels are written in code
              (LocalizeDownloadSourceItems) for the same reason as the theme labels: a ComboBoxItem inside Items
              is not attached to the logical tree until the dropdown opens, so {DynamicResource} resolves empty.
 
@@ -376,7 +376,7 @@
                       Classes="compact" Margin="10,0,0,0"
                       Content="{DynamicResource Apply}" />
               <TextBox x:Name="CustomDownloadSourceBox" Margin="0"
-                       PlaceholderText="https://mirror.example.com" />
+                       PlaceholderText="https://atomgit.com/simdsoft/" />
             </DockPanel>
             <TextBlock x:Name="CustomDownloadSourceStatus" Classes="muted" TextWrapping="Wrap" IsVisible="False" />
             <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource CustomDownloadSourceHint}" />

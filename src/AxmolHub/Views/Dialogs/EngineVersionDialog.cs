@@ -108,7 +108,7 @@ public sealed class EngineVersionDialog : Window
         _customSourceBox = new TextBox
         {
             Text = _customDownloadSource ?? "",
-            PlaceholderText = "https://example.com/axmol/axmol-{version}.zip",
+            PlaceholderText = "https://atomgit.com/simdsoft/",
             FontSize = 12,
             MinHeight = 30,
             Margin = new Thickness(0),

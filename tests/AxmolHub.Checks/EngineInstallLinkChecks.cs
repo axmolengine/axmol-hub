@@ -24,10 +24,24 @@ internal static class EngineInstallLinkChecks
             Sha256 = new string ('a', 64),
         };
         var mirrored = DownloadSources.Apply(package, link.Source, null);
-        if (!mirrored.Url.StartsWith("https://atomgit.com/", StringComparison.Ordinal) || mirrored.Sha256 != package.Sha256 || package.Url.StartsWith("https://atomgit.com/", StringComparison.Ordinal))
-            throw new Exception("The link's one-time source must rewrite only its package copy and preserve the manifest digest.");
-        if (DownloadSources.Validate(DownloadSources.CustomId, null)is null || DownloadSources.Validate(DownloadSources.CustomId, "http://example.test/{version}")is null || DownloadSources.Validate(DownloadSources.CustomId, "https://example.test/releases/{version}")is not null)
-            throw new Exception("A custom source must already be configured as an HTTPS template.");
+        if (mirrored.Url != "https://atomgit.com/simdsoft/axmol/releases/download/v2.11.5/engine.zip"
+            || mirrored.Sha256 != package.Sha256
+            || package.Url.StartsWith("https://atomgit.com/", StringComparison.Ordinal))
+            throw new Exception("The AtomGit source must use the Axmol mirror repository path while preserving the manifest package and digest.");
+        if (DownloadSources.Validate(DownloadSources.CustomId, null) is null
+            || DownloadSources.Validate(DownloadSources.CustomId, "http://example.test/{version}") is null
+            || DownloadSources.Validate(DownloadSources.CustomId, "https://example.test/releases/{version}") is not null
+            || DownloadSources.Validate(DownloadSources.CustomId, "https://atomgit.com/simdsoft/") is not null
+            || DownloadSources.Validate(DownloadSources.CustomId, "https://example.test/team/?token=x") is null)
+            throw new Exception("A custom source must be a valid HTTPS base URL or an existing version template.");
+        if (DownloadSources.Rewrite(package.Url + "?download=1", package.Version, DownloadSources.CustomId, "https://atomgit.com/simdsoft")
+                != mirrored.Url + "?download=1"
+            || DownloadSources.Rewrite(package.Url, package.Version, DownloadSources.CustomId, "https://atomgit.com/simdsoft/") != mirrored.Url
+            || DownloadSources.Rewrite(package.Url, package.Version, DownloadSources.CustomId, "https://mirror.example/")
+                != "https://mirror.example/axmolengine/axmol/releases/download/v2.11.5/engine.zip"
+            || DownloadSources.Rewrite(package.Url, package.Version, DownloadSources.CustomId, "https://mirror.example/axmol-{version}.zip")
+                != "https://mirror.example/axmol-2.11.5.zip")
+            throw new Exception("Organization base URLs must preserve repository names and release paths, with saved origins and templates still supported.");
         foreach (var invalid in new[]
         {
             "https://axmol.dev/install?version=2.11.5&source=github",
