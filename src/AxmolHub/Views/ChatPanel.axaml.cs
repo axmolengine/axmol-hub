@@ -4719,32 +4719,11 @@ public partial class ChatPanel : UserControl
     private static TextBlock BuildMessageTimestamp(DateTimeOffset timestamp)
     {
         var localTimestamp = timestamp.ToLocalTime();
-        var relative = new TextBlock { Text = FormatRelativeTime(DateTimeOffset.Now - localTimestamp) };
+        var relative = new TextBlock { Text = HubStrings.FormatRelativeTime(DateTimeOffset.Now - localTimestamp) };
         relative.Classes.Add("message-timestamp");
         ToolTip.SetTip(relative, localTimestamp.ToString(
             "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.CurrentCulture));
         return relative;
-    }
-
-    private static string FormatRelativeTime(TimeSpan elapsed)
-    {
-        var seconds = Math.Max(0, (int)elapsed.TotalSeconds);
-        if (seconds < 60) return HubStrings.Get("MessageTimeJustNow");
-        if (seconds < 3600)
-            return string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                HubStrings.Get("MessageTimeMinutesAgo"),
-                (int)elapsed.TotalMinutes);
-        if (seconds < 86400)
-            return string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                HubStrings.Get("MessageTimeHoursAgo"),
-                (int)elapsed.TotalHours);
-
-        return string.Format(
-            System.Globalization.CultureInfo.CurrentCulture,
-            HubStrings.Get("MessageTimeDaysAgo"),
-            (int)elapsed.TotalDays);
     }
 
     /// <summary>One icon in a message's action row. The size and pen are per-glyph because a cross is two

@@ -182,6 +182,44 @@ internal sealed partial class TaskQueue
         /// <summary>The failure message, or null. Only shown on request.</summary>
         public string? Error { get; private set; }
 
+        /// <summary>When this task entered <see cref="Phase.Failed"/>, or null while not failed.</summary>
+        public DateTimeOffset? FailedAt { get; internal set; }
+
+        /// <summary>Whether the current failure has not yet been viewed in the task popover.</summary>
+        public bool FailureUnread { get; private set; }
+
+        internal void MarkFailureRead() => FailureUnread = false;
+
+        /// <summary>Localized, ANSI-stripped failure message, capped for tooltip readability.</summary>
+        public string? FailureDetail
+        {
+            get
+            {
+                if (string.IsNullOrWhiteSpace(Error)) return null;
+                var normalized = TextEol.ToLf(HubLog.StripAnsi(HubStrings.Get(Error))).Trim();
+                if (normalized.Length == 0) return null;
+                const int maxLength = 400;
+                if (normalized.Length <= maxLength) return normalized;
+                var cut = char.IsHighSurrogate(normalized[maxLength - 1]) ? maxLength - 1 : maxLength;
+                return normalized[..cut].TrimEnd() + "…";
+            }
+        }
+
+        /// <summary>First non-empty ANSI-stripped line of <see cref="Error"/> for a compact failure row.</summary>
+        public string? FailureSummary
+        {
+            get
+            {
+                if (FailureDetail is not { Length: > 0 } detail) return null;
+                foreach (var raw in detail.Split('\n'))
+                {
+                    var line = raw.Trim();
+                    if (line.Length > 0) return line;
+                }
+                return null;
+            }
+        }
+
         internal Func<HubLog>? GetFailureLog { get; init; }
 
         /// <summary>The readable invocation and directory reported by this task's actual call site.</summary>
@@ -201,8 +239,18 @@ internal sealed partial class TaskQueue
             get
             {
                 var title = TitleWithPhase;
-                // Neither finalizing nor failed work has live transfer measurements to show.
-                if (State is Phase.Finalizing or Phase.Failed) return title;
+                if (State == Phase.Finalizing) return title;
+                if (State == Phase.Failed)
+                {
+                    var failedLines = new List<string>
+                    {
+                        FailedAt is { } failedAt
+                            ? title + " · " + HubStrings.FormatRelativeTime(DateTimeOffset.Now - failedAt)
+                            : title,
+                    };
+                    if (FailureDetail is { Length: > 0 } detail) failedLines.Add(detail);
+                    return string.Join('\n', failedLines);
+                }
 
                 var lines = new List<string> { title };
                 var measure = MeasureText;
@@ -414,6 +462,8 @@ internal sealed partial class TaskQueue
         {
             Fault = fault;
             Error = fault.Message;
+            FailedAt = DateTimeOffset.Now;
+            FailureUnread = true;
             State = Phase.Failed;
             WriteFailureLog();
         }
@@ -422,6 +472,8 @@ internal sealed partial class TaskQueue
         {
             Fault = null;
             Error = message;
+            FailedAt = DateTimeOffset.Now;
+            FailureUnread = true;
             State = Phase.Failed;
             WriteFailureLog();
         }
@@ -452,6 +504,8 @@ internal sealed partial class TaskQueue
             State = Phase.Queued;
             Error = null;
             Fault = null;
+            FailedAt = null;
+            FailureUnread = false;
             Report = Progress.Unknown;
             EstimatedTotal = null;
             EstimatedRate = null;
@@ -695,6 +749,35 @@ internal sealed partial class TaskQueue
     public void Dismiss(Item item)
     {
         if (item.IsActive || !_items.Remove(item))
+        {
+            return;
+        }
+
+        Publish();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Marks currently listed failed tasks as seen once the user opens the task popover.</summary>
+    public bool MarkFailuresRead()
+    {
+        var changed = false;
+        foreach (var item in _items)
+        {
+            if (item.Listed && item.State == Phase.Failed && item.FailureUnread)
+            {
+                item.MarkFailureRead();
+                changed = true;
+            }
+        }
+
+        if (changed) Changed?.Invoke();
+        return changed;
+    }
+
+    /// <summary>Forgets every listed failed or cancelled task in one action.</summary>
+    public void DismissSettled()
+    {
+        if (_items.RemoveAll(item => item.Listed && item.State is Phase.Failed or Phase.Cancelled) == 0)
         {
             return;
         }

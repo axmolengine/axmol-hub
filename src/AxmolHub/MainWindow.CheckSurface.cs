@@ -98,8 +98,10 @@ public partial class MainWindow
     /// <paramref name = "quitConfirmed"/> because an answered "quit anyway" must really quit.</para>
     /// </summary>
     internal static bool ShouldHideOnCloseForCheck(bool isWindows, bool isMacOS, bool isAutomation, bool quitConfirmed, bool trayAvailable) => ShouldHideOnClose(isWindows, isMacOS, isAutomation, quitConfirmed, trayAvailable);
-    internal bool TaskSlotVisibleForCheck => TaskSlot.IsVisible;
-    internal string TaskSlotTextForCheck => TaskSlotText.Text ?? "";
+    internal bool TaskSlotVisibleForCheck => TaskSlotHost.IsVisible;
+    internal string TaskSlotTextForCheck => Avalonia.Automation.AutomationProperties.GetName(TaskSlot) ?? "";
+    internal bool TaskSlotDotVisibleForCheck => TaskSlotDot.IsVisible;
+    internal bool TaskSlotDotIsAlertForCheck => TaskSlotDot.Classes.Contains("alert");
     /// <summary>The two surfaces the busy gate used to switch off. A change running now has to leave both of
     /// them pressable — the page it was started from and the settings card — and answer the press that cannot
     /// go through with a sentence instead. Reading IsEnabled here is the only way to tell "the gate is gone"

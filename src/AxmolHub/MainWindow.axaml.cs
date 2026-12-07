@@ -103,7 +103,7 @@ public partial class MainWindow : Window
     /// The slot's tip moves on every progress tick, so a fresh string each time would make the tooltip
     /// impossible to read while a download runs.
     /// </summary>
-    private readonly TextBlock _taskSlotTip = new();
+    private readonly TextBlock _taskSlotTip = new() { MaxWidth = 420, TextWrapping = TextWrapping.Wrap };
 
     /// <summary>Like the slot tip, kept in place so progress reports cannot dismiss it mid-read.</summary>
     private readonly TextBlock _statusProgressTip = new() { MaxWidth = 560, TextWrapping = TextWrapping.Wrap };
@@ -898,7 +898,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (TaskSlotText is null) return;
+        if (TaskSlotHost is null) return;
 
         // The strip's cancel follows the queue rather than an "operation started" announcement: the button's
         // question is 「is there a change to stop」, and that is the queue's answer. Read from one place, it
@@ -910,9 +910,14 @@ public partial class MainWindow : Window
 
         var items = TaskQueue.Instance.Items;
         var slot = TaskSlotStateFor(items);
-        TaskSlot.IsVisible = slot.Visible;
-        TaskSlotText.Text = slot.Label;
-        TaskSlotText.Classes.Set("task-failed", slot.Failed);
+        TaskSlotHost.IsVisible = slot.Visible;
+        Avalonia.Automation.AutomationProperties.SetName(TaskSlot,
+            slot.Visible ? slot.Label : HubStrings.Get("TaskListTitle"));
+        // Keep the alert dot lit even while another task runs, so completing a build never flashes an older
+        // failure into view as if the build itself had just failed.
+        TaskSlotDot.IsVisible = slot.HasUnreadFailure || slot.ActiveCount > 0;
+        TaskSlotDot.Classes.Set("alert", slot.HasUnreadFailure);
+        TaskSlot.Classes.Set("has-read-failure", slot.FailedCount > 0 && !slot.HasUnreadFailure);
 
         var active = items.FirstOrDefault(item => item.IsMoving);
         StatusProgressHost.IsVisible = active is not null;
@@ -944,10 +949,9 @@ public partial class MainWindow : Window
             StatusProgressPercent.IsVisible = false;
             StatusProgressPercent.Text = "";
         }
-        // The slot speaks for the queue and nothing else: the update's decisions (fetch, restart) live on
-        // the sidebar's update button, so the slot's tooltip is the queue's own sentence in every state it
-        // can still show — it no longer holds a version, which is what the button's tip carries instead.
-        _taskSlotTip.Text = HubStrings.Get("TaskSlotTip");
+        // The title-bar button owns the queue summary tooltip; update download/restart decisions stay on the
+        // sidebar's update button so the two surfaces never duplicate each other.
+        _taskSlotTip.Text = BuildTaskSlotTooltip(items, slot);
         if (!slot.Visible)
         {
             // Nothing left to act on and nothing left to read: the popover goes with its own anchor rather
@@ -956,6 +960,7 @@ public partial class MainWindow : Window
             TaskPopup.IsOpen = false;
             TaskRows.Children.Clear();
             _taskRowViews.Clear();
+            TaskDismissAllButton.IsVisible = false;
         }
         else if (TaskPopup.IsOpen)
         {
@@ -963,54 +968,118 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// What a press on the slot does. The slot is the queue's own line now: the update's fetch/restart
-    /// decisions live on the sidebar's update button, so one action is all that is left besides silence.
-    /// </summary>
+    /// <summary>What a press on the title-bar task trigger does.</summary>
     internal enum TaskSlotAction
     {
-        /// <summary>Nothing to act on, so nothing is shown.</summary>
+        /// <summary>Nothing to act on, so the trigger stays hidden.</summary>
         None,
-        /// <summary>Transfers are moving, or one failed and still unread: lift the popover.</summary>
+        /// <summary>Tasks are active or failed: open the task popover.</summary>
         OpenQueue,
     }
 
-    /// <summary>
-    /// What the slot says, as a function of the queue — the shape a check asserts on, because every one of
-    /// these branches otherwise needs a real download to reach.
-    ///
-    /// <para>Two lights, one slot. While transfers are moving the slot is the <b>queue</b>: a count, a press
-    /// that lifts the popover, and the one moving transfer's own percentage. A failure that went unread
-    /// keeps the slot lit for the same reason — the row it belongs to is still reachable and still wants an
-    /// answer.</para>
-    ///
-    /// <para>The update's decisions are deliberately <b>not</b> here any more (the sidebar's update button
-    /// holds them): a 「重启完成更新」 in the strip beside a 「重启完成更新」 in the rail would be one fact
-    /// told twice on one screen. Silence is what is left when nothing is moving and nothing failed — a strip
-    /// that lit for work already finished would be reporting the past.</para>
-    /// </summary>
-    internal static (bool Visible, string Label, TaskSlotAction Action, bool Failed) TaskSlotStateFor(
-        IReadOnlyList<TaskQueue.Item> items)
+    internal readonly record struct TaskSlotState(
+        bool Visible,
+        string Label,
+        TaskSlotAction Action,
+        int ActiveCount,
+        int FailedCount,
+        bool HasUnreadFailure)
     {
-        var active = items.Where(item => item.IsActive).ToList();
-        if (active.Count > 0)
+        public bool Failed => FailedCount > 0;
+    }
+
+    /// <summary>
+    /// Computes the task queue button's state from the visible queue items.
+    ///
+    /// <para>While tasks are active the accessible label keeps the live <c>moving/total</c> count, while
+    /// <see cref="TaskSlotState.FailedCount"/> and <see cref="TaskSlotState.HasUnreadFailure"/> stay populated
+    /// so an existing failure dot stays visible during subsequent runs instead of popping in when they finish.</para>
+    /// </summary>
+    internal static TaskSlotState TaskSlotStateFor(IReadOnlyList<TaskQueue.Item> items)
+    {
+        var activeCount = 0;
+        var movingCount = 0;
+        var failedCount = 0;
+        var hasUnreadFailure = false;
+        foreach (var item in items)
         {
-            var moving = active.Count(item => item.IsMoving);
-            // The progress bar and its percentage belong to the strip's main status lane. The task button
-            // only reports the queue shape, so one task cannot repeat the same percentage beside the bar and
-            // multiple tasks cannot make one percentage look like a total for the whole queue.
-            return (true, string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                HubStrings.Get("TaskSlotFormat"), moving, active.Count), TaskSlotAction.OpenQueue, false);
+            if (item.IsActive)
+            {
+                activeCount++;
+                if (item.IsMoving) movingCount++;
+            }
+            else if (item.State == TaskQueue.Phase.Failed)
+            {
+                failedCount++;
+                if (item.FailureUnread) hasUnreadFailure = true;
+            }
         }
 
-        var failed = items.Count(item => item.State == TaskQueue.Phase.Failed);
-        if (failed > 0)
+        if (activeCount > 0)
         {
-            return (true, string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                HubStrings.Get("TaskSlotFailed"), failed), TaskSlotAction.OpenQueue, true);
+            // The strip's progress bar owns the percentage; the queue label only reports the queue shape.
+            var label = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                HubStrings.Get("TaskSlotFormat"), movingCount, activeCount);
+            return new(true, label, TaskSlotAction.OpenQueue, activeCount, failedCount, hasUnreadFailure);
         }
 
-        return (false, "", TaskSlotAction.None, false);
+        if (failedCount > 0)
+        {
+            return new(true, FormatFailedTaskCount(failedCount), TaskSlotAction.OpenQueue,
+                0, failedCount, hasUnreadFailure);
+        }
+
+        return new(false, "", TaskSlotAction.None, 0, 0, false);
+    }
+
+    private static string FormatFailedTaskCount(int count)
+        => count == 1
+            ? HubStrings.Get("TaskSlotFailedSingle")
+            : string.Format(System.Globalization.CultureInfo.CurrentCulture, HubStrings.Get("TaskSlotFailed"), count);
+
+    internal static string BuildTaskSlotTooltip(IReadOnlyList<TaskQueue.Item> items, TaskSlotState slot)
+    {
+        if (!slot.Visible) return HubStrings.Get("TaskSlotTip");
+
+        var lines = new List<string>();
+        var failed = items.Where(item => item.State == TaskQueue.Phase.Failed).ToList();
+        if (slot.ActiveCount > 0)
+        {
+            lines.Add(failed.Count > 0 ? slot.Label + " · " + FormatFailedTaskCount(failed.Count) : slot.Label);
+            var active = items.Where(item => item.IsActive).ToList();
+            AppendItemLines(lines, active, max: 3);
+            if (failed.Count > 0) AppendItemLines(lines, failed, max: 2);
+            lines.Add(HubStrings.Get(failed.Count > 0 ? "TaskSlotFailedTip" : "TaskSlotTip"));
+            return string.Join('\n', lines);
+        }
+
+        if (failed.Count == 1)
+        {
+            var only = failed[0];
+            lines.Add(only.FailedAt is { } failedAt
+                ? only.TitleWithPhase + " · " + HubStrings.FormatRelativeTime(DateTimeOffset.Now - failedAt)
+                : only.TitleWithPhase);
+            if (only.FailureSummary is { Length: > 0 } summary) lines.Add(summary);
+        }
+        else
+        {
+            lines.Add(slot.Label);
+            AppendItemLines(lines, failed, max: 3);
+        }
+
+        lines.Add(HubStrings.Get("TaskSlotFailedTip"));
+        return string.Join('\n', lines);
+    }
+
+    private static void AppendItemLines(List<string> lines, IReadOnlyList<TaskQueue.Item> items, int max)
+    {
+        var shown = Math.Min(items.Count, max);
+        for (var i = 0; i < shown; i++) lines.Add(items[i].TitleWithPhase);
+        if (items.Count > shown)
+        {
+            lines.Add(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                HubStrings.Get("TaskSlotFailedMore"), items.Count - shown));
+        }
     }
 
     /// <summary>The slot's one press: lift the popover that holds the rows, the measurements and the
@@ -1345,6 +1414,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        TaskQueue.Instance.MarkFailuresRead();
         RenderTaskRows();
         TaskPopup.IsOpen = true;
     }
@@ -1354,6 +1424,8 @@ public partial class MainWindow : Window
     private void RenderTaskRows()
     {
         var items = TaskQueue.Instance.Items;
+        TaskDismissAllButton.IsVisible = items.Count(item =>
+            item.State is TaskQueue.Phase.Failed or TaskQueue.Phase.Cancelled) >= 2;
         if (_taskRowViews.Count != items.Count
             || items.Where((item, index) => !ReferenceEquals(_taskRowViews[index].Bound, item)).Any())
         {
@@ -1446,7 +1518,7 @@ public partial class MainWindow : Window
             var failed = _item.State == TaskQueue.Phase.Failed;
             _caption.Text = failed ? _item.Title + " · " : _item.TitleWithPhase;
             _failure.Text = failed ? _item.PhaseText : "";
-            _bar.IsVisible = _measure.IsVisible = !failed;
+            _bar.IsVisible = !failed;
             // An unmeasurable phase gets the indeterminate bar rather than a number held at 99: the local
             // work after the bytes (unzipping, patching) is real work with no percentage in it. A change that
             // is running but cannot name a percentage is the same case — a determinate bar sitting at zero
@@ -1454,7 +1526,26 @@ public partial class MainWindow : Window
             _bar.IsIndeterminate = _item.State == TaskQueue.Phase.Finalizing
                                    || (_item.Kind == TaskQueue.TaskKind.Mutating && _item.IsMoving && _item.Fill is null);
             _bar.Value = _item.Fill ?? 0;
-            _measure.Text = failed ? "" : _item.MeasureText;
+            if (failed)
+            {
+                var relative = _item.FailedAt is { } failedAt
+                    ? HubStrings.FormatRelativeTime(DateTimeOffset.Now - failedAt)
+                    : null;
+                var summary = _item.FailureSummary;
+                _measure.Text = (relative, summary) switch
+                {
+                    ({ Length: > 0 } r, { Length: > 0 } s) => r + " · " + s,
+                    ({ Length: > 0 } r, _) => r,
+                    (_, { Length: > 0 } s) => s,
+                    _ => "",
+                };
+                _measure.IsVisible = _measure.Text.Length > 0;
+            }
+            else
+            {
+                _measure.Text = _item.MeasureText;
+                _measure.IsVisible = true;
+            }
             // Keep the tooltip installed so hovering a live download survives progress updates.
             _tip.Text = _item.TooltipText;
             // Read button labels on every repaint so a surviving row follows language changes.
@@ -2448,9 +2539,15 @@ public partial class MainWindow : Window
             SyncUpdateAction();
         });
         TaskPopup.PlacementTarget = TaskSlot;
-        TaskPopup.Placement = PlacementMode.TopEdgeAlignedLeft;
+        TaskPopup.Placement = PlacementMode.BottomEdgeAlignedRight;
+        TaskPopup.VerticalOffset = 6;
+        TaskPopup.Opened += (_, _) => TaskSlot.Classes.Set("selected", true);
+        TaskPopup.Closed += (_, _) => TaskSlot.Classes.Set("selected", false);
+        TaskDismissAllButton.Click += (_, _) => TaskQueue.Instance.DismissSettled();
         // The holder is installed once, for the reason recorded on _taskSlotTip: only its text moves.
         ToolTip.SetTip(TaskSlot, _taskSlotTip);
+        ToolTip.SetPlacement(TaskSlot, PlacementMode.Bottom);
+        ToolTip.AddToolTipOpeningHandler(TaskSlot, (_, _) => UpdateTaskSlot());
         ToolTip.SetTip(StatusProgressHost, _statusProgressTip);
         ToolTip.SetPlacement(StatusProgressHost, PlacementMode.Top);
         // Separate tooltip visuals share the same text, since the track is no longer inside the hover lane.

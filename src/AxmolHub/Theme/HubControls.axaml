@@ -70,7 +70,7 @@
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderHover}" />
       <Setter Property="Opacity" Value="0.88" />
     </Style>
-    <Style Selector="^:focus /template/ Border#Frame">
+    <Style Selector="^:focus-visible /template/ Border#Frame">
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderFocus}" />
     </Style>
     <!-- The WPF version had no pressed state: after replacing the whole template, pressed looked exactly like normal. Here we add one. -->

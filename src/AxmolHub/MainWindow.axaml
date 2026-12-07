@@ -343,19 +343,26 @@
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
     </Style>
-    <Style Selector="TextBlock#TaskSlotText.task-failed">
-      <Setter Property="Foreground" Value="{DynamicResource Hub.DangerText}" />
+    <Style Selector="Button#TaskSlot.has-read-failure Path.stroked">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.DangerText}" />
+    </Style>
+    <Style Selector="Ellipse#TaskSlotDot">
+      <Setter Property="Fill" Value="{DynamicResource Hub.StatusWorking}" />
+    </Style>
+    <Style Selector="Ellipse#TaskSlotDot.alert">
+      <Setter Property="Fill" Value="{DynamicResource Hub.AlertDot}" />
     </Style>
     <Style Selector="TextBlock.task-row-title">
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
-    <!-- The measurement line: bytes and rate, or a percentage, or an em-dash. Tertiary ink because the row
-         above already says what is being fetched. -->
+    <!-- The measurement or failure-summary line: bytes and rate, percentage, elapsed clock, failure age/reason,
+         or an em-dash. Tertiary ink because the row above already names the task and phase. -->
     <Style Selector="TextBlock.task-row-measure">
       <Setter Property="FontSize" Value="11" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
     <Style Selector="Border.toast">
       <Setter Property="Background" Value="{DynamicResource Hub.PopupSurface}" />
@@ -1132,6 +1139,23 @@
              appears. The tab slot reserves this group's measured width on every host, so a narrow pane cannot
              paint over the actions or intercept their clicks. -->
         <StackPanel x:Name="TitleBarRightActions" Grid.Column="2" Orientation="Horizontal">
+        <!-- App-global task queue trigger: separated from the bottom status/log header so an earlier failure
+             from another task never reads as the status of the current build log. Stays above every overlay
+             (all overlays occupy row 1 below the 32px title bar) and remains visible while the sidebar is shut. -->
+        <Grid x:Name="TaskSlotHost" IsVisible="False" Margin="0,0,4,0"
+              VerticalAlignment="Center" ClipToBounds="False">
+          <!-- Zero margin cancels Button's default right margin (8px) so the host stays 24x24 and the dot hugs the glyph. -->
+          <Button x:Name="TaskSlot" Classes="titlebar" Margin="0" VerticalAlignment="Center">
+            <Path Classes="stroked" Fill="Transparent" Data="{StaticResource Hub.Icon.Tasks}"
+                  Width="16" Height="16" Stretch="None" />
+          </Button>
+          <!-- Declared after the button so child order paints the dot above it (no ZIndex).
+               Hit-testing stays off so clicking right on the dot still toggles the task popover. -->
+          <Ellipse x:Name="TaskSlotDot" Width="8" Height="8"
+                   Stroke="{DynamicResource Hub.TitleBarBackground}" StrokeThickness="1.5"
+                   HorizontalAlignment="Right" VerticalAlignment="Top"
+                   Margin="0,1,0,0" IsHitTestVisible="False" IsVisible="False" />
+        </Grid>
         <Button x:Name="InspectorExpandToggle" Classes="titlebar"
                 IsVisible="False" Margin="0,0,4,0">
           <Path Classes="stroked" Data="{StaticResource Hub.Icon.Expand}"
@@ -1407,7 +1431,7 @@
 
     <!-- Slim status strip spanning the full right-hand bottom (page + inspector). -->
     <Grid x:Name="StatusStrip" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Height="28" Classes.log-open="{Binding #LogBody.IsVisible}"
-            ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto">
+            ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto">
         <Ellipse x:Name="StatusDot" Grid.Column="0" Width="6" Height="6" VerticalAlignment="Center" />
         <!-- Keep the progress hover lane behind the text, separate from the edge track. -->
         <Border x:Name="StatusProgressHost" Grid.Column="1" Grid.ColumnSpan="2"
@@ -1420,27 +1444,16 @@
                    HorizontalAlignment="Left" VerticalAlignment="Center" />
         <TextBlock x:Name="StatusProgressPercent" Grid.Column="2"
                    Classes="status-progress-percent" IsVisible="False" IsHitTestVisible="False" />
-        <!-- The task queue's one line. It stays dark unless something is moving, failed and unread, or
-             waiting on a decision, because the strip's job is what needs acting on and nothing else — a
-             progress bar for its own sake would be chrome. Pressing it lifts the popover that holds the
-             rows, the measurements and the per-item cancel: the list does not live in the strip, only its
-             count does. Its Auto column reserves room before the operation status is measured. -->
-        <Button x:Name="TaskSlot" Grid.Column="3" Classes="strip"
-                IsVisible="False" Margin="6,0,0,0" MaxWidth="220"
-                VerticalAlignment="Center">
-          <TextBlock x:Name="TaskSlotText" TextTrimming="CharacterEllipsis"
-                     VerticalAlignment="Center" />
-        </Button>
         <!-- Background replies get their own slot rather than overwriting the operation status: a session
              streaming is not a Hub operation, and neither should erase the other. Hidden while nothing is
              answering, so the strip is as bare as it was. It is the only sign of a running reply outside the
              assistant page, where the conversation list — and its per-session dot — is not shown. -->
-        <TextBlock x:Name="ChatRuns" Grid.Column="4"
+        <TextBlock x:Name="ChatRuns" Grid.Column="3"
                    IsVisible="False"
                    Foreground="{DynamicResource Hub.TextSecondary}"
                    FontSize="11" Margin="8,0,0,0"
                    VerticalAlignment="Center" />
-        <Button x:Name="LogActionsButton" Grid.Column="5" Classes="icon-ghost"
+        <Button x:Name="LogActionsButton" Grid.Column="4" Classes="icon-ghost"
                 Width="22" Height="22" MinWidth="0" MinHeight="0"
                 Margin="6,0,0,0" Padding="0">
           <StackPanel Orientation="Horizontal" Spacing="3">
@@ -1450,14 +1463,14 @@
           </StackPanel>
         </Button>
         <Button x:Name="CancelButton" Content="{DynamicResource Cancel}"
-                Grid.Column="6" Classes="strip"
+                Grid.Column="5" Classes="strip"
                 IsVisible="False" IsEnabled="False" Margin="6,0,0,0" VerticalAlignment="Center" />
         <!-- The log drawer's chevron. It is drawn at 1:1 in a box the size of its own ink rather than scaled
              into a square slot: a stretched Path pins the scaled ink to its slot's top-left, which is what left
              this triangle high and left of its hover plate. The geometry starts at 0,0 and fills 11x6 exactly,
              so the box *is* the ink, layout centres that box in the 22x22 plate, and the 180-degree flip for the
              open state turns about the ink's own centre. -->
-        <Button x:Name="LogToggle" Grid.Column="7" Classes="icon-ghost"
+        <Button x:Name="LogToggle" Grid.Column="6" Classes="icon-ghost"
                 Width="22" Height="22" MinWidth="0" MinHeight="0"
                 Margin="0" Padding="0" VerticalAlignment="Center" HorizontalAlignment="Center">
           <Path x:Name="LogToggleChevron" Classes="stroked"
@@ -1466,7 +1479,7 @@
                 RenderTransformOrigin="50%,50%" />
         </Button>
         <!-- Overlay the strip's bottom edge: the track never reserves a row or depends on the log body. -->
-        <ProgressBar x:Name="StatusProgress" Grid.ColumnSpan="8" Classes="status-progress"
+        <ProgressBar x:Name="StatusProgress" Grid.ColumnSpan="7" Classes="status-progress"
                      IsVisible="False" Minimum="0" Maximum="100" />
       </Grid>
 
@@ -1489,16 +1502,20 @@
       </Grid>
     </Border>
 
-    <!-- The queue's list, lifted from the strip slot and pointing up at it. It is a Popup rather than a
+    <!-- The queue's list, anchored under the title-bar task button. It is a Popup rather than a
          MenuFlyout because Avalonia 12's flyouts host menu items only, and a row here is a title, a
-         measurement and a progress track. Light-dismissed like the assistant's context popover: the list
-         is a reading, and clicking anywhere else is how a person stops reading it.
-         The rows are built in code (MainWindow.RenderTaskRows) from the queue's own items. -->
-    <Popup x:Name="TaskPopup" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" IsLightDismissEnabled="True">
+         measurement or failure summary, and a progress track. Light-dismissed like the assistant's context
+         popover: clicking anywhere else closes it. Rows are built in code (MainWindow.RenderTaskRows). -->
+    <Popup x:Name="TaskPopup" Grid.Row="0" Grid.ColumnSpan="3" IsLightDismissEnabled="True">
       <Border Classes="task-popover">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Classes="task-title"
-                     Text="{DynamicResource TaskListTitle}" Margin="16,14,16,10" />
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" MinHeight="22" Margin="16,14,12,10">
+            <TextBlock Grid.Column="0" Classes="task-title"
+                       Text="{DynamicResource TaskListTitle}" VerticalAlignment="Center" />
+            <Button x:Name="TaskDismissAllButton" Grid.Column="1" Classes="strip"
+                    Content="{DynamicResource TaskDismissAll}" IsVisible="False"
+                    Margin="8,0,0,0" VerticalAlignment="Center" />
+          </Grid>
           <!-- Bounded on purpose: the ScrollViewer is the fill child of the DockPanel with a ceiling, so a
                long batch scrolls instead of pushing the popover past the window. A StackPanel handed the
                list infinite height and the scroll would never engage. -->

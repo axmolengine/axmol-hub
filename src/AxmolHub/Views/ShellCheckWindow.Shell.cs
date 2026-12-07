@@ -1080,14 +1080,15 @@ internal sealed class ShellLayoutChecks
                   HubTexts.Get("TaskSlotFormat", HubStrings.Language), 1, 1),
             "只有一路在跑时槽只说 任务 1/1，百分比留在细进度条（实际 " + oneMovingState.Label + "）");
 
-        // A failure does not steal the label while something is still moving: the count is the live fact,
-        // and the failed row is inside the popover where it can be read next to the one still running.
+        // A failure does not steal the label while something is still moving, yet it keeps FailedCount and
+        // HasUnreadFailure raised so the alert dot stays visible instead of popping in when the active task ends.
         var failedWhileMoving = new[] { Waiting("9.9.9"), Moving("9.9.8") };
         failedWhileMoving[0].Fail("fixture: the mirror answered 503");
         var mixedState = MainWindow.TaskSlotStateFor(failedWhileMoving);
         Check(mixedState.Visible && mixedState.Action == MainWindow.TaskSlotAction.OpenQueue
               && mixedState.Label == string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                  HubTexts.Get("TaskSlotFormat", HubStrings.Language), 1, 1),
+                  HubTexts.Get("TaskSlotFormat", HubStrings.Language), 1, 1)
+              && mixedState.Failed && mixedState.HasUnreadFailure,
             "还有路在跑时，失败的那条不抢标签（实际 " + mixedState.Label + "）");
 
         var allFailed = new[] { Waiting("9.9.9") };
@@ -1422,10 +1423,14 @@ internal sealed class ShellLayoutChecks
         TaskQueue.Instance.FinishTaskForCheck(retryIdentity, TaskQueue.Phase.Failed, "fixture: 503");
         shell.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
+        var unreadDotBeforeOpen = shell.TaskSlotDotVisibleForCheck && shell.TaskSlotDotIsAlertForCheck;
+        var failedTipBeforeOpen = shell.TaskSlotTipForCheck;
         shell.OpenTaskPopupForCheck();
         shell.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
         Check(shell.TaskRowCountForCheck == 1 && shell.TaskRowActionsForCheck == failureActions
+              && unreadDotBeforeOpen && !shell.TaskSlotDotVisibleForCheck
+              && failedTipBeforeOpen.Contains(firstAttempt.Title, StringComparison.Ordinal)
               && shell.ActivityLogTextForCheck.Contains("Task failed: " + firstAttempt.Title, StringComparison.Ordinal),
             "更新失败的任务行可重试或忽略，并已写入日志（实际 " + shell.TaskRowActionsForCheck + "）");
 

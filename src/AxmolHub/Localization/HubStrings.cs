@@ -34,6 +34,17 @@ public static class HubStrings
     public static string EditorName(EditorBinding binding)
         => binding.Preset.Id == CodeEditors.BuiltInId ? Get("BuiltInEditor") : binding.Preset.DisplayName;
 
+    internal static string FormatRelativeTime(TimeSpan elapsed)
+    {
+        var seconds = Math.Max(0, (long)elapsed.TotalSeconds);
+        if (seconds < 60) return Get("MessageTimeJustNow");
+        if (seconds < 3600)
+            return string.Format(CultureInfo.CurrentCulture, Get("MessageTimeMinutesAgo"), (int)(seconds / 60));
+        if (seconds < 86400)
+            return string.Format(CultureInfo.CurrentCulture, Get("MessageTimeHoursAgo"), (int)(seconds / 3600));
+        return string.Format(CultureInfo.CurrentCulture, Get("MessageTimeDaysAgo"), (int)(seconds / 86400));
+    }
+
     /// <summary>
     /// Must be called before any window is constructed: <c>DynamicResource</c> resolves by key on
     /// demand, and loading copy after the window is built would leave a batch of labels resolved to
