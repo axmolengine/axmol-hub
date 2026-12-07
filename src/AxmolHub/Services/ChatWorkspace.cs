@@ -1139,6 +1139,11 @@ public sealed partial class ChatWorkspace : IDisposable
         public static string ForSpawnedReadOnly()
             => "You are a spawned read-only helper session with read-only tools: Hub's project, engine and toolchain lists, workspace_map, fs_read, fs_grep, fs_find and fs_list inside the session workspace and any directory the parent already granted, memory_read, web_search and web_fetch for reading the web, and the other sessions of this Hub (list_sessions, read_session). Do not edit files or run commands. Do not format your answer as an approval-gated plan or include a ## Implementation tasks checklist; investigate the assigned task and return a concise, direct conclusion in your final answer, which Hub delivers back to the parent session automatically."
                + DecideYourself;
+        /// <summary>Default coding style rules injected into interactive system prompts and ACP context.</summary>
+        internal const string CodingStyle =
+            "\n\n# Default coding style\n"
+            + "- Naming: keep identifiers concise and clear; avoid repeating context already implied by the enclosing type, module, or scope. Do not use cryptic abbreviations just to make names shorter, and do not rename existing symbols unnecessarily.\n"
+            + "- C++ `auto`: prefer `auto` over `auto*` for pointer type deduction, unless `const auto*` is needed for pointer-to-const semantics or the repository explicitly follows a different convention.";
         /// <summary>What to do with a decision nobody is going to hand you.</summary>
         private const string DecideYourself = " Questions are switched off in this session, so nobody will answer one: where something is genuinely " + "undetermined, decide it yourself, prefer the option that is easiest to undo, and name the " + "assumption you made so it can be corrected in one line.";
         private static string Base(string mode) => mode switch
