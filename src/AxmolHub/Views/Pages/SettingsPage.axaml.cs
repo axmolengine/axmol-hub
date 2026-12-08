@@ -2336,8 +2336,7 @@ public partial class SettingsPage : UserControl
             }
         }
 
-        // Custom providers own their identity fields; ACP presets expose an optional CLI executable path override.
-        if (provider.IsCustom || provider.IsAcp)
+        if (provider.IsCustom || provider.IsAcp || provider.EditablePresetBaseUrl is not null)
         {
             var edit = new Button
             {
@@ -2346,7 +2345,9 @@ public partial class SettingsPage : UserControl
                 VerticalAlignment = VerticalAlignment.Center,
                 Tag = SectionTags.EditProvider,
             };
-            ToolTip.SetTip(edit, HubStrings.Get("EditProvider"));
+            var editLabel = HubStrings.Get("EditProvider");
+            ToolTip.SetTip(edit, editLabel);
+            Avalonia.Automation.AutomationProperties.SetName(edit, editLabel);
             edit.Click += (_, _) => OpenEditDraft(provider);
             actions.Children.Add(edit);
         }
@@ -2420,14 +2421,11 @@ public partial class SettingsPage : UserControl
         => provider.IsCallReady ? "Hub.Success" : "Hub.TextTertiary";
 
     /// <summary>
-    /// Custom providers share the add form. Built-in name and base URL remain read-only, and their
-    /// authentication stays in the existing auth dialog.
+    /// Custom providers share the add form. Editable presets expose only their supported override.
     /// </summary>
     private Control BuildEditDraft(ModelProvider provider)
     {
         if (provider.IsCustom) return BuildCustomProviderDraft(provider);
-
-        var isBuiltIn = provider is { IsCustom: false };
 
         var stack = new StackPanel { Spacing = 8, Tag = SectionTags.ProviderDraft };
 
@@ -2438,22 +2436,9 @@ public partial class SettingsPage : UserControl
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
         });
-        titleRow.Children.Add(Pill(
-            HubStrings.Get(provider.IsCustom ? "ProviderCustomTag" : "ProviderBuiltInTag"),
-            brush: null));
+        titleRow.Children.Add(Pill(HubStrings.Get("ProviderBuiltInTag"), brush: null));
         titleRow.Children.Add(BuildLinkedStatusMark(provider));
         stack.Children.Add(titleRow);
-
-        if (isBuiltIn)
-        {
-            stack.Children.Add(new TextBlock
-            {
-                Text = HubStrings.Get("ProviderBuiltInLockedHint"),
-                Classes = { "muted" },
-                FontSize = 11,
-                TextWrapping = TextWrapping.Wrap,
-            });
-        }
 
         var fields = new Grid
         {
@@ -2462,13 +2447,12 @@ public partial class SettingsPage : UserControl
             ColumnSpacing = 12,
         };
 
-        var name = new TextBox { Text = provider.Name, IsReadOnly = isBuiltIn };
-        if (isBuiltIn) name.Classes.Add("muted");
+        var name = new TextBox { Text = provider.Name, IsReadOnly = true, Classes = { "muted" } };
         fields.Children.Add(BuildField(HubStrings.Get("ProviderName"), name));
         Grid.SetColumn(fields.Children[^1], 0);
         Grid.SetRow(fields.Children[^1], 0);
 
-        var baseUrl = new TextBox { Text = provider.BaseUrl, IsReadOnly = isBuiltIn };
+        TextBox? baseUrl = null;
         TextBox? acpCommand = null;
         if (provider.IsAcp)
         {
@@ -2484,8 +2468,13 @@ public partial class SettingsPage : UserControl
         }
         else
         {
-            if (isBuiltIn) baseUrl.Classes.Add("muted");
-            fields.Children.Add(BuildField(HubStrings.Get("ProviderBaseUrl"), baseUrl));
+            baseUrl = new TextBox
+            {
+                Text = provider.BaseUrlOverride ?? "",
+                PlaceholderText = provider.EditablePresetBaseUrl ?? "",
+            };
+            fields.Children.Add(BuildField(
+                HubStrings.Get("ProviderBaseUrl"), baseUrl, HubStrings.Get("ProviderPresetBaseUrlHint")));
         }
         Grid.SetColumn(fields.Children[^1], 1);
         Grid.SetRow(fields.Children[^1], 0);
@@ -2501,7 +2490,7 @@ public partial class SettingsPage : UserControl
         var cancel = new Button { Content = HubStrings.Get("Cancel"), Classes = { "compact", "quiet" }, Margin = new Thickness(0) };
         cancel.Click += (_, _) => CloseDraft();
         var save = new Button { Content = HubStrings.Get("Save"), Classes = { "compact", "primary" }, Margin = new Thickness(0), IsDefault = true };
-        save.Click += (_, _) => CommitEditDraft(provider, name, baseUrl, acpCommand);
+        save.Click += (_, _) => CommitEditDraft(provider, baseUrl?.Text ?? "", acpCommand is null ? null : acpCommand.Text ?? "");
         buttons.Children.Add(cancel);
         buttons.Children.Add(save);
         stack.Children.Add(buttons);
@@ -2849,13 +2838,13 @@ public partial class SettingsPage : UserControl
     /// Applies the built-in edit draft without touching its stored credential. Custom endpoints use
     /// <see cref="CommitCustomProviderDraft"/> for their additional fields.
     /// </summary>
-    private void CommitEditDraft(ModelProvider provider, TextBox name, TextBox baseUrl, TextBox? acpCommand = null)
+    private void CommitEditDraft(ModelProvider provider, string baseUrl, string? acpCommand)
     {
         if (_chat is null) return;
 
         // Keep the existing default-model name; this page no longer edits it.
-        if (!_chat.UpdateProvider(provider.Id, name.Text ?? "", baseUrl.Text ?? "", provider.Model, "", out var problem,
-                acpCommandOverride: acpCommand is not null ? (acpCommand.Text ?? "") : null))
+        if (!_chat.UpdateProvider(provider.Id, provider.Name, baseUrl, provider.Model, "", out var problem,
+                acpCommandOverride: acpCommand))
         {
             SetProviderStatus(true, HubStrings.Get(problem ?? "ProviderSaveFailed"));
             return;

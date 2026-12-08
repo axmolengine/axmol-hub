@@ -335,6 +335,10 @@ public sealed class AiProviderEntry
     public string? DescriptionZh { get; set; }
 
     public string BaseUrl { get; set; } = "";
+
+    /// <summary>Whether users can point this preset at another deployment without changing its protocol.</summary>
+    public bool AllowBaseUrlOverride { get; set; }
+
     public int? MaxContextTokens { get; set; }
 
     /// <summary>
@@ -606,6 +610,7 @@ public static class AiProviderManifest
                 Description = entry.Description,
                 DescriptionZh = entry.DescriptionZh,
                 BaseUrl = entry.BaseUrl,
+                EditablePresetBaseUrl = entry.AllowBaseUrlOverride ? entry.BaseUrl : null,
                 DefaultEnabledModels = [.. entry.DefaultEnabledModels],
                 ReasoningModels = entry.ReasoningModels.ToDictionary(
                     pair => pair.Key,

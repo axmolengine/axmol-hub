@@ -1314,7 +1314,7 @@
   "ProviderBaseUrlInvalid": "接口地址无效：请填写完整的 http/https 地址。",
   "ProviderBuiltInReadOnly": "内置提供商不能移除；如需其他接口，请添加自定义提供商。",
   "ProviderRemoved": "已移除提供商。",
-  "ProviderBuiltInLockedHint": "内置提供商的接口地址与名称由清单固定，可修改模型和密钥。",
+  "ProviderPresetBaseUrlHint": "填写完整的 http:// 或 https:// 接口地址（例如 http://192.168.1.10:11434/v1）。留空则使用默认地址。",
   "RemoveProviderConfirm": "移除后该提供商的密钥也会删除，且无法恢复。",
   "ProviderPickerHint": "选择要接入的模型提供商。可搜索名称或说明；接入清单外的私有接口请选「自定义接口」。",
   "SearchConfiguredProviders": "搜索提供商…",

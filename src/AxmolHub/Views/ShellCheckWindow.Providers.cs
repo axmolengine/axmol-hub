@@ -1,6 +1,7 @@
 using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -472,6 +473,23 @@ internal sealed class ShellProvidersChecks
             "本地 provider（Ollama）只说明「无需密钥」，不给出鉴权入口");
         Check(ollama is { AuthButtonText: "" },
             "无需鉴权的 provider 不显示鉴权按钮（点它不会有任何事可做）");
+
+        // Guard against the preset silently reverting a user-entered endpoint on restart.
+        const string remoteOllama = "http://ollama.example.invalid:11434/v1";
+        Border? OllamaCard() => settings.GetLogicalDescendants().OfType<Border>()
+            .FirstOrDefault(border => border.Tag as string == "ollama");
+        OllamaCard()?.GetLogicalDescendants().OfType<Button>()
+            .FirstOrDefault(button => ToolTip.GetTip(button) as string == HubStrings.Get("EditProvider"))
+            ?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var editControls = OllamaCard()?.GetLogicalDescendants().ToArray() ?? [];
+        var urlBox = editControls.OfType<TextBox>().FirstOrDefault(box => !box.IsReadOnly);
+        var save = editControls.OfType<Button>().FirstOrDefault(button => button.Content as string == HubStrings.Get("Save"));
+        if (urlBox is not null) urlBox.Text = remoteOllama;
+        save?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        using (var reopened = new ChatWorkspace(scratchRoot))
+            Check(urlBox is not null && save is not null && reopened.Providers.FirstOrDefault(provider => provider.Id == "ollama")
+                    is { BaseUrl: remoteOllama, IsCustom: false, RequiresCredential: false },
+                "Ollama 的编辑表单可保存带域名和端口的地址，重载后仍保留预设和免密钥能力");
 
         // The mirror case, and the reason 「需不需要凭据」 and 「有没有鉴权入口」 are two predicates rather than
         // one: a self-supplied endpoint is never gated (its requirement is unknowable) yet must still offer the

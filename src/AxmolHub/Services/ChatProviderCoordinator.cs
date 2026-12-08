@@ -162,8 +162,8 @@ internal sealed partial class ChatProviderCoordinator
         _providerList.Clear();
         _providerList.AddRange(_providers.Load());
 
-        // A saved provider records only its id; the built-in defaults (base URL, model, affiliate flag,
-        // description, auth methods) come from the manifest. Re-deriving them here means editing
+        // Built-in defaults (base URL, model, affiliate flag, description, auth methods) come from
+        // the manifest rather than the saved provider. Re-deriving them here means editing
         // ai-providers.json updates existing installs instead of only new ones.
         var cachedModelLists = _modelLists.Load()
             .GroupBy(entry => entry.Id, StringComparer.Ordinal)
@@ -174,10 +174,11 @@ internal sealed partial class ChatProviderCoordinator
             if (builtIn is not null)
             {
                 provider.Name = provider.Name.Length == 0 ? builtIn.Name : provider.Name;
-                // Built-in presets are pinned to the manifest so official endpoint, wire protocol, and
-                // native server-tool upgrades reach existing installs without one-off migration code.
-                // Users needing a different URL, protocol, or relay add a custom provider instead.
-                provider.BaseUrl = builtIn.BaseUrl;
+                // Presets follow the manifest unless it explicitly allows a user URL override.
+                provider.EditablePresetBaseUrl = builtIn.EditablePresetBaseUrl;
+                if (provider.EditablePresetBaseUrl is null || provider.BaseUrlOverride is not { } url || !IsHttpUrl(url))
+                    provider.BaseUrlOverride = null;
+                provider.BaseUrl = provider.BaseUrlOverride?.Trim() ?? builtIn.BaseUrl;
                 provider.Model = provider.Model.Length == 0 ? builtIn.Model : provider.Model;
                 provider.Affiliate = builtIn.Affiliate;
                 provider.ReferralUrl ??= builtIn.ReferralUrl;
@@ -1116,12 +1117,17 @@ internal sealed partial class ChatProviderCoordinator
         var normalizedAcpCommand = acpCommandOverride is null
             ? provider.AcpCommandOverride
             : string.IsNullOrWhiteSpace(acpCommandOverride) ? null : acpCommandOverride.Trim();
+        var enteredUrl = baseUrl.Trim();
+        var presetUrl = provider.EditablePresetBaseUrl;
+        var urlOverride = presetUrl is not null && enteredUrl.Length > 0 && enteredUrl != presetUrl
+            ? enteredUrl : null;
         var edited = new ModelProvider
         {
             Id = provider.Id,
             Name = provider.IsCustom ? name.Trim() : provider.Name,
             IsCustom = provider.IsCustom,
-            BaseUrl = provider.IsCustom ? baseUrl.Trim() : provider.BaseUrl,
+            BaseUrl = provider.IsCustom ? enteredUrl : urlOverride ?? presetUrl ?? provider.BaseUrl,
+            BaseUrlOverride = urlOverride,
             Protocol = provider.IsCustom ? protocol ?? provider.Protocol : provider.Protocol,
             Acp = provider.Acp,
             AcpCommandOverride = provider.IsAcp ? normalizedAcpCommand : provider.AcpCommandOverride,
@@ -1143,6 +1149,7 @@ internal sealed partial class ChatProviderCoordinator
 
         provider.Name = edited.Name;
         provider.BaseUrl = edited.BaseUrl;
+        provider.BaseUrlOverride = edited.BaseUrlOverride;
         provider.Protocol = edited.Protocol;
         if (provider.AcpCommandOverride != edited.AcpCommandOverride)
             provider.AcpStatus = null;

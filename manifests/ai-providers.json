@@ -204,9 +204,10 @@
     {
       "id": "ollama",
       "name": "Ollama (local)",
-      "description": "A model running on this machine through Ollama. No account and no key are needed; the server must be running and the model pulled first.",
-      "descriptionZh": "通过 Ollama 在本地运行的模型，无需账户和密钥，但需要先启动本机服务并拉取模型。",
+      "description": "Connect to Ollama on this machine or at a custom address. No account or key is needed; start the server and pull a model first.",
+      "descriptionZh": "连接本地或自定义地址上的 Ollama 服务，无需账户和密钥。请先启动服务并拉取模型。",
       "baseUrl": "http://localhost:11434/v1",
+      "allowBaseUrlOverride": true,
       "authMethods": ["none"],
       "capabilitySource": "ollama-models",
       "maxContextTokens": 256000,

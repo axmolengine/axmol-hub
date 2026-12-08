@@ -24,7 +24,7 @@ public sealed class ModelProvider
     /// came from a manifest preset and shown on the "add provider" search card. A custom provider leaves it
     /// empty — the user typed the endpoint themselves, so a catalog blurb would be describing nothing.
     ///
-    /// It is **not** persisted: it is derived from the manifest on every load, exactly like the base URL, so
+    /// It is **not** persisted: it is derived from the manifest on every load, like the default base URL, so
     /// editing <c>ai-providers.json</c> updates the card text without touching anyone's saved provider file.
     /// </summary>
     [JsonIgnore]
@@ -45,6 +45,14 @@ public sealed class ModelProvider
 
     /// <summary>API base URL. Built-in providers have a default; a custom provider requires the user to fill it.</summary>
     public string BaseUrl { get; set; } = "";
+
+    /// <summary>The manifest default for a preset that permits URL overrides; otherwise null.</summary>
+    [JsonIgnore]
+    public string? EditablePresetBaseUrl { get; set; }
+
+    /// <summary>User-entered URL for a preset that permits overrides; null follows the manifest default.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BaseUrlOverride { get; set; }
 
     /// <summary>The web tools implementation selected for this provider.</summary>
     public string WebToolsBackend { get; set; } = "";
@@ -104,7 +112,7 @@ public sealed class ModelProvider
     /// <summary>
     /// The declared key probe for this provider, or <c>null</c> when it declares none.
     ///
-    /// <b>Not persisted</b>, for the same reason as <see cref="BaseUrl"/> and <see cref="OAuth"/>: it is a
+    /// <b>Not persisted</b>: it is a
     /// fact about the endpoint published in the manifest, so editing <c>ai-providers.json</c> must take effect
     /// without anyone re-saving their provider file. A custom provider has no manifest entry, so it never
     /// probes — its keys are stored as typed.
