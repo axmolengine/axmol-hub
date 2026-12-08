@@ -22,7 +22,7 @@ internal sealed class OpenAiDynamicTokenSession(ModelProvider provider, Provider
             lock (credential)
             {
                 EnsureSelected();
-                var persisted = store.Read(credential.Id);
+                var persisted = store.ReadPersisted(credential.Id);
                 if (persisted is null) throw new OpenAiReauthenticationException();
                 if (credential.Secret != persisted)
                 {
@@ -45,7 +45,7 @@ internal sealed class OpenAiDynamicTokenSession(ModelProvider provider, Provider
                 lock (credential)
                 {
                     EnsureSelected();
-                    if (credential.Secret == snapshot && store.Read(credential.Id) == snapshot)
+                    if (credential.Secret == snapshot && store.ReadPersisted(credential.Id) == snapshot)
                     {
                         store.Delete(credential.Id);
                         credential.Secret = null;
@@ -56,7 +56,7 @@ internal sealed class OpenAiDynamicTokenSession(ModelProvider provider, Provider
             lock (credential)
             {
                 EnsureSelected();
-                if (credential.Secret != snapshot || store.Read(credential.Id) != snapshot)
+                if (credential.Secret != snapshot || store.ReadPersisted(credential.Id) != snapshot)
                     throw new InvalidOperationException("The OpenAI credential changed during refresh. Retry the request.");
                 var encoded = next.Encode();
                 store.Write(credential.Id, encoded);

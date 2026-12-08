@@ -6,7 +6,7 @@ public enum SecretStoreFailure
     /// <summary>The blob is ours but does not decrypt: the data key changed, or the file was edited.</summary>
     WrongKey,
 
-    /// <summary>The blob is truncated or its structure does not hold.</summary>
+    /// <summary>The blob or its data key is truncated or malformed.</summary>
     Corrupted,
 
     /// <summary>
@@ -14,6 +14,9 @@ public enum SecretStoreFailure
     /// entries are DPAPI-protected and can never be read here.
     /// </summary>
     ForeignBackend,
+
+    /// <summary>The shared Keychain document is damaged; no single entry can safely be rewritten or erased.</summary>
+    CorruptBundle,
 
     /// <summary>The blob carries a version this build does not know how to open.</summary>
     UnsupportedVersion,

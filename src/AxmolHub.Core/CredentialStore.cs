@@ -55,6 +55,7 @@ public sealed class CredentialStore(string root, ISecretStore secrets)
         // A SecretStoreException is a fact about the store, not about one credential: the keychain is locked, the
         // OS refused the call. Asking again would repeat the same failure — and on macOS the same password sheet,
         // once per credential. The rest come back without a secret instead of asking twice.
+        secrets.InvalidateCache();
         var unreadable = false;
         foreach (var credential in credentials)
         {

@@ -51,6 +51,7 @@ public sealed class MacKeychainSecretStore : ISecretStore
     private readonly object _gate = new();
     private Dictionary<string, string>? _entries;
     private string? _problem;
+    private readonly string _bundleMutex;
 
     public string Service { get; }
 
@@ -58,54 +59,81 @@ public sealed class MacKeychainSecretStore : ISecretStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(service);
         Service = service;
+        _bundleMutex = "AxmolHubKeychain-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(service)));
         _api = api ?? new NativeMacKeychainApi();
         _readOnly = readOnly;
     }
 
     public SecretStoreDescriptor Descriptor => new(SecretStoreKind.Keychain, Service, _problem);
 
-    public string? Read(string id)
+    public void InvalidateCache() { lock (_gate) _entries = null; }
+
+    public string? Read(string id) => Read(id, persisted: false);
+    public string? ReadPersisted(string id) => Read(id, persisted: true);
+
+    private string? Read(string id, bool persisted)
     {
         lock (_gate)
         {
+            // Another process can replace the bundle while we wait for the credential lock.
+            if (persisted) _entries = null;
             var entries = Entries();
-            if (entries.TryGetValue(id, out var value)) return value;
-            if (!_readOnly) return Adopt(id, entries);
-            var (status, legacy) = _api.Read(Service, id);
-            if (status == NotFound) return null;
-            Check(status);
-            return legacy;
+            if (persisted && _problem is not null) throw new SecretStoreException(SecretStoreFailure.CorruptBundle, _problem);
+            if (!entries.TryGetValue(id, out var value))
+            {
+                value = ReadLegacy(id, strict: persisted);
+                if (value is null) return null;
+                if (!_readOnly && !persisted && _problem is null) return Adopt(id);
+            }
+            return value;
         }
     }
 
     public void Write(string id, string value)
     {
         if (_readOnly) throw new InvalidOperationException("The legacy Keychain migration source is read-only.");
-        lock (_gate)
+        WithBundle(entries =>
         {
-            var entries = new Dictionary<string, string>(Entries());
             if (entries.TryGetValue(id, out var stored) && stored == value) return;
             entries[id] = value;
             Store(entries);
-            _entries = entries;
             // Best effort: the bundle already answers for this id. Removing a credential is the operation that
             // has to guarantee the old item is gone, and it says so by throwing — see Delete.
-            _api.Delete(Service, id);
-        }
+            LegacyDelete(id, required: false);
+        }, allowCorrupt: true);
     }
 
     public void Delete(string id)
     {
         if (_readOnly) throw new InvalidOperationException("The legacy Keychain migration source is read-only.");
-        lock (_gate)
+        WithBundle(entries =>
         {
             // Strict, and before the bundle is touched: if the old item cannot be removed the credential is not
             // removed either, so a failure never leaves a secret behind that the next read would resurrect.
             LegacyDelete(id);
-            var entries = new Dictionary<string, string>(Entries());
             if (!entries.Remove(id)) return;
             if (entries.Count == 0) DeleteBundle(); else Store(entries);
-            _entries = entries;
+        });
+    }
+
+    // Keychain replaces a whole item. Merge against its current contents while excluding every writer
+    // to this service, including another Hub process or legacy credential adoption.
+    private void WithBundle(Action<Dictionary<string, string>> update, bool allowCorrupt = false)
+    {
+        lock (_gate)
+        {
+            using var mutex = new Mutex(false, _bundleMutex);
+            try { if (!mutex.WaitOne(TimeSpan.FromSeconds(10))) throw new TimeoutException("Keychain is busy."); }
+            catch (AbandonedMutexException) { }
+            try
+            {
+                _entries = null;
+                var entries = new Dictionary<string, string>(Entries());
+                if (!allowCorrupt && _problem is not null) throw new SecretStoreException(SecretStoreFailure.CorruptBundle, _problem);
+                update(entries);
+                _entries = entries;
+            }
+            finally { mutex.ReleaseMutex(); }
         }
     }
 
@@ -117,30 +145,43 @@ public sealed class MacKeychainSecretStore : ISecretStore
         if (status == NotFound) { _problem = null; return _entries = []; }
         Check(status);
         _entries = Parse(document, out var corrupt);
-        if (corrupt) _problem = "The Keychain secret bundle could not be read; stored keys have to be entered again.";
+        if (corrupt) _problem = "The Keychain secret bundle is damaged. Saving a new credential replaces it; previously stored keys must be entered again.";
         return _entries;
     }
 
-    /// <summary>A bundle that does not parse reads as empty so the next write can replace it, not as a hard failure.</summary>
+    /// <summary>A damaged bundle reads as empty. Only an explicit credential write may replace it.</summary>
     private static Dictionary<string, string> Parse(string? document, out bool corrupt)
     {
         corrupt = false;
-        if (string.IsNullOrEmpty(document)) return [];
-        try { return JsonSerializer.Deserialize<Dictionary<string, string>>(document) ?? []; }
+        try
+        {
+            var entries = JsonSerializer.Deserialize<Dictionary<string, string>>(document ?? "");
+            if (entries is null || entries.Values.Any(v => v is null)) throw new JsonException();
+            return entries;
+        }
         catch (JsonException) { corrupt = true; return []; }
     }
 
-    /// <summary>Moves a legacy per-credential item into the bundle the first time that credential is asked for.</summary>
-    private string? Adopt(string id, Dictionary<string, string> entries)
+    private string? ReadLegacy(string id, bool strict = false)
     {
+        if (id == Account) return null; // The shared bundle itself is never a legacy credential.
         var (status, value) = _api.Read(Service, id);
         if (status == NotFound) return null;
-        Check(status);
-        if (value is null) return null;
-        var adopted = new Dictionary<string, string>(entries) { [id] = value };
-        Store(adopted);
-        _entries = adopted;
-        _api.Delete(Service, id);
+        if (status != 0) Check(status);
+        if (strict && value is null) throw new SecretStoreException(SecretStoreFailure.KeyUnusable, "Unreadable legacy Keychain entry.");
+        return value;
+    }
+
+    private string? Adopt(string id)
+    {
+        string? value = null;
+        WithBundle(entries =>
+        {
+            if (entries.TryGetValue(id, out value) || (value = ReadLegacy(id)) is null) return;
+            entries[id] = value;
+            Store(entries);
+            LegacyDelete(id, required: false);
+        });
         return value;
     }
 
@@ -159,10 +200,11 @@ public sealed class MacKeychainSecretStore : ISecretStore
         if (status != NotFound) Check(status);
     }
 
-    private void LegacyDelete(string id)
+    private void LegacyDelete(string id, bool required = true)
     {
+        if (id == Account) return;
         var status = _api.Delete(Service, id);
-        if (status != NotFound) Check(status);
+        if (required && status != NotFound) Check(status);
     }
 
     private void Check(int status)

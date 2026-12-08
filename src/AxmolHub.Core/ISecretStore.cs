@@ -16,8 +16,14 @@ namespace AxmolHub.Core;
 /// </summary>
 public interface ISecretStore
 {
+    /// <summary>Starts a fresh bulk load without requesting access once per credential.</summary>
+    void InvalidateCache() { }
+
     /// <summary>Reads the stored key for a provider id; <c>null</c> when none is stored.</summary>
     string? Read(string providerId);
+
+    /// <summary>Reads the current persisted value for a locked lifecycle decision. Errors must not look like absence.</summary>
+    string? ReadPersisted(string providerId) => Read(providerId);
 
     /// <summary>Stores (or replaces) the key for a provider id.</summary>
     void Write(string providerId, string key);

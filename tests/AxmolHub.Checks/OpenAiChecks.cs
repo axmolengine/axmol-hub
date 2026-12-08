@@ -88,6 +88,19 @@ internal static class OpenAiChecks
         store.Write("b", "second");
         Check(api.Adds == 1 && new MacKeychainSecretStore(layout.KeychainService, api).Read("b") == "second",
             "every credential shares the same Keychain item");
+        var staleWriter = new MacKeychainSecretStore(layout.KeychainService, api);
+        _ = staleWriter.Read("a");
+        store.Write("other-provider", "new");
+        staleWriter.Delete("a");
+        Check(store.ReadPersisted("other-provider") == "new" && store.ReadPersisted("a") is null,
+            "a cached Keychain writer removes only its entry, preserving another provider's newer secret");
+        var damaged = new MacKeychainSecretStore("fixture-corrupt", api);
+        api.Add(damaged.Service, MacKeychainSecretStore.Account, "{broken");
+        api.Add(damaged.Service, "null-legacy", null!);
+        Check(damaged.Read("null-legacy") is null, "an empty legacy item does not prevent settings from loading");
+        await Fails(() => { damaged.Delete("new-id"); return Task.CompletedTask; }, "removal does not overwrite a corrupt Keychain bundle");
+        damaged.Write("new-id", "replacement");
+        Check(damaged.ReadPersisted("new-id") == "replacement", "saving a new credential recovers a corrupt bundle");
         api.Add(store.Service, "legacy-id", "legacy-secret");
         Check(new MacKeychainSecretStore(layout.KeychainService, api).Read("legacy-id") == "legacy-secret"
             && api.Read(store.Service, "legacy-id").Status == MacKeychainSecretStore.NotFound,
