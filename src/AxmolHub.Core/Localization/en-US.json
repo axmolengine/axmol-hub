@@ -1317,6 +1317,8 @@
   "ProviderBuiltInLockedHint": "A built-in provider's base URL and name come from the manifest; its model and key can be changed.",
   "RemoveProviderConfirm": "Removing it also deletes its stored API key. This cannot be undone.",
   "ProviderPickerHint": "Pick a model provider to add. Search by name or description; for a private endpoint that isn't listed, choose \"Custom endpoint\".",
+  "SearchConfiguredProviders": "Search providers…",
+  "ConfiguredProviderSearchNoMatch": "No matching providers.",
   "ProviderSearchHint": "Search providers",
   "ProviderSearchNoMatch": "No matching provider. Try a shorter term, or choose \"Custom endpoint\".",
   "ProviderCustomRow": "Custom endpoint",

@@ -1317,6 +1317,8 @@
   "ProviderBuiltInLockedHint": "内置提供商的接口地址与名称由清单固定，可修改模型和密钥。",
   "RemoveProviderConfirm": "移除后该提供商的密钥也会删除，且无法恢复。",
   "ProviderPickerHint": "选择要接入的模型提供商。可搜索名称或说明；接入清单外的私有接口请选「自定义接口」。",
+  "SearchConfiguredProviders": "搜索提供商…",
+  "ConfiguredProviderSearchNoMatch": "没有匹配的提供商。",
   "ProviderSearchHint": "搜索提供商",
   "ProviderSearchNoMatch": "没有匹配的提供商。试试更短的关键词，或选择「自定义接口」。",
   "ProviderCustomRow": "自定义接口",

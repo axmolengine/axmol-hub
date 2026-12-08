@@ -7,6 +7,29 @@
              x:Class="AxmolHub.SettingsPage"
              x:DataType="local:SettingsPage">
 
+  <UserControl.Styles>
+    <Style Selector="TextBox.settings-search">
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="Padding" Value="32,0,10,0" />
+      <Setter Property="PlaceholderForeground" Value="{DynamicResource Hub.TextTertiary}" />
+    </Style>
+    <Style Selector="Path.settings-search-glyph">
+      <Setter Property="Data" Value="{StaticResource Hub.Icon.Search}" />
+      <Setter Property="Width" Value="13" />
+      <Setter Property="Height" Value="13" />
+      <Setter Property="Stretch" Value="Uniform" />
+      <Setter Property="Fill" Value="Transparent" />
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextTertiary}" />
+      <Setter Property="StrokeThickness" Value="1.5" />
+      <Setter Property="StrokeLineCap" Value="Round" />
+      <Setter Property="StrokeJoin" Value="Round" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Margin" Value="11,0,0,0" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+  </UserControl.Styles>
+
   <!-- The settings card's content. It lives on the shell's own overlay layer (MainWindow.Settings.cs), which is
        why there is no page title here: the card's header bar already says 设置, and a second one under it is the
        same word twice.
@@ -142,15 +165,25 @@
         <StackPanel x:Name="PaneProviders" Spacing="10" IsVisible="False">
           <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource ModelProvidersHint}" />
 
-          <!-- The add button and the operation status line share one row: the button leads on the left, the
-               feedback sits top-right where a result is visible without scrolling. -->
-          <Grid ColumnDefinitions="*,Auto">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
             <Button x:Name="AddProviderButton" Content="{DynamicResource AddProvider}" Classes="quiet"
-                    HorizontalAlignment="Left" Padding="10,4" />
-            <TextBlock x:Name="ProviderStatusLine" Grid.Column="1" Classes="muted" TextWrapping="Wrap"
-                       VerticalAlignment="Center" IsVisible="False" />
+                    VerticalAlignment="Center" Padding="10,4" />
+            <Grid Grid.Column="1" VerticalAlignment="Center">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MaxWidth="282" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBox x:Name="ProviderSearchBox" Classes="settings-search"
+                       PlaceholderText="{DynamicResource SearchConfiguredProviders}"
+                       AutomationProperties.Name="{DynamicResource SearchConfiguredProviders}" />
+              <Path Classes="settings-search-glyph" />
+            </Grid>
+            <TextBlock x:Name="ProviderStatusLine" Grid.Column="2" Classes="muted" TextWrapping="Wrap"
+                       MaxWidth="240" TextAlignment="Right" VerticalAlignment="Center" IsVisible="False" />
           </Grid>
 
+          <TextBlock x:Name="ProviderSearchEmpty" Classes="muted" TextWrapping="Wrap" IsVisible="False"
+                     Text="{DynamicResource ConfiguredProviderSearchNoMatch}" />
           <StackPanel x:Name="ProviderGroupList" Spacing="12" />
         </StackPanel>
 
@@ -527,14 +560,9 @@
         </Grid.ColumnDefinitions>
         <Grid Grid.Column="0" ColumnDefinitions="*,Auto" ColumnSpacing="10">
           <Grid>
-            <TextBox x:Name="ArchivedSearchBox" Margin="0" Padding="32,0,10,0"
-                     PlaceholderText="{DynamicResource SearchArchivedSessions}"
-                     PlaceholderForeground="{DynamicResource Hub.TextTertiary}" />
-            <Path Data="{StaticResource Hub.Icon.Search}" Width="13" Height="13" Stretch="Uniform"
-                  Fill="Transparent" Stroke="{DynamicResource Hub.TextTertiary}"
-                  StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
-                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="11,0,0,0"
-                  IsHitTestVisible="False" />
+            <TextBox x:Name="ArchivedSearchBox" Classes="settings-search"
+                     PlaceholderText="{DynamicResource SearchArchivedSessions}" />
+            <Path Classes="settings-search-glyph" />
           </Grid>
 
           <Button Grid.Column="1" x:Name="ArchivedScopeButton"

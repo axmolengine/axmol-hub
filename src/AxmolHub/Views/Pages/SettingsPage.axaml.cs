@@ -67,6 +67,8 @@ public partial class SettingsPage : UserControl
     /// (hooked while on screen only).</summary>
     private bool _updateHooked;
 
+    private readonly List<(ModelProvider Provider, Control Card)> _providerCards = [];
+
     // ── Provider draft state (v3) ──
     // A provider's edit view is a draft that lives *inside* its group, and an "add model" / "add custom
     // endpoint" draft is always the first child of its list. While any draft is open, ChatWorkspace.Changed
@@ -2016,6 +2018,27 @@ public partial class SettingsPage : UserControl
     private void WireProviders()
     {
         AddProviderButton.Click += async (_, _) => await AddProviderAsync();
+        ProviderSearchBox.TextChanged += (_, _) => FilterProviderCards();
+        ProviderSearchBox.KeyDown += (_, e) =>
+        {
+            // The filter is live; Enter here must not activate an open draft's default Save button.
+            if (e.Key == Key.Enter) e.Handled = true;
+        };
+    }
+
+    private void FilterProviderCards()
+    {
+        var query = (ProviderSearchBox.Text ?? "").Trim();
+        var hasMatch = false;
+        foreach (var (provider, card) in _providerCards)
+        {
+            var matches = provider.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                          || provider.Id.Contains(query, StringComparison.OrdinalIgnoreCase);
+            card.IsVisible = matches || provider.Id == _editingProviderId || provider.Id == _modelDraftProviderId;
+            hasMatch |= matches;
+        }
+
+        ProviderSearchEmpty.IsVisible = query.Length > 0 && _providerCards.Count > 0 && !hasMatch;
     }
 
     /// <summary>
@@ -2061,6 +2084,8 @@ public partial class SettingsPage : UserControl
         // A surviving draft is inserted into the rebuilt list, not recreated from saved settings.
         if (_modelDraftRow is { Parent: Panel list } draft) list.Children.Remove(draft);
         ProviderGroupList.Children.Clear();
+        _providerCards.Clear();
+        ProviderSearchEmpty.IsVisible = false;
         if (_chat is null) return;
 
         // The add-custom-endpoint draft is always the first child, above every provider — the form is placed
@@ -2091,8 +2116,11 @@ public partial class SettingsPage : UserControl
 
         foreach (var provider in _chat.Providers)
         {
-            ProviderGroupList.Children.Add(BuildProviderGroup(provider));
+            var card = BuildProviderGroup(provider);
+            _providerCards.Add((provider, card));
+            ProviderGroupList.Children.Add(card);
         }
+        FilterProviderCards();
 
         // One line for the whole card rather than one per provider: which backend holds the keys is a fact about
         // this machine, not about OrcaRouter. Windows says nothing, because DPAPI is the promise every install
