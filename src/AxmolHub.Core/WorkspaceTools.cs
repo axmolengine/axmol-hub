@@ -344,16 +344,18 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         var original = originalBytes is null ? null : baseline.Text;
 
         ChatFileRevision revision;
+        IDisposable revisionLease;
         try
         {
             revision = ChatChangeStore.Prepare(context.DataRoot, context.ConversationId, resolved.Full,
-                resolved.Root, original, edit.Updated, originalBytes);
+                resolved.Root, original, edit.Updated, out revisionLease, originalBytes);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return $"Refused: could not save complete before/after snapshots for {resolved.Display}: {ex.Message}";
         }
 
+        using var journal = revisionLease;
         var replaced = write.Replace(() => WorkspacePaths.ResolveWrite(context.Sandbox, path, context.Guards),
             originalBytes, edit.Updated);
         if (replaced.Verdict != TextReplaceVerdict.Written)

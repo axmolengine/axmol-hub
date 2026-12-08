@@ -14,7 +14,7 @@ internal sealed class ShellModelSwitchChecks
         Check = check;
     }
 
-    internal void CheckModelSwitchNotice(MainWindow shell, ChatPanel panel)
+    internal async Task CheckModelSwitchNoticeAsync(MainWindow shell, ChatPanel panel)
     {
         const string model = "model-switch-x";
         var first = shell.Chat.AddProvider("Model switch A local", "http://localhost:11437/v1", model, null, out _);
@@ -64,7 +64,7 @@ internal sealed class ShellModelSwitchChecks
 
         CheckReasoningOnModelSwitch(shell, panel, first, second, session.Id, model);
 
-        shell.Chat.DeleteConversation(session.Id);
+        await shell.Chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
         shell.Chat.RemoveProvider(first.Id);
         shell.Chat.RemoveProvider(second.Id);
         Relayout(shell, panel);

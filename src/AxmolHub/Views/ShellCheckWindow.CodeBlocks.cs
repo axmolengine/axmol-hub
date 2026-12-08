@@ -106,7 +106,7 @@ internal sealed class ShellCodeBlocksChecks
             gate.TrySetResult(true);
             await WaitForRunAsync(shell.Chat, session.Id);
             shell.Chat.ClientOverride = null;
-            shell.Chat.DeleteConversation(session.Id);
+            await shell.Chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             if (before is { } previous) shell.Chat.OpenConversation(previous);
             shell.OpenAssistant();
             panel.Reload();

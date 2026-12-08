@@ -392,7 +392,7 @@ internal sealed class ShellAssistantChecks
               && !panel.GoalCapsuleHostVisibleForCheck,
             "清除目标移除胶囊并保留普通目标发送消息");
         foreach (var id in new[] { markerBranch?.Id, markerSource.Id, markerPeer.Id })
-            if (id is { } gone) shell.Chat.DeleteConversation(gone);
+            if (id is { } gone) await shell.Chat.DeleteConversationAsync(gone, useRecycleBin: false);
         // The page goes back to whatever the fixture had on screen: deleting the active session empties the panel,
         // and the cells after this one read the transcript that fixture set up.
         if (sessionBeforeMarkers is { } backFromMarkers) shell.Chat.OpenConversation(backFromMarkers);
@@ -661,7 +661,7 @@ internal sealed class ShellAssistantChecks
         // Put the fixture back exactly as it was: the assertions after this one read the active session and count
         // the rows in the list, so a check that leaves a session behind tests its own leftovers.
         shell.Chat.ClientOverride = null;
-        shell.Chat.DeleteConversation(leakedSession.Id);
+        await shell.Chat.DeleteConversationAsync(leakedSession.Id, useRecycleBin: false);
         if (fixtureSession is { } back) shell.Chat.OpenConversation(back);
         // The top bar takes its text from the session that is on screen, and only when the page is entered: put
         // the fixture back and re-enter, or the next assertion reads this check's title.
@@ -693,7 +693,7 @@ internal sealed class ShellAssistantChecks
             "请求未声明的工具名后本轮自动带纠正重发并跑完（请求 " + undeclaredClient.Round + " 次，第二请求"
             + (undeclaredSaid ? "已点名 write" : "未带纠正") + "）");
         shell.Chat.ClientOverride = null;
-        shell.Chat.DeleteConversation(undeclaredSession.Id);
+        await shell.Chat.DeleteConversationAsync(undeclaredSession.Id, useRecycleBin: false);
         if (undeclaredBefore is { } undeclaredBack) shell.Chat.OpenConversation(undeclaredBack);
         shell.OpenAssistant();
         panel.Reload();
@@ -774,7 +774,7 @@ internal sealed class ShellAssistantChecks
             "收起折叠时正文随之隐藏、展开后仍以 Markdown 回到屏上（收起隐藏=" + ridingFoldedAway
             + "，展开可见=" + panel.ActivityGroupExpandedForCheck(0) + "）");
         shell.Chat.ClientOverride = null;
-        shell.Chat.DeleteConversation(ridingSession.Id);
+        await shell.Chat.DeleteConversationAsync(ridingSession.Id, useRecycleBin: false);
         if (ridingBefore is { } backFromRiding) shell.Chat.OpenConversation(backFromRiding);
         shell.OpenAssistant();
         panel.Reload();
@@ -855,8 +855,8 @@ internal sealed class ShellAssistantChecks
         var titleRenamedOther = shell.Chat.RenameConversation(titleSwitch.Id, "顶栏不动的改名");
         Check(titleRenamedOther && shell.ConversationTitleText == "顶栏跟随改名",
             "改的是非当前会话时会话标题不动（实际「" + shell.ConversationTitleText + "」）");
-        shell.Chat.DeleteConversation(titleSwitch.Id);
-        shell.Chat.DeleteConversation(titleStay.Id);
+        await shell.Chat.DeleteConversationAsync(titleSwitch.Id, useRecycleBin: false);
+        await shell.Chat.DeleteConversationAsync(titleStay.Id, useRecycleBin: false);
         shell.Chat.OpenConversation(saved!.Id);
         sidebar.Reload();
 
@@ -889,8 +889,8 @@ internal sealed class ShellAssistantChecks
               && orderAfterReply.FirstOrDefault() == orderLater.Id,
             "模型回复落库不改变会话排序：多个会话并行输出时左侧列表不跳动（实际顺序 "
             + string.Join(" / ", orderAfterReply) + "）");
-        shell.Chat.DeleteConversation(orderEarlier.Id);
-        shell.Chat.DeleteConversation(orderLater.Id);
+        await shell.Chat.DeleteConversationAsync(orderEarlier.Id, useRecycleBin: false);
+        await shell.Chat.DeleteConversationAsync(orderLater.Id, useRecycleBin: false);
         sidebar.Reload();
         Check(sidebar.SessionMenuCount == 2 && sidebar.SessionHasDeleteMenu(saved.Id),
             "每个会话项提供独立的操作菜单（含删除）");
@@ -921,7 +921,7 @@ internal sealed class ShellAssistantChecks
             "全局搜索按会话正文命中并高亮摘要，选中后切回历史会话恢复原消息流");
 
         // Deleting the active conversation clears the transcript but leaves other sessions in history.
-        shell.Chat.DeleteConversation(saved!.Id);
+        await shell.Chat.DeleteConversationAsync(saved!.Id, useRecycleBin: false);
         panel.Reload();
         Dispatcher.UIThread.RunJobs();
         Check(sidebar.ConversationCount == 1 && panel.BubbleCount == 0,
@@ -971,7 +971,7 @@ internal sealed class ShellAssistantChecks
 
         // Cleanup: the fillers have messages so they go the ordinary way; the empty draft left over from ＋ is
         // what the prune path clears.
-        foreach (var id in fillers) shell.Chat.DeleteConversation(id);
+        foreach (var id in fillers) await shell.Chat.DeleteConversationAsync(id, useRecycleBin: false);
         Check(shell.Chat.PruneEmptyConversations() >= 1 && sidebar.ConversationCount == 0,
             "自检清理：滚动夹具删除后空会话也被一次性移除");
         sidebar.Reload();
@@ -1739,7 +1739,7 @@ internal sealed class ShellAssistantChecks
             + " / replies=" + string.Join(" | ", recoveredThought.Messages.Where(turn => turn.Role == ChatRoles.Assistant)
                 .Select(turn => "text=" + turn.Text + ", reasoning=" + turn.Reasoning))
             + " / notice=" + recoveredThought.LastNotice?.Key + "）");
-        shell.Chat.DeleteConversation(recoveredThought.Id);
+        await shell.Chat.DeleteConversationAsync(recoveredThought.Id, useRecycleBin: false);
 
         // A completed tool belongs to the previous model request. The unanswered follow-up must be
         // recoverable without replaying that call, even though the run-wide tool counter is nonzero.
@@ -1769,7 +1769,7 @@ internal sealed class ShellAssistantChecks
             "工具已执行后只重问没有答案的后续请求，工具结果仅保留一次（实际请求 "
             + afterToolClient.Requests + "，结果 "
             + listedResults + "）");
-        shell.Chat.DeleteConversation(afterTool.Id);
+        await shell.Chat.DeleteConversationAsync(afterTool.Id, useRecycleBin: false);
         shell.Chat.ProviderDelayForCheck = savedProviderDelay;
         Check(recoveryWaits.Count == 2 && recoveryWaits.All(delay => delay == AxmolHub.Agent.ProviderFailure.Backoff(0)),
             "思考恢复的两条路径仍请求真实退避时长，夹具仅替换等待时钟");
@@ -1842,8 +1842,8 @@ internal sealed class ShellAssistantChecks
             + guardedGoal.GoalStopReason + " / " + guardedNotice + " / failures="
             + string.Join(" | ", guardedGoal.Messages.Where(turn => turn.Role == ChatRoles.Tool)
                 .Select(turn => turn.ToolFailed + ":" + turn.Text)) + "）");
-        shell.Chat.DeleteConversation(boundedGoal.Id);
-        shell.Chat.DeleteConversation(guardedGoal.Id);
+        await shell.Chat.DeleteConversationAsync(boundedGoal.Id, useRecycleBin: false);
+        await shell.Chat.DeleteConversationAsync(guardedGoal.Id, useRecycleBin: false);
 
         var budgetedGoal = PausedGoal("在请求前检查预算");
         budgetedGoal.GoalTokenBudget = 1;
@@ -1875,7 +1875,7 @@ internal sealed class ShellAssistantChecks
                   == "fix: finish the task",
             "预算不足时模型零请求；增加预算后恢复为模型报告完成（未核验），没有 usage 的端点只保留估算（实际 "
             + goalAttempts + " / " + budgetedGoal.GoalState + " / " + budgetedGoal.GoalEstimatedTokens + "）");
-        shell.Chat.DeleteConversation(budgetedGoal.Id);
+        await shell.Chat.DeleteConversationAsync(budgetedGoal.Id, useRecycleBin: false);
 
         var coolingGoal = PausedGoal("等待提供方冷却并恢复");
         goalAttempts = 0;
@@ -1936,7 +1936,7 @@ internal sealed class ShellAssistantChecks
               && thinkingCopy.Messages.Any(turn => turn.Role == ChatRoles.Assistant && turn.Reasoning == "尚无答案"),
             "目标任务思考但无最终答复时持久化冷却，不把思考当成功来清零退避预算");
         shell.Chat.PauseGoal(thinkingGoal.Id);
-        shell.Chat.DeleteConversation(thinkingGoal.Id);
+        await shell.Chat.DeleteConversationAsync(thinkingGoal.Id, useRecycleBin: false);
 
         var partialGoal = PausedGoal("部分响应后退避并续跑");
         var partialClient = new ScriptedChatClient(["Partial ", "answer.\n[GOAL_COMPLETE]"], exception:
@@ -1970,7 +1970,7 @@ internal sealed class ShellAssistantChecks
             + partialClient.Requests + " / " + partialCopy?.GoalState + " / cooldown=" + partialCopy?.GoalCooldownCount
             + " / parked=" + partialParked + " / replies=" + partialReplies.Length + " ["
             + string.Join(" | ", partialReplies.Select(turn => turn.Text.Replace("\\n", "<LF>", StringComparison.Ordinal))) + "]）");
-        shell.Chat.DeleteConversation(partialGoal.Id);
+        await shell.Chat.DeleteConversationAsync(partialGoal.Id, useRecycleBin: false);
 
         // Request recovery works without a goal; enabling a goal must not buy a second retry budget.
         var streamLimited = PausedGoal("流内限流也要退避");
@@ -2014,8 +2014,8 @@ internal sealed class ShellAssistantChecks
             + " exhausted=" + exhaustedClient.Requests + "/" + exhaustedCopy?.GoalState + "/" + exhaustedNotice
             + " quota=" + quotaCopy?.GoalState + "）");
         shell.Chat.PreferencesProvider!()!.ProviderMaxRetries = savedRetries;
-        shell.Chat.DeleteConversation(streamLimited.Id);
-        shell.Chat.DeleteConversation(plainRetry.Id);
+        await shell.Chat.DeleteConversationAsync(streamLimited.Id, useRecycleBin: false);
+        await shell.Chat.DeleteConversationAsync(plainRetry.Id, useRecycleBin: false);
         if (parkedGoal is not null)
         {
             parkedGoal.GoalWakeAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(1);
@@ -2041,7 +2041,7 @@ internal sealed class ShellAssistantChecks
                 "重启后按已持久化的冷却时间恢复同一次逻辑运行，进度账本保留而续跑计数不增（实际 "
                 + restored?.GoalState + " / " + restored?.GoalContinuationCount + "）");
         }
-        shell.Chat.DeleteConversation(coolingGoal.Id);
+        await shell.Chat.DeleteConversationAsync(coolingGoal.Id, useRecycleBin: false);
 
         var dependentGoal = PausedGoal("核验尚未返回的依赖");
         dependentGoal.GoalWaitingFor.Add("pending-helper");
@@ -2050,9 +2050,9 @@ internal sealed class ShellAssistantChecks
         await panel.WaitForRunToFinishForCheck();
         Check(dependentGoal.GoalState == ChatGoalStates.Waiting && !dependentGoal.GoalCompletionVerified,
             "仍有依赖未返回时完成标记不能使目标完成（实际 " + dependentGoal.GoalState + "）");
-        shell.Chat.DeleteConversation(dependentGoal.Id);
+        await shell.Chat.DeleteConversationAsync(dependentGoal.Id, useRecycleBin: false);
 
-        shell.Chat.DeleteConversation(failureCheckConversation.Id);
+        await shell.Chat.DeleteConversationAsync(failureCheckConversation.Id, useRecycleBin: false);
         shell.Chat.OpenConversation(opsConversation.Id);
         opsConversation = shell.Chat.ActiveConversation!;
         panel.Reload();
@@ -2103,7 +2103,7 @@ internal sealed class ShellAssistantChecks
         Check(!panel.BubbleHasIconAction(panel.BubbleCount - 1, "RetryMessage")
               && panel.BubbleHasIconAction(panel.BubbleCount - 1, "RegenerateMessage"),
             "有了回复，重试图标就从那条提问上消失， ↻ 回到最后一条助手消息上");
-        shell.Chat.DeleteConversation(retrySession.Id);
+        await shell.Chat.DeleteConversationAsync(retrySession.Id, useRecycleBin: false);
         shell.Chat.OpenConversation(opsConversation.Id);
         panel.Reload();
 
@@ -2197,8 +2197,8 @@ internal sealed class ShellAssistantChecks
                   && halfAnswers.LastMessages?.Any(message => message.Text.Contains("断掉的一半",
                       StringComparison.Ordinal)) != true,
                 "继续丢掉半截回答，也不让它混进第二次请求的历史（实际 " + halfSession.Messages.Count + " 条）");
-            shell.Chat.DeleteConversation(continueSession.Id);
-            shell.Chat.DeleteConversation(halfSession.Id);
+            await shell.Chat.DeleteConversationAsync(continueSession.Id, useRecycleBin: false);
+            await shell.Chat.DeleteConversationAsync(halfSession.Id, useRecycleBin: false);
         }
         finally
         {
@@ -2208,7 +2208,7 @@ internal sealed class ShellAssistantChecks
             shell.Chat.FirstFrameTimeout = savedQuietFirstFrame;
         }
 
-        shell.Chat.DeleteConversation(quietSession.Id);
+        await shell.Chat.DeleteConversationAsync(quietSession.Id, useRecycleBin: false);
         shell.Chat.OpenConversation(opsConversation.Id);
         panel.Reload();
 
@@ -2248,8 +2248,8 @@ internal sealed class ShellAssistantChecks
                   && turn.Text == ToolApprovalResults.NotAnswered),
             "本人真的再说一句时，仍说成「被新消息顶掉」，两种措辞不串（拒绝 " + (sendRefusal ?? "无") + "）");
         await WaitForRunAsync(shell.Chat, replacedSession.Id);
-        shell.Chat.DeleteConversation(halfCallSession.Id);
-        shell.Chat.DeleteConversation(replacedSession.Id);
+        await shell.Chat.DeleteConversationAsync(halfCallSession.Id, useRecycleBin: false);
+        await shell.Chat.DeleteConversationAsync(replacedSession.Id, useRecycleBin: false);
         shell.Chat.OpenConversation(opsConversation.Id);
         panel.Reload();
 
@@ -2293,7 +2293,7 @@ internal sealed class ShellAssistantChecks
             stopPark.TrySetResult(true);
             await WaitForRunAsync(shell.Chat, stopNoticeSession.Id);
             shell.Chat.ClientOverride = null;
-            shell.Chat.DeleteConversation(stopNoticeSession.Id);
+            await shell.Chat.DeleteConversationAsync(stopNoticeSession.Id, useRecycleBin: false);
             shell.Chat.OpenConversation(opsConversation.Id);
             panel.Reload();
         }
@@ -2351,7 +2351,7 @@ internal sealed class ShellAssistantChecks
 
         shell.Chat.OpenConversation(branchSourceId);
         var forks = new[] { branched, secondBranch, thirdBranch }.OfType<Conversation>().ToList();
-        foreach (var fork in forks) shell.Chat.DeleteConversation(fork.Id);
+        foreach (var fork in forks) await shell.Chat.DeleteConversationAsync(fork.Id, useRecycleBin: false);
         Check(forks.Count == 3 && shell.Chat.Conversations.All(summary =>
                   !forks.Any(fork => fork.Id == summary.Id)),
             "自检清理：分叉出的会话全部移除");
@@ -2488,8 +2488,8 @@ internal sealed class ShellAssistantChecks
             "空摘要被当作压缩失败拒绝掉：压缩边界不推进、不把空摘要记成一次成功，且留下一行说清为什么"
             + "（成功=" + emptyLeakyCompressed + "，边界 "
             + (emptyLeakyCopy?.ContextSummaryThroughMessageCount ?? -1) + "）");
-        shell.Chat.DeleteConversation(leaky.Id);
-        shell.Chat.DeleteConversation(emptyLeaky.Id);
+        await shell.Chat.DeleteConversationAsync(leaky.Id, useRecycleBin: false);
+        await shell.Chat.DeleteConversationAsync(emptyLeaky.Id, useRecycleBin: false);
         // Hand the section's own session back: the meter and the history assertions after this one read whatever
         // is on screen, and a fixture that leaves its session active tests its leftovers.
         if (beforeLeaky is { } leakyBack) shell.Chat.OpenConversation(leakyBack);
@@ -2510,7 +2510,7 @@ internal sealed class ShellAssistantChecks
             "摘要落进系统提示之后，明细里就有「历史摘要」一行，且每一行都有数字、没有 0 占位（"
             + string.Join("；", summaryRows) + "）");
         panel.CloseContextPopoverForCheck();
-        shell.Chat.DeleteConversation(compressionSession.Id);
+        await shell.Chat.DeleteConversationAsync(compressionSession.Id, useRecycleBin: false);
 
         await Sessions.CheckParallelRunsAsync(shell, panel, sidebar);
         await Approvals.CheckToolApprovalAsync(shell, panel, sidebar);
@@ -2523,7 +2523,7 @@ internal sealed class ShellAssistantChecks
         await Sessions.CheckWorkspaceChipAsync(shell, panel);
         await Sessions.CheckCrossSessionAsync(shell, panel, sidebar);
         await Sessions.CheckSpawnAsync(shell, panel, sidebar);
-        Providers.CheckDeepSeekWebUsage(shell, panel);
+        await Providers.CheckDeepSeekWebUsageAsync(shell, panel);
         await Transcript.CheckPictureAsync(shell, panel);
         await Transcript.CheckEmptyStateAsync(shell, panel);
         await Transcript.CheckPictureFeedbackAsync(shell, panel);
@@ -2536,15 +2536,15 @@ internal sealed class ShellAssistantChecks
         await Transcript.CheckThoughtDurationAsync(shell, panel);
         await Transcript.CheckScrollAsync(shell, panel);
         await ScrollDrag.CheckThumbDragAsync(shell, panel);
-        TranscriptCost.CheckTranscriptCost(shell, panel);
+        await TranscriptCost.CheckTranscriptCostAsync(shell, panel);
         await ContextBoundary.CheckContextBoundaryAsync(shell, panel);
         await Decisions.CheckActivityOrchestrationAsync(shell, panel);
         await Transcript.CheckToolFloodAsync(shell, panel);
         await Decisions.CheckInspectorAndSteerAsync(shell, panel);
-        ModelSwitch.CheckModelSwitchNotice(shell, panel);
+        await ModelSwitch.CheckModelSwitchNoticeAsync(shell, panel);
         await About.CheckAboutMenuAsync();
 
-        shell.Chat.DeleteConversation(opsConversation.Id);
+        await shell.Chat.DeleteConversationAsync(opsConversation.Id, useRecycleBin: false);
         shell.Chat.ClientOverride = null;
         panel.Reload();
 

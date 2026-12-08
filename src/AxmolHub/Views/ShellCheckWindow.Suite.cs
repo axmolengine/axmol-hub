@@ -127,9 +127,9 @@ internal sealed class ShellCheckSuite
             shell.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
             if (Environment.GetEnvironmentVariable("AXMOL_VIRTUAL_BENCHMARK_ONLY") == "1")
-                TranscriptBenchmark.RunTranscriptBenchmark(shell, panel);
+                await TranscriptBenchmark.RunTranscriptBenchmarkAsync(shell, panel);
             else
-                TranscriptCost.CheckTranscriptCost(shell, panel);
+                await TranscriptCost.CheckTranscriptCostAsync(shell, panel);
             shell.Close();
             return;
         }
@@ -140,7 +140,7 @@ internal sealed class ShellCheckSuite
             var provider = shell.Chat.AddProvider("Compaction fixture", "https://offline.invalid/v1", "check-model", null, out _)!;
             await Context.CheckAutoCompactionAsync(shell, panel, provider.Id);
             await ContextBoundary.CheckContextBoundaryAsync(shell, panel);
-            RequestStability.CheckRequestStability(shell, panel);
+            await RequestStability.CheckRequestStabilityAsync(shell, panel);
             shell.Close();
             return;
         }
@@ -153,7 +153,7 @@ internal sealed class ShellCheckSuite
         await Assistant.CheckAssistantAsync(scratchRoot, shell);
         await gitWorkflow.VerifyAsync();
         await diffSelection.VerifyAsync(shell);
-        Sessions.CheckWorkspaceGroups(scratchRoot, shell);
+        await Sessions.CheckWorkspaceGroupsAsync(scratchRoot, shell);
         await Shell.CheckDataRootSwitch(scratchRoot, shell);
     }
 }

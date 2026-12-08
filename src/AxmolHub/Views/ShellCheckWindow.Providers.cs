@@ -108,7 +108,7 @@ internal sealed class ShellProvidersChecks
             + "；拒绝=" + (refusedSearch ?? "空") + "；Ask=" + string.Join(",", askOff) + "）");
     }
 
-    internal void CheckDeepSeekWebUsage(MainWindow shell, ChatPanel panel)
+    internal async Task CheckDeepSeekWebUsageAsync(MainWindow shell, ChatPanel panel)
     {
         var chat = shell.Chat;
         var previous = chat.ActiveConversation?.Id;
@@ -149,7 +149,7 @@ internal sealed class ShellProvidersChecks
         }
         finally
         {
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             if (previous is not null) chat.OpenConversation(previous);
             panel.Reload();
         }

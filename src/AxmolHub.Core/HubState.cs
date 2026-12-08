@@ -138,13 +138,26 @@ public sealed class StateStore(string root, string? indexRoot = null)
 
     // Use the target file's identity so unrelated state files do not block each other.
     internal static IDisposable LockFile(string absolutePath)
+        => AcquireFileLock(absolutePath, TimeSpan.FromSeconds(10)) ?? throw new TimeoutException("Hub state is busy.");
+
+    internal static IDisposable? TryLockFile(string absolutePath) => AcquireFileLock(absolutePath, TimeSpan.Zero);
+
+    private static IDisposable? AcquireFileLock(string absolutePath, TimeSpan timeout)
     {
-        var identity = OperatingSystem.IsWindows() ? absolutePath.ToUpperInvariant() : absolutePath;
+        var path = Path.GetFullPath(absolutePath);
+        var identity = OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path;
         var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity)));
         var gate = new Mutex(false, "AxmolHubState-" + key);
         try
         {
-            try { if (!gate.WaitOne(TimeSpan.FromSeconds(10))) throw new TimeoutException("Hub state is busy."); }
+            try
+            {
+                if (!gate.WaitOne(timeout))
+                {
+                    gate.Dispose();
+                    return null;
+                }
+            }
             catch (AbandonedMutexException) { }
             return new IndexLease(gate);
         }

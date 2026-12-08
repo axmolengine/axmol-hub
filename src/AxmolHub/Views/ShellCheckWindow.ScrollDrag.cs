@@ -229,6 +229,6 @@ internal sealed class ShellScrollDragChecks
             + "，本组 " + (int)groupClock.Elapsed.TotalMilliseconds + "ms）");
 
         chat.ClientOverride = savedOverride;
-        chat.DeleteConversation(session.Id);
+        await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
     }
 }

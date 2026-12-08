@@ -739,7 +739,6 @@ public sealed partial class ChatWorkspace : IDisposable
     /// starts it in Agent mode, optionally as a goal; revision leaves the composer ready for a new Plan-mode request.</summary>
     internal bool TryResolvePlanApproval(string conversationId, int turnIndex, string decision, out string? refusalKey,
         bool isGoal = false) => _sessions.TryResolvePlanApproval(conversationId, turnIndex, decision, out refusalKey, isGoal);
-    public void DeleteConversation(string id) => _sessions.DeleteConversation(id);
     public Task DeleteConversationAsync(string id, bool useRecycleBin) => _sessions.DeleteConversationAsync(id, useRecycleBin);
     /// <summary>Renames a conversation; an empty title is refused so a session can never lose its label.
     /// Renaming writes only the conversation file, so the pin and the messages are untouched. It goes through

@@ -109,17 +109,16 @@ internal sealed class ConversationRegistry(ConversationStore store)
 
     public async Task<FileOperationResult> DeleteAsync(string id, bool useRecycleBin)
     {
-        // Wait out an admitted writer before staging. Late run callbacks must not recreate the transcript.
-        lock (Gate(id))
-        {
-            lock (_maintenance)
-            {
-                if (!_unavailable.Add(id)) return new(FileOperationResultKind.Cancelled);
-            }
-        }
+        lock (_maintenance)
+            if (!_unavailable.Add(id)) return new(FileOperationResultKind.Cancelled);
         try
         {
-            var result = await store.DeleteAsync(id, useRecycleBin).ConfigureAwait(false);
+            var result = await Task.Run(() =>
+            {
+                // Wait out an admitted writer off the UI thread. The marker already refuses new writes.
+                lock (Gate(id)) { }
+                return store.DeleteAsync(id, useRecycleBin);
+            }).ConfigureAwait(false);
             if (result.Kind == FileOperationResultKind.Succeeded) Drop(id);
             return result;
         }

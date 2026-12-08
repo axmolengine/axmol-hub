@@ -24,6 +24,7 @@ public sealed class ConversationStore(string root)
     private readonly object _indexGate = new();
     private List<ConversationSummary>? _cachedIndex;
     private (DateTime LastWriteUtc, long Length) _cachedIndexStamp;
+    private string DeletedSessionsDirectory => Path.Combine(root, "ai", "deleted-sessions");
 
     private string SessionsDirectory => Path.Combine(root, "ai", "sessions");
     private string IndexPath => Path.Combine(SessionsDirectory, "index.json");
@@ -253,14 +254,13 @@ public sealed class ConversationStore(string root)
     /// <summary>
     /// One session file, parsed straight from the file's own bytes.
     ///
-    /// <para>Deliberately not <c>File.ReadAllText</c>: that hands the parser a UTF-16 string which it has to
-    /// encode back to UTF-8 before it can read a token, so a long session is copied through memory twice for
-    /// nothing — the file is UTF-8 and the parser reads that form natively. The contract is otherwise identical
-    /// (same options, same result), which is why the difference is only visible in a profile.</para>
+    /// <para>Parse the UTF-8 stream directly and allow an atomic save to replace the file while a reader
+    /// is scanning the old version, including on Windows.</para>
     /// </summary>
     private static Conversation Read(string path)
     {
-        var conversation = JsonSerializer.Deserialize<Conversation>(File.ReadAllBytes(path), Json)
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        var conversation = JsonSerializer.Deserialize<Conversation>(stream, Json)
             ?? throw new JsonException("Conversation file deserialized to null.");
         var fileId = Path.GetFileNameWithoutExtension(path);
         if (!IsSessionId(conversation.Id) || !string.Equals(conversation.Id, fileId, StringComparison.Ordinal))
@@ -318,6 +318,7 @@ public sealed class ConversationStore(string root)
     /// A rejected recycle restores the original paths and leaves the index untouched.</summary>
     public async Task<FileOperationResult> DeleteAsync(string id, bool useRecycleBin, CancellationToken cancellation = default)
     {
+        using var lease = await LockSessionDeletionAsync(cancellation).ConfigureAwait(false);
         var path = ConversationPath(id);
         var images = ImageDirectory(id);
         var undo = ChatUndoStore.DirectoryFor(root, id)!;
@@ -325,7 +326,7 @@ public sealed class ConversationStore(string root)
         FileOperationResult result;
         if (useRecycleBin)
         {
-            var bundle = Path.Combine(root, "ai", "deleted-sessions", id + "-" + Guid.NewGuid().ToString("N"));
+            var bundle = Path.Combine(DeletedSessionsDirectory, id + "-" + Guid.NewGuid().ToString("N"));
             var staged = new List<(string Source, string Destination)>();
             Directory.CreateDirectory(bundle);
             try
@@ -394,6 +395,63 @@ public sealed class ConversationStore(string root)
     {
         try { return EnumerateSessionFiles().All(file => readIds.Contains(Path.GetFileNameWithoutExtension(file))); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    // A staged transcript can still be restored. The lease is shared by every store using the same
+    // data directory, and the file stays in place so waiters never lock different filesystem objects.
+    private async Task<FileStream> LockSessionDeletionAsync(CancellationToken cancellation)
+    {
+        var path = Path.Combine(root, "ai", "session-deletion.lock");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var deadline = Environment.TickCount64 + 10_000;
+        while (true)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) when (Environment.TickCount64 < deadline)
+            { await Task.Delay(25, cancellation).ConfigureAwait(false); }
+        }
+    }
+
+    internal async Task PruneUnreferencedChangesAsync()
+    {
+        if (!Directory.Exists(ChatChangeStore.DirectoryFor(root))) return;
+        using var lease = await LockSessionDeletionAsync(CancellationToken.None).ConfigureAwait(false);
+        // A crash or failed rollback can leave a recoverable transcript outside the live directory.
+        if (Directory.Exists(DeletedSessionsDirectory)
+            && Directory.EnumerateDirectories(DeletedSessionsDirectory).Any()) return;
+        var referenced = new HashSet<string>(StringComparer.Ordinal);
+        var live = new HashSet<string>(StringComparer.Ordinal);
+        // Read durable transcripts without populating the live registry or running migrations on the worker.
+        foreach (var file in EnumerateSessionFiles())
+        {
+            var conversation = Read(file);
+            live.Add(conversation.Id);
+            foreach (var turn in conversation.Messages)
+            {
+                if (turn.ChangeId is { Length: > 0 } changeId) referenced.Add(changeId);
+                if (turn.UndoRevisionId is { Length: > 0 } undoId) referenced.Add(undoId);
+                if (turn.ManagementBatchId is { Length: > 0 } batchId) referenced.Add(batchId);
+                if (turn.ChangeRefs is null) return;
+                foreach (var reference in turn.ChangeRefs)
+                {
+                    if (reference?.RevisionId is not { Length: > 0 } revisionId) return;
+                    referenced.Add(revisionId);
+                }
+            }
+            foreach (var id in conversation.ChangeHistoryIds)
+                if (id is { Length: > 0 }) referenced.Add(id);
+        }
+        if (AllSessionFilesAccountedFor(live))
+            ChatChangeStore.PruneSession(root, id => live.Contains(id) || SessionMayExist(id), referenced);
+    }
+
+    private bool SessionMayExist(string id)
+    {
+        if (!IsSessionId(id)) return true;
+        try { _ = File.GetAttributes(ConversationPath(id)); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
     }
 
     private List<ConversationSummary> RebuildIndex()

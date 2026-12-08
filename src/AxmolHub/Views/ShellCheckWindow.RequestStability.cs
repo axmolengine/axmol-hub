@@ -15,7 +15,7 @@ internal sealed class ShellRequestStabilityChecks
         Check = check;
     }
 
-    internal void CheckRequestStability(MainWindow shell, ChatPanel panel)
+    internal async Task CheckRequestStabilityAsync(MainWindow shell, ChatPanel panel)
     {
         var snapshot = Environment.GetEnvironmentVariable("AXMOL_REQUEST_SNAPSHOT");
         if (string.IsNullOrEmpty(snapshot)) return;
@@ -57,7 +57,7 @@ internal sealed class ShellRequestStabilityChecks
                 var alternate = chat.StartConversation();
                 chat.OpenConversation(session.Id);
                 panel.Reload();
-                chat.DeleteConversation(alternate.Id);
+                await chat.DeleteConversationAsync(alternate.Id, useRecycleBin: false);
                 Check(original == JsonSerializer.Serialize(session.Messages) && factories == 0,
                     $"浏览转录不改变模型历史或发请求（{count} turns）");
                 foreach (var protocol in new[] { ModelProtocols.Chat, ModelProtocols.Responses })
@@ -160,7 +160,7 @@ internal sealed class ShellRequestStabilityChecks
         finally
         {
             chat.ClientOverride = priorClient;
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             if (fixtureProvider is not null) chat.RemoveProvider(fixtureProvider);
             if (before is not null) chat.OpenConversation(before);
             panel.Reload();

@@ -50,7 +50,7 @@ internal sealed class ShellContextBoundaryChecks
         finally
         {
             chat.ClientOverride = previous;
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             chat.RemoveProvider(provider.Id);
             if (before is not null) chat.OpenConversation(before);
             panel.Reload();

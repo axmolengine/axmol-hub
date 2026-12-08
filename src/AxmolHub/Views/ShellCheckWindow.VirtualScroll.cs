@@ -17,7 +17,7 @@ internal sealed class ShellVirtualScrollChecks
         Check = check;
     }
 
-    internal void CheckShortRowsCoverViewport(MainWindow shell, ChatPanel panel)
+    internal async Task CheckShortRowsCoverViewportAsync(MainWindow shell, ChatPanel panel)
     {
         var chat = shell.Chat;
         var before = chat.ActiveConversation?.Id;
@@ -35,7 +35,7 @@ internal sealed class ShellVirtualScrollChecks
         }
         finally
         {
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             if (before is not null && chat.Conversations.Any(summary => summary.Id == before))
                 chat.OpenConversation(before);
             panel.Reload();
@@ -43,7 +43,7 @@ internal sealed class ShellVirtualScrollChecks
         }
     }
 
-    internal void CheckLongToolDenseTranscript(MainWindow shell, ChatPanel panel)
+    internal async Task CheckLongToolDenseTranscriptAsync(MainWindow shell, ChatPanel panel)
     {
         var chat = shell.Chat;
         var before = chat.ActiveConversation?.Id;
@@ -166,7 +166,7 @@ internal sealed class ShellVirtualScrollChecks
         }
         finally
         {
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             if (before is not null && chat.Conversations.Any(summary => summary.Id == before))
                 chat.OpenConversation(before);
             panel.Reload();
@@ -174,7 +174,7 @@ internal sealed class ShellVirtualScrollChecks
         }
     }
 
-    internal void CheckVariableTranscriptScroll(MainWindow shell, ChatPanel panel)
+    internal async Task CheckVariableTranscriptScrollAsync(MainWindow shell, ChatPanel panel)
     {
         var chat = shell.Chat;
         var before = chat.ActiveConversation?.Id;
@@ -304,19 +304,19 @@ internal sealed class ShellVirtualScrollChecks
             finally
             {
                 Release(thumb, origin, -25, shell);
-                chat.DeleteConversation(alternate.Id);
+                await chat.DeleteConversationAsync(alternate.Id, useRecycleBin: false);
             }
         }
         finally
         {
             shell.Width = oldWidth;
             if (!inspectorWasVisible && shell.InspectorVisibleForCheck) shell.ClickInspectorToggleForCheck();
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             if (before is not null) chat.OpenConversation(before);
         }
     }
 
-    internal void CheckRealSessionIfRequested(MainWindow shell, ChatPanel panel)
+    internal async Task CheckRealSessionIfRequestedAsync(MainWindow shell, ChatPanel panel)
     {
         if (Environment.GetEnvironmentVariable("AXMOL_REAL_SESSION") is not { Length: > 0 } path
             || !File.Exists(path)) return;
@@ -352,7 +352,7 @@ internal sealed class ShellVirtualScrollChecks
         }
         finally
         {
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             if (before is not null && chat.Conversations.Any(summary => summary.Id == before))
                 chat.OpenConversation(before);
             panel.Reload();

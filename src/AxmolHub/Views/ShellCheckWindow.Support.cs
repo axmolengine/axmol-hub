@@ -1265,7 +1265,7 @@ internal static class ShellCheckSupport
         var deadline = Environment.TickCount64 + 2000;
         while (true)
         {
-            try { chat.DeleteConversation(id); return; }
+            try { await chat.DeleteConversationAsync(id, useRecycleBin: false); return; }
             catch (IOException) when (Environment.TickCount64 < deadline)
             {
                 await Task.Delay(20);

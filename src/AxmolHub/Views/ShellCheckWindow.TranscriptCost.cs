@@ -18,7 +18,7 @@ internal sealed class ShellTranscriptCostChecks
     internal ShellRequestStabilityChecks RequestStability { private get; set; } = null!;
     internal ShellTranscriptBenchmarkChecks TranscriptBenchmark { private get; set; } = null!;
 
-    internal void CheckRetainedContext(MainWindow shell)
+    internal async Task CheckRetainedContextAsync(MainWindow shell)
     {
         var chat = shell.Chat;
         var before = chat.ActiveConversation?.Id;
@@ -45,12 +45,12 @@ internal sealed class ShellTranscriptCostChecks
         }
         finally
         {
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             if (before is not null) chat.OpenConversation(before);
         }
     }
 
-    internal void CheckTranscriptCost(MainWindow shell, ChatPanel panel)
+    internal async Task CheckTranscriptCostAsync(MainWindow shell, ChatPanel panel)
     {
         var chat = shell.Chat;
         var before = chat.ActiveConversation?.Id;
@@ -161,7 +161,7 @@ internal sealed class ShellTranscriptCostChecks
         Relayout(shell, panel, measure: true);
         Check(panel.RealizedItemCountForCheck is > 0 and < 150 && widthAnchor.Key == panel.VirtualAnchorForCheck.Key,
             "改变窗口宽度后保留阅读锚点并重新测量已实现行");
-        chat.DeleteConversation(editable.Id);
+        await chat.DeleteConversationAsync(editable.Id, useRecycleBin: false);
 
         var machine = chat.StartConversation();
         chat.SeedTurnForCheck(machine.Id, "large activity group");
@@ -191,19 +191,19 @@ internal sealed class ShellTranscriptCostChecks
         Relayout(shell, panel, measure: true);
         Check(panel.VirtualItemCountForCheck == 2 && panel.ActivityRowToggleCountForCheck == 0,
             "收起大型组后子行和详情控件退出列表");
-        chat.DeleteConversation(machine.Id);
-        VirtualScroll.CheckVariableTranscriptScroll(shell, panel);
-        VirtualScroll.CheckShortRowsCoverViewport(shell, panel);
-        VirtualScroll.CheckLongToolDenseTranscript(shell, panel);
-        VirtualScroll.CheckRealSessionIfRequested(shell, panel);
-        CheckRetainedContext(shell);
-        ProjectionIdentity.CheckProjectionIdentity(shell, panel);
-        ProjectionShadow.CheckTranscriptProjection(shell, panel);
+        await chat.DeleteConversationAsync(machine.Id, useRecycleBin: false);
+        await VirtualScroll.CheckVariableTranscriptScrollAsync(shell, panel);
+        await VirtualScroll.CheckShortRowsCoverViewportAsync(shell, panel);
+        await VirtualScroll.CheckLongToolDenseTranscriptAsync(shell, panel);
+        await VirtualScroll.CheckRealSessionIfRequestedAsync(shell, panel);
+        await CheckRetainedContextAsync(shell);
+        await ProjectionIdentity.CheckProjectionIdentityAsync(shell, panel);
+        await ProjectionShadow.CheckTranscriptProjectionAsync(shell, panel);
         OpenMeasurements.CheckSessionOpenMeasurements(shell, panel, longSession.Id, other.Id);
-        RequestStability.CheckRequestStability(shell, panel);
-        TranscriptBenchmark.RunTranscriptBenchmark(shell, panel);
-        chat.DeleteConversation(other.Id);
-        chat.DeleteConversation(longSession.Id);
+        await RequestStability.CheckRequestStabilityAsync(shell, panel);
+        await TranscriptBenchmark.RunTranscriptBenchmarkAsync(shell, panel);
+        await chat.DeleteConversationAsync(other.Id, useRecycleBin: false);
+        await chat.DeleteConversationAsync(longSession.Id, useRecycleBin: false);
         if (before is not null && chat.Conversations.Any(summary => summary.Id == before)) chat.OpenConversation(before);
         panel.Reload();
         Dispatcher.UIThread.RunJobs();

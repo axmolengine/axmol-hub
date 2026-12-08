@@ -69,6 +69,7 @@ public sealed partial class WorkspaceTools
         if (initial.Error is not null) return initial.Error;
         var leases = new List<(FsTextChange Change, TextFile.WriteLease Lease)>();
         var revisions = new List<ChatFileRevision>();
+        var revisionLeases = new List<IDisposable>();
         var landed = new List<int>();
         ChatChangeBatch? batch = null;
         IDisposable? batchLease = null;
@@ -118,8 +119,11 @@ public sealed partial class WorkspaceTools
                 return "Refused: one or more files changed since the operation was prepared. Read them again.";
             if (plan.Changes.Count == 0) return "No change: all replacements leave the files unchanged.";
             foreach (var change in plan.Changes)
+            {
                 revisions.Add(ChatChangeStore.Prepare(context.DataRoot, context.ConversationId, change.Path.Full,
-                    change.Path.Root, change.Before, change.After, change.BeforeBytes));
+                    change.Path.Root, change.Before, change.After, out var revisionLease, change.BeforeBytes));
+                revisionLeases.Add(revisionLease);
+            }
             batch = ChatChangeStore.PrepareBatch(context.DataRoot, context.ConversationId, revisions, out batchLease);
 
             for (var i = 0; i < plan.Changes.Count; i++)
@@ -149,6 +153,7 @@ public sealed partial class WorkspaceTools
                 hold(callId, batchLease);
                 batchLease = null;
             }
+            foreach (var lease in revisionLeases) lease.Dispose();
             batchLease?.Dispose();
             foreach (var (_, lease) in leases.AsEnumerable().Reverse()) lease.Dispose();
         }

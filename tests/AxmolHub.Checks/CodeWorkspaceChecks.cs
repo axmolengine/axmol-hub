@@ -440,14 +440,14 @@ internal static class CodeWorkspaceChecks
             var file = Path.Combine(folder, "ai-source.txt");
             const string before = "one\ntwo\nthree\nfour\nfive\n";
             const string after = "ONE\ntwo\nthree\nfour\nFIVE\n";
-            var original = ChatChangeStore.Prepare(aiRoot, "ai-conversation", file, folder, before, after);
-            ChatChangeStore.CompleteRevision(aiRoot, original);
+            var original = ChatChangeStore.Prepare(aiRoot, "ai-conversation", file, folder, before, after, out var originalLease);
+            using (originalLease) ChatChangeStore.CompleteRevision(aiRoot, original);
             var snapshot = ChatChangeStore.ReadSnapshot(aiRoot, original.Id, out var state);
             Require(state == UndoCopyState.Read && snapshot is { Before: before, After: after }, "original revision did not persist");
             Require(AiHunkOperations.TryApply(snapshot!.Before, snapshot.After, after, 1, AiHunkAction.Reject,
                     out var rejected, out var detail), "AI reject hunk: " + detail);
-            var inverse = ChatChangeStore.Prepare(aiRoot, "ai-conversation", file, folder, after, rejected);
-            ChatChangeStore.CompleteRevision(aiRoot, inverse);
+            var inverse = ChatChangeStore.Prepare(aiRoot, "ai-conversation", file, folder, after, rejected, out var inverseLease);
+            using (inverseLease) ChatChangeStore.CompleteRevision(aiRoot, inverse);
             var history = ChatChangeStore.ForConversation(aiRoot, "ai-conversation");
             var originalAgain = ChatChangeStore.ReadSnapshot(aiRoot, original.Id, out var originalState);
             Require(history.Count == 2 && history[0].Id == original.Id && history[1].Id == inverse.Id
@@ -606,8 +606,8 @@ internal static class CodeWorkspaceChecks
                 for (var i = 1; i < versions.Length; i++)
                 {
                     var revision = ChatChangeStore.Prepare(data, conversation.Id, Path.Combine(workspace, "chain.txt"),
-                        workspace, versions[i - 1], versions[i]);
-                    ChatChangeStore.CompleteRevision(data, revision);
+                        workspace, versions[i - 1], versions[i], out var journal);
+                    using (journal) ChatChangeStore.CompleteRevision(data, revision);
                     var loaded = ChatChangeStore.Read(data, revision.Id)!;
                     Require(loaded.Lines == revision.Lines, $"persisted counts: {revision.Lines} -> {loaded.Lines}");
                     conversation.Append(ChatTurn.FunctionCall("chain-" + i, ToolNames.FsReplace, "{}") with

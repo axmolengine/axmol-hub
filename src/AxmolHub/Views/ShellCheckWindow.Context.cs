@@ -197,7 +197,7 @@ internal sealed class ShellContextChecks
                     + category.Tokens)) + "）");
             panel.CloseContextPopoverForCheck();
 
-            chat.DeleteConversation(stuck.Id);
+            await chat.DeleteConversationAsync(stuck.Id, useRecycleBin: false);
         }
         finally
         {
@@ -205,7 +205,7 @@ internal sealed class ShellContextChecks
             chat.MemoryClientOverride = savedMemoryOverride;
             chat.ClientOverride = savedOverride;
             if (fixtureProvider is not null) fixtureProvider.MaxContextTokens = savedWindow;
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             await WaitForIdleAsync(chat);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
@@ -290,14 +290,14 @@ internal sealed class ShellContextChecks
                       ?.Messages.Any(turn => turn.Role == ChatRoles.Assistant) != true,
                 "鉴权失败不压缩、不重试，也没有照着它学出一个窗口（请求 " + negativeRequests
                 + " 次，窗口来源 " + negativeWindow.Source + "）");
-            chat.DeleteConversation(negativeSession.Id);
+            await chat.DeleteConversationAsync(negativeSession.Id, useRecycleBin: false);
             chat.RemoveProvider(negativeProvider.Id);
         }
         finally
         {
             chat.AuditWrite = savedAudit;
             chat.ClientOverride = savedOverride;
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             chat.RemoveProvider(learnedProviderId);
             await WaitForIdleAsync(chat);
             panel.Reload();
@@ -712,10 +712,10 @@ internal sealed class ShellContextChecks
         finally
         {
             chat.ClientOverride = savedOverride;
-            chat.DeleteConversation(unreported.Id);
-            chat.DeleteConversation(measured.Id);
-            chat.DeleteConversation(healing.Id);
-            chat.DeleteConversation(rateSession.Id);
+            await chat.DeleteConversationAsync(unreported.Id, useRecycleBin: false);
+            await chat.DeleteConversationAsync(measured.Id, useRecycleBin: false);
+            await chat.DeleteConversationAsync(healing.Id, useRecycleBin: false);
+            await chat.DeleteConversationAsync(rateSession.Id, useRecycleBin: false);
             chat.RemoveProvider(provider.Id);
             chat.RemoveProvider(declined.Id);
             await WaitForIdleAsync(chat);

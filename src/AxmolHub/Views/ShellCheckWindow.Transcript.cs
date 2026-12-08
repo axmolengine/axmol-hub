@@ -94,13 +94,13 @@ internal sealed class ShellTranscriptChecks
             }
             finally
             {
-                chat.DeleteConversation(another.Id);
+                await chat.DeleteConversationAsync(another.Id, useRecycleBin: false);
             }
         }
         finally
         {
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -248,7 +248,7 @@ internal sealed class ShellTranscriptChecks
         finally
         {
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -417,12 +417,12 @@ internal sealed class ShellTranscriptChecks
                     text.Length > 24 ? text[..24] : text))
                 + "；转录 " + string.Join(" / ", (chat.StoredCopyForCheck(boundary.Id)?.Messages ?? [])
                     .Select(turn => turn.Role + ":" + turn.Text)) + "）");
-            chat.DeleteConversation(boundary.Id);
+            await chat.DeleteConversationAsync(boundary.Id, useRecycleBin: false);
         }
         finally
         {
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -521,7 +521,7 @@ internal sealed class ShellTranscriptChecks
         finally
         {
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -593,7 +593,7 @@ internal sealed class ShellTranscriptChecks
         {
             shell.ShowLog(false);
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -625,7 +625,7 @@ internal sealed class ShellTranscriptChecks
         finally
         {
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -839,12 +839,12 @@ internal sealed class ShellTranscriptChecks
             Check(panel.ReasoningTextsForCheck().Contains(silentThought),
                 "不弹审批卡也不留撤销副本的静默调用，它那一轮的思考也有落点（屏上思考块 "
                 + panel.ReasoningTextsForCheck().Count + " 个）");
-            chat.DeleteConversation(silentSession.Id);
+            await chat.DeleteConversationAsync(silentSession.Id, useRecycleBin: false);
         }
         finally
         {
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -898,7 +898,7 @@ internal sealed class ShellTranscriptChecks
             Check(stamped == 1 && panel.RunElapsedLinesForCheck().Count == 1,
                 "跑了几轮工具的回答只盖一个总耗时，不会每轮都写、也不会滚回去看见同一个回答在变大（盖了 "
                 + stamped + " 个轮次，屏上 " + panel.RunElapsedLinesForCheck().Count + " 行）");
-            chat.DeleteConversation(loopSession.Id);
+            await chat.DeleteConversationAsync(loopSession.Id, useRecycleBin: false);
 
             // ── nothing recorded is nothing said ──
             // An older session loads its turns with no such field. The honest rendering of that is no line at
@@ -913,12 +913,12 @@ internal sealed class ShellTranscriptChecks
             Check(oldSession.Messages.Last().RunElapsed is null && panel.RunElapsedLinesForCheck().Count == 0,
                 "没记总耗时的轮次（老会话就是这种）不画那一行，也不谎报成本次共 0s（屏上 "
                 + panel.RunElapsedLinesForCheck().Count + " 行）");
-            chat.DeleteConversation(oldSession.Id);
+            await chat.DeleteConversationAsync(oldSession.Id, useRecycleBin: false);
         }
         finally
         {
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -958,7 +958,7 @@ internal sealed class ShellTranscriptChecks
         finally
         {
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -997,7 +997,7 @@ internal sealed class ShellTranscriptChecks
         finally
         {
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -1091,7 +1091,7 @@ internal sealed class ShellTranscriptChecks
             Dispatcher.UIThread.RunJobs();
             Check(panel.ViewAtBottomForCheck,
                 "切到一个长会话时落在最新一条，而不是继承上一处的读数");
-            chat.DeleteConversation(other.Id);
+            await chat.DeleteConversationAsync(other.Id, useRecycleBin: false);
 
             // ── An attachment row shrinking the viewport is not the person leaving the bottom ──
             chat.OpenConversation(session.Id);
@@ -1109,7 +1109,7 @@ internal sealed class ShellTranscriptChecks
         finally
         {
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -1167,7 +1167,7 @@ internal sealed class ShellTranscriptChecks
             Check(captureAttached && cancelKeptEmpty && peerKeptEmpty && sourceKeptEmpty
                   && panel.PendingPictureCountForCheck == 0 && session.Messages.Count == 0,
                 "截图只进入当前草稿；取消、切换会话及往返切换后返回的截图均不附图、不发送");
-            chat.DeleteConversation(peer.Id);
+            await chat.DeleteConversationAsync(peer.Id, useRecycleBin: false);
 
             panel.AddImageForCheck(png);
             Check(panel.PendingPictureCountForCheck == 1 && panel.PictureChipsForCheck == 1,
@@ -1416,13 +1416,13 @@ internal sealed class ShellTranscriptChecks
             Check(panel.ContextAttachmentCountForCheck == 0 && panel.ContextAttachmentLabelsForCheck.Length == 0,
                 "发出去之后上下文附件条清空 —— 收到的文本在会话里，chip 不留在输入框上");
 
-            chat.DeleteConversation(files.Id);
+            await chat.DeleteConversationAsync(files.Id, useRecycleBin: false);
         }
         finally
         {
             chat.ClientOverride = savedOverride;
             while (panel.PendingPictureCountForCheck > 0) panel.RemovePictureChipForCheck(0);
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }

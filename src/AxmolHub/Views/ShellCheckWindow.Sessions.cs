@@ -16,7 +16,7 @@ internal sealed class ShellSessionsChecks
         Check = check;
     }
 
-    internal void CheckWorkspaceGroups(string scratchRoot, MainWindow shell)
+    internal async Task CheckWorkspaceGroupsAsync(string scratchRoot, MainWindow shell)
     {
         var sidebar = shell.ChatSidebarSection;
         var chat = shell.Chat;
@@ -40,7 +40,7 @@ internal sealed class ShellSessionsChecks
         // those fixtures pointed their sessions at are workspaces now, and they outlive the sessions deleted above.
         foreach (var leftover in chat.Conversations.Select(summary => summary.Id).ToArray())
         {
-            chat.DeleteConversation(leftover);
+            await chat.DeleteConversationAsync(leftover, useRecycleBin: false);
         }
         chat.RestoreArchivedSessions();
         chat.PruneEmptyConversations();
@@ -81,7 +81,7 @@ internal sealed class ShellSessionsChecks
         // workspaceBase is only the folder holding these fixtures. The session that named it is about to go, so it
         // is forgotten here rather than left to answer for every group count below.
         chat.ForgetWorkspace(workspaceBase);
-        chat.DeleteConversation(priorWorkspace.Id);
+        await chat.DeleteConversationAsync(priorWorkspace.Id, useRecycleBin: false);
         chat.PruneEmptyConversations();
         sidebar.Reload();
 
@@ -133,8 +133,8 @@ internal sealed class ShellSessionsChecks
               && chat.WorkspaceRootFor(unclaimedDraft.Id) is null,
             "＋ 建的空草稿不占会话行，但它的工作区当场成组并显一行「暂无会话」，再点 ＋ 拿回的还是同一条（实际分组："
             + string.Join(" / ", draftOnlyTags) + "，＋ 返回 " + RootOf(draftedAgain) + "）");
-        chat.DeleteConversation(unclaimedDraft.Id);
-        if (createdWorkspace is not null) chat.DeleteConversation(createdWorkspace.Id);
+        await chat.DeleteConversationAsync(unclaimedDraft.Id, useRecycleBin: false);
+        if (createdWorkspace is not null) await chat.DeleteConversationAsync(createdWorkspace.Id, useRecycleBin: false);
         chat.PruneEmptyConversations();
         sidebar.Reload();
         shell.UpdateLayout();
@@ -589,14 +589,8 @@ internal sealed class ShellSessionsChecks
         chat.SetArchived(plainDraft, false);
         // A fixture that could not be created leaves an empty id behind; deleting one would throw and take the
         // assertions after it down with it.
-        void DropDraft(string id)
-        {
-            if (id.Length > 0) chat.DeleteConversation(id);
-        }
-
-        DropDraft(draftC);
-        DropDraft(draftD);
-        DropDraft(plainDraft);
+        foreach (var id in new[] { draftC, draftD, plainDraft })
+            if (id.Length > 0) await chat.DeleteConversationAsync(id, useRecycleBin: false);
         chat.PruneEmptyConversations();
         sidebar.Reload();
         shell.UpdateLayout();
@@ -637,7 +631,7 @@ internal sealed class ShellSessionsChecks
 
         foreach (var id in chat.Conversations.Select(summary => summary.Id).ToArray())
         {
-            chat.DeleteConversation(id);
+            await chat.DeleteConversationAsync(id, useRecycleBin: false);
         }
         chat.RestoreArchivedSessions();
         chat.PruneEmptyConversations();
@@ -702,7 +696,7 @@ internal sealed class ShellSessionsChecks
         shell.CloseSettings();
 
         chat.RestoreArchivedSessions();
-        foreach (var id in virtualIds) chat.DeleteConversation(id);
+        foreach (var id in virtualIds) await chat.DeleteConversationAsync(id, useRecycleBin: false);
         chat.PruneEmptyConversations();
         sidebar.Reload();
         shell.UpdateLayout();
@@ -1118,11 +1112,11 @@ internal sealed class ShellSessionsChecks
             "迟到的工具结果插回调用旁边时，转录整段重排：每个调用恰有一条动作行，新行出现一次、旧行不重复（实际 "
             + rowsAfter.Length + " 行，来自 " + rowsBefore + " 行：" + string.Join(" / ", rowsAfter) + "）");
 
-        chat.DeleteConversation(shifted.Id);
+        await chat.DeleteConversationAsync(shifted.Id, useRecycleBin: false);
         panel.Reload();
         Dispatcher.UIThread.RunJobs();
 
-        foreach (var id in new[] { gated.Id, other.Id, third.Id, fourth.Id, ordered.Id }) chat.DeleteConversation(id);
+        foreach (var id in new[] { gated.Id, other.Id, third.Id, fourth.Id, ordered.Id }) await chat.DeleteConversationAsync(id, useRecycleBin: false);
         chat.ClientOverride = null;
         panel.Reload();
         Dispatcher.UIThread.RunJobs();
@@ -1164,7 +1158,7 @@ internal sealed class ShellSessionsChecks
             chat.ClientOverride = null;
             foreach (var id in new[] { asker.Id, answerer.Id, writer.Id, reader.Id, budget.Id,
                                        woken.Id, waiting.Id, skipped.Id, doomed.Id })
-                chat.DeleteConversation(id);
+                await chat.DeleteConversationAsync(id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -1259,8 +1253,8 @@ internal sealed class ShellSessionsChecks
             finishChild.TrySetResult(true);
             chat.PreferencesProvider = savedPreferences;
             chat.ClientOverride = savedOverride;
-            foreach (var id in children) chat.DeleteConversation(id);
-            chat.DeleteConversation(parent.Id);
+            foreach (var id in children) await chat.DeleteConversationAsync(id, useRecycleBin: false);
+            await chat.DeleteConversationAsync(parent.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -1451,7 +1445,7 @@ internal sealed class ShellSessionsChecks
         Check(chat.RunningCount == 3 && chat.QueuedWakeCount == 1 && chat.IsWakeQueued(doomed.Id),
             "满员时发给一个闲着的会话确实排进了队（运行 " + chat.RunningCount + "、队列 "
             + chat.QueuedWakeCount + "）");
-        chat.DeleteConversation(doomed.Id);
+        await chat.DeleteConversationAsync(doomed.Id, useRecycleBin: false);
         Dispatcher.UIThread.RunJobs();
         Check(chat.QueuedWakeCount == 0 && sidebar.QueuedWakeDotCountForCheck == 0,
             "删掉一个会话就撤掉它排着的唤醒，不留一个永远亮着的空心点（队列 "
@@ -1705,11 +1699,11 @@ internal sealed class ShellSessionsChecks
             Check(fork is not null && chat.WorkspaceRootFor(fork.Id) == Path.GetFullPath(workspace)
                   && panel.WorkspaceChipVisibleForCheck,
                 "分叉继承来源会话的工作目录，并且作为一条会话同样带着选择器");
-            if (fork is not null) chat.DeleteConversation(fork.Id);
+            if (fork is not null) await chat.DeleteConversationAsync(fork.Id, useRecycleBin: false);
         }
         finally
         {
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             await WaitForIdleAsync(chat);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();

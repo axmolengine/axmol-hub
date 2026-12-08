@@ -87,13 +87,31 @@ internal static class AiImagesChecks
         var undo = ChatUndoStore.DirectoryFor(imageRoot, album.Id)!;
         Directory.CreateDirectory(undo);
         File.WriteAllText(Path.Combine(undo, "before.txt"), "before");
+        var revision = ChatChangeStore.Prepare(imageRoot, album.Id, Path.Combine(imageRoot, "edited.txt"),
+            imageRoot, "before", "after", out var journal);
+        using (journal) ChatChangeStore.CompleteRevision(imageRoot, revision);
+        album.Append(ChatTurn.Assistant("Edited a file") with { ChangeId = revision.Id });
+        store.Save(album);
         var previousTrash = FileOperation.RecycleHandlerForCheck;
         try
         {
             foreach (var kind in new[] { FileOperationResultKind.Unsupported, FileOperationResultKind.Failed, FileOperationResultKind.Cancelled })
             {
-                FileOperation.RecycleHandlerForCheck = (_, _) => Task.FromResult(new FileOperationResult(kind, "fixture"));
+                Task? concurrentPrune = null;
+                var pruneWaited = true;
+                FileOperation.RecycleHandlerForCheck = (_, _) =>
+                {
+                    if (kind == FileOperationResultKind.Cancelled)
+                    {
+                        concurrentPrune = new ConversationStore(imageRoot).PruneUnreferencedChangesAsync();
+                        pruneWaited = !concurrentPrune.IsCompleted;
+                    }
+                    return Task.FromResult(new FileOperationResult(kind, "fixture"));
+                };
                 var refused = await store.DeleteAsync(album.Id, true);
+                if (concurrentPrune is not null) await concurrentPrune;
+                if (!pruneWaited || ChatChangeStore.ReadSnapshot(imageRoot, revision.Id, out _) is null)
+                    throw new Exception("A second store pruned a staged session's revision before rollback.");
                 if (refused.Kind != kind || store.Load(album.Id) is null
                     || store.ReadImage(album.Id, "1.png") is null || !File.Exists(Path.Combine(undo, "before.txt"))
                     || !store.List().Any(row => row.Id == album.Id))

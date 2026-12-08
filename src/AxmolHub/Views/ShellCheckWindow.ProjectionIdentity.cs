@@ -11,7 +11,7 @@ internal sealed class ShellProjectionIdentityChecks
         Check = check;
     }
 
-    internal void CheckProjectionIdentity(MainWindow shell, ChatPanel panel)
+    internal async Task CheckProjectionIdentityAsync(MainWindow shell, ChatPanel panel)
     {
         var chat = shell.Chat;
         var before = chat.ActiveConversation?.Id;
@@ -84,7 +84,7 @@ internal sealed class ShellProjectionIdentityChecks
             chat.OpenConversation(session.Id);
             panel.Reload();
             Check(panel.ProjectionKeysForCheck.SequenceEqual(panelKeys), "切换会话返回后仍使用原来的出现键");
-            chat.DeleteConversation(other.Id);
+            await chat.DeleteConversationAsync(other.Id, useRecycleBin: false);
 
             // A wholesale rewrite is a reset, not an edit: no key may be handed to a different turn.
             session.Messages.Clear();
@@ -127,7 +127,7 @@ internal sealed class ShellProjectionIdentityChecks
         }
         finally
         {
-            chat.DeleteConversation(session.Id);
+            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             if (before is { Length: > 0 } && chat.Conversations.Any(summary => summary.Id == before))
                 chat.OpenConversation(before);
             panel.Reload();

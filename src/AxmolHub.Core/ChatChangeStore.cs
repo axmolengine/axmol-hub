@@ -126,7 +126,8 @@ public static class ChatChangeStore
         if (!Guid.TryParseExact(id, "N", out _) || DirectoryFor(dataRoot) is not { } root) return null;
         try
         {
-            var batch = JsonSerializer.Deserialize<ChatChangeBatch>(File.ReadAllBytes(BatchPath(root, id)), StateStore.ReadOptions);
+            using var stream = File.Open(BatchPath(root, id), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var batch = JsonSerializer.Deserialize<ChatChangeBatch>(stream, StateStore.ReadOptions);
             return batch?.Id == id && batch.RevisionIds is not null && batch.AppliedIds is not null
                    && (batch.Management is null || batch.Management.Entries is not null && batch.Management.CreatedParents is not null)
                 ? batch : null;
@@ -151,9 +152,18 @@ public static class ChatChangeStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
 
-    public static string SaveRawObject(string? dataRoot, byte[] bytes)
+    internal static string SaveRawObject(string? dataRoot, byte[] bytes)
         => DirectoryFor(dataRoot) is { } root ? SaveBytes(root, bytes)
             : throw new IOException("Hub data directory is unavailable.");
+
+    // Hold from the first object write until its record is published. The sweep cannot distinguish an
+    // abandoned object from one that an editor or tool is about to reference, even if the hash already exists.
+    internal static IDisposable LockSnapshots(string? dataRoot)
+    {
+        var root = DirectoryFor(dataRoot) ?? throw new IOException("Hub data directory is unavailable.");
+        try { return StateStore.LockFile(root); }
+        catch (TimeoutException ex) { throw new IOException("The change snapshot store is busy.", ex); }
+    }
 
     public static byte[]? ReadRawObject(string? dataRoot, string hash) => ReadBytes(dataRoot, hash);
 
@@ -267,9 +277,12 @@ public static class ChatChangeStore
     public static ChatFileRevision? Read(string? dataRoot, string id)
     {
         var record = ReadMetadata(dataRoot, id);
-        return record is { State: Pending } && RecoverState(dataRoot, record) == Complete
-            ? record with { State = Complete }
-            : record;
+        if (record is not { State: Pending }) return record;
+        using var lease = StateStore.TryLockFile(RecordPath(DirectoryFor(dataRoot)!, id));
+        if (lease is null) return record;
+        // The writer or sweep may have changed the record before we acquired the lease.
+        record = ReadMetadata(dataRoot, id);
+        return record is { State: Pending } ? RecoverPending(dataRoot, record) : record;
     }
 
     private static ChatFileRevision? ReadMetadata(string? dataRoot, string id)
@@ -277,7 +290,8 @@ public static class ChatChangeStore
         if (!Guid.TryParseExact(id, "N", out _) || DirectoryFor(dataRoot) is not { } root) return null;
         try
         {
-            var record = JsonSerializer.Deserialize<ChatFileRevision>(File.ReadAllText(RecordPath(root, id)), StateStore.ReadOptions);
+            using var stream = File.Open(RecordPath(root, id), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var record = JsonSerializer.Deserialize<ChatFileRevision>(stream, StateStore.ReadOptions);
             if (record is null || !string.Equals(record.Id, id, StringComparison.Ordinal)) return null;
             return record;
         }
@@ -376,20 +390,25 @@ public static class ChatChangeStore
     }
 
     /// <summary>Prepare both full LF snapshots and the pending record. Throws when any durable prerequisite fails;
-    /// callers must leave the source untouched on that road.</summary>
+    /// callers must leave the source untouched on that road. Dispose the revision lease on the preparing thread
+    /// after the write and journal completion (or rollback).</summary>
     public static ChatFileRevision Prepare(string? dataRoot, string conversationId, string path, string rootPath,
-        string? before, string? after, byte[]? beforeBytes = null)
+        string? before, string? after, out IDisposable lease, byte[]? beforeBytes = null)
     {
         if (DirectoryFor(dataRoot) is not { } root || string.IsNullOrWhiteSpace(conversationId))
             throw new IOException("Hub has no data directory or conversation for a durable change snapshot.");
 
+        using var snapshots = LockSnapshots(dataRoot);
         var beforeHash = before is null ? null : SaveContent(root, TextEol.ToLf(before));
         var afterHash = after is null ? null : SaveContent(root, TextEol.ToLf(after));
         var record = new ChatFileRevision(Guid.NewGuid().ToString("N"), conversationId,
             System.IO.Path.GetFullPath(path), System.IO.Path.GetFullPath(rootPath), DateTimeOffset.UtcNow,
             beforeHash, afterHash, Pending, FileDiff.CountChangedLines(before, after),
             beforeBytes is null ? null : SaveBytes(root, beforeBytes));
-        WriteRecord(root, record);
+        lease = StateStore.TryLockFile(RecordPath(root, record.Id))
+            ?? throw new IOException("The new revision is already in use.");
+        try { WriteRecord(root, record); }
+        catch { lease.Dispose(); throw; }
         return record;
     }
 
@@ -412,25 +431,21 @@ public static class ChatChangeStore
     /// <summary>Resolve an interrupted journal without guessing. A source matching the after snapshot proves
     /// that the replacement landed. A source matching the before snapshot may also be a later user reversal, so
     /// any other state remains pending for inspection rather than being declared a failed write.</summary>
-    public static string RecoverState(string? dataRoot, ChatFileRevision record)
+    private static ChatFileRevision RecoverPending(string? dataRoot, ChatFileRevision record)
     {
-        if (record.State == Complete) return Complete;
         try
         {
             var current = File.Exists(record.Path) ? WorkspaceTools.ReadAll(record.Path) : null;
-            if (current is null && File.Exists(record.Path)) return Pending;
+            if (current is null && File.Exists(record.Path)) return record;
             var hash = current is null ? null : Hash(Encoding.UTF8.GetBytes(TextEol.ToLf(current)));
             if (hash == record.AfterHash)
             {
                 CompleteRevision(dataRoot, record);
-                return Complete;
+                return record with { State = Complete };
             }
-            return Pending;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return Pending;
-        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return record;
     }
 
     public static UndoVerdict Restore(string? dataRoot, string conversationId, string id,
@@ -498,12 +513,14 @@ public static class ChatChangeStore
                 return UndoVerdict.CopyMissing;
         }
         ChatFileRevision inverse;
-        try { inverse = Prepare(dataRoot, conversationId, resolved.Full, resolved.Root, current, preImage?.Text, baseline.Bytes); }
+        IDisposable revisionLease;
+        try { inverse = Prepare(dataRoot, conversationId, resolved.Full, resolved.Root, current, preImage?.Text, out revisionLease, baseline.Bytes); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return UndoVerdict.WriteFailed;
         }
 
+        using var journal = revisionLease;
         var replaced = preImage is null
             ? write.Replace(() => WorkspacePaths.ResolveWrite(sandbox, last.Path, guards), baseline.Bytes, null)
             : write.ReplaceRaw(() => WorkspacePaths.ResolveWrite(sandbox, last.Path, guards), baseline.Bytes, preImage.Bytes!);
@@ -528,63 +545,63 @@ public static class ChatChangeStore
 
     /// <summary>Delete a session's unreferenced records, then content no remaining record uses. Any uncertainty
     /// keeps data on disk; cleanup must never turn a readable history into a missing snapshot.</summary>
-    public static void PruneSession(string? dataRoot, IReadOnlySet<string> liveConversationIds,
+    internal static void PruneSession(string dataRoot, Func<string, bool> isLiveConversation,
         IReadOnlySet<string> referencedIds)
     {
-        if (DirectoryFor(dataRoot) is not { } root) return;
-        try
+        var root = DirectoryFor(dataRoot)!;
+        using var lease = LockSnapshots(dataRoot);
+        var liveHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var batchRevisions = new HashSet<string>(StringComparer.Ordinal);
+        var batchesDirectory = System.IO.Path.Combine(root, "batches");
+        if (Directory.Exists(batchesDirectory))
         {
-            var recordsDirectory = System.IO.Path.Combine(root, "records");
-            Directory.CreateDirectory(recordsDirectory);
-            var activeRevisions = Batches(dataRoot).Where(batch => BatchIsActive(dataRoot, batch.Id))
-                .SelectMany(batch => batch.RevisionIds).ToHashSet(StringComparer.Ordinal);
+            foreach (var file in Directory.EnumerateFiles(batchesDirectory, "*.json"))
+            {
+                var id = System.IO.Path.GetFileNameWithoutExtension(file);
+                if (ReadBatch(dataRoot, id) is not { } batch) return;
+                if (!isLiveConversation(batch.ConversationId) && !referencedIds.Contains(id)
+                    && !batch.RevisionIds.Any(referencedIds.Contains) && !BatchIsActive(dataRoot, id))
+                {
+                    File.Delete(file);
+                    File.Delete(BatchLockPath(root, id));
+                    continue;
+                }
+
+                batchRevisions.UnionWith(batch.RevisionIds);
+                if (batch.Management is { } management)
+                    foreach (var entry in management.Entries)
+                        if (entry.ContentHash is { } hash) liveHashes.Add(hash);
+            }
+        }
+
+        var recordsDirectory = System.IO.Path.Combine(root, "records");
+        if (Directory.Exists(recordsDirectory))
+        {
             foreach (var file in Directory.EnumerateFiles(recordsDirectory, "*.json"))
             {
                 var id = System.IO.Path.GetFileNameWithoutExtension(file);
-                var record = Read(dataRoot, id);
-                if (record is not null && !liveConversationIds.Contains(record.ConversationId)
-                    && !referencedIds.Contains(id) && !activeRevisions.Contains(id)) File.Delete(file);
-            }
-
-            var batchesDirectory = System.IO.Path.Combine(root, "batches");
-            if (Directory.Exists(batchesDirectory))
-            {
-                foreach (var file in Directory.EnumerateFiles(batchesDirectory, "*.json"))
+                if (ReadMetadata(dataRoot, id) is not { } record) return;
+                if (!isLiveConversation(record.ConversationId) && !referencedIds.Contains(id) && !batchRevisions.Contains(id))
                 {
-                    var id = System.IO.Path.GetFileNameWithoutExtension(file);
-                    var batch = ReadBatch(dataRoot, id);
-                    if (batch is not null && !liveConversationIds.Contains(batch.ConversationId)
-                        && !referencedIds.Contains(id) && !batch.RevisionIds.Any(referencedIds.Contains)
-                        && !BatchIsActive(dataRoot, id))
+                    // An interrupted journal is collectible once neither a writer nor recovery holds it.
+                    using var revisionLease = StateStore.TryLockFile(file);
+                    if (revisionLease is not null)
                     {
                         File.Delete(file);
-                        var lockPath = BatchLockPath(root, id);
-                        if (File.Exists(lockPath)) File.Delete(lockPath);
+                        continue;
                     }
                 }
-            }
 
-            var liveHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var file in Directory.EnumerateFiles(recordsDirectory, "*.json"))
-            {
-                var record = JsonSerializer.Deserialize<ChatFileRevision>(File.ReadAllText(file), StateStore.ReadOptions);
-                if (record?.BeforeHash is { } before) liveHashes.Add(before);
-                if (record?.AfterHash is { } after) liveHashes.Add(after);
-                if (record?.BeforeRawHash is { } raw) liveHashes.Add(raw);
+                if (record.BeforeHash is { } before) liveHashes.Add(before);
+                if (record.AfterHash is { } after) liveHashes.Add(after);
+                if (record.BeforeRawHash is { } raw) liveHashes.Add(raw);
             }
-            foreach (var batch in Batches(dataRoot))
-                if (batch.Management is { } management)
-                    foreach (var entry in management.Entries)
-                        if (entry.ContentHash is { } raw) liveHashes.Add(raw);
-            var objects = System.IO.Path.Combine(root, "objects");
-            if (!Directory.Exists(objects)) return;
-            foreach (var file in Directory.EnumerateFiles(objects, "*.txt", SearchOption.AllDirectories))
-                if (!liveHashes.Contains(System.IO.Path.GetFileNameWithoutExtension(file))) File.Delete(file);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            // The session remains deleted; a partial prune only leaks snapshots, it cannot lose a referenced one.
-        }
+
+        var objects = System.IO.Path.Combine(root, "objects");
+        if (!Directory.Exists(objects)) return;
+        foreach (var file in Directory.EnumerateFiles(objects, "*.txt", SearchOption.AllDirectories))
+            if (!liveHashes.Contains(System.IO.Path.GetFileNameWithoutExtension(file))) File.Delete(file);
     }
 
     private static string SaveContent(string root, string text) => SaveBytes(root, new UTF8Encoding(false).GetBytes(text));

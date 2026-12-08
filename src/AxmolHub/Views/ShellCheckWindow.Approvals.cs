@@ -2291,7 +2291,7 @@ internal sealed class ShellApprovalsChecks
             // run the original workspace still had parked is now answering to nothing.
             Check(chat.RunFor(restartSession.Id) is not null && !chat.IsRunning(restartSession.Id),
                 "另一个进程答完决定之后，原进程的运行记录仍占着会话");
-            chat.DeleteConversation(restartSession.Id);
+            await chat.DeleteConversationAsync(restartSession.Id, useRecycleBin: false);
             Check(chat.RunFor(restartSession.Id) is null,
                 "删除会话时释放它占住的运行位，而不是留一个永远等不到决定的记录");
 
@@ -2569,7 +2569,7 @@ internal sealed class ShellApprovalsChecks
 
             // The chip is pickable before any session exists: deciding how much to allow is something a person
             // does on the way into a task, not after the first message has already run under the default.
-            chat.DeleteConversation(parkSession.Id);
+            await chat.DeleteConversationAsync(parkSession.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
             Check(chat.ActiveConversation is null && panel.PermissionChipEnabledForCheck
@@ -2587,7 +2587,7 @@ internal sealed class ShellApprovalsChecks
                   && chat.StoredCopyForCheck(pickedSession.Id)?.ApprovalMode == ToolApprovalModes.Auto
                   && chat.SelectedApprovalMode is null,
                 "待用的权限档位交给新建的会话，并且只用一次");
-            chat.DeleteConversation(pickedSession.Id);
+            await chat.DeleteConversationAsync(pickedSession.Id, useRecycleBin: false);
             panel.Reload();
             shell.NavigateTo("Assistant");
             Dispatcher.UIThread.RunJobs();
@@ -2614,7 +2614,7 @@ internal sealed class ShellApprovalsChecks
                     fetchSession.Id, longCardSession.Id, tripleSession.Id, buildSession.Id, quietBuildSession.Id,
                     stallSession.Id,
                     searchSession.Id, searchedSession.Id })
-                chat.DeleteConversation(id);
+                await chat.DeleteConversationAsync(id, useRecycleBin: false);
             await WaitForIdleAsync(chat);
             Check(chat.RunningCount == 0
                   && chat.Conversations.All(summary => summary.PendingApprovals == 0)

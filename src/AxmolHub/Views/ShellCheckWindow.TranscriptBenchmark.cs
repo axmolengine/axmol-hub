@@ -16,7 +16,7 @@ internal sealed class ShellTranscriptBenchmarkChecks
         Fixture = fixture;
     }
 
-    internal void RunTranscriptBenchmark(MainWindow shell, ChatPanel panel)
+    internal async Task RunTranscriptBenchmarkAsync(MainWindow shell, ChatPanel panel)
     {
         if (Environment.GetEnvironmentVariable("AXMOL_TRANSCRIPT_BENCHMARK") != "1") return;
         var report = new StringBuilder();
@@ -128,12 +128,12 @@ internal sealed class ShellTranscriptBenchmarkChecks
                             $"summary shape={shape} turns={count} reused={group.Key} n={group.Count()} openToLoaded.p50={Percentile(group.Select(sample => sample.ObservedMs), .5):0.00}ms openToLoaded.p95={Percentile(group.Select(sample => sample.ObservedMs), .95):0.00}ms render.p50={Percentile(group.Select(sample => sample.RenderMs), .5):0.00}ms"));
                     }
                 }
-                finally { chat.DeleteConversation(session.Id); }
+                finally { await chat.DeleteConversationAsync(session.Id, useRecycleBin: false); }
             }
         }
         finally
         {
-            chat.DeleteConversation(alternate.Id);
+            await chat.DeleteConversationAsync(alternate.Id, useRecycleBin: false);
             if (before is not null) chat.OpenConversation(before);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();

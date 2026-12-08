@@ -102,8 +102,8 @@ internal sealed partial class ShellDecisionsChecks
                 + "」继续走到「" + elapsedAfter + "」，而不是从 0s 重新开始");
             laterPark.SetResult(true);
             await panel.WaitForRunToFinishForCheck();
-            chat.DeleteConversation(timedSession.Id);
-            chat.DeleteConversation(idleSession.Id);
+            await chat.DeleteConversationAsync(timedSession.Id, useRecycleBin: false);
+            await chat.DeleteConversationAsync(idleSession.Id, useRecycleBin: false);
 
             // ── a run of tool calls folds into one collapsible group, counted rather than listed ──
             // Its own session: the waiting-glyph run above leaves a thinking-only turn behind, and a second
@@ -150,7 +150,7 @@ internal sealed partial class ShellDecisionsChecks
                 + string.Join(" / ", panel.ActivityRowsForCheck) + "）");
             panel.SetActivityGroupExpandedForCheck(0, false);
             Check(!panel.ActivityGroupExpandedForCheck(0), "再点一下收回去");
-            chat.DeleteConversation(groupSession.Id);
+            await chat.DeleteConversationAsync(groupSession.Id, useRecycleBin: false);
 
             // ── one action row opens into its own concrete operation ──
             // The group opening was only half the story: inside, each row still folded its command to a 60-char chip
@@ -219,7 +219,7 @@ internal sealed partial class ShellDecisionsChecks
                 "组头走左栏的 Expander 主题：拿它的左箭头，也不再被涂成紫色药丸");
             Check(panel.ActivityRowStatusSizeForCheck == 10,
                 "执行状态的对勾/八叉缩到 10，安静地待在箭头旁边（实际 " + panel.ActivityRowStatusSizeForCheck + "）");
-            chat.DeleteConversation(detailSession.Id);
+            await chat.DeleteConversationAsync(detailSession.Id, useRecycleBin: false);
 
             // ── a command's card: on the page while it prints, and what it ended with afterwards ──
             // A command used to leave a status line in the live bubble and nothing in the transcript until it came
@@ -251,7 +251,7 @@ internal sealed partial class ShellDecisionsChecks
                 "命令结束时把退出码留在那一行上（实际 [" + string.Join(" / ", exitChips) + "]）");
             Check(rowMetas.Contains("5s") && rowMetas.Contains("42s"),
                 "行尾还写着这条命令花了多久（实际 [" + string.Join(" / ", rowMetas) + "]）");
-            chat.DeleteConversation(verdictSession.Id);
+            await chat.DeleteConversationAsync(verdictSession.Id, useRecycleBin: false);
 
             // ── the card exists while the command is still printing ──
             // A real process this time, and a slow one on purpose: the whole claim is about the stretch *before*
@@ -324,7 +324,7 @@ internal sealed partial class ShellDecisionsChecks
             Dispatcher.UIThread.RunJobs();
             Check(panel.ActivityRowExitChipsForCheck is [var printedExit] && printedExit.Contains('0'),
                 "结束的那一行带着退出码（实际 [" + string.Join(" / ", panel.ActivityRowExitChipsForCheck) + "]）");
-            chat.DeleteConversation(printingSession.Id);
+            await chat.DeleteConversationAsync(printingSession.Id, useRecycleBin: false);
 
             // ── a call waiting for a decision is not "running" ──
             // The same command, in a mode that has to ask: the card that owns this stretch is the approval one, and
@@ -352,7 +352,7 @@ internal sealed partial class ShellDecisionsChecks
             Check(parkedCall is not null && !panel.RunningCommandRowShownForCheck,
                 "等审批的命令不画成「正在执行」：那一格里站着的是提问的卡片（运行中卡片 "
                 + panel.RunningCommandRowShownForCheck + "）");
-            chat.DeleteConversation(askingSession.Id);
+            await chat.DeleteConversationAsync(askingSession.Id, useRecycleBin: false);
             chat.ClientOverride = savedOverride;
 
             // ── the command preview reads beside its verb, not across the column ──
@@ -385,7 +385,7 @@ internal sealed partial class ShellDecisionsChecks
                 "命令预览排在动作名之后那一列，展开箭头仍在第 0 列（实际 预览第 "
                 + panel.ActivityRowChipColumnForCheck(0) + " 列，箭头第 "
                 + panel.ActivityRowChevronColumnForCheck(0) + " 列）");
-            chat.DeleteConversation(alignSession.Id);
+            await chat.DeleteConversationAsync(alignSession.Id, useRecycleBin: false);
 
             // ── a group the person opened stays open while the model keeps calling tools ──
             // Every cell above reads a finished transcript, which is how this slipped through: each new call used
@@ -585,8 +585,8 @@ internal sealed partial class ShellDecisionsChecks
                 var budgetBefore = string.Join('\n', Enumerable.Range(0, 5000).Select(i => "old " + i));
                 var budgetAfter = string.Join('\n', Enumerable.Range(0, 5000).Select(i => "new " + i));
                 var budgetRevision = ChatChangeStore.Prepare(shell.Workspace.Store.Root, chipSession.Id,
-                    Path.Combine(workspace, "chip-note.txt"), workspace, budgetBefore, budgetAfter);
-                ChatChangeStore.CompleteRevision(shell.Workspace.Store.Root, budgetRevision);
+                    Path.Combine(workspace, "chip-note.txt"), workspace, budgetBefore, budgetAfter, out var budgetLease);
+                using (budgetLease) ChatChangeStore.CompleteRevision(shell.Workspace.Store.Root, budgetRevision);
                 try
                 {
                     chipSession.Messages[chipIndex] = savedChip with
@@ -987,7 +987,7 @@ internal sealed partial class ShellDecisionsChecks
             Check(rankedPending is not null && rankedCardBottom is { } card && card.BottomRelativeToFrame <= 0.5,
                 "有待批准问题时，问题卡贴着输入框（卡片下沿 "
                 + (rankedCardBottom?.BottomRelativeToFrame.ToString("F1", CultureInfo.InvariantCulture) ?? "?") + "）");
-            chat.DeleteConversation(rankedSession.Id);
+            await chat.DeleteConversationAsync(rankedSession.Id, useRecycleBin: false);
             // A row that fits is the other half of the same claim: nothing is owed a row that holds nothing.
             var bareSession = chat.StartConversation();
             chat.OpenConversation(bareSession.Id);
@@ -997,21 +997,21 @@ internal sealed partial class ShellDecisionsChecks
             Check(!panel.ScrollToBottomVisible && panel.ChangesPillRowHeightForCheck <= 0.5,
                 "一个还没改过文件、也装得下的会话不占输入框上方的一行（行高 "
                 + panel.ChangesPillRowHeightForCheck.ToString("F1", CultureInfo.InvariantCulture) + "）");
-            chat.DeleteConversation(bareSession.Id);
-            chat.DeleteConversation(bandSession.Id);
-            chat.DeleteConversation(silentSession.Id);
-            chat.DeleteConversation(chipSession.Id);
+            await chat.DeleteConversationAsync(bareSession.Id, useRecycleBin: false);
+            await chat.DeleteConversationAsync(bandSession.Id, useRecycleBin: false);
+            await chat.DeleteConversationAsync(silentSession.Id, useRecycleBin: false);
+            await chat.DeleteConversationAsync(chipSession.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
-            chat.DeleteConversation(readBack.Id);
-            chat.DeleteConversation(liveSession.Id);
+            await chat.DeleteConversationAsync(readBack.Id, useRecycleBin: false);
+            await chat.DeleteConversationAsync(liveSession.Id, useRecycleBin: false);
         }
         finally
         {
             livePark.TrySetResult(true);
             answerPark.TrySetResult(true);
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -1244,7 +1244,7 @@ internal sealed partial class ShellDecisionsChecks
         Check(iconPane is { } menuPlan && menuPlan.PlanSelectionMenuForCheck,
             "计划页的选区右键菜单同样可用（复制/引用）：两个受众都要有");
         shell.CloseInspector();
-        chat.DeleteConversation(tabSession.Id);
+        await chat.DeleteConversationAsync(tabSession.Id, useRecycleBin: false);
         panel.Reload();
         Dispatcher.UIThread.RunJobs();
 
@@ -1703,7 +1703,7 @@ internal sealed partial class ShellDecisionsChecks
             "无工作目录时重新打开 Changes 仍显示 Repo，不启动 Git（新增读取 "
             + (shell.Chat.RepositoryReadsForCheck - readsAfterFirst) + " 次）");
         shell.CloseInspector();
-        shell.Chat.DeleteConversation(repoSession.Id);
+        await shell.Chat.DeleteConversationAsync(repoSession.Id, useRecycleBin: false);
         panel.Reload();
         Dispatcher.UIThread.RunJobs();
 
@@ -1790,9 +1790,12 @@ internal sealed partial class ShellDecisionsChecks
         async Task WriteTurnFileAsync(string text)
         {
             var before = File.Exists(turnFile) ? await File.ReadAllTextAsync(turnFile) : null;
-            var record = ChatChangeStore.Prepare(turnDataRoot, "review-turn", turnFile, reviewWorkspace, before, text);
-            await File.WriteAllTextAsync(turnFile, text);
-            ChatChangeStore.CompleteRevision(turnDataRoot, record);
+            var record = ChatChangeStore.Prepare(turnDataRoot, "review-turn", turnFile, reviewWorkspace, before, text, out var journal);
+            using (journal)
+            {
+                File.WriteAllText(turnFile, text);
+                ChatChangeStore.CompleteRevision(turnDataRoot, record);
+            }
             turnRevisions.Add(record.Id);
         }
         await WriteTurnFileAsync("base\none\n");
@@ -1845,9 +1848,12 @@ internal sealed partial class ShellDecisionsChecks
             var full = Path.Combine(reviewWorkspace, relative);
             var before = File.Exists(full) ? await File.ReadAllTextAsync(full) : null;
             var after = $"card file {i}\n";
-            var revision = ChatChangeStore.Prepare(turnDataRoot, "review-turn", full, reviewWorkspace, before, after);
-            await File.WriteAllTextAsync(full, after);
-            ChatChangeStore.CompleteRevision(turnDataRoot, revision);
+            var revision = ChatChangeStore.Prepare(turnDataRoot, "review-turn", full, reviewWorkspace, before, after, out var journal);
+            using (journal)
+            {
+                File.WriteAllText(full, after);
+                ChatChangeStore.CompleteRevision(turnDataRoot, revision);
+            }
             cardFiles.Add(relative);
             if (i == 0) turnRevisions.Add(revision.Id);
             if (i == 0) chat.SeedTurnForCheck(cardSession.Id, "把七个文件改一下");
@@ -1911,7 +1917,7 @@ internal sealed partial class ShellDecisionsChecks
                 Dispatcher.UIThread.RunJobs();
             }
         }
-        chat.DeleteConversation(cardSession.Id);
+        await chat.DeleteConversationAsync(cardSession.Id, useRecycleBin: false);
 
         // ── the commit list, read from a real repository ──
         // The fixtures above stop at "there is no upstream". Everything past that — the order, the timestamp, the
@@ -2165,7 +2171,7 @@ internal sealed partial class ShellDecisionsChecks
         finally
         {
             chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) chat.DeleteConversation(session.Id);
+            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
         }
@@ -2823,7 +2829,7 @@ internal sealed partial class ShellDecisionsChecks
                   && panel.PlanCardOnScreenForCheck(0),
                 "正文进了文件、带着思考的计划仍然是转录里一张看得见、点得开的卡，没有被折进「Thought for Ns」"
                 + "（卡面「" + string.Join(" / ", panel.PlanCardTextsForCheck) + "」）");
-            chat.DeleteConversation(thinkingPlan.Id);
+            await chat.DeleteConversationAsync(thinkingPlan.Id, useRecycleBin: false);
             // Deleting the session that was on screen leaves the panel with no transcript, and every card pressed
             // below would press nothing — the assertion would read as a missing plan rather than as a missing view.
             chat.OpenConversation(twoPlanSession.Id);
@@ -2914,7 +2920,7 @@ internal sealed partial class ShellDecisionsChecks
             chat.FirstFrameTimeout = savedFirstFrameTimeout;
             chat.AttentionRequired -= CountAttention;
             foreach (var session in new[] { observer, approvedSession, rejectedSession, twoPlanSession })
-                chat.DeleteConversation(session.Id);
+                await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             await WaitForIdleAsync(chat);
             panel.Reload();
             shell.NavigateTo("Assistant");
@@ -3231,7 +3237,7 @@ internal sealed partial class ShellDecisionsChecks
             chat.FirstFrameTimeout = savedFirstFrameTimeout;
             chat.PreferencesProvider = savedPreferencesProvider;
             foreach (var session in new[] { observer, cardSession, skipSession, owedSession, longSession })
-                chat.DeleteConversation(session.Id);
+                await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             await WaitForIdleAsync(chat);
             panel.Reload();
             shell.NavigateTo("Assistant");

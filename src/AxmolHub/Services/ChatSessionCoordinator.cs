@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using static AxmolHub.ChatProviderCoordinator;
 using static AxmolHub.ChatExecutionCoordinator;
@@ -831,59 +832,35 @@ internal sealed partial class ChatSessionCoordinator
         return true;
     }
 
-    internal void DeleteConversation(string id)
-    {
-        Execution.StopRunFor(id);
-        _sessions.Delete(id);
-        CompleteConversationDeletion(id);
-    }
-
     internal async Task DeleteConversationAsync(string id, bool useRecycleBin)
     {
         Execution.StopRunFor(id);
+        var log = Execution.LogProvider?.Invoke();
+        var timer = Stopwatch.StartNew();
         var result = await _sessions.DeleteAsync(id, useRecycleBin);
         if (result.Kind == FileOperationResultKind.Cancelled) return;
         if (result.Kind != FileOperationResultKind.Succeeded) throw new IOException(DeleteConfirmation.FailureReason(result));
-        CompleteConversationDeletion(id);
-    }
-
-    private void CompleteConversationDeletion(string id)
-    {
-        if (!_searchIndex.Remove(id))
-            Execution.LogProvider?.Invoke()?.Write("Session deleted, but search cache cleanup failed. The next search will retry.");
+        var fileMs = timer.ElapsedMilliseconds;
+        await Task.Run(() =>
+        {
+            var cacheTimer = Stopwatch.StartNew();
+            var purged = _searchIndex.Remove(id);
+            log?.Write($"Session deletion ({(useRecycleBin ? "trash" : "permanent")}): files and index {fileMs} ms; search cache {cacheTimer.ElapsedMilliseconds} ms.");
+            if (!purged)
+                log?.Write("Session deleted, but search cache cleanup failed. The next search will retry.");
+        });
         CloseIfActive(id);
-        try { PruneUnreferencedChanges(); }
-        catch (Exception ex) when (IsCorruptOrUnreadableSession(ex))
-        {
-            Execution.LogProvider?.Invoke()?.Write($"Session deleted; revision cleanup deferred: {ex.Message}");
-        }
         Execution.Changed?.Invoke();
-    }
-
-    private void PruneUnreferencedChanges()
-    {
-        var referenced = new HashSet<string>(StringComparer.Ordinal);
-        var liveConversations = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var summary in _sessions.List())
+        await Task.Run(async () =>
         {
-            if (TryLoadReadable(summary.Id) is not { } conversation) return;
-            liveConversations.Add(summary.Id);
-            foreach (var turn in conversation.Messages)
+            var pruneTimer = Stopwatch.StartNew();
+            try { await _sessions.Store.PruneUnreferencedChangesAsync().ConfigureAwait(false); }
+            catch (Exception ex) when (IsCorruptOrUnreadableSession(ex))
             {
-                if (turn.ChangeId is { Length: > 0 } changeId) referenced.Add(changeId);
-                if (turn.UndoRevisionId is { Length: > 0 } undoId) referenced.Add(undoId);
-                if (turn.ManagementBatchId is { Length: > 0 } batchId) referenced.Add(batchId);
-                foreach (var reference in turn.ChangeRefs)
-                {
-                    if (reference?.RevisionId is not { Length: > 0 } revisionId) return;
-                    referenced.Add(revisionId);
-                }
+                log?.Write($"Session deleted; revision cleanup deferred: {ex.Message}");
             }
-            foreach (var changeId in conversation.ChangeHistoryIds)
-                if (changeId is { Length: > 0 }) referenced.Add(changeId);
-        }
-        if (_sessions.Store.AllSessionFilesAccountedFor(liveConversations))
-            ChatChangeStore.PruneSession(_dataRoot, liveConversations, referenced);
+            finally { log?.Write($"Session deletion: revision cleanup {pruneTimer.ElapsedMilliseconds} ms."); }
+        });
     }
 
     private void CloseIfActive(string id)
@@ -1159,10 +1136,12 @@ internal sealed partial class ChatSessionCoordinator
         if (updated == TextEol.ToLf(baseline.Text!)) return new(true, detail);
 
         ChatFileRevision pending;
-        try { pending = ChatChangeStore.Prepare(_dataRoot, conversationId, initialPath.Full, initialRoot, baseline.Text, updated); }
+        IDisposable revisionLease;
+        try { pending = ChatChangeStore.Prepare(_dataRoot, conversationId, initialPath.Full, initialRoot, baseline.Text, updated, out revisionLease); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { return new(false, "Could not record the new revision: " + ex.Message); }
 
+        using var journal = revisionLease;
         var result = lease.Save(() =>
         {
             try

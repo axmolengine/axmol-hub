@@ -10,7 +10,7 @@ internal sealed class ShellProjectionShadowChecks
         Check = check;
     }
 
-    internal void CheckTranscriptProjection(MainWindow shell, ChatPanel panel)
+    internal async Task CheckTranscriptProjectionAsync(MainWindow shell, ChatPanel panel)
     {
         var chat = shell.Chat;
         var before = chat.ActiveConversation?.Id;
@@ -157,7 +157,7 @@ internal sealed class ShellProjectionShadowChecks
             }
             finally
             {
-                chat.DeleteConversation(session.Id);
+                await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
             }
         }
 

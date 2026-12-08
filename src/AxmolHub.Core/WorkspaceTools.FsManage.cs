@@ -146,12 +146,15 @@ public sealed partial class WorkspaceTools
                 return "Refused: the file or directory changed since the operation was prepared.";
             if (ManagementMayBreakCache(context, source) && !context.ApprovedCacheBreak)
                 return "Refused: build cache appeared after the operation was prepared. Request approval again.";
-            var stored = plan.Entries.Select(entry => new FsManagedEntry(entry.Relative, entry.IsDirectory,
-                entry.Bytes is null ? null : ChatChangeStore.SaveRawObject(context.DataRoot, entry.Bytes),
-                entry.Bytes?.LongLength ?? 0, (int)entry.Attributes, (int?)entry.Mode)).ToArray();
-            var operation = new FsManagementRecord(destination is null ? "delete" : "move", plan.Source.Full,
-                plan.Destination?.Full, stored, plan.CreatedParents);
-            batch = ChatChangeStore.PrepareBatch(context.DataRoot, context.ConversationId, [], out batchLease, operation);
+            using (ChatChangeStore.LockSnapshots(context.DataRoot))
+            {
+                var stored = plan.Entries.Select(entry => new FsManagedEntry(entry.Relative, entry.IsDirectory,
+                    entry.Bytes is null ? null : ChatChangeStore.SaveRawObject(context.DataRoot, entry.Bytes),
+                    entry.Bytes?.LongLength ?? 0, (int)entry.Attributes, (int?)entry.Mode)).ToArray();
+                var operation = new FsManagementRecord(destination is null ? "delete" : "move", plan.Source.Full,
+                    plan.Destination?.Full, stored, plan.CreatedParents);
+                batch = ChatChangeStore.PrepareBatch(context.DataRoot, context.ConversationId, [], out batchLease, operation);
+            }
             if (plan.Destination is { } target)
             {
                 foreach (var parent in plan.CreatedParents)

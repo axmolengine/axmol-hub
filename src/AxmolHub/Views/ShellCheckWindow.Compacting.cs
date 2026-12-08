@@ -106,14 +106,14 @@ internal sealed class ShellCompactingChecks
             {
                 runGate.TrySetResult(true);
                 summaryGate.TrySetResult(true);
-                chat.DeleteConversation(streaming.Id);
+                await chat.DeleteConversationAsync(streaming.Id, useRecycleBin: false);
             }
         }
         finally
         {
             idleGate.TrySetResult(true);
             chat.ClientOverride = savedOverride;
-            chat.DeleteConversation(idle.Id);
+            await chat.DeleteConversationAsync(idle.Id, useRecycleBin: false);
             if (beforeOpen is { } back) chat.OpenConversation(back);
             Relayout(shell, panel);
         }

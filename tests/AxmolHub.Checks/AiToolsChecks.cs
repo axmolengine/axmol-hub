@@ -136,7 +136,8 @@ internal static class AiToolsChecks
         var outsideJournalPath = Path.Combine(toolRoot, "outside-journal.txt");
         File.WriteAllText(outsideJournalPath, "after\n");
         var outsideRevision = ChatChangeStore.Prepare(dataRoot, scope.ConversationId, outsideJournalPath,
-            toolRoot, "before\n", "after\n");
+            toolRoot, "before\n", "after\n", out var outsideRevisionLease);
+        outsideRevisionLease.Dispose();
         ChatChangeBatch outsideBatch;
         using (ToolInvocation.Enter("outside-batch"))
         {
@@ -282,12 +283,28 @@ internal static class AiToolsChecks
         var originalScope = new WorkspaceToolScope(workspace, guards, forkData, "original-session", [], null);
         var forkDelete = new WorkspaceTools(originalScope).FsDelete("fork-bytes.bin");
         var forkBatchId = ChatChangeStore.BatchIdFromResult(forkDelete)!;
-        ChatChangeStore.PruneSession(forkData, new HashSet<string> { "fork-session" }, new HashSet<string> { forkBatchId });
         var forkScope = originalScope with { ConversationId = "fork-session" };
-        if (ChatChangeStore.ReadBatch(forkData, forkBatchId) is null
+        var fork = new Conversation { Id = forkScope.ConversationId };
+        fork.Append(ChatTurn.FunctionCall("fork-delete", ToolNames.FsDelete, "{}") with { ManagementBatchId = forkBatchId });
+        var forkStore = new ConversationStore(forkData);
+        forkStore.Save(fork);
+        var orphan = ChatChangeStore.Prepare(forkData, originalScope.ConversationId, forkPath, workspace,
+            null, "unreferenced revision", out var orphanLease);
+        using (orphanLease)
+        {
+            // A named mutex is reentrant on its owning thread; the sweep must run on a separate thread.
+            Task.Factory.StartNew(forkStore.PruneUnreferencedChangesAsync, CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap().GetAwaiter().GetResult();
+            if (ChatChangeStore.ReadContent(forkData, orphan.AfterHash!) is null)
+                throw new Exception("Revision cleanup removed an in-flight snapshot.");
+        }
+        await forkStore.PruneUnreferencedChangesAsync();
+        if (ChatChangeStore.Read(forkData, orphan.Id) is not null
+            || ChatChangeStore.ReadContent(forkData, orphan.AfterHash!) is not null
+            || ChatChangeStore.ReadBatch(forkData, forkBatchId) is null
             || new WorkspaceTools(forkScope).UndoManagement(forkBatchId, out _) != UndoVerdict.Reverted
             || !File.ReadAllBytes(forkPath).SequenceEqual(imageBytes))
-            throw new Exception("A fork lost the referenced management snapshot or could not undo it.");
+            throw new Exception("Revision cleanup kept an orphan or lost a fork's management snapshot.");
         var created = tools.FileWrite("src/notes.md", "", "# 记录\n");
         if (!created.Contains("Created"))
             throw new Exception("An empty anchor did not create the file.");
