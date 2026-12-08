@@ -54,6 +54,7 @@ internal static class SecretStoreChecks
             Assert(SecretBlobFormat.VersionOf(blob) == SecretBlobFormat.CurrentVersion, "the version byte survives the write");
             Assert(!Encoding.UTF8.GetString(blob).Contains(secret, StringComparison.Ordinal), "the ciphertext contains no trace of the key");
             Assert(SecretBlobFormat.Unprotect(blob, key, "orcarouter") == secret, "a blob decrypts back to the exact key it was given");
+            Assert(Rejects(() => SecretBlobFormat.Unprotect(blob[..4], key, "orcarouter")) == SecretStoreFailure.Corrupted, "a truncated header is reported as an unreadable blob, not an indexing error");
             var flipped = (byte[])blob.Clone();
             flipped[^1] ^= 0x01;
             Assert(Rejects(() => SecretBlobFormat.Unprotect(flipped, key, "orcarouter")) == SecretStoreFailure.WrongKey, "one flipped byte anywhere in the blob is refused, not silently mis-decrypted");
@@ -146,6 +147,9 @@ internal static class SecretStoreChecks
             // The copied-data-directory case, which is the reason the key lives outside the data root.
             var orphaned = new AesGcmFileSecretStore(storeRoot, Path.Combine(scratch, "a-different-key"));
             Assert(orphaned.Read("orcarouter")is null && orphaned.Descriptor.DegradedReason is { Length: > 0 }, "a data root copied without its key reads as unauthenticated and says why, instead of throwing during load");
+            var orphanedCredentials = new CredentialStore(storeRoot, orphaned);
+            if (orphanedCredentials.InspectForRemoval("orcarouter") is (null, true, false)) orphanedCredentials.DeleteSecret("orcarouter");
+            Assert(!new SecretBlobFiles(storeRoot).Exists("orcarouter"), "removal erases the orphaned blob without claiming it could decrypt it");
             // A store that says nothing about itself still answers the interface. Reached through ISecretStore on
             // purpose: a default interface member is invisible on the concrete type, which is the constraint any
             // consumer of the descriptor has to live with anyway.

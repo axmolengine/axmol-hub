@@ -124,7 +124,7 @@ public static class SecretBlobFormat
                     $"The stored key for '{providerId}' is not a recognisable Axmol Hub key file.");
         }
 
-        if (blob[4] != CurrentVersion)
+        if (blob.Length > 4 && blob[4] != CurrentVersion)
         {
             throw new SecretStoreException(SecretStoreFailure.UnsupportedVersion,
                 $"The stored key for '{providerId}' is format version {blob[4]}; this Hub understands {CurrentVersion}.");

@@ -7,6 +7,9 @@ using AxmolHub.Core;
 using static AxmolHub.ChatWorkspace;
 
 namespace AxmolHub;
+
+internal enum ProviderRemoval { Removed, RemovedLocally, RemovedWithStoredCredentials, Cancelled, Missing, CredentialsChanged }
+
 /// <summary>Owns credentials, provider configuration and the model catalog, including learned capabilities.</summary>
 internal sealed partial class ChatProviderCoordinator
 {
@@ -160,7 +163,7 @@ internal sealed partial class ChatProviderCoordinator
     internal void LoadProviders()
     {
         _providerList.Clear();
-        _providerList.AddRange(_providers.Load());
+        _providerList.AddRange(_providers.Load(seedDefault: true));
 
         // Built-in defaults (base URL, model, affiliate flag, description, auth methods) come from
         // the manifest rather than the saved provider. Re-deriving them here means editing
@@ -218,14 +221,6 @@ internal sealed partial class ChatProviderCoordinator
             provider.AcpCatalogProbe = provider.IsAcp ? AcpProcessHost.ProbeAsync : null;
         }
 
-        // First run (nothing saved yet): adopt the single default preset so the conversation page has a
-        // configured provider to name. A user who has deliberately removed it is not re-seeded — the file
-        // exists, so this branch is skipped.
-        if (_providerList.Count == 0 && AiProviderManifest.DefaultProviderId() is { } defaultId)
-        {
-            if (AiProviderManifest.CreateBuiltIn(defaultId) is { } provider) _providerList.Add(provider);
-        }
-
         LoadCredentials();
         Execution.Changed?.Invoke();
     }
@@ -277,6 +272,8 @@ internal sealed partial class ChatProviderCoordinator
         if (_providerList.FirstOrDefault(candidate => candidate.Id == providerId) is not { } provider) return null;
         if (!string.IsNullOrEmpty(secret) && !CanStoreSecrets) return null;
         if (provider.RequiresCredential && string.IsNullOrEmpty(secret)) return null;
+        using var metadata = _credentials.LockMetadata();
+        if (!_providers.IsConfigured(providerId)) return null;
 
         // One credential per provider, so a key replaces whatever it already held — including a ChatGPT plan
         // registration, whose fields are cleared here rather than left behind on a record that now speaks apiKey.
@@ -332,6 +329,8 @@ internal sealed partial class ChatProviderCoordinator
         if (string.IsNullOrEmpty(secret)) return null;
         var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
         if (provider is null) return null;
+        using var metadata = _credentials.LockMetadata();
+        if (!_providers.IsConfigured(providerId)) return null;
 
         var existing = CredentialFor(providerId);
         if (existing is not null)
@@ -417,12 +416,10 @@ internal sealed partial class ChatProviderCoordinator
         catch (InvalidOperationException) { return true; } // Never delete an unreadable OAuth credential without its lock.
     }
 
-    internal bool RemoveCredential(string credentialId) => RemoveCredentialCore(credentialId, planLockHeld: false);
-
-    private bool RemoveCredentialCore(string credentialId, bool planLockHeld)
+    internal bool RemoveCredential(string credentialId)
     {
         var credential = _credentialList.FirstOrDefault(candidate => candidate.Id == credentialId);
-        if (credential is null || (!planLockHeld && IsPlanCredential(credential))) return false;
+        if (credential is null || IsPlanCredential(credential)) return false;
 
         lock (credential)
         {
@@ -636,9 +633,15 @@ internal sealed partial class ChatProviderCoordinator
         if (AiProviderManifest.CreateBuiltIn(presetId) is not { } provider) return null;
 
         provider.AcpCatalogProbe = provider.IsAcp ? AcpProcessHost.ProbeAsync : null;
-        _providerList.Add(provider);
-        SaveProviders();
+        PersistNewProvider(provider);
+        Execution.Changed?.Invoke();
         return provider;
+    }
+
+    private void PersistNewProvider(ModelProvider provider)
+    {
+        _providers.Save([.. _providerList, provider]);
+        _providerList.Add(provider);
     }
 
     internal void SaveProviders()
@@ -650,6 +653,7 @@ internal sealed partial class ChatProviderCoordinator
     internal void RetrySecretReads()
     {
         if (_secrets is null) return;
+        _secrets.InvalidateCache();
         foreach (var credential in _credentialList)
         {
             lock (credential)
@@ -676,9 +680,13 @@ internal sealed partial class ChatProviderCoordinator
         await using var credentialLock = previous is not null && selected is not null
             ? await OpenAiDynamicTokenSession.LockCredentialAsync(_authRoot, selected.Id, cancellationToken)
             : null;
-        if (!_providerList.Contains(provider) || !ReferenceEquals(provider.Credential, selected)
+        using var metadata = _credentials.LockMetadata();
+        // A retained registration may have been removed while the browser was open. A missing token
+        // alone cannot distinguish that case from the signed-out state in which this login started.
+        if (!_providerList.Contains(provider) || !_providers.IsConfigured(provider.Id) || !ReferenceEquals(provider.Credential, selected)
             || (previous is not null && (selected?.Secret != observedSecret
-                || _secrets.Read(selected!.Id) != observedSecret)))
+                || !_credentials.MatchesProvider(provider.Id, _credentialList)
+                || _secrets.ReadPersisted(selected!.Id) != observedSecret)))
             throw new InvalidOperationException("The provider credential changed during sign-in. Retry the request.");
         if (previous is not null && (previous.ClientId != tokens.ClientId || previous.HostId != tokens.HostId
             || previous.Issuer != tokens.Issuer || previous.Subject != tokens.Subject))
@@ -1066,8 +1074,8 @@ internal sealed partial class ChatProviderCoordinator
         if ((problem = Validate(provider)) is not null) return null;
         problem = null;
 
-        _providerList.Add(provider);
-        SaveProviders();
+        PersistNewProvider(provider);
+        Execution.Changed?.Invoke();
 
         // The key becomes a credential, exactly as it would for a built-in provider. A custom endpoint that
         // wants no key simply gets none — that is the keyless case, not an error.
@@ -1181,33 +1189,89 @@ internal sealed partial class ChatProviderCoordinator
         return true;
     }
 
-    internal bool RemoveProvider(string providerId)
+    internal async Task<ProviderRemoval> RemoveProviderAsync(string providerId, Func<Task<bool>>? confirm, Action? onRemoved)
     {
-        var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
-        if (provider is null || provider.Id == AiProviderManifest.DefaultProviderId()) return false;
+        var provider = _providerList.FirstOrDefault(p => p.Id == providerId);
+        if (provider is null) return ProviderRemoval.Missing;
+        var selection = provider.SelectedCredentialId;
+        var accounts = _credentialList.Where(c => c.ProviderId == providerId).OrderBy(c => c.Id, StringComparer.Ordinal)
+            .Select(c => (Credential: c, c.Secret, Plan: IsPlanCredential(c))).ToArray();
+        if (confirm is not null && !await confirm()) return ProviderRemoval.Cancelled;
 
-        // A plan session must be signed out through its asynchronous locked revocation path first.
-        if (_credentialList.Any(credential => credential.ProviderId == providerId && IsPlanCredential(credential))) return false;
+        var locks = new List<FileStream>();
+        var revoke = new List<OpenAiTokens>();
+        var erased = false;
+        var removed = false;
+        var retained = false;
+        var revoked = true;
+        try
+        {
+            foreach (var account in accounts.Where(a => a.Plan))
+                locks.Add(await OpenAiDynamicTokenSession.LockCredentialAsync(_authRoot, account.Credential.Id, default));
+            using var metadata = _credentials.LockMetadata();
+            using var gate = _providers.SelectionMutex();
+            ProviderStore.Acquire(gate);
+            try
+            {
+                if (!_providerList.Contains(provider) || selection != provider.SelectedCredentialId || !_providers.HasSameSelection(providerId, selection)
+                    || !_credentials.MatchesProvider(providerId, accounts.Select(a => a.Credential))
+                    || accounts.Any(a => !_credentialList.Contains(a.Credential) || a.Plan != IsPlanCredential(a.Credential)))
+                    return ProviderRemoval.CredentialsChanged;
 
-        // Disconnect first, and through the same method the disconnect button uses. Removing a provider that
-        // still had a key would leave an orphan secret in the OS store — invisible in the UI, and never
-        // cleaned up, because the account list it belonged to no longer renders anywhere. Doing it here rather
-        // than in the dialog means the guarantee holds for every caller (the CLI included), not just the one
-        // that remembered to ask.
-        DisconnectProvider(providerId);
+                // Preflight all accounts before the first delete. File-backed stores can erase an individual
+                // unreadable blob; a damaged shared bundle must stay untouched, including its other entries.
+                var cleanup = new List<(ProviderCredential Credential, bool Erase, OpenAiTokens? Tokens)>();
+                foreach (var (credential, observed, plan) in accounts)
+                {
+                    if (observed != credential.Secret) return ProviderRemoval.CredentialsChanged;
+                    var (persisted, erase, readable) = _secrets is null ? (null, false, false) : _credentials.InspectForRemoval(credential.Id);
+                    if (erase && persisted != observed) return ProviderRemoval.CredentialsChanged;
+                    retained |= !erase;
+                    var tokens = plan ? PlanTokensForSignOut(credential, persisted) : null;
+                    if (plan && (!readable || (persisted is not null && tokens is null))) revoked = false;
+                    cleanup.Add((credential, erase, tokens));
+                }
 
-        _providerList.Remove(provider);
-        _providers.Save(_providerList);
-
-        // The cached model list goes with the provider. It names models for an endpoint that no longer
-        // exists in the list, and a custom provider id is never reused — so a leftover entry could only ever
-        // be read by something that no longer exists. Clearing it here rather than lazily is also what stops
-        // the file growing a row per provider ever added.
-        _modelLists.Save(providerId, null);
-        _modelLists.Save(providerId + ":openaiOAuth", null);
-
-        Execution.Changed?.Invoke();
-        return true;
+                // Non-secret cache writes can fail without costing the user an account. Keep metadata until
+                // its secrets are gone and update each in-memory list only after its corresponding save.
+                _modelLists.RemoveProvider(providerId);
+                foreach (var (credential, erase, tokens) in cleanup)
+                {
+                    if (!erase) continue;
+                    _credentials.DeleteSecret(credential.Id);
+                    credential.Secret = null;
+                    erased = true;
+                    if (tokens is not null) revoke.Add(tokens);
+                }
+                if (accounts.Length != 0)
+                {
+                    _credentials.Save(_credentialList.Where(c => c.ProviderId != providerId).ToList(), writeSecrets: false);
+                    _credentialList.RemoveAll(c => c.ProviderId == providerId);
+                    provider.Credential = null;
+                    provider.OpenAiTokenProvider = null;
+                }
+                _providers.Remove(providerId);
+                _providerList.Remove(provider);
+                removed = true;
+            }
+            finally { gate.ReleaseMutex(); }
+        }
+        finally
+        {
+            foreach (var gate in locks) gate.Dispose();
+            try
+            {
+                if (removed || erased) Execution.Changed?.Invoke();
+                if (removed) onRemoved?.Invoke();
+                if (removed && provider.IsAcp) await Execution.EvictAcpProviderAsync(providerId);
+            }
+            finally
+            {
+                // Only revoke tokens actually erased, even if a later local write or notification failed.
+                foreach (var tokens in revoke) revoked &= await TryRevokePlanAsync(tokens, default);
+            }
+        }
+        return retained ? ProviderRemoval.RemovedWithStoredCredentials : revoked ? ProviderRemoval.Removed : ProviderRemoval.RemovedLocally;
     }
 
     internal Func<OpenAiTokens, CancellationToken, Task<bool>> RevokeOpenAiPlan { get; set; }
@@ -1220,18 +1284,8 @@ internal sealed partial class ChatProviderCoordinator
             return (false, false);
         await using var credentialLock = await OpenAiDynamicTokenSession.LockCredentialAsync(_authRoot, credential.Id, cancellationToken);
         if (!ReferenceEquals(provider.Credential, credential)) return (false, false);
-        var persisted = _secrets.Read(credential.Id);
-        OpenAiTokens? tokens = null;
-        try { if (persisted is not null) tokens = OpenAiTokens.Decode(persisted); }
-        catch (InvalidOperationException) { } // A damaged payload still needs a local recovery path.
-        if (tokens?.IsDynamicRegistration == true)
-        {
-            var registration = OpenAiRegistration.FromTokens(tokens);
-            if (credential.OpenAiRegistration is { } saved && (saved.ClientId != registration.ClientId
-                || saved.HostId != registration.HostId || saved.Issuer != registration.Issuer || saved.Subject != registration.Subject))
-                throw new InvalidOperationException("The OpenAI credential changed during sign-out. Retry the request.");
-            credential.OpenAiRegistration = registration;
-        }
+        var tokens = PlanTokensForSignOut(credential, _secrets.ReadPersisted(credential.Id));
+        if (tokens is not null) credential.OpenAiRegistration = OpenAiRegistration.FromTokens(tokens);
         // Durably retain the verified identity before deleting tokens, including after a crash or save conflict.
         if (credential.OpenAiRegistration is not null)
             _credentials.Save(_credentialList, writeSecrets: false);
@@ -1250,14 +1304,28 @@ internal sealed partial class ChatProviderCoordinator
         BindOpenAiTokens(provider);
         _providers.Save(_providerList);
         Execution.Changed?.Invoke();
-        try
-        {
-            return (true, tokens?.IsDynamicRegistration == true
-                && await RevokeOpenAiPlan(tokens, cancellationToken));
-        }
+        return (true, tokens is not null && await TryRevokePlanAsync(tokens, cancellationToken));
+    }
+
+    private static OpenAiTokens? PlanTokensForSignOut(ProviderCredential credential, string? persisted)
+    {
+        if (persisted is null) return null;
+        OpenAiTokens tokens;
+        try { tokens = OpenAiTokens.Decode(persisted); }
+        catch (InvalidOperationException) { return null; } // A damaged payload still needs a local recovery path.
+        if (!tokens.IsDynamicRegistration) return null;
+        if (credential.OpenAiRegistration is { } saved && (saved.ClientId != tokens.ClientId || saved.HostId != tokens.HostId
+            || saved.Issuer != tokens.Issuer || saved.Subject != tokens.Subject))
+            throw new InvalidOperationException("The OpenAI credential changed during sign-out. Retry the request.");
+        return tokens;
+    }
+
+    private async Task<bool> TryRevokePlanAsync(OpenAiTokens tokens, CancellationToken cancellationToken)
+    {
+        try { return await RevokeOpenAiPlan(tokens, cancellationToken); }
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException or InvalidOperationException)
         {
-            return (true, false);
+            return false;
         }
     }
 
@@ -1571,14 +1639,6 @@ internal sealed partial class ChatProviderCoordinator
     /// exactly the same standard as a hand-typed endpoint; this is the name the UI and dialogs already call.
     /// </summary>
     internal static bool IsHttpUrl(string url) => AiProviderEntry.IsUsableBaseUrl(url);
-    /// <summary>
-    /// Whether this provider may be removed from the list. The one exception is the manifest's default
-    /// provider: it is re-seeded on every load, so removing it would silently undo itself, and the app has
-    /// nothing to fall back on if it is gone. Everything else — built-in presets included — is removable,
-    /// because a removed preset returns to the "add provider" catalog and can be added back.
-    /// </summary>
-    internal static bool CanRemoveProvider(ModelProvider provider)
-        => provider.Id != AiProviderManifest.DefaultProviderId();
     private sealed class NoSecretStore : ISecretStore
     {
         public string? Read(string providerId) => null;

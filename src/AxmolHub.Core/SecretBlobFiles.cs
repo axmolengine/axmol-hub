@@ -33,7 +33,9 @@ public sealed class SecretBlobFiles(string dataRoot)
     public byte[]? Read(string providerId)
     {
         var path = PathFor(providerId);
-        return File.Exists(path) ? File.ReadAllBytes(path) : null;
+        try { return File.ReadAllBytes(path); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
     }
 
     /// <summary>
@@ -60,6 +62,7 @@ public sealed class SecretBlobFiles(string dataRoot)
     public void Delete(string providerId)
     {
         var path = PathFor(providerId);
-        if (File.Exists(path)) File.Delete(path);
+        try { File.Delete(path); }
+        catch (DirectoryNotFoundException) { }
     }
 }

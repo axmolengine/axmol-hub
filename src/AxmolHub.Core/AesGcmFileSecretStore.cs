@@ -53,30 +53,29 @@ public sealed class AesGcmFileSecretStore : ISecretStore
 
     public string? Read(string providerId)
     {
-        byte[]? blob;
         try
         {
-            blob = _blobs.Read(providerId);
+            return ReadPersisted(providerId);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _degradedReason = $"The stored key for '{providerId}' could not be read: {ex.Message}";
             return null;
-        }
-
-        if (blob is null) return null;
-
-        try
-        {
-            var secret = SecretBlobFormat.Unprotect(blob, SecretKeyFile.Load(_keyPath), providerId);
-            _degradedReason = null;
-            return secret;
         }
         catch (SecretStoreException ex)
         {
             _degradedReason = ex.Message;
             return null;
         }
+    }
+
+    public string? ReadPersisted(string providerId)
+    {
+        var blob = _blobs.Read(providerId);
+        if (blob is null) return null;
+        var secret = SecretBlobFormat.Unprotect(blob, SecretKeyFile.Load(_keyPath), providerId);
+        _degradedReason = null;
+        return secret;
     }
 
     public void Write(string providerId, string key)

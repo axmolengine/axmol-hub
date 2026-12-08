@@ -2556,7 +2556,7 @@ internal sealed class ShellAssistantChecks
         panel.Reload();
 
         shell.Chat.RemoveModel(orca.Id, checkModel);
-        shell.Chat.RemoveProvider(checkProvider.Id);
+        await shell.Chat.RemoveProviderAsync(checkProvider.Id);
         panel.Reload();
 
         // ── Notice rows: the icon and the text must each own a column ──
@@ -2670,8 +2670,8 @@ internal sealed class ShellAssistantChecks
             + (shell.Chat.StoredCopyForCheck(gapSession.Id)?.ModelName ?? "无") + "，换后解析到 "
             + (shell.Chat.ModelFor(gapSession.Id)?.ModelName ?? "无") + "）");
         shell.Chat.AuditWrite = savedGapAudit;
-        shell.Chat.RemoveProvider(gapProvider.Id);
-        shell.Chat.RemoveProvider(routeProvider.Id);
+        await shell.Chat.RemoveProviderAsync(gapProvider.Id);
+        await shell.Chat.RemoveProviderAsync(routeProvider.Id);
 
         // ── Provider management lives in Settings now (it moved off the assistant page) ──
         await Providers.CheckProvidersInSettingsAsync(scratchRoot, shell);

@@ -1756,7 +1756,7 @@ internal sealed class ShellApprovalsChecks
                     openAiProvider.Models = previousOpenAiModels;
                     appPreferences.AllowHostedWebSearch = previousHostedSearch;
                     appPreferences.AllowDeepSeekWebApi = previousDeepSeekSearch;
-                    if (adoptedOpenAi) chat.RemoveProvider(openAiProvider.Id);
+                    if (adoptedOpenAi) await chat.RemoveProviderAsync(openAiProvider.Id);
                 }
             }
             else

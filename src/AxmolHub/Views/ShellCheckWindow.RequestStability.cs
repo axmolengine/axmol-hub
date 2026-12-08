@@ -161,7 +161,7 @@ internal sealed class ShellRequestStabilityChecks
         {
             chat.ClientOverride = priorClient;
             await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
-            if (fixtureProvider is not null) chat.RemoveProvider(fixtureProvider);
+            if (fixtureProvider is not null) await chat.RemoveProviderAsync(fixtureProvider);
             if (before is not null) chat.OpenConversation(before);
             panel.Reload();
         }

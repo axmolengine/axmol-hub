@@ -60,15 +60,14 @@ public static class SecretKeyFile
     /// </summary>
     public static byte[] Load(string path)
     {
-        if (!File.Exists(path))
-        {
-            throw new SecretStoreException(SecretStoreFailure.KeyMissing, $"No secret store key file at '{path}'.");
-        }
-
         byte[] key;
         try
         {
             key = File.ReadAllBytes(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new SecretStoreException(SecretStoreFailure.KeyMissing, $"No secret store key file at '{path}'.");
         }
         catch (IOException ex)
         {
@@ -78,7 +77,7 @@ public static class SecretKeyFile
 
         if (key.Length != SecretBlobFormat.KeySize)
         {
-            throw new SecretStoreException(SecretStoreFailure.KeyUnusable,
+            throw new SecretStoreException(SecretStoreFailure.Corrupted,
                 $"The secret store key file at '{path}' is {key.Length} bytes; expected {SecretBlobFormat.KeySize}.");
         }
 

@@ -206,6 +206,13 @@ internal sealed class ShellProvidersChecks
         {
             Check(again.Providers is [{ MaxContextTokens: 500_000 }],
                 "已有 providers.json 时不再重新播种，但旧版默认窗口更新为 500k（实际 " + again.Providers.Count + " 个）");
+            var id = again.Providers.Single().Id;
+            using var staleSettings = new ChatWorkspace(freshRoot);
+            var removed = await again.RemoveProviderAsync(id);
+            staleSettings.SaveProviders();
+            using var empty = new ChatWorkspace(freshRoot);
+            Check(removed == ProviderRemoval.Removed && empty.Providers.Count == 0 && empty.AddPreset(id) is not null,
+                "移除最后一个默认提供商后重启仍为空，且可以从目录重新添加");
         }
 
         // ── The preset catalog and the picker's search ──
@@ -244,7 +251,7 @@ internal sealed class ShellProvidersChecks
               && CountCredentials(shell.Chat, twinId) == 0,
             "断开其中一个不影响另一个（断开后剩 "
                 + CountCredentials(shell.Chat, duplicateUrl.Length > 0 && twinId is not null ? twinId : "") + " 份）");
-        Check(twinId is not null && shell.Chat.RemoveProvider(twinId), "第二个 provider 可以单独移除");
+        Check(twinId is not null && await shell.Chat.RemoveProviderAsync(twinId) == ProviderRemoval.Removed, "第二个 provider 可以单独移除");
         Check(shell.Chat.Providers.All(provider => provider.Id != "deepseek" || provider.BaseUrl != duplicateUrl),
             "移除后另一个 provider 仍在列表里");
 
@@ -303,12 +310,7 @@ internal sealed class ShellProvidersChecks
             "采纳预设会带上清单里的接口地址与模型");
         Check(shell.Chat.AddPreset(adoptId) is null, "重复采纳同一预设被拒绝");
         Check(shell.Chat.AvailablePresets().All(preset => preset.Id != adoptId), "采纳后该预设不再出现在候选里");
-        // The protection is on the *default* provider, not on the origin of the entry: adopting a preset and
-        // then removing it works, and the preset returns to the catalogue. Keeping the old "built-ins cannot
-        // be removed" rule here would have asserted behaviour the product deliberately does not have.
-        Check(adoptId != AiProviderManifest.DefaultProviderId(),
-            "这里采纳的预设不是默认 provider，所以移除规则不适用于它");
-        Check(shell.Chat.RemoveProvider(adoptId), "非默认的内置预设可以移除（保护规则只针对默认 provider）");
+        Check(await shell.Chat.RemoveProviderAsync(adoptId) == ProviderRemoval.Removed, "已添加的内置预设可以移除");
         Check(shell.Chat.AvailablePresets().Any(preset => preset.Id == adoptId),
             "移除后该预设回到候选目录");
         Check(shell.Chat.AddPreset(adoptId) is not null, "移除的预设可以再次采纳");
@@ -326,7 +328,7 @@ internal sealed class ShellProvidersChecks
         Check(shell.Chat.AddProvider("坏地址", "localhost:11434/v1", "llama3", null, out _) is null,
             "非绝对 http(s) 地址被拒绝（裸 host 会到第一次发消息才炸）");
         var modelLess = shell.Chat.AddProvider("缺模型", "http://localhost:11434/v1", "   ", null, out _);
-        Check(modelLess is { } blank && blank.Models.Count == 0 && shell.Chat.RemoveProvider(blank.Id),
+        Check(modelLess is { } blank && blank.Models.Count == 0 && await shell.Chat.RemoveProviderAsync(blank.Id) == ProviderRemoval.Removed,
             "没有模型的自定义 provider 也能保存，模型列表留空而不是留一行空名字");
 
         // The new provider persists and reloads with its custom flag intact — a custom provider must not be
@@ -353,8 +355,7 @@ internal sealed class ShellProvidersChecks
         var orcaAfter = shell.Chat.Providers.First(provider => provider.Id == "orcarouter");
         Check(orcaAfter.Name == "OrcaRouter" && orcaAfter.BaseUrl == "https://api.orcarouter.ai/v1",
             "内置 provider 的名称与接口地址被钉在清单上（实际「" + orcaAfter.Name + "」/「" + orcaAfter.BaseUrl + "」）");
-        Check(shell.Chat.RemoveProvider("orcarouter") == false, "内置 provider 不能被移除");
-        Check(shell.Chat.RemoveProvider(custom.Id), "自定义 provider 可以移除");
+        Check(await shell.Chat.RemoveProviderAsync(custom.Id) == ProviderRemoval.Removed, "自定义 provider 可以移除");
         Check(shell.Chat.Providers.All(provider => !provider.IsCustom), "移除后列表里不再有自定义 provider");
 
         // ── The custom endpoint draft: one full-width field per row and the same endpoint settings GitHub Desktop exposes ──
@@ -433,7 +434,7 @@ internal sealed class ShellProvidersChecks
               && reloadedConfigCustom.CustomHeaders.TryGetValue("x-org", out var savedHeader) && savedHeader == "acme",
             "重开 workspace 后自定义线路与请求头仍持久化");
 
-        if (drafted is not null && shell.Chat.RemoveProvider(drafted.Id)) settings.RefreshProviderGroupsForCheck();
+        if (drafted is not null && await shell.Chat.RemoveProviderAsync(drafted.Id) == ProviderRemoval.Removed) settings.RefreshProviderGroupsForCheck();
 
         // A blank optional key remains a legitimate keyless endpoint and does not force an authentication dialog.
         settings.OpenAddProviderDraftForCheck();
@@ -449,7 +450,9 @@ internal sealed class ShellProvidersChecks
               && keylessStatus == HubStrings.Get("ProviderNotConnected"),
             "自定义 provider 的状态按实际密钥显示：有密钥已鉴权，留空未鉴权（实际 ["
                 + draftedStatus + " | " + keylessStatus + "]）");
-        if (keyless is not null && shell.Chat.RemoveProvider(keyless.Id)) settings.RefreshProviderGroupsForCheck();
+        Check(keyless is not null && await shell.Chat.RemoveProviderAsync(keyless.Id) == ProviderRemoval.Removed,
+            "从未鉴权的非默认提供商可直接移除");
+        settings.RefreshProviderGroupsForCheck();
 
         // ── Sign-in methods and accounts ──
         // The block is driven through the page's real selection path (SelectProviderForCheck → the same
@@ -504,7 +507,7 @@ internal sealed class ShellProvidersChecks
         Check(customGroup is not null && !customGroup.ShowsNoCredentialNote,
             "自定义 provider 不宣称「无需密钥」，它只是不被拦（实际提示"
             + (customGroup is { ShowsNoCredentialNote: true } ? "存在" : "不存在") + "）");
-        Check(shell.Chat.RemoveProvider(customLocal?.Id ?? ""), "移除这条断言用的自定义 provider");
+        Check(await shell.Chat.RemoveProviderAsync(customLocal?.Id ?? "") == ProviderRemoval.Removed, "移除这条断言用的自定义 provider");
         settings.RefreshProviderGroupsForCheck();
 
         // ── Honest disclosure of the key backend ──
@@ -569,7 +572,7 @@ internal sealed class ShellProvidersChecks
             Check(!openAiCacheProvider.IsOpenAiOAuth && openAiCacheProvider.Models.Select(model => model.Name).SequenceEqual(["api-fixture"])
                 && authWorkspace.CredentialFor("openai")?.Id == originalCredentialId && openAiCacheProvider.ApiKey == "replacement-api-key",
                 "OAuth 切回 API Key 会清除令牌类型、替换秘密并恢复 API 模型缓存");
-            authWorkspace.RemoveProvider("openai");
+            await authWorkspace.RemoveProviderAsync("openai");
             Check(!authCatalogs.Load().Any(entry => entry.Id is "openai" or "openai:openaiOAuth"),
                 "删除 OpenAI 提供商会删除两种鉴权模式的模型缓存");
         }
@@ -609,7 +612,8 @@ internal sealed class ShellProvidersChecks
         var planStore = new CredentialStore(planLogoutRoot, Stored(planLogoutRoot));
         var planTokens = new OpenAiTokens("fixture-access", "fixture-refresh", null, DateTimeOffset.UtcNow.AddHours(1), null)
         { Version = 1, ClientId = "fixture-client", HostId = "fixture-host", Issuer = "https://auth.openai.com", Subject = "fixture-subject", Scope = "chatgpt.tokens.use.direct" };
-        var planCredential = new ProviderCredential { Id = "fixture-plan-logout", ProviderId = "openai", AuthKind = "openaiOAuth", Secret = planTokens.Encode() };
+        var planCredential = new ProviderCredential { Id = "fixture-plan-logout", ProviderId = "openai", AuthKind = "openaiOAuth",
+            Scope = planTokens.Scope, AccountId = planTokens.Subject, Secret = planTokens.Encode() };
         var unrelatedCredential = new ProviderCredential { Id = "fixture-unrelated-removal", ProviderId = "deepseek", Secret = "fixture-other" };
         planStore.Save([planCredential, unrelatedCredential]);
         // Already rotated when this process opens, so one copy of the newest token is what it signs out with.
@@ -672,8 +676,15 @@ internal sealed class ShellProvidersChecks
                 && Stored(planLogoutRoot).Read(planCredential.Id) is null,
                 "套餐退出后重启保留账号注册映射但不恢复令牌");
             var provider = afterLogout.Providers.Single(candidate => candidate.Id == "openai");
+            using var staleRemoval = new ChatWorkspace(planLogoutRoot);
             var restored = await afterLogout.SavePlanCredentialForCheckAsync(provider, retained,
                 retained!.OpenAiRegistration!.AuthorizationContext(), null, planTokens);
+            var gate = await AxmolHub.Agent.OpenAiDynamicTokenSession.LockCredentialAsync(planLogoutRoot, restored.Id, default);
+            var removal = staleRemoval.RemoveProviderAsync("openai");
+            var waited = !removal.IsCompleted;
+            await gate.DisposeAsync();
+            Check(waited && await removal == ProviderRemoval.CredentialsChanged && Stored(planLogoutRoot).Read(restored.Id) == planTokens.Encode()
+                && staleRemoval.Providers.Any(p => p.Id == "openai"), "移除操作等待凭据锁并保留另一窗口重新登录的套餐会话");
             Stored(planLogoutRoot).Write(restored.Id, "damaged-json");
         }
         using (var damaged = new ChatWorkspace(planLogoutRoot))
@@ -684,6 +695,42 @@ internal sealed class ShellProvidersChecks
                 && damaged.CredentialFor("openai")?.OpenAiRegistration?.ClientId == planTokens.ClientId
                 && Stored(planLogoutRoot).Read(planCredential.Id) is null,
                 "损坏凭据可以安全清除并保留再次登录所需注册");
+            using var staleLogin = new ChatWorkspace(planLogoutRoot);
+            var selected = staleLogin.CredentialFor("openai")!;
+            var removed = await damaged.RemoveProviderAsync("openai");
+            var rejected = false;
+            try { await staleLogin.SavePlanCredentialForCheckAsync(staleLogin.Providers.Single(p => p.Id == "openai"),
+                selected, selected.OpenAiRegistration!.AuthorizationContext(), null, planTokens); }
+            catch (InvalidOperationException) { rejected = true; }
+            using var reopened = new ChatWorkspace(planLogoutRoot);
+            Check(removed == ProviderRemoval.Removed && rejected && !reopened.Providers.Any(p => p.Id == "openai")
+                && !planStore.Load().Any(c => c.Id == selected.Id) && Stored(planLogoutRoot).Read(selected.Id) is null,
+                "退出套餐后可移除提供商及注册记录，旧登录窗口不能恢复令牌");
+
+            var active = reopened.AddPreset("openai")!;
+            var account = await reopened.SavePlanCredentialForCheckAsync(active, null, null, null, planTokens);
+            var cache = new ModelListStore(planLogoutRoot);
+            var cacheId = "openai:plan:" + account.Id;
+            cache.Save(cacheId, ["fixture-model"]);
+            using var staleSelection = new ChatWorkspace(planLogoutRoot);
+            active.SelectedCredentialId = null; // Same account metadata and tokens, but a new persisted selection.
+            reopened.SaveProviders();
+            Check(await staleSelection.RemoveProviderAsync("openai") == ProviderRemoval.CredentialsChanged
+                && Stored(planLogoutRoot).Read(account.Id) == planTokens.Encode(), "其他窗口更改账号选择时先拒绝删除，不碰套餐令牌");
+            var locallySignedOut = false;
+            var refreshed = false;
+            reopened.RevokeOpenAiPlan = (tokens, _) =>
+            {
+                locallySignedOut = refreshed && tokens.RefreshToken == planTokens.RefreshToken && Stored(planLogoutRoot).Read(account.Id) is null;
+                return Task.FromResult(false);
+            };
+            var confirmations = 0;
+            var result = await reopened.RemoveProviderAsync("openai", () => Task.FromResult(++confirmations == 1),
+                () => refreshed = reopened.Providers.All(p => p.Id != "openai"));
+            using var final = new ChatWorkspace(planLogoutRoot);
+            Check(result == ProviderRemoval.RemovedLocally && confirmations == 1 && locallySignedOut
+                && final.Providers.All(p => p.Id != "openai") && planStore.Load().All(c => c.Id != account.Id)
+                && cache.Load().All(entry => entry.Id != cacheId), "已登录套餐一次确认即可移除，远端撤销未确认也不会恢复本地账号和缓存");
         }
         Stored(planLogoutRoot).Delete(planCredential.Id);
         Stored(planLogoutRoot).Delete(unrelatedCredential.Id);
@@ -782,13 +829,9 @@ internal sealed class ShellProvidersChecks
         Check(deepseekGroup is { StatusMarkIsPainted: true },
             "鉴权状态图标真的解析出了描边画刷（Path 在树里不等于画得出来）");
 
-        // The removal rule is about the *default* provider, not about "built-in": OrcaRouter is the pinned
-        // default, and everything else — preset or custom — is removable. DeepSeek is a preset that is not
-        // the default, so it must offer the action.
         Check(deepseekGroup is { HasRemoveButton: true },
             "非默认的 provider（即便来自内置清单）同样可以移除");
-        Check(orcaGroup is { HasRemoveButton: false },
-            "默认 provider 不出现在移除目录里（清单会在下次启动时把它补回来）");
+        Check(orcaGroup is { HasRemoveButton: true }, "默认提供商与其他提供商一样显示移除按钮");
 
         // ── Models: a real sub-list, one marked in use ──
         //
@@ -992,7 +1035,7 @@ internal sealed class ShellProvidersChecks
         // on every run would be the reason nobody dares run it against their own data.
         var priorCopilot = shell.Chat.CredentialFor("github-copilot");
         if (shell.Chat.Providers.Any(candidate => candidate.Id == "github-copilot"))
-            shell.Chat.RemoveProvider("github-copilot");
+            await shell.Chat.RemoveProviderAsync("github-copilot");
         var copilot = shell.Chat.AddPreset("github-copilot");
         Check(copilot is not null, "清单里的 GitHub Copilot 预设可以被采纳");
         // The fixture is offline and must not require or print the release CI client ID.
@@ -1108,7 +1151,7 @@ internal sealed class ShellProvidersChecks
 
         // Leave the provider list the way the checks after this one expect it.
         if (landed is not null) shell.Chat.RemoveCredential(landed.Id);
-        Check(shell.Chat.RemoveProvider("github-copilot"), "验证用的 copilot provider 可以移除");
+        Check(await shell.Chat.RemoveProviderAsync("github-copilot") == ProviderRemoval.Removed, "验证用的 copilot provider 可以移除");
         settings.RefreshProviderGroupsForCheck();
         Check(settings.ProviderGroupForId("github-copilot") is null, "移除后分组从页面消失");
         if (priorCopilot?.Secret is { Length: > 0 } realToken)
@@ -1174,25 +1217,16 @@ internal sealed class ShellProvidersChecks
             + settings.ProviderGroupForId("deepseek")?.LinkedStatusText + "」）");
         shell.Chat.RemoveCredential(zombie?.Id ?? "");
 
-        // Cleanup: the removal rule is "the default provider is protected, everything else is not" — not
-        // "built-ins are protected". OrcaRouter is the pinned default, so it is the one that must refuse.
-        Check(shell.Chat.RemoveProvider("orcarouter") == false, "默认 provider 不能被移除，它的分组也随之保留");
-        settings.RefreshProviderGroupsForCheck();
-        Check(settings.ProviderGroupForId("orcarouter") is not null, "被拒绝移除的默认 provider 分组仍在页面上");
-
         var customId = shell.Chat.AddProvider("Custom Test", "https://example.test/v1", "test-model", null, out _)?.Id;
         Check(customId is not null, "可以添加自定义 provider 以验证移除路径");
         settings.RefreshProviderGroupsForCheck();
         Check(settings.ProviderGroupForId(customId ?? "\u0000") is { HasRemoveButton: true },
             "自定义 provider 的分组带移除按钮");
-        Check(shell.Chat.RemoveProvider(customId ?? ""), "自定义 provider 可以移除");
+        Check(await shell.Chat.RemoveProviderAsync(customId ?? "") == ProviderRemoval.Removed, "自定义 provider 可以移除");
         settings.RefreshProviderGroupsForCheck();
         Check(settings.ProviderGroupForId(customId ?? "\u0000") is null, "移除 provider 后它的分组也从页面消失");
 
-        // A removed *preset* is not gone for good: it drops out of the configured list and reappears in the
-        // catalogue, so the same id can be adopted again. Without this, "remove" on the default-neighbouring
-        // presets would read as a one-way door.
-        Check(shell.Chat.RemoveProvider("deepseek"), "非默认的内置预设可以移除");
+        Check(await shell.Chat.RemoveProviderAsync("deepseek") == ProviderRemoval.Removed, "非默认的内置预设可以移除");
         settings.RefreshProviderGroupsForCheck();
         Check(settings.ProviderGroupForId("deepseek") is null, "移除后预设的分组从配置列表消失");
         Check(shell.Chat.AvailablePresets().Any(preset => preset.Id == "deepseek"),
@@ -1740,7 +1774,7 @@ internal sealed class ShellProvidersChecks
                   && shell.Chat.CachedModels(disposable.Id).Contains("m2"),
                 "自定义 provider 也写缓存（状态行「" + settings.StatusLineText + "」，缓存 ["
                     + string.Join(",", shell.Chat.CachedModels(disposable.Id)) + "]）");
-            Check(shell.Chat.RemoveProvider(disposable.Id), "移除自定义 provider");
+            Check(await shell.Chat.RemoveProviderAsync(disposable.Id) == ProviderRemoval.Removed, "移除自定义 provider");
             Check(shell.Chat.CachedModels(disposable.Id).Count == 0,
                 "移除 provider 后它的缓存条目也一并清除（实际还有 "
                     + shell.Chat.CachedModels(disposable.Id).Count + " 条）");

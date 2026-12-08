@@ -656,23 +656,18 @@ public sealed partial class ChatWorkspace : IDisposable
     /// <summary>
     /// Removes a provider <b>and everything that hangs off it</b>: the record, its accounts and their secrets.
     ///
-    /// <para>The id it refuses is the manifest's <i>default</i> provider, not every built-in one. A built-in
-    /// that merely gets deleted is not really gone — the next load re-seeds it from the manifest, so a
-    /// "remove" would look like it worked and then quietly undo itself. The default is the one provider the
-    /// app cannot function without, so it is the one that is pinned.</para>
-    ///
     /// <para>Its credentials go with it. Leaving them would strand secrets in the OS credential store with no
     /// UI left that can reach them — the same leak <see cref = "RemoveCredential"/> closes for a single
     /// credential.</para>
     /// </summary>
-    public bool RemoveProvider(string providerId) => _providers.RemoveProvider(providerId);
+    internal Task<ProviderRemoval> RemoveProviderAsync(string providerId, Func<Task<bool>>? confirm = null, Action? onRemoved = null)
+        => _providers.RemoveProviderAsync(providerId, confirm, onRemoved);
     /// <summary>
     /// Disconnects a provider: its credential and stored secret go, the provider itself stays.
     ///
-    /// <para>Distinct from <see cref = "RemoveProvider"/> on purpose, and not a weaker version of it. "Forget
+    /// <para>Distinct from <see cref = "RemoveProviderAsync"/> on purpose, and not a weaker version of it. "Forget
     /// this key" and "stop showing me this endpoint" are different intentions: the first is a security action
-    /// (revoke access on this machine) that should be available for <b>every</b> provider including the pinned
-    /// default, the second is a list-management action. Folding them into one button would force a user who
+    /// (revoke access on this machine) that should be available for <b>every</b> provider, the second is a list-management action. Folding them into one button would force a user who
     /// simply wants to unlink an account to also reconfigure the endpoint afterwards.</para>
     ///
     /// <para>Iterates the whole list rather than taking <see cref = "CredentialFor"/> and trusting it to be the
@@ -689,7 +684,6 @@ public sealed partial class ChatWorkspace : IDisposable
     internal Func<OpenAiTokens, CancellationToken, Task<bool>> RevokeOpenAiPlan { get => _providers.RevokeOpenAiPlan; set => _providers.RevokeOpenAiPlan = value; }
     public Task<(bool Removed, bool Revoked)> DisconnectOpenAiPlanAsync(CancellationToken cancellationToken = default)
         => _providers.DisconnectOpenAiPlanAsync(cancellationToken);
-    public static bool CanRemoveProvider(ModelProvider provider) => ChatProviderCoordinator.CanRemoveProvider(provider);
     // ───────────────────────── Conversations ─────────────────────────
     public Conversation StartConversation(string? providerId = null) => _sessions.StartConversation(providerId);
     /// <summary>Designates a validated directory without opening or retargeting a conversation.</summary>

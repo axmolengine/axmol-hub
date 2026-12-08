@@ -51,7 +51,7 @@ internal sealed class ShellContextBoundaryChecks
         {
             chat.ClientOverride = previous;
             await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
-            chat.RemoveProvider(provider.Id);
+            await chat.RemoveProviderAsync(provider.Id);
             if (before is not null) chat.OpenConversation(before);
             panel.Reload();
             // Native decoders, repository reads and background memory logging may still own fixture files.

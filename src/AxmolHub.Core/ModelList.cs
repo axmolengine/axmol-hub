@@ -270,6 +270,15 @@ public sealed class ModelListStore(string root)
     public List<ModelListCacheEntry> Load()
         => StateStore.ReadJson<ModelListCacheDocument>(CachePath)?.Providers ?? [];
 
+    /// <summary>Forgets the endpoint and its account-specific catalogs in one write.</summary>
+    internal void RemoveProvider(string providerId)
+    {
+        var document = new ModelListCacheDocument { Providers = Load() };
+        var prefix = providerId + ":";
+        if (document.Providers.RemoveAll(e => e?.Id is { } id && (id == providerId || id.StartsWith(prefix, StringComparison.Ordinal))) > 0)
+            StateStore.WriteJson(CachePath, document);
+    }
+
     /// <summary>
     /// Replaces one provider's entry, or drops it when <paramref name="models"/> is <c>null</c>.
     ///

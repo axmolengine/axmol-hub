@@ -291,14 +291,14 @@ internal sealed class ShellContextChecks
                 "鉴权失败不压缩、不重试，也没有照着它学出一个窗口（请求 " + negativeRequests
                 + " 次，窗口来源 " + negativeWindow.Source + "）");
             await chat.DeleteConversationAsync(negativeSession.Id, useRecycleBin: false);
-            chat.RemoveProvider(negativeProvider.Id);
+            await chat.RemoveProviderAsync(negativeProvider.Id);
         }
         finally
         {
             chat.AuditWrite = savedAudit;
             chat.ClientOverride = savedOverride;
             await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
-            chat.RemoveProvider(learnedProviderId);
+            await chat.RemoveProviderAsync(learnedProviderId);
             await WaitForIdleAsync(chat);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
@@ -716,8 +716,8 @@ internal sealed class ShellContextChecks
             await chat.DeleteConversationAsync(measured.Id, useRecycleBin: false);
             await chat.DeleteConversationAsync(healing.Id, useRecycleBin: false);
             await chat.DeleteConversationAsync(rateSession.Id, useRecycleBin: false);
-            chat.RemoveProvider(provider.Id);
-            chat.RemoveProvider(declined.Id);
+            await chat.RemoveProviderAsync(provider.Id);
+            await chat.RemoveProviderAsync(declined.Id);
             await WaitForIdleAsync(chat);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();

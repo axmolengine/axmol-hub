@@ -21,6 +21,49 @@ namespace AxmolHub.Core;
 public sealed class ProviderStore(string root)
 {
     private string ProviderPath => Path.Combine(root, "ai", "providers.json");
+
+    // An authentication dialog can outlive the provider in another window.
+    internal bool IsConfigured(string id)
+    {
+        using var gate = SelectionMutex();
+        Acquire(gate);
+        try { return ReadList()?.Any(p => p.Id == id) == true; }
+        finally { gate.ReleaseMutex(); }
+    }
+
+    private List<ModelProvider>? ReadList()
+    {
+        try
+        {
+            using var file = File.OpenRead(ProviderPath);
+            var providers = JsonSerializer.Deserialize<List<ModelProvider>>(file, StateStore.ReadOptions)
+                ?? throw new JsonException("Empty provider configuration.");
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var provider in providers)
+            {
+                if (string.IsNullOrWhiteSpace(provider?.Id) || !ids.Add(provider.Id))
+                    throw new JsonException("Missing or duplicate provider id.");
+                if (provider.Models is null || provider.Models.Any(m => m?.Name is null))
+                    throw new JsonException("Invalid provider model list.");
+            }
+            return providers;
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    // Called with the selection and credential metadata mutexes held through local removal.
+    internal bool HasSameSelection(string id, string? selected)
+        => ReadList()?.Any(p => p.Id == id && p.SelectedCredentialId == selected) == true;
+
+    // Caller still holds SelectionMutex. Do not save unrelated providers from its stale snapshot.
+    internal void Remove(string id)
+    {
+        var latest = ReadList() ?? [];
+        if (latest.RemoveAll(p => p.Id == id) > 0) StateStore.WriteJson(ProviderPath, latest);
+        _selectionBaseline?.Remove(id);
+    }
+
     private Dictionary<string, string?>? _selectionBaseline;
 
     internal Mutex SelectionMutex()
@@ -38,18 +81,33 @@ public sealed class ProviderStore(string root)
     }
 
     /// <summary>Loads the provider list. A missing file is an empty list, not an error.</summary>
-    public List<ModelProvider> Load()
+    public List<ModelProvider> Load() => Load(seedDefault: false);
+
+    internal List<ModelProvider> Load(bool seedDefault)
     {
         List<ModelProvider> providers;
-        using (var gate = SelectionMutex())
+        try
         {
+            using var gate = SelectionMutex();
             Acquire(gate);
             try
             {
-                providers = StateStore.ReadJson<List<ModelProvider>>(ProviderPath) ?? [];
+                var saved = ReadList();
+                providers = saved ?? [];
+                if (saved is null && seedDefault && AiProviderManifest.DefaultProviderId() is { } id && AiProviderManifest.CreateBuiltIn(id) is { } preset)
+                {
+                    providers.Add(preset);
+                    StateStore.WriteJson(ProviderPath, providers);
+                }
                 _selectionBaseline = providers.ToDictionary(p => p.Id, p => p.SelectedCredentialId);
             }
             finally { gate.ReleaseMutex(); }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or TimeoutException)
+        {
+            // An unreadable file is not an empty configuration. Do not seed over it.
+            System.Diagnostics.Trace.TraceWarning("Provider configuration could not be loaded: {0}", ex.Message);
+            return [];
         }
 
         // Every provider is normalized on the way out, never on the way in: the serializer cannot enforce
@@ -66,7 +124,7 @@ public sealed class ProviderStore(string root)
         Acquire(gate);
         try
         {
-            var latest = StateStore.ReadJson<List<ModelProvider>>(ProviderPath) ?? [];
+            var latest = ReadList() ?? [];
             var remote = latest.ToDictionary(p => p.Id, p => p.SelectedCredentialId);
             var baseline = _selectionBaseline ?? remote;
             var restore = new List<(ModelProvider Provider, string? Selection)>();
@@ -82,7 +140,10 @@ public sealed class ProviderStore(string root)
                     provider.SelectedCredentialId = other;
                 }
             }
-            try { StateStore.WriteJson(ProviderPath, providers); }
+            // A stale settings save must neither resurrect a deleted provider nor drop an unseen addition.
+            var merged = providers.Where(p => !baseline.ContainsKey(p.Id) || remote.ContainsKey(p.Id))
+                .Concat(latest.Where(p => !baseline.ContainsKey(p.Id) && providers.All(local => local.Id != p.Id))).ToList();
+            try { StateStore.WriteJson(ProviderPath, merged); }
             finally { foreach (var (provider, selection) in restore) provider.SelectedCredentialId = selection; }
             _selectionBaseline = providers.ToDictionary(p => p.Id, p => p.SelectedCredentialId);
         }

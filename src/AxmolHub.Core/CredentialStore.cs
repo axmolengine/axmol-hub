@@ -28,6 +28,19 @@ public sealed class CredentialStore(string root, ISecretStore secrets)
         return new Mutex(false, "AxmolHubCredentials-" + hash);
     }
 
+    // Synchronous scope only: a named mutex must be released on the thread that acquired it.
+    internal IDisposable LockMetadata()
+    {
+        var gate = MetadataMutex();
+        try { Acquire(gate); return new MetadataLock(gate); }
+        catch { gate.Dispose(); throw; }
+    }
+
+    private sealed class MetadataLock(Mutex gate) : IDisposable
+    {
+        public void Dispose() { gate.ReleaseMutex(); gate.Dispose(); }
+    }
+
     internal static void Acquire(Mutex gate)
     {
         try { if (!gate.WaitOne(TimeSpan.FromSeconds(10))) throw new TimeoutException("Credential metadata is busy."); }
@@ -36,6 +49,26 @@ public sealed class CredentialStore(string root, ISecretStore secrets)
 
     private static Dictionary<string, string> Snapshot(IEnumerable<ProviderCredential> credentials)
         => credentials.ToDictionary(credential => credential.Id, credential => JsonSerializer.Serialize(credential));
+
+    // Called under the credential lifecycle lock. Unlike Load this neither
+    // accepts damaged metadata as an empty list nor updates the merge baseline for unrelated accounts.
+    internal bool MatchesProvider(string providerId, IEnumerable<ProviderCredential> expected)
+    {
+        List<ProviderCredential> persisted;
+        try
+        {
+            using var stream = File.OpenRead(CredentialPath);
+            persisted = JsonSerializer.Deserialize<List<ProviderCredential>>(stream, StateStore.ReadOptions)
+                ?? throw new InvalidDataException("Empty credential metadata.");
+        }
+        catch (FileNotFoundException) { persisted = []; }
+        catch (DirectoryNotFoundException) { persisted = []; }
+        if (persisted.Any(c => c is null || string.IsNullOrEmpty(c.Id) || string.IsNullOrEmpty(c.ProviderId)))
+            throw new InvalidDataException("Invalid credential metadata.");
+        var remote = Snapshot(persisted.Where(c => c.ProviderId == providerId));
+        var local = Snapshot(expected.Where(c => c.ProviderId == providerId));
+        return remote.Count == local.Count && local.All(pair => remote.TryGetValue(pair.Key, out var value) && value == pair.Value);
+    }
 
     /// <summary>Loads every credential and rehydrates each <c>Secret</c> from the secret store.</summary>
     public List<ProviderCredential> Load()
@@ -121,6 +154,17 @@ public sealed class CredentialStore(string root, ISecretStore secrets)
     /// the entry that owned it — the same reasoning as <see cref="ProviderStore.DeleteSecret"/>.
     /// </summary>
     public void DeleteSecret(string credentialId) => secrets.Delete(credentialId);
+
+    // A broken per-account blob can be erased without its plaintext. Never rewrite an unreadable shared
+    // bundle or a newer format. Access/lock failures propagate so callers can retry without losing data.
+    internal (string? Secret, bool Erase, bool Readable) InspectForRemoval(string id)
+    {
+        try { return (secrets.ReadPersisted(id), true, true); }
+        catch (SecretStoreException ex) when (ex.Failure is SecretStoreFailure.Corrupted or SecretStoreFailure.ForeignBackend
+            or SecretStoreFailure.KeyMissing or SecretStoreFailure.WrongKey) { return (null, true, false); }
+        catch (SecretStoreException ex) when (ex.Failure is SecretStoreFailure.CorruptBundle or SecretStoreFailure.UnsupportedVersion)
+        { return (null, false, false); }
+    }
 
     /// <summary>
     /// Reads the legacy single-key layout out of <c>providers.json</c> and returns the credentials it implies,

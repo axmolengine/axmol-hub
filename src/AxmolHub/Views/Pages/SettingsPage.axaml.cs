@@ -78,6 +78,7 @@ public partial class SettingsPage : UserControl
     /// <summary>The id of the provider whose *provider* edit draft is open (the pencil beside its name),
     /// or <c>null</c> when none.</summary>
     private string? _editingProviderId;
+    private readonly HashSet<string> _removingProviders = new(StringComparer.Ordinal);
 
     /// <summary>The id of the provider whose *model* draft (add row or context-window edit) is open, or
     /// <c>null</c> when none. Deliberately a second id rather than a reuse of
@@ -2006,6 +2007,10 @@ public partial class SettingsPage : UserControl
         ProviderStatusLine.IsVisible = text.Length > 0;
     }
 
+    private static bool IsProviderStorageError(Exception ex) => ex is SecretStoreException or IOException or UnauthorizedAccessException
+        or InvalidOperationException or InvalidDataException or JsonException or TimeoutException or PlatformNotSupportedException
+        or System.Security.Cryptography.CryptographicException or ArgumentException;
+
     // ───────────────────────── Model providers ─────────────────────────
     //
     // This block used to live in the assistant drawer and moved here when the assistant became a full page:
@@ -2074,6 +2079,8 @@ public partial class SettingsPage : UserControl
     /// </summary>
     private void RebuildProviderGroups()
     {
+        if (_editingProviderId is { } editing && _chat?.Providers.Any(p => p.Id == editing) != true) _editingProviderId = null;
+        if (_modelDraftProviderId is { } draftId && _chat?.Providers.Any(p => p.Id == draftId) != true) ClearModelDraft();
         if (_editingModelName is { } name && _chat?.Providers
                 .FirstOrDefault(provider => provider.Id == _modelDraftProviderId)?.Models
                 .Any(model => string.Equals(model.Name, name, StringComparison.OrdinalIgnoreCase)) != true)
@@ -2352,20 +2359,16 @@ public partial class SettingsPage : UserControl
             actions.Children.Add(edit);
         }
 
-        if (ChatWorkspace.CanRemoveProvider(provider))
+        var remove = new Button
         {
-            // Provider management actions remain visible alongside authentication.
-            var remove = new Button
-            {
-                Content = BuildRemoveIcon(),
-                Classes = { "quiet", "icon-square" },
-                VerticalAlignment = VerticalAlignment.Center,
-                Tag = SectionTags.RemoveProvider,
-            };
-            ToolTip.SetTip(remove, HubStrings.Get("RemoveProviderIcon"));
-            remove.Click += async (_, _) => await RemoveProviderAsync(provider);
-            actions.Children.Add(remove);
-        }
+            Content = BuildRemoveIcon(),
+            Classes = { "quiet", "icon-square" },
+            VerticalAlignment = VerticalAlignment.Center,
+            Tag = SectionTags.RemoveProvider,
+        };
+        ToolTip.SetTip(remove, HubStrings.Get("RemoveProviderIcon"));
+        remove.Click += async (_, _) => await RemoveProviderAsync(provider);
+        actions.Children.Add(remove);
 
         // The wire this provider's model is sent on, under the name: the one place a claim about the endpoint
         // becomes visible before a 400 has to explain it. The value comes from ChatClientFactory, not from a copy
@@ -2764,8 +2767,7 @@ public partial class SettingsPage : UserControl
                 return;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecretStoreException
-                                   or InvalidOperationException or TimeoutException or PlatformNotSupportedException)
+        catch (Exception ex) when (IsProviderStorageError(ex))
         {
             SetProviderStatus(true, HubStrings.Get("ProviderSaveFailed") + " " + ex.Message);
             return;
@@ -3863,7 +3865,14 @@ public partial class SettingsPage : UserControl
             return;
         }
 
-        if (picker.SelectedId is not { } presetId || _chat.AddPreset(presetId) is null)
+        ModelProvider? provider;
+        try { provider = picker.SelectedId is { } presetId ? _chat.AddPreset(presetId) : null; }
+        catch (Exception ex) when (IsProviderStorageError(ex))
+        {
+            SetProviderStatus(true, HubStrings.Get("ProviderSaveFailed") + " " + ex.Message);
+            return;
+        }
+        if (provider is null)
         {
             SetProviderStatus(true, HubStrings.Get("ProviderAlreadyAdded"));
             return;
@@ -3876,7 +3885,6 @@ public partial class SettingsPage : UserControl
         // auth dialog; a keyless preset has nothing to do. On success the catalog is fetched and the
         // manifest defaults are enabled — otherwise the card lands empty and the user has to remember a
         // second step.
-        var provider = _chat.Providers.FirstOrDefault(candidate => candidate.Id == presetId);
         if (provider is { CanAuthenticate: true })
         {
             await AuthenticateProviderAsync(provider);
@@ -3907,30 +3915,37 @@ public partial class SettingsPage : UserControl
 
     private async Task RemoveProviderAsync(ModelProvider provider)
     {
-        // The header only offers this for a provider that may be removed, so this is a guard rather than the
-        // rule; the rule itself lives in ChatWorkspace so the two cannot drift.
-        if (!ChatWorkspace.CanRemoveProvider(provider)) return;
-        if (_chat.HasPlanCredentials(provider.Id))
+        if (!_removingProviders.Add(provider.Id)) return;
+        async Task<bool> Confirm() => await HubDialog.ShowAsync(Owner(), HubStrings.Get("RemoveProvider"),
+            provider.Name + "\n\n" + HubStrings.Get("RemoveProviderConfirm"), HubDialogButtons.OkCancel) == HubDialogResult.Ok;
+
+        ProviderRemoval result;
+        try
         {
-            SetProviderStatus(true, HubStrings.Get("OpenAiPlanSignOutFirst"));
+            result = await _chat.RemoveProviderAsync(provider.Id, Confirm, RebuildProviderGroups);
+            if (result == ProviderRemoval.CredentialsChanged)
+            {
+                _chat.LoadProviders();
+                if (!_chat.Providers.Any(p => p.Id == provider.Id)) result = ProviderRemoval.Missing;
+            }
+            if (result is ProviderRemoval.Missing or ProviderRemoval.CredentialsChanged) RebuildProviderGroups();
+        }
+        catch (Exception ex) when (IsProviderStorageError(ex))
+        {
+            RebuildProviderGroups();
+            SetProviderStatus(true, HubStrings.Get("ProviderRemovalFailed") + " " + ex.Message);
             return;
         }
-
-        if (Owner() is { } owner)
+        finally { _removingProviders.Remove(provider.Id); }
+        if (result == ProviderRemoval.Cancelled) return;
+        SetProviderStatus(result != ProviderRemoval.Removed, HubStrings.Get(result switch
         {
-            var confirmed = await HubDialog.ShowAsync(
-                owner,
-                HubStrings.Get("RemoveProvider"),
-                provider.Name + "\n\n" + HubStrings.Get("RemoveProviderConfirm"),
-                HubDialogButtons.OkCancel);
-            if (confirmed != HubDialogResult.Ok) return;
-        }
-
-        if (_chat.RemoveProvider(provider.Id))
-        {
-            SetProviderStatus(false, HubStrings.Get("ProviderRemoved"));
-            RebuildProviderGroups();
-        }
+            ProviderRemoval.Removed => "ProviderRemoved",
+            ProviderRemoval.RemovedLocally => "OpenAiPlanRevokeUnconfirmed",
+            ProviderRemoval.RemovedWithStoredCredentials => "ProviderSecretsNotCleared",
+            ProviderRemoval.CredentialsChanged => "ProviderRemovalChanged",
+            _ => "ProviderMissing",
+        }));
     }
 
     /// <summary>
@@ -4017,19 +4032,23 @@ public partial class SettingsPage : UserControl
         }
 
         ProviderCredential? stored;
-        try { stored = _chat.AddCredential(provider.Id, "", outcome.ApiKey, CredentialSources.ApiKey); }
-        catch (SecretStoreException exception)
+        try
         {
-            SetProviderStatus(true, exception.Message);
+            stored = _chat.AddCredential(provider.Id, "", outcome.ApiKey, CredentialSources.ApiKey);
+            if (stored is null)
+            {
+                _chat.LoadProviders();
+                RebuildProviderGroups();
+                SetProviderStatus(true, HubStrings.Get(_chat.Providers.Any(p => p.Id == provider.Id) ? "ProviderSaveFailed" : "ProviderMissing"));
+                return;
+            }
+            _chat.SetPreferredAuthMethod(provider.Id, ProviderAuthMethods.ApiKey);
+        }
+        catch (Exception ex) when (IsProviderStorageError(ex))
+        {
+            SetProviderStatus(true, HubStrings.Get("ProviderSaveFailed") + " " + ex.Message);
             return;
         }
-        if (stored is null)
-        {
-            SetProviderStatus(true, HubStrings.Get("AuthSecretsUnsupported"));
-            return;
-        }
-
-        _chat.SetPreferredAuthMethod(provider.Id, ProviderAuthMethods.ApiKey);
 
         // The key is already stored, so "linked" is true now: repaint the mark before the fetch rather than
         // after it — the list can take seconds to arrive and the state must not wait on it.

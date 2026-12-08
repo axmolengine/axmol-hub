@@ -65,8 +65,8 @@ internal sealed class ShellModelSwitchChecks
         CheckReasoningOnModelSwitch(shell, panel, first, second, session.Id, model);
 
         await shell.Chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
-        shell.Chat.RemoveProvider(first.Id);
-        shell.Chat.RemoveProvider(second.Id);
+        await shell.Chat.RemoveProviderAsync(first.Id);
+        await shell.Chat.RemoveProviderAsync(second.Id);
         Relayout(shell, panel);
     }
 

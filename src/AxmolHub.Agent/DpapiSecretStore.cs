@@ -36,14 +36,42 @@ public sealed class DpapiSecretStore(string dataRoot) : ISecretStore
     // cannot decrypt our entries by coincidence.
     private static readonly byte[] Entropy = "AxmolHub.Secrets.v1"u8.ToArray();
 
-    public SecretStoreDescriptor Descriptor => new(SecretStoreKind.Dpapi, _blobs.Directory);
+    private string? _problem;
+    public SecretStoreDescriptor Descriptor => new(SecretStoreKind.Dpapi, _blobs.Directory, _problem);
 
     public string? Read(string providerId)
     {
+        try { return ReadPersisted(providerId); }
+        catch (Exception ex) when (ex is SecretStoreException or IOException or UnauthorizedAccessException)
+        {
+            _problem = ex.Message;
+            return null;
+        }
+    }
+
+    public string? ReadPersisted(string providerId)
+    {
         var encrypted = _blobs.Read(providerId);
         if (encrypted is null) return null;
-        var plain = ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.CurrentUser);
-        return Encoding.UTF8.GetString(plain);
+        try
+        {
+            var plain = ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.CurrentUser);
+            _problem = null;
+            return Encoding.UTF8.GetString(plain);
+        }
+        catch (CryptographicException ex)
+        {
+            // A missing or inaccessible Windows profile is not proof that a DPAPI blob is damaged.
+            var failure = SecretBlobFormat.Classify(encrypted) switch
+            {
+                SecretBlobOrigin.Ours => SecretStoreFailure.ForeignBackend,
+                SecretBlobOrigin.Unrecognized => SecretStoreFailure.Corrupted,
+                _ when ex.HResult is 13 or unchecked((int)0x8007000D) or unchecked((int)0x80090005)
+                    => SecretStoreFailure.Corrupted, // ERROR_INVALID_DATA or NTE_BAD_DATA
+                _ => SecretStoreFailure.KeyUnusable,
+            };
+            throw new SecretStoreException(failure, ex.Message);
+        }
     }
 
     public void Write(string providerId, string key)
