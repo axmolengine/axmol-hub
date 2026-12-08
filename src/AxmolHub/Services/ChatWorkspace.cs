@@ -105,6 +105,7 @@ public sealed partial class ChatWorkspace : IDisposable
     /// sentence would cover up the difference on exactly the platform where the user chose it.
     /// </summary>
     public SecretStoreDescriptor SecretBackend { get => _providers.SecretBackend; }
+    internal string? RecoveredProviderFile => _providers.RecoveredProviderFile;
     public IReadOnlyList<ModelProvider> Providers { get => _providers.Providers; }
     /// <summary>The provider/model choices available in chat: enabled providers that can actually be called
     /// (<see cref = "ModelProvider.IsCallReady"/> — authenticated, or needing no credential at all) and that have at

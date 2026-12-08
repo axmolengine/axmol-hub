@@ -51,6 +51,7 @@ internal sealed partial class ChatProviderCoordinator
     internal bool CanStoreSecrets => _secrets is not null;
     internal ISecretStore? SecretStore => _secrets;
     internal SecretStoreDescriptor SecretBackend => _secrets?.Descriptor ?? SecretStoreDescriptor.None;
+    internal string? RecoveredProviderFile => _providers.RecoveredFrom;
     internal IReadOnlyList<ModelProvider> Providers => _providerList;
     internal IReadOnlyList<ChatModelOption> AvailableChatModels
         => _providerList

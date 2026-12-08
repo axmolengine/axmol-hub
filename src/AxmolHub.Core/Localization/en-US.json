@@ -1314,6 +1314,7 @@
   "ProviderBaseUrlInvalid": "Invalid base URL: enter a full http/https address.",
   "ProviderRemoved": "Provider removed.",
   "ProviderSecretsNotCleared": "Provider removed from the list. Credential storage could not be cleared; stored keys or remote sessions may remain.",
+  "ProviderConfigRecovered": "The provider configuration was unreadable. You can add providers again. The original file is backed up at:",
   "ProviderRemovalFailed": "Could not remove the provider:",
   "ProviderMissing": "The provider is no longer in the list.",
   "ProviderRemovalChanged": "The saved accounts changed. Review the updated provider and confirm removal again.",

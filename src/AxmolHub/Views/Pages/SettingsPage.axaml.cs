@@ -2102,6 +2102,10 @@ public partial class SettingsPage : UserControl
             ProviderGroupList.Children.Add(BuildAddProviderDraft());
         }
 
+        if (_chat.RecoveredProviderFile is { } backup)
+            ProviderGroupList.Children.Add(new TextBlock { Text = HubStrings.Get("ProviderConfigRecovered") + " " + backup,
+                Classes = { "danger" }, TextWrapping = TextWrapping.Wrap });
+
         if (_chat.Providers.Count == 0 && !_addingProvider)
         {
             var empty = new StackPanel { Spacing = 6 };

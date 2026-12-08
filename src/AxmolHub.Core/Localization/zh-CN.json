@@ -1314,6 +1314,7 @@
   "ProviderBaseUrlInvalid": "接口地址无效：请填写完整的 http/https 地址。",
   "ProviderRemoved": "已移除提供商。",
   "ProviderSecretsNotCleared": "已从列表移除提供商，但未能清理凭据存储。已保存的密钥或远端会话可能仍然存在。",
+  "ProviderConfigRecovered": "提供商配置无法读取，现在可以重新添加提供商。原文件已备份到：",
   "ProviderRemovalFailed": "未能移除提供商：",
   "ProviderMissing": "该提供商已不在列表中。",
   "ProviderRemovalChanged": "保存的账号已变更。请核对更新后的提供商，再确认移除。",

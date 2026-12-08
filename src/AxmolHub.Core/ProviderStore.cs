@@ -21,6 +21,7 @@ namespace AxmolHub.Core;
 public sealed class ProviderStore(string root)
 {
     private string ProviderPath => Path.Combine(root, "ai", "providers.json");
+    internal string? RecoveredFrom { get; private set; }
 
     // An authentication dialog can outlive the provider in another window.
     internal bool IsConfigured(string id)
@@ -92,7 +93,18 @@ public sealed class ProviderStore(string root)
             Acquire(gate);
             try
             {
-                var saved = ReadList();
+                List<ModelProvider>? saved;
+                try { saved = ReadList(); }
+                catch (JsonException)
+                {
+                    // Back up the original bytes before replacing a malformed configuration. Never
+                    // recover on read/permission errors, or interpret corruption as a first launch.
+                    var backup = ProviderPath + "." + Guid.NewGuid().ToString("N") + ".bak";
+                    File.Copy(ProviderPath, backup);
+                    StateStore.WriteJson(ProviderPath, Array.Empty<ModelProvider>());
+                    RecoveredFrom = backup;
+                    saved = [];
+                }
                 providers = saved ?? [];
                 if (saved is null && seedDefault && AiProviderManifest.DefaultProviderId() is { } id && AiProviderManifest.CreateBuiltIn(id) is { } preset)
                 {
