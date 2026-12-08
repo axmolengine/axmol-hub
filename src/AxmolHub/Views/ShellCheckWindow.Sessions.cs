@@ -1584,16 +1584,6 @@ internal sealed class ShellSessionsChecks
                 "章程里那句「都不用审批」原样进了提示，但拒绝授予权限的那句排在它后面，而档位与风险表都按自己的输入回答"
                 + "（实测位置：要求 " + demandsNone + "，拒绝 " + grantsNothing + "）");
 
-            // The row has to be visible where the cost is visible: a person reading "系统提示 3 000 tokens" can
-            // act on "其中 600 是这个仓库自己的 AGENTS.md" and cannot act on a single blended number.
-            panel.OpenContextPopoverForCheck();
-            Dispatcher.UIThread.RunJobs();
-            var chipRows = panel.ContextCategoryRowsForCheck;
-            panel.CloseContextPopoverForCheck();
-            Check(chipRows.Any(row => row.StartsWith(HubStrings.Get("ChatContextCatCharter"), StringComparison.Ordinal)
-                                      && !row.EndsWith("=0", StringComparison.Ordinal)),
-                "圆环明细里有「项目规则」这一行且不为 0（" + string.Join("；", chipRows) + "）");
-
             Check(panel.WorkspaceMenuTitlesForCheck.SequenceEqual(
                     [HubStrings.Get("ChatWorkspaceMenuChoose"), HubStrings.Get("ChatWorkspaceMenuGrant"),
                         HubStrings.Get("WorkspaceGitChanges"), HubStrings.Get("ChatWorkspaceMenuClear")],
@@ -1690,6 +1680,16 @@ internal sealed class ShellSessionsChecks
             Check(seeded && panel.WorkspaceChipVisibleForCheck
                   && chat.WorkspaceRootFor(session.Id) == Path.GetFullPath(workspace),
                 "发过消息之后选择器还在（有会话就有它），会话的目录绑定原封不动");
+
+            // The row has to be visible where the cost is visible: a person reading "系统提示 3 000 tokens" can
+            // act on "其中 600 是这个仓库自己的 AGENTS.md" and cannot act on a single blended number.
+            panel.OpenContextPopoverForCheck();
+            Dispatcher.UIThread.RunJobs();
+            var chipRows = panel.ContextCategoryRowsForCheck;
+            panel.CloseContextPopoverForCheck();
+            Check(chipRows.Any(row => row.StartsWith(HubStrings.Get("ChatContextCatCharter"), StringComparison.Ordinal)
+                                      && !row.EndsWith("=0", StringComparison.Ordinal)),
+                "圆环明细里有「项目规则」这一行且不为 0（" + string.Join("；", chipRows) + "）");
 
             // A fork holds the source's directory and is a session of its own, so the chip is there too — the rule
             // is whether anything is on screen, not how many messages it already carries.

@@ -259,12 +259,19 @@ internal sealed class ShellAssistantChecks
         Dispatcher.UIThread.RunJobs();
         Check(pressedCut && cutText == "copy me" && composerAfterCut == " please",
             "点「剪切」把选中的那截从输入框里拿走并送进剪贴板（剪贴板「" + cutText + "」，输入框「" + composerAfterCut + "」）");
+        panel.SetInputForCheck("unsent first draft");
+        var draftBeforeFirstSendZero = panel.ContextUsedForCheck == 0
+                                       && panel.ContextArcForCheck == 0
+                                       && panel.ContextPopoverPercentForCheck == "0%";
+        panel.SetInputForCheck("");
         panel.OpenContextPopoverForCheck();
         Dispatcher.UIThread.RunJobs();
         Check(panel.ContextPopoverOpenForCheck
               && panel.ContextPopoverTitleForCheck == HubStrings.Get("ChatContextWindow")
-              && panel.ContextPopoverPercentForCheck.EndsWith("%", StringComparison.Ordinal),
-            "点击上下文圆环打开用量面板，显示窗口标题与百分比");
+              && panel.ContextPopoverPercentForCheck == "0%"
+              && panel.ContextArcForCheck == 0
+              && draftBeforeFirstSendZero,
+            "点击上下文圆环打开用量面板，空会话及未发送草稿均显示 0%");
         Check(!panel.ContextCompressButtonEnabledForCheck
               && panel.ContextCompressButtonTextForCheck == HubStrings.Get("ChatCompressContext"),
             "没有足够对话历史时，压缩上下文按钮保持禁用");

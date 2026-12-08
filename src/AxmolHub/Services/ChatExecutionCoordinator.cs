@@ -913,18 +913,42 @@ internal sealed partial class ChatExecutionCoordinator
         string draft)
     {
         var window = ContextBudget.For(provider, modelName);
-        // The declarations are part of what goes on the wire, so they are both subtracted from the room the turns
-        // get and added to what the meter reports — the same arithmetic ChatPipeline.SendAsync runs.
-        var schema = conversation is null ? 0 : SchemaTokensFor(NormalizeMode(conversation.Mode));
-        var room = Math.Max(ChatPipeline.MinimumConversationBudgetTokens, window.ConversationRoom - schema);
-        var prompt = BuildContextPrompt(conversation);
-        var hasDraft = !string.IsNullOrEmpty(draft);
         // A notice is not a message the model sees, so it is not counted here either: kept, dropped and the meter
         // all describe the conversation that goes out (see ChatRoles.Notice).
         var history = conversation is not null
             ? conversation.Messages.Skip(SummaryMessageCount(conversation))
                 .Where(turn => turn.Role != ChatRoles.Notice).ToList()
             : [];
+        var measuredModel = conversation is not null && MatchesMeasuredModel(conversation, provider, modelName);
+        var measurement = measuredModel && conversation is { LastInputTokens: > 0, LastUsageAt: not null }
+            ? conversation.LastInputTokens
+            : 0;
+        var hasSummary = !string.IsNullOrWhiteSpace(conversation?.ContextSummary);
+        // Until the first message is sent, the conversation has consumed no context yet — reporting startup prompt
+        // and tool schema overhead on a blank session reads as non-zero usage before anything was sent, including
+        // while drafting the first message.
+        if (history.Count == 0 && !hasSummary && measurement == 0)
+            return new ContextUsage
+            {
+                Window = window.Tokens,
+                Room = window.ConversationRoom,
+                OutputReserve = window.OutputReserve,
+                Used = 0,
+                Estimated = 0,
+                RetainedEstimate = 0,
+                Free = window.ConversationRoom,
+                MeasuredInputTokens = 0,
+                DroppedTurns = 0,
+                Source = window.Source,
+                Categories = [],
+            };
+
+        // The declarations are part of what goes on the wire, so they are both subtracted from the room the turns
+        // get and added to what the meter reports — the same arithmetic ChatPipeline.SendAsync runs.
+        var schema = conversation is null ? 0 : SchemaTokensFor(NormalizeMode(conversation.Mode));
+        var room = Math.Max(ChatPipeline.MinimumConversationBudgetTokens, window.ConversationRoom - schema);
+        var prompt = BuildContextPrompt(conversation);
+        var hasDraft = !string.IsNullOrEmpty(draft);
         // The draft is not in the transcript yet, so it arrives as its own turn. A ring that stayed still while a
         // long message was being written has stopped describing anything.
         if (hasDraft) history.Add(ChatTurn.User(draft));
@@ -940,12 +964,8 @@ internal sealed partial class ChatExecutionCoordinator
         var estimated = ledger.TotalTokens;
         // The measured branch is told about the draft separately: it is not in the transcript the reading covers,
         // and in the estimated branch it already rode in as one of the turns.
-        var measuredModel = conversation is not null && MatchesMeasuredModel(conversation, provider, modelName);
         var used = SentTokens(measuredModel ? conversation : null, estimated,
             hasDraft ? ContextTrimmer.EstimateTokens(ChatTurn.User(draft)) : 0);
-        var measurement = measuredModel && conversation is { LastInputTokens: > 0, LastUsageAt: not null }
-            ? conversation.LastInputTokens
-            : 0;
         var kept = trimmed.Count(turn => turn.Role != ChatRoles.System);
         return new ContextUsage
         {
