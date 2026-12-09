@@ -127,6 +127,10 @@ public sealed class ModelProvider
     [JsonIgnore]
     public List<string> DefaultEnabledModels { get; set; } = [];
 
+    /// <summary>Manifest policy to enable all newly discovered models; existing model choices still win.</summary>
+    [JsonIgnore]
+    public bool EnableAllModelsByDefault { get; set; }
+
     /// <summary>Per-model capabilities derived from the built-in manifest and refreshed on every load.</summary>
     [JsonIgnore]
     public Dictionary<string, AiModelReasoning> ReasoningModels { get; set; } = new(StringComparer.OrdinalIgnoreCase);

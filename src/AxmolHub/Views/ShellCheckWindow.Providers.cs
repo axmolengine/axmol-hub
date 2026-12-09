@@ -436,13 +436,19 @@ internal sealed class ShellProvidersChecks
 
         if (drafted is not null && await shell.Chat.RemoveProviderAsync(drafted.Id) == ProviderRemoval.Removed) settings.RefreshProviderGroupsForCheck();
 
-        // A blank optional key remains a legitimate keyless endpoint and does not force an authentication dialog.
+        // A blank key still tries the catalog. An endpoint rejecting the request must not undo the save.
+        var keylessProbe = new ModelListProbeHandler(status: 403);
+        using var keylessHttp = new System.Net.Http.HttpClient(keylessProbe);
+        shell.Chat.ModelListHttp = keylessHttp;
         settings.OpenAddProviderDraftForCheck();
         settings.FillAddProviderDraftForCheck("Keyless endpoint", "http://localhost:11434/v1");
         var keylessSaved = await settings.ClickAddProviderDraftSaveForCheck();
         var keyless = shell.Chat.Providers.FirstOrDefault(provider => provider.IsCustom);
-        Check(keylessSaved && keyless is { IsCustom: true } && shell.Chat.CredentialFor(keyless.Id) is null,
-            "API key 留空时仍能添加自定义 provider，且不会创建凭据");
+        Check(keylessSaved && keyless is { IsCustom: true } && shell.Chat.CredentialFor(keyless.Id) is null
+              && keylessProbe.Requests is [var request] && request.Headers.Authorization is null
+              && settings.StatusLineText.Contains("HTTP 403", StringComparison.Ordinal),
+            "自定义 provider 留空密钥也会首次拉取；拉取失败仍保留配置和鉴权入口");
+        shell.Chat.ModelListHttp = null;
         var keylessStatus = keyless is null ? null : settings.ProviderGroupForId(keyless.Id)?.LinkedStatusText;
         // The optional-key requirement cannot detect a real stored key. A wrong mark makes a working
         // custom endpoint look unauthenticated; exercise both drafts through the actual rendered label.
@@ -553,23 +559,25 @@ internal sealed class ShellProvidersChecks
         Check(openAiCacheProvider is not null, "可添加 OpenAI 以验证鉴权方式切换");
         if (openAiCacheProvider is not null)
         {
+            var apiDefault = openAiCacheProvider.DefaultEnabledModels.ElementAtOrDefault(0) ?? "missing-api-default";
+            var oauthDefault = openAiCacheProvider.DefaultEnabledModels.ElementAtOrDefault(1) ?? "missing-oauth-default";
             var authCatalogs = new ModelListStore(authCacheRoot);
-            authCatalogs.Save("openai", ["api-fixture"]);
-            authCatalogs.Save("openai:openaiOAuth", ["codex-fixture"]);
+            authCatalogs.Save("openai", ["api-fixture", apiDefault]);
+            authCatalogs.Save("openai:openaiOAuth", ["codex-fixture", oauthDefault]);
             authWorkspace.SetApiKey("openai", "fixture-api-key");
             var originalCredentialId = authWorkspace.CredentialFor("openai")?.Id;
-            openAiCacheProvider.Models.Add(new ProviderModel { Name = "api-fixture", Enabled = true });
+            openAiCacheProvider.Models.Add(new ProviderModel { Name = apiDefault, Enabled = true });
             var fixtureTokens = new OpenAiTokens("fixture-access", "fixture-refresh", null, DateTimeOffset.UtcNow.AddHours(1), "fixture-account");
             authWorkspace.AddOAuthCredential("openai", "fixture-account", "openid profile email offline_access", fixtureTokens.Encode(), "openaiOAuth");
-            Check(openAiCacheProvider.IsOpenAiOAuth && openAiCacheProvider.Models.Select(model => model.Name).SequenceEqual(["codex-fixture"])
-                && authWorkspace.CachedModels("openai").SequenceEqual(["codex-fixture"]),
-                "API Key 切到 OAuth 只显示订阅模型缓存");
+            Check(openAiCacheProvider.IsOpenAiOAuth && openAiCacheProvider.Models.Select(model => model.Name).SequenceEqual([oauthDefault])
+                && authWorkspace.CachedModels("openai").SequenceEqual(["codex-fixture", oauthDefault]),
+                "API Key 切到 OAuth 只使用订阅模型缓存，且只默认启用预设模型");
             using (var reopenedOpenAi = new ChatWorkspace(authCacheRoot))
                 Check(reopenedOpenAi.Providers.First(provider => provider.Id == "openai").IsOpenAiOAuth
-                    && reopenedOpenAi.CachedModels("openai").SequenceEqual(["codex-fixture"]),
+                    && reopenedOpenAi.CachedModels("openai").SequenceEqual(["codex-fixture", oauthDefault]),
                     "重启后恢复 OAuth 凭据类型和对应模型缓存");
             authWorkspace.SetApiKey("openai", "replacement-api-key");
-            Check(!openAiCacheProvider.IsOpenAiOAuth && openAiCacheProvider.Models.Select(model => model.Name).SequenceEqual(["api-fixture"])
+            Check(!openAiCacheProvider.IsOpenAiOAuth && openAiCacheProvider.Models.Select(model => model.Name).SequenceEqual([apiDefault])
                 && authWorkspace.CredentialFor("openai")?.Id == originalCredentialId && openAiCacheProvider.ApiKey == "replacement-api-key",
                 "OAuth 切回 API Key 会清除令牌类型、替换秘密并恢复 API 模型缓存");
             await authWorkspace.RemoveProviderAsync("openai");
@@ -1306,7 +1314,7 @@ internal sealed class ShellProvidersChecks
 
         // ── The model section is always rendered ──
         //
-        // List membership is the activation set. An unauthenticated provider must still show the section —
+        // An unauthenticated provider must still show the section —
         // otherwise a freshly added Xiaomi MiMo has nowhere to put a model name, which is the bug this
         // revision fixes. Catalog fetch stays gated; the section itself does not.
         var unauthenticated = shell.Chat.Providers.FirstOrDefault(provider =>
@@ -1343,7 +1351,7 @@ internal sealed class ShellProvidersChecks
         // A keyless provider is the exemption that used to justify the hide rule: Ollama never has a
         // credential, so a "hide until linked" rule made its models unreachable forever.
         var keyless = shell.Chat.Providers.FirstOrDefault(provider =>
-            !provider.IsCustom && !provider.RequiresCredential);
+            provider.Id == "ollama" && !provider.RequiresCredential);
         Check(keyless is not null, "存在无需凭据的 provider（Ollama），用它检查豁免规则");
         settings.RefreshProviderGroupsForCheck();
         var keylessGroup = keyless is null ? null : settings.ProviderGroupForId(keyless.Id);
@@ -1351,9 +1359,7 @@ internal sealed class ShellProvidersChecks
             "无需鉴权的 provider 仍然渲染模型列表（豁免生效）");
 
         // ── A successful fetch adopts the list and renders it ──
-        var target = keyless ?? unauthenticated;
-        Check(target is not null, "有一个 provider 可以用来跑拉取路径");
-        if (target is null) return;
+        if (keyless is not { } target) return;
 
         // The manifest gives a small, exact default-enabled set. The fetched response remains authoritative
         // about existence, and a later refresh must not undo a user's explicit toggle.
@@ -1374,7 +1380,7 @@ internal sealed class ShellProvidersChecks
                 },
                 new
                 {
-                    id = "unlisted-manifest-probe",
+                    id = "gpt-6.2-sol",
                     effort = new
                     {
                         supported_levels = Array.Empty<string>(),
@@ -1402,7 +1408,7 @@ internal sealed class ShellProvidersChecks
                   && enabledDefault is { Enabled: true }
                   && reasoning is { DefaultEffort: "high" }
                   && reasoning.Efforts.SequenceEqual(["low", "high", "max"])
-                  && !configured.Models.Any(model => model.Name == "unlisted-manifest-probe"),
+                  && !configured.Models.Any(model => model.Name == "gpt-6.2-sol"),
                 "manifest 中的 defaultEnabledModels 只启用与目录匹配的模型（defaults ["
                     + string.Join(",", defaultProvider?.DefaultEnabledModels ?? [])
                     + "] credential=" + (credentialAdded is not null)
@@ -1424,7 +1430,7 @@ internal sealed class ShellProvidersChecks
             Check(enabledDefault is { Enabled: false, ReasoningEfforts: ["low", "high"] }
                   && new ProviderStore(defaultsRoot).Load().Single(provider => provider.Id == "deepseek").Models
                       .First(model => model.Name == recommendedModel).ReasoningEfforts is ["low", "high"]
-                  && !configured.Models.Any(model => model.Name == "unlisted-manifest-probe"),
+                  && !configured.Models.Any(model => model.Name == "gpt-6.2-sol"),
                 "后续目录刷新与存储保留模型启用状态和自定义推理档位，且新模型仍默认关闭");
         }
         // ── The key probe carries the provider's declared static headers ──
@@ -1534,7 +1540,7 @@ internal sealed class ShellProvidersChecks
             "请求打到该 provider 自己的 {baseUrl}/models（实际 "
                 + keylessProbe.Requests.FirstOrDefault()?.RequestUri + "）");
 
-        // ── A successful fetch caches the full catalog without activating every model ──
+        // ── Ollama enables the full reported catalog ──
         settings.UseModelListHandlerForCheck(new ModelListProbeHandler(
             """{"object":"list","data":[{"id":"llama3.2"},{"id":"qwen3"}]}"""));
         await settings.RefreshModelsForCheckAsync(target.Id);
@@ -1543,13 +1549,19 @@ internal sealed class ShellProvidersChecks
 
         settings.RefreshProviderGroupsForCheck();
         var fetched = settings.ProviderGroupForId(target.Id);
-        Check(fetched is { ShowsModelEmptyState: true, ModelNames.Length: 0 },
-            "拉取目录不会默认激活未列入 manifest 的模型");
+        Check(fetched is { ShowsModelEmptyState: false, ModelNames: ["llama3.2", "qwen3"] }
+              && shell.Chat.AvailableChatModels.Count(choice => choice.Provider.Id == target.Id) == 2,
+            "Ollama 默认启用目录中的全部模型并加入聊天选择器");
         Check(shell.Chat.CachedModels(target.Id).Contains("llama3.2")
               && shell.Chat.CachedModels(target.Id).Contains("qwen3"),
             "完整模型列表写入目录缓存（实际 [" + string.Join(",", shell.Chat.CachedModels(target.Id)) + "]）");
         Check(fetched is { HasModelListToggle: true, ModelListExpanded: true, HasUseModelButton: false },
             "模型区可折叠，短列表默认展开且不再显示重复的「使用此模型」按钮");
+
+        var removed = shell.Chat.RemoveAllModels(target.Id);
+        await settings.RefreshModelsForCheckAsync(target.Id);
+        Check(removed == 2 && settings.ProviderGroupForId(target.Id) is { ShowsModelEmptyState: true, ModelNames.Length: 0 },
+            "Ollama 清空已启用模型后，刷新目录也不重新开启");
 
         var catalog = settings.ModelCatalogForCheck(target.Id);
         Check(catalog is not null, "可以打开已缓存的模型目录");
@@ -1582,7 +1594,7 @@ internal sealed class ShellProvidersChecks
             await catalog.RefreshForCheckAsync();
             // A filtered count would claim the catalog shrank while searching. Reading the painted
             // footer across activation and refresh catches stale totals without asserting its geometry.
-            Check(countStates.SequenceEqual(["模型数量: 0/2", "模型数量: 0/2", "模型数量: 2/2", "模型数量: 2/3"])
+            Check(countStates.SequenceEqual(["模型数量: 0/2", "模型数量: 0/2", "模型数量: 2/2", "模型数量: 3/3"])
                   && catalog.CountTextForCheck == "模型数量: 2/2",
                 "目录数量按完整缓存统计，搜索不改变，启用和刷新后更新（实际 ["
                     + string.Join(" | ", countStates.Append(catalog.CountTextForCheck)) + "]）");
@@ -1732,10 +1744,6 @@ internal sealed class ShellProvidersChecks
         // Now that nothing but the hand-written name is left, a second empty fetch has nothing left to retire,
         // and the section shows its genuine empty state — the state a user reaches on a provider that serves
         // no models at all. This is the only way to assert that state without hand-placing it.
-        // The two failures on the same provider in a row. The second one is the assertion with teeth: an injected
-        // HttpClient is owned by the harness and reused, so a fetch path that disposed it would make every
-        // refresh after the first throw ObjectDisposedException — which the fetch reports as Unreachable,
-        // i.e. "the endpoint is unavailable", blaming the network for a bug in our own lifetime management.
         settings.UseModelListHandlerForCheck(new ModelListProbeHandler("""{"object":"list","data":[]}"""));
         shell.Chat.RemoveModel(target.Id, manual);
         await settings.RefreshModelsForCheckAsync(target.Id);
@@ -1747,11 +1755,11 @@ internal sealed class ShellProvidersChecks
         var reuseProbe = new ModelListProbeHandler("""{"object":"list","data":[{"id":"after-empty"}]}""");
         settings.UseModelListHandlerForCheck(reuseProbe);
         await settings.RefreshModelsForCheckAsync(target.Id);
-        settings.RefreshProviderGroupsForCheck();
-        Check(reuseProbe.Requests.Count > 0
-              && settings.ProviderGroupForId(target.Id) is { ModelNames.Length: 0 }
-                  && shell.Chat.CachedModels(target.Id).Contains("after-empty"),
-            "同一个注入的 HttpClient 可连续刷新，第二次结果进入目录缓存但不自动启用");
+        await settings.RefreshModelsForCheckAsync(target.Id);
+        Check(reuseProbe.Requests.Count(request => request.RequestUri == catalogUri) == 2
+              && settings.ProviderGroupForId(target.Id) is { ModelNames: ["after-empty"] }
+              && shell.Chat.CachedModels(target.Id).Contains("after-empty"),
+            "同一个注入的 HttpClient 可连续刷新，Ollama 启用新报告的模型");
 
         // Restore a populated cached directory so the remaining checks can exercise more than the empty case.
         settings.UseModelListHandlerForCheck(new ModelListProbeHandler(
@@ -1764,16 +1772,43 @@ internal sealed class ShellProvidersChecks
         // A custom provider id is never reused, so a leftover entry could only be read by something that no
         // longer exists — and the file would grow a row per provider ever added.
         var disposable = shell.Chat.AddProvider("Cache Probe", "https://example.test/v1", "m1", null, out _);
-        Check(disposable is not null, "可以添加一个自定义 provider 来验证缓存清理");
+        Check(disposable is not null, "可以添加一个自定义 provider 来验证默认模型与缓存清理");
         if (disposable is not null)
         {
-            settings.UseModelListHandlerForCheck(new ModelListProbeHandler(
-                """{"object":"list","data":[{"id":"m1"},{"id":"m2"}]}"""));
+            var defaultsPath = Path.Combine(scratchRoot, "ai", CustomModelDefaults.FileName);
+            void WriteDefaults(string flagship) => StateStore.WriteJson(defaultsPath, new
+            {
+                schemaVersion = 1,
+                models = new[] { new { id = "test-series-1", aliases = new[] { "test-series.1" } },
+                    new { id = flagship, aliases = Array.Empty<string>() } },
+            });
+
+            WriteDefaults("test-flagship");
+            const string alias = "another/vendor/test-series.1";
+            const string canonical = "gateway/test-series-1";
+            const string previous = "cloud/test-flagship";
+            const string next = "cloud/next-flagship";
+            const string unmatched = "test-series-1-preview";
+            var listed = new[] { alias, canonical, previous, next, unmatched, "m1" };
+            settings.UseModelListHandlerForCheck(new ModelListProbeHandler(System.Text.Json.JsonSerializer.Serialize(
+                new { data = listed.Select(id => new { id }).ToArray() })));
             await settings.RefreshModelsForCheckAsync(disposable.Id);
-            Check(shell.Chat.CachedModels(disposable.Id).Contains("m1")
-                  && shell.Chat.CachedModels(disposable.Id).Contains("m2"),
-                "自定义 provider 也写缓存（状态行「" + settings.StatusLineText + "」，缓存 ["
-                    + string.Join(",", shell.Chat.CachedModels(disposable.Id)) + "]）");
+            Check(disposable.Models.Select(model => model.Name).SequenceEqual([alias, previous, "m1"])
+                  && shell.Chat.CachedModels(disposable.Id).SequenceEqual(listed),
+                "自定义厂商只按裸 ID 匹配，同款仅默认启用一个完整 ID，目录仍保留全部条目");
+
+            var removedAlias = shell.Chat.RemoveModel(disposable.Id, alias);
+            var enabledManually = shell.Chat.EnableCatalogModel(disposable.Id, unmatched);
+            WriteDefaults("next-flagship");
+            await settings.RefreshModelsForCheckAsync(disposable.Id);
+            var saved = new ProviderStore(scratchRoot).Load().Single(provider => provider.Id == disposable.Id);
+            Check(removedAlias && enabledManually
+                  && saved.Models.Where(model => model.Enabled).Select(model => model.Name)
+                      .SequenceEqual([previous, next, unmatched, "m1"])
+                  && saved.Models.FirstOrDefault(model => model.Name == alias) is { Enabled: false },
+                "默认清单滚动更新只启用新模型，保留已有选择，手动关闭不会被别名绕过");
+            File.Delete(defaultsPath);
+
             Check(await shell.Chat.RemoveProviderAsync(disposable.Id) == ProviderRemoval.Removed, "移除自定义 provider");
             Check(shell.Chat.CachedModels(disposable.Id).Count == 0,
                 "移除 provider 后它的缓存条目也一并清除（实际还有 "
@@ -1800,8 +1835,8 @@ internal sealed class ShellProvidersChecks
         Check(settings.ProviderDraftCountForCheck == 0,
             "模型行铅笔只开模型草稿，不把 provider 的编辑表单也翻出来（实际 "
                 + settings.ProviderDraftCountForCheck + " 份）");
-        var editedProvider = shell.Chat.Providers.First(provider => provider.Models.Count > 0);
-        var editedModel = editedProvider.Models[0];
+        var editedProvider = shell.Chat.Providers.First(provider => provider.ActiveModel is not null);
+        var editedModel = editedProvider.Models.First(model => model.Enabled);
         var originalEfforts = editedModel.ReasoningEfforts?.ToList();
         var modePicker = settings.GetLogicalDescendants().OfType<ComboBox>()
             .Single(control => control.Name == "ModelReasoningMode");

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    { "id": "gpt-6.2-sol" },
+    { "id": "gpt-6.2-astra" },
+    { "id": "gemini-4-neon" },
+    { "id": "gemini-4-carbon" },
+    { "id": "claude-opus-5-5", "aliases": ["claude-opus-5.5"] },
+    { "id": "claude-fable-5-2", "aliases": ["claude-fable-5.2"] }
+  ]
+}

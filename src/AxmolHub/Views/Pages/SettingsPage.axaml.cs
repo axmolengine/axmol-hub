@@ -2779,10 +2779,8 @@ public partial class SettingsPage : UserControl
 
         SetProviderStatus(false, HubStrings.Get("ProviderAdded"));
         CloseDraft();
-        // A supplied key is stored in the OS credential store by AddProvider and can immediately fetch models.
-        // With a blank optional key, finish keyless and leave the existing row authentication action available.
-        if (secret is not null)
-            await RefreshModelsAsync(created);
+        // Let the endpoint answer whether it needs a key. A failed catalog request leaves the provider saved.
+        await RefreshModelsAsync(created);
     }
 
     /// <summary>
@@ -2870,9 +2868,8 @@ public partial class SettingsPage : UserControl
 
 
     /// <summary>
-    /// The configured model sub-list. Always rendered: list membership is the activation set, and a provider
-    /// that is not yet authenticated must still be able to hold local model names. Catalog fetch stays gated
-    /// on a credential; manual add does not.
+    /// The enabled model sub-list. Always rendered, even before authentication, so a person can add a model
+    /// by hand. Configured opt-outs appear only in the catalog and can be enabled again there.
     ///
     /// <para>The header states only the model count. Which model a conversation runs is not this page's job.</para>
     /// </summary>
@@ -2882,11 +2879,12 @@ public partial class SettingsPage : UserControl
         // silently reads the wrong node the moment the layout gains a row, and then reports a failure that
         // has nothing to do with what broke.
         var section = new StackPanel { Spacing = 6, Tag = SectionTags.Models };
+        var enabledModels = provider.Models.Where(model => model.Enabled).ToList();
 
         // A long list starts collapsed, but a draft opened in it forces it back open: a form folded into a
         // hidden container is a form nobody can fill or cancel, and while it is "open" the deferred rebuild
         // never runs either.
-        var expanded = provider.Models.Count <= 10 || _modelDraftProviderId == provider.Id;
+        var expanded = enabledModels.Count <= 10 || _modelDraftProviderId == provider.Id;
         var listContent = new StackPanel { Spacing = 6, IsVisible = expanded, Tag = SectionTags.ModelList };
         var toggleContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var disclosure = new Avalonia.Controls.Shapes.Path
@@ -2911,7 +2909,7 @@ public partial class SettingsPage : UserControl
             Text = string.Format(
                 System.Globalization.CultureInfo.InvariantCulture,
                 HubStrings.Get("ModelsCount"),
-                provider.Models.Count),
+                enabledModels.Count),
             FontWeight = FontWeight.SemiBold,
             FontSize = 13,
         });
@@ -2985,7 +2983,7 @@ public partial class SettingsPage : UserControl
             Content = BuildClearListIcon(),
             Classes = { "quiet", "icon-square" },
             VerticalAlignment = VerticalAlignment.Center,
-            IsEnabled = provider.Models.Count > 0,
+            IsEnabled = enabledModels.Count > 0,
             Tag = SectionTags.RemoveAllModels,
         };
         ToolTip.SetTip(removeAll, HubStrings.Get("ModelsRemoveAll"));
@@ -3000,7 +2998,7 @@ public partial class SettingsPage : UserControl
         // Add drafts lead the list; an edit draft replaces its model row in place. _modelDraftProviderId answers
         // "whose model draft is this"; it is not _editingProviderId, which owns the provider edit form.
         var modelDraftOpen = _modelDraftProviderId == provider.Id;
-        if (provider.Models.Count == 0 && !modelDraftOpen)
+        if (enabledModels.Count == 0 && !modelDraftOpen)
         {
             // Empty state is one quiet line. The toolbar already carries ＋ 手动添加 and 🔍 浏览目录 —
             // a second 「添加模型」 or an auth CTA here would be the same actions twice. Unauthenticated
@@ -3030,7 +3028,7 @@ public partial class SettingsPage : UserControl
             listContent.Children.Add(_modelDraftRow ??= BuildModelDraftRow(provider));
         }
 
-        foreach (var model in provider.Models)
+        foreach (var model in enabledModels)
         {
             if (editingModel && string.Equals(model.Name, _editingModelName, StringComparison.OrdinalIgnoreCase))
             {
@@ -3567,14 +3565,6 @@ public partial class SettingsPage : UserControl
     private IBrush? BrushOrNull(string key)
         => this.TryFindResource(key, out var value) ? value as IBrush : null;
 
-    private void SetModelEnabled(string providerId, string modelName, bool enabled)
-    {
-        if (_chat?.SetModelEnabled(providerId, modelName, enabled) == true)
-        {
-            RebuildProviderGroups();
-        }
-    }
-
     /// <summary>
     /// Fetches the provider's model list and repaints.
     ///
@@ -3685,13 +3675,15 @@ public partial class SettingsPage : UserControl
     }
 
     /// <summary>
-    /// Empties one provider's configured-model list. Same confirm-first shape as the single-row removal:
+    /// Empties one provider's enabled-model list. Same confirm-first shape as the single-row removal:
     /// the click is one icon away from "add", and a misclick that costs the whole list is not recoverable
     /// by one more click.
     /// </summary>
     private async Task RemoveAllModelsAsync(ModelProvider provider)
     {
-        if (_chat is null || provider.Models.Count == 0) return;
+        if (_chat is null) return;
+        var count = provider.Models.Count(model => model.Enabled);
+        if (count == 0) return;
 
         if (Owner() is { } owner)
         {
@@ -3701,7 +3693,7 @@ public partial class SettingsPage : UserControl
                 string.Format(
                     System.Globalization.CultureInfo.InvariantCulture,
                     HubStrings.Get("ModelsRemoveAllConfirm"),
-                    provider.Models.Count),
+                    count),
                 HubDialogButtons.OkCancel);
             if (confirmed != HubDialogResult.Ok) return;
         }
@@ -3885,15 +3877,13 @@ public partial class SettingsPage : UserControl
         SetProviderStatus(false, "");
         RebuildProviderGroups();
 
-        // Adding a provider and connecting it are one job. Dual-method presets choose the method inside the
-        // auth dialog; a keyless preset has nothing to do. On success the catalog is fetched and the
-        // manifest defaults are enabled — otherwise the card lands empty and the user has to remember a
-        // second step.
-        if (provider is { CanAuthenticate: true })
+        // Adding and connecting are one job. Authenticated presets fetch after sign-in; keyless and ACP
+        // presets can ask for their catalog immediately.
+        if (provider.CanAuthenticate)
         {
             await AuthenticateProviderAsync(provider);
         }
-        else if (provider is { IsAcp: true })
+        else if (provider.IsAcp || !provider.RequiresCredential)
         {
             await RefreshModelsAsync(provider);
         }

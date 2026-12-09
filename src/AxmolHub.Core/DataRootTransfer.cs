@@ -17,7 +17,7 @@ public sealed class DataRootTransfer : IDisposable
             || relative == "hub-state.json" || relative.StartsWith("hub-state.json.", StringComparison.Ordinal)) return true;
         if (parts.Length < 2 || parts[0] != "ai") return false;
         string[] profileEntries = ["credentials.json", "secrets", "openai-refresh-locks", "openai-host-id",
-            "auth-imports.json", "providers.json", "models-cache.json", "provider-imports.json"];
+            "auth-imports.json", "providers.json", "models-cache.json", "provider-imports.json", CustomModelDefaults.FileName];
         return profileEntries.Any(name => parts[1] == name || parts[1].StartsWith(name + ".", StringComparison.Ordinal));
     }
 

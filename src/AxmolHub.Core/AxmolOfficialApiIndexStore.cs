@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 
 namespace AxmolHub.Core;
@@ -104,7 +103,7 @@ public static class AxmolOfficialApiIndexStore
 
         // 3. Download .json.gz on demand, verify exact SHA-256, persist atomically, and deserialize.
         var resolvedArchiveUrl = RewriteIndexUrl(entry.Url, downloadSourceId, customDownloadUrl);
-        var (bytes, downloadError) = await FetchBoundedBytesAsync(
+        var (bytes, downloadError) = await BoundedHttpsDownload.FetchAsync(
             httpClient, resolvedArchiveUrl, AxmolApiIndexPackage.MaxArchiveBytes, ArchiveTimeout, cancellationToken)
             .ConfigureAwait(false);
         if (bytes is null)
@@ -194,7 +193,7 @@ public static class AxmolOfficialApiIndexStore
     private static async Task<(AxmolApiIndexManifest? Manifest, string? Error)> FetchManifestAsync(
         HttpClient client, string url, CancellationToken cancellationToken)
     {
-        var (bytes, error) = await FetchBoundedBytesAsync(
+        var (bytes, error) = await BoundedHttpsDownload.FetchAsync(
             client, url, AxmolApiIndexPackage.MaxManifestBytes, ManifestTimeout, cancellationToken)
             .ConfigureAwait(false);
         if (bytes is null) return (null, error);
@@ -211,55 +210,6 @@ public static class AxmolOfficialApiIndexStore
         catch (JsonException ex)
         {
             return (null, "invalid manifest JSON: " + ex.Message);
-        }
-    }
-
-    private static async Task<(byte[]? Bytes, string? Error)> FetchBoundedBytesAsync(
-        HttpClient client, string url, int maxBytes, TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
-            return (null, "URL must use HTTPS");
-
-        using var deadline = new CancellationTokenSource(timeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.UserAgent.ParseAdd(AxmolHubUserAgent.Value);
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token)
-                .ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.NotFound)
-                return (null, "HTTP 404 (not found)");
-            if (!response.IsSuccessStatusCode)
-                return (null, $"HTTP {(int)response.StatusCode}");
-            if (response.RequestMessage?.RequestUri?.Scheme != Uri.UriSchemeHttps)
-                return (null, "redirected to non-HTTPS URL");
-            if (response.Content.Headers.ContentLength is { } declared && declared > maxBytes)
-                return (null, $"payload exceeds {maxBytes} byte cap");
-
-            await using var stream = await response.Content.ReadAsStreamAsync(linked.Token).ConfigureAwait(false);
-            using var buffer = new MemoryStream();
-            var chunk = new byte[16 * 1024];
-            int read;
-            while ((read = await stream.ReadAsync(chunk, linked.Token).ConfigureAwait(false)) > 0)
-            {
-                if (buffer.Length + read > maxBytes)
-                    return (null, $"payload exceeds {maxBytes} byte cap");
-                buffer.Write(chunk, 0, read);
-            }
-            return (buffer.ToArray(), null);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (OperationCanceledException)
-        {
-            return (null, "request timed out");
-        }
-        catch (HttpRequestException ex)
-        {
-            return (null, ex.Message);
         }
     }
 }

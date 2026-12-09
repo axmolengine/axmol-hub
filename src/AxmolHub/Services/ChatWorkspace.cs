@@ -474,14 +474,13 @@ public sealed partial class ChatWorkspace : IDisposable
     /// name is blank/duplicate. The first model added becomes the one in use.</summary>
     public ProviderModel? AddModel(string providerId, string name) => _providers.AddModel(providerId, name);
     /// <summary>
-    /// Removes a model. Removing the one in use hands the mark to the first remaining enabled model; if none
-    /// remain enabled, the provider has no default until a model is enabled again.
+    /// Removes a model from the enabled list. A reported model keeps its opt-out across catalog refreshes.
+    /// Removing the one in use hands the mark to the first remaining enabled model, if any.
     /// </summary>
     public bool RemoveModel(string providerId, string name) => _providers.RemoveModel(providerId, name);
     /// <summary>
-    /// Removes every configured model from a provider in one save, returning how many were removed. The
-    /// provider, its credential and the cached catalog are untouched — only the configured list is emptied,
-    /// so re-adding from the catalog afterwards costs nothing.
+    /// Removes every enabled model from a provider in one save, returning how many were removed. Reported
+    /// models are left disabled, so a person can restore them from the unchanged catalog.
     /// </summary>
     public int RemoveAllModels(string providerId) => _providers.RemoveAllModels(providerId);
     /// <summary>Marks a model as the one requests are sent with.</summary>

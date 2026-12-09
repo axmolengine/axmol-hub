@@ -35,8 +35,16 @@ internal sealed partial class ChatProviderCoordinator
         _credentials = new CredentialStore(layout.AuthRoot, _secrets ?? new NoSecretStore());
         _webSearchCredentials = new WebSearchCredentials(_secrets);
         _modelLists = new ModelListStore(layout.AuthRoot);
+        _customModelDefaults = new CustomModelDefaultsStore(layout.AuthRoot);
     }
 
+    // This public feed never shares the HTTP client or request headers of a configured provider.
+    private static readonly HttpClient PublicDefaultsHttp = new(new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+    });
+    private readonly CustomModelDefaultsStore _customModelDefaults;
     private readonly string _authRoot;
     private readonly ProviderStore _providers;
     private readonly CredentialStore _credentials;
@@ -193,6 +201,7 @@ internal sealed partial class ChatProviderCoordinator
                 provider.Description = builtIn.Description;
                 provider.DescriptionZh = builtIn.DescriptionZh;
                 provider.DefaultEnabledModels = [.. builtIn.DefaultEnabledModels];
+                provider.EnableAllModelsByDefault = builtIn.EnableAllModelsByDefault;
                 provider.AuthMethods = [.. builtIn.AuthMethods];
                 provider.OAuth = builtIn.OAuth;
                 provider.Acp = builtIn.Acp;
@@ -380,7 +389,9 @@ internal sealed partial class ChatProviderCoordinator
                 provider.Models.Clear();
                 provider.Model = "";
                 provider.ModelAuthKind = mode;
-                provider.Models.AddRange((cached?.Models ?? []).Select(name => new ProviderModel { Name = name, Enabled = true }));
+                var reported = cached?.Models ?? [];
+                var defaults = PresetDefaultModelIds(provider, reported);
+                provider.Models.AddRange(reported.Where(defaults.Contains).Select(name => new ProviderModel { Name = name }));
                 provider.Normalize();
                 _providers.Save(_providerList);
             }
@@ -444,15 +455,23 @@ internal sealed partial class ChatProviderCoordinator
     }
 
     internal ProviderModel? AddModel(string providerId, string name)
+        => AddModel(providerId, name, acceptEnabled: false);
+
+    private ProviderModel? AddModel(string providerId, string name, bool acceptEnabled)
     {
         var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
-        if (provider is null) return null;
-
         var trimmed = name.Trim();
-        if (trimmed.Length == 0) return null;
-        if (provider.Models.Any(model => string.Equals(model.Name, trimmed, StringComparison.OrdinalIgnoreCase))) return null;
+        if (provider is null || trimmed.Length == 0) return null;
 
-        var model = new ProviderModel { Name = trimmed, InUse = provider.Models.Count == 0 };
+        var model = provider.Models.FirstOrDefault(candidate =>
+            string.Equals(candidate.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+        if (model is not null)
+        {
+            if (model.Enabled) return acceptEnabled ? model : null;
+            return SetModelEnabled(providerId, model.Name, true) ? model : null;
+        }
+
+        model = new ProviderModel { Name = trimmed };
         provider.Models.Add(model);
         provider.Normalize();
         SaveProviders();
@@ -464,26 +483,36 @@ internal sealed partial class ChatProviderCoordinator
         var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
         if (provider is null) return false;
 
-        var model = provider.Models.FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+        var model = provider.Models.FirstOrDefault(candidate => candidate.Enabled
+            && string.Equals(candidate.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
         if (model is null) return false;
 
-        provider.Models.Remove(model);
-        provider.Normalize();
-        SaveProviders();
+        RemoveModels(provider, [model]);
         return true;
     }
 
     internal int RemoveAllModels(string providerId)
     {
         var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
-        if (provider is null || provider.Models.Count == 0) return 0;
+        if (provider is null) return 0;
 
-        var removed = provider.Models.Count;
-        provider.Models.Clear();
+        var models = provider.Models.Where(model => model.Enabled).ToList();
+        if (models.Count > 0) RemoveModels(provider, models);
+        return models.Count;
+    }
+
+    private void RemoveModels(ModelProvider provider, IReadOnlyList<ProviderModel> models)
+    {
+        var reported = CachedModels(provider.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var model in models)
+        {
+            // Removing a reported model opts it out of defaults on future refreshes. A name never supplied
+            // by the catalog can be removed outright, since a refresh could not put it back.
+            if (reported.Contains(model.Name)) model.Enabled = false;
+            else provider.Models.Remove(model);
+        }
         provider.Normalize();
         SaveProviders();
-        return removed;
     }
 
     internal bool SetActiveModel(string providerId, string name)
@@ -594,32 +623,10 @@ internal sealed partial class ChatProviderCoordinator
 
     internal bool EnableCatalogModel(string providerId, string name)
     {
-        var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
         var trimmed = name.Trim();
-        if (provider is null || trimmed.Length == 0) return false;
-
-        if (!CachedModels(providerId).Any(candidate =>
-                string.Equals(candidate, trimmed, StringComparison.OrdinalIgnoreCase)))
-        {
-            return false;
-        }
-
-        var configured = provider.Models.FirstOrDefault(model =>
-            string.Equals(model.Name, trimmed, StringComparison.OrdinalIgnoreCase));
-        if (configured is not null)
-        {
-            return SetModelEnabled(providerId, configured.Name, true);
-        }
-
-        provider.Models.Add(new ProviderModel
-        {
-            Name = trimmed,
-            Enabled = true,
-            InUse = !provider.Models.Any(model => model.Enabled),
-        });
-        provider.Normalize();
-        SaveProviders();
-        return true;
+        var reported = CachedModels(providerId).FirstOrDefault(candidate =>
+            string.Equals(candidate, trimmed, StringComparison.OrdinalIgnoreCase));
+        return reported is not null && AddModel(providerId, reported, acceptEnabled: true) is not null;
     }
 
     internal IReadOnlyList<ModelProvider> AvailablePresets()
@@ -879,6 +886,7 @@ internal sealed partial class ChatProviderCoordinator
         if (provider is null) return LogFailure(ModelFetchResult.Unreachable("No such provider."));
 
         var catalogCredential = provider.Credential;
+        var catalogBaseUrl = provider.BaseUrl;
         var catalogMode = ModelCacheId(providerId);
         var catalogAccount = catalogCredential?.AccountId;
 
@@ -897,9 +905,18 @@ internal sealed partial class ChatProviderCoordinator
         var result = provider.IsOpenAiPlan
             ? await OpenAiPlanModels.FetchAsync(client, provider, cancellationToken)
             : await ModelList.FetchAsync(client, provider, cancellationToken);
+        // An injected catalog transport keeps checks offline; those use the bundled or locally cached defaults.
+        CustomModelDefaults? customDefaults = null;
+        if (provider.IsCustom && result.Reachable && result.Models.Count > 0)
+        {
+            try { customDefaults = await _customModelDefaults.LoadAsync(owned is null ? null : PublicDefaultsHttp, cancellationToken); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            { return ModelFetchResult.Unreachable("The model list request was cancelled."); }
+        }
         if (!_providerList.Contains(provider) || !ReferenceEquals(provider.Credential, catalogCredential)
-            || ModelCacheId(providerId) != catalogMode || provider.Credential?.AccountId != catalogAccount)
-            return LogFailure(ModelFetchResult.Unreachable("The provider credential changed during the catalog request. Retry the request."));
+            || ModelCacheId(providerId) != catalogMode || provider.Credential?.AccountId != catalogAccount
+            || provider.BaseUrl != catalogBaseUrl)
+            return LogFailure(ModelFetchResult.Unreachable("The provider settings changed during the catalog request. Retry the request."));
         if (!result.Reachable) return LogFailure(result);
 
         // Split against the *previous* fetch, not against nothing. "Not in this response" alone cannot tell a
@@ -908,25 +925,22 @@ internal sealed partial class ChatProviderCoordinator
         // the provider retired offers a name that will 404 on first use and blames their key.
         var cachedEntry = _modelLists.Load().FirstOrDefault(entry => entry.Id == ModelCacheId(providerId));
         var reported = cachedEntry?.Models ?? [];
-        var kept = ManualModelsOf(provider, result.Models, reported).ToList();
+        var kept = UnlistedModelsToKeep(provider, result.Models, reported).ToList();
 
         // An empty list is a real answer (rule 3 in ModelList): adopt it, so a provider that retired
         // everything shows nothing rather than showing what it used to serve.
         var previousModels = provider.Models.ToDictionary(model => model.Name, StringComparer.OrdinalIgnoreCase);
+        var defaults = provider.IsCustom
+            ? customDefaults?.SelectNew(result.Models,
+                result.Models.Where(previousModels.ContainsKey).Concat(kept.Select(model => model.Name))) ?? []
+            : PresetDefaultModelIds(provider, result.Models);
         provider.Models = result.Models
-            .Where(name => previousModels.ContainsKey(name)
-                           || provider.DefaultEnabledModels.Any(defaultName =>
-                               string.Equals(defaultName, name, StringComparison.OrdinalIgnoreCase)))
-            .Select(name =>
-            {
-                var previous = previousModels.GetValueOrDefault(name);
-                return previous ?? new ProviderModel { Name = name, Enabled = true };
-            })
+            .Where(name => previousModels.ContainsKey(name) || defaults.Contains(name))
+            .Select(name => previousModels.GetValueOrDefault(name) ?? new ProviderModel { Name = name })
             .ToList();
 
-        // Anything the user typed by hand that the endpoint has never reported is kept — the endpoint's
-        // silence about a name is not evidence that the name is wrong, and a self-hosted gateway can
-        // legitimately serve a model it declines to list.
+        // Keep hand-written names the endpoint has never reported, and keep explicit opt-outs even if
+        // the endpoint no longer lists their exact ID: a different alias can still name the same model.
         provider.Models.AddRange(kept);
 
         provider.Normalize();
@@ -961,6 +975,9 @@ internal sealed partial class ChatProviderCoordinator
             return failure;
         }
     }
+
+    private static HashSet<string> PresetDefaultModelIds(ModelProvider provider, IReadOnlyList<string> reported)
+        => new(provider.EnableAllModelsByDefault ? reported : provider.DefaultEnabledModels, StringComparer.OrdinalIgnoreCase);
 
     internal IReadOnlyList<string> CachedModels(string providerId)
         => _modelLists.Load().FirstOrDefault(entry => entry.Id == ModelCacheId(providerId))?.Models ?? [];
@@ -1473,7 +1490,7 @@ internal sealed partial class ChatProviderCoordinator
         var end = message.IndexOf('\'', start);
         return start > 0 && end > start ? message[start..end] : "";
     }
-    private static IEnumerable<ProviderModel> ManualModelsOf(
+    private static IEnumerable<ProviderModel> UnlistedModelsToKeep(
         ModelProvider provider,
         IReadOnlyList<string> fetched,
         IReadOnlyList<string> previouslyReported)
@@ -1481,7 +1498,7 @@ internal sealed partial class ChatProviderCoordinator
         foreach (var model in provider.Models)
         {
             if (Contains(fetched, model.Name)) continue;
-            if (previouslyReported.Count > 0 && Contains(previouslyReported, model.Name)) continue;
+            if (model.Enabled && Contains(previouslyReported, model.Name)) continue;
             yield return model;
         }
 

@@ -438,6 +438,8 @@ public sealed class AiProviderEntry
     public List<string> ServerTools { get; set; } = [];
     /// <summary>Model IDs to enable by default only when they are present in the fetched catalog.</summary>
     public List<string> DefaultEnabledModels { get; set; } = [];
+    /// <summary>Whether every newly reported model is enabled by default instead of just the listed IDs.</summary>
+    public bool EnableAllModelsByDefault { get; set; }
     /// <summary>Explicit capabilities for models whose reasoning support is known.</summary>
     public Dictionary<string, AiModelReasoning> ReasoningModels { get; set; } = [];
     public bool Affiliate { get; set; }
@@ -612,6 +614,7 @@ public static class AiProviderManifest
                 BaseUrl = entry.BaseUrl,
                 EditablePresetBaseUrl = entry.AllowBaseUrlOverride ? entry.BaseUrl : null,
                 DefaultEnabledModels = [.. entry.DefaultEnabledModels],
+                EnableAllModelsByDefault = entry.EnableAllModelsByDefault,
                 ReasoningModels = entry.ReasoningModels.ToDictionary(
                     pair => pair.Key,
                     pair => new AiModelReasoning
@@ -625,11 +628,8 @@ public static class AiProviderManifest
                         ThinkingSupported = pair.Value.ThinkingSupported,
                     },
                     StringComparer.OrdinalIgnoreCase),
-                // No model is seeded. The manifest deliberately does not name one: a name written into a
-                // shipped JSON file goes stale the moment the provider adds or retires a model, and a stale
-                // default is worse than none — it is offered in the list and fails on first use with a 404
-                // that blames the user's key. The list comes from GET {baseUrl}/models after authenticating
-                // (see ModelCatalog), and a keyless provider gets it with no secret at all.
+                // The manifest only recommends defaults. Create no model rows until the provider's own
+                // catalog confirms those IDs, so a stale recommendation cannot offer an uncallable model.
                 MaxContextTokens = entry.MaxContextTokens,
                 CapabilitySource = entry.CapabilitySource,
                 WebToolsBackend = entry.WebToolsBackend is WebToolBackends.DeepSeekApi

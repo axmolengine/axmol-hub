@@ -109,6 +109,12 @@ pwsh installer/Sign-DevBuild.ps1
 
 脚本默认用登录钥串里第一个可用的代码签名身份（开发机通常已有 `Apple Development: …`），签 `src/AxmolHub/bin/Debug/net8.0/AxmolHub` 并打印 designated requirement，好让你确认下次启动匹配到的就是它。一个身份也没有时，脚本会说明怎么建：钥串访问 → 证书助理 → 创建证书…，类型选「代码签名」。
 
+### 滚动更新自定义提供商的默认模型
+
+`manifests/custom-model-defaults.json` 是唯一的发布源，也是安装包的离线副本。新模型正式发布时，核对厂商文档中的 API ID，替换对应的模型条目；已确认的裸 ID 别名放在同一条目的 `aliases`，不填写厂商或网关前缀。文件合入 Hub 官方仓库 `master` 后会触发官网构建，原样发布到 [`axmol.dev/hub/manifests/custom-model-defaults.json`](https://axmol.dev/hub/manifests/custom-model-defaults.json)，无需重新打包 Hub。客户端不直接访问 GitHub。
+
+Hub 在拉取自定义提供商目录时按 24 小时的缓存时效检查这份清单。更新失败或文件无效时沿用最近有效的缓存，没有缓存才使用随包副本。清单只为尚未配置的模型提供默认启用规则，不更改已保存的开关。内置预设仍由 `manifests/ai-providers.json` 控制；Ollama 预设默认启用服务端已安装并报告的模型，不会触发下载。
+
 ## 命令行
 
 ```powershell

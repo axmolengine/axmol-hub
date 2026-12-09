@@ -1,5 +1,5 @@
 {
-  "_comment": "Built-in AI provider presets. This is a CATALOG, not a configured list: nothing here is added to the user's provider list on its own. The settings page offers these in the 'Add provider' search dialog, and exactly one of them (orcarouter, see defaultProvider) is seeded on a fresh install. Optional defaultEnabledModels lists model IDs to enable only when the live catalog reports them. reasoningModels carries explicit model capabilities; DeepSeek effort tiers are read dynamically from its /models response. Keys are camelCase and map onto AxmolHub.Core.AiProviderEntry.",
+  "_comment": "Built-in AI provider presets. This is a CATALOG, not a configured list: nothing here is added to the user's provider list on its own. The settings page offers these in the 'Add provider' search dialog, and exactly one of them (orcarouter, see defaultProvider) is seeded on a fresh install. Optional defaultEnabledModels lists IDs to enable when the live catalog reports them; enableAllModelsByDefault enables all newly reported IDs. reasoningModels carries explicit model capabilities; DeepSeek effort tiers are read dynamically from its /models response. Keys are camelCase and map onto AxmolHub.Core.AiProviderEntry.",
   "defaultProvider": "orcarouter",
   "providers": [
     {
@@ -27,7 +27,7 @@
       "description": "Sign in with ChatGPT to use your Codex plan, or use an API key from platform.openai.com.",
       "descriptionZh": "使用 ChatGPT 登录以调用 Codex 套餐，或使用 platform.openai.com 的 API 密钥。",
       "baseUrl": "https://api.openai.com/v1",
-      "defaultEnabledModels": ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"],
+      "defaultEnabledModels": ["gpt-6.2-sol", "gpt-6.2-astra"],
       "maxContextTokens": 500000,
       "authMethods": ["oauth", "apiKey"],
       "oauth": { "flow": "openaiPkce" },
@@ -41,6 +41,7 @@
       "baseUrl": "https://api.anthropic.com/v1",
       "protocol": "messages",
       "capabilitySource": "anthropic-models",
+      "defaultEnabledModels": ["claude-opus-5-5", "claude-fable-5-2"],
       "maxContextTokens": 500000,
       "authMethods": ["apiKey"],
       "keyValidation": { "type": "httpGetModels", "path": "/models" },
@@ -210,6 +211,7 @@
       "allowBaseUrlOverride": true,
       "authMethods": ["none"],
       "capabilitySource": "ollama-models",
+      "enableAllModelsByDefault": true,
       "maxContextTokens": 256000,
       "_maxContextTokensNote": "The number above is the last resort and nothing else: it stands only when the server cannot be asked at all, and it deliberately retains the previous 256000 fallback rather than assuming 4096 because a guess that is too small would compact a conversation that fits. What a model actually gets is decided by the capability source named above, in this order: /api/ps reports the context_length of the model that is loaded right now; /api/show reports the Modelfile's num_ctx and the trained maximum; and when the server pins nothing the source falls back to the 4096 Ollama documents as its own default — smaller than the trained maximum on purpose, because Ollama truncates an oversized prompt from the front in silence instead of refusing it, so the window it will really serve is the only number worth sizing a request against. The run itself asks /api/ps once more before the first request of a message is built, so a model loaded with a raised num_ctx or OLLAMA_CONTEXT_LENGTH is followed without waiting for a catalog refresh. The per-model override in the model catalog still outranks all of it, for a server Hub cannot reach."
     }

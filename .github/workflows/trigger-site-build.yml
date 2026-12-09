@@ -1,12 +1,15 @@
 name: trigger-site-build
 on:
+  push:
+    branches: [master]
+    paths: ['manifests/custom-model-defaults.json']
   workflow_run:
-    workflows: [dist]
+    workflows: [Dist]
     types: [completed]
 
 jobs:
   trigger-site-build:
-    if: ${{ github.repository == 'axmolengine/axmol-hub' && github.event.workflow_run.conclusion == 'success'}}
+    if: ${{ github.repository == 'axmolengine/axmol-hub' && (github.event_name == 'push' || github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
     steps:
     - name: Trigger site build

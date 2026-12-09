@@ -21,8 +21,9 @@ public partial class SettingsPage : UserControl
     /// assert that the model-row pencil's draft builds (it once tore the tree on the first press).</summary>
     internal void OpenFirstModelEditForCheck()
     {
-        var provider = _chat.Providers.FirstOrDefault(candidate => candidate.Models.Count > 0) ?? throw new InvalidOperationException("no provider with a configured model");
-        OpenModelEditDraft(provider, provider.Models[0]);
+        var provider = _chat.Providers.FirstOrDefault(candidate => candidate.ActiveModel is not null)
+                       ?? throw new InvalidOperationException("no provider with an enabled model");
+        OpenModelEditDraft(provider, provider.Models.First(model => model.Enabled));
     }
 
     /// <summary>How many model-draft rows are in the tree. More than one means the page-wide draft flags
@@ -192,7 +193,7 @@ public partial class SettingsPage : UserControl
         return true;
     }
 
-    /// <summary>Presses Add and awaits its real commit path, including the model-list refresh for a supplied key.</summary>
+    /// <summary>Presses Add and awaits its real commit path, including the initial model-list refresh.</summary>
     internal async Task<bool> ClickAddProviderDraftSaveForCheck()
     {
         var save = AddDraftChild<Button>(AddDraftChild(), SectionTags.AddDraftSave);

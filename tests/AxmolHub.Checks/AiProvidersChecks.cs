@@ -11,6 +11,7 @@ internal static class AiProvidersChecks
     {
         await ClaudeMessagesChecks.RunAsync();
         await CheckAnthropicCatalogAsync();
+        await CheckCustomModelDefaultsAsync(root);
         await GoogleGeminiNativeChecks.RunAsync();
         await CheckGeminiCatalogAsync();
         await RequestRetryChecks.RunAsync();
@@ -930,6 +931,45 @@ internal static class AiProvidersChecks
     {
         if (!condition) throw new Exception("FAILED: " + name);
         Console.WriteLine("PASS: " + name);
+    }
+
+    private static async Task CheckCustomModelDefaultsAsync(string root)
+    {
+        var profile = Path.Combine(root, "model-defaults-" + Guid.NewGuid().ToString("N"));
+        const string officialModel = "fixture-model";
+        const string wireId = "custom/fixture-model";
+        var requests = 0;
+        var payload = """{"schemaVersion":1,"models":[{"id":"fixture-model"}]}""";
+        using var http = new HttpClient(new BrowserKeyHandler((request, _) =>
+        {
+            requests++;
+            if (request.Method != HttpMethod.Get
+                || request.RequestUri?.AbsoluteUri != "https://axmol.dev/hub/manifests/custom-model-defaults.json"
+                || request.Headers.Authorization is not null)
+                throw new InvalidOperationException("Unexpected public defaults request.");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                RequestMessage = request,
+                Content = new StringContent(payload, Encoding.UTF8, "application/json"),
+            });
+        }));
+
+        var store = new CustomModelDefaultsStore(profile);
+        var bundled = await store.LoadAsync(null);
+        var downloaded = await store.LoadAsync(http);
+        var cached = await new CustomModelDefaultsStore(profile).LoadAsync(http);
+        var path = Path.Combine(profile, "ai", CustomModelDefaults.FileName);
+        Assert(bundled is not null && downloaded?.SelectNew([wireId], []).SetEquals([wireId]) == true
+               && cached?.SelectNew([officialModel], []).SetEquals([officialModel]) == true && requests == 1,
+            "custom model defaults use the bundle offline, then prefer cached public IDs without rechecking a fresh cache");
+
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-2));
+        var storedJson = File.ReadAllText(path);
+        payload = """{"schemaVersion":1,"models":[{"id":"invalid/qualified"}]}""";
+        var fallback = await new CustomModelDefaultsStore(profile).LoadAsync(http);
+        Assert(fallback?.SelectNew([wireId], []).SetEquals([wireId]) == true && requests == 2
+               && File.ReadAllText(path) == storedJson,
+            "a stale defaults cache rechecks the feed but invalid IDs cannot replace the last valid file");
     }
 
     // One paginated offline catalog covers the new protocol's cache-integrity boundary and reported metadata.
