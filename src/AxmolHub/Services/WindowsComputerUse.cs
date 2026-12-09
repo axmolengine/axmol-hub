@@ -21,10 +21,11 @@ internal static partial class WindowsComputerUse
         if (request.Action == "type" && !ValidUnicode(request.Text!)) return "Refused [unsupported]: unpaired UTF-16 surrogate.";
         if (ComputerUseTarget.FromWindow(window) is not { } target || !WindowMatches(window, target))
             return "Refused [target-changed]: window closed, moved, resized or changed owner. Observe again.";
-        var foreground = GetForegroundWindow();
-        if (request.Action == "repeat_click") return CheckRepeatPoint(window, request, foreground);
-        if (foreground != window.Handle && !CanHandOff(foreground, target))
-            return "Refused [user-takeover]: another application has the foreground. Select Hub or the target and observe again.";
+        if (request.Action == "repeat_click") return CheckRepeatPoint(window, request, GetForegroundWindow());
+        var started = Environment.TickCount64;
+        var foreground = Foreground.Read();
+        if (ForegroundRefusal(foreground.Classify(target)) is { } blocked)
+            return FocusFailure(blocked, "preflight", started, foreground);
         if (request.Action is "click" or "double_click" or "move" or "drag" or "scroll")
         {
             bool Inside(int x, int y) => x >= 0 && y >= 0 && x < window.Width && y < window.Height;
@@ -194,39 +195,86 @@ internal static partial class WindowsComputerUse
             && target.Application.IsSameApplication(owner?.Application);
     }
 
-    private static bool CanHandOff(nint foreground, ComputerUseTarget target)
+    private enum ForegroundKind { None, Target, HandoffSource, Unverified, Unrelated }
+
+    private readonly record struct Foreground(nint Handle, int ProcessId)
     {
-        if (foreground == 0) return false;
-        GetWindowThreadProcessId(foreground, out var pid);
-        return pid == Environment.ProcessId
-            || target.Application.IsSameApplication(DesktopApplicationIdentity.Resolve(pid)?.Application);
+        internal static Foreground Read()
+        {
+            var handle = GetForegroundWindow();
+            var pid = handle != 0 && GetWindowThreadProcessId(handle, out var owner) != 0 ? owner : 0;
+            return new(handle, pid);
+        }
+
+        internal ForegroundKind Classify(ComputerUseTarget target)
+        {
+            if (Handle == 0) return ForegroundKind.None;
+            if (ProcessId <= 0) return ForegroundKind.Unverified;
+            if (Handle == (nint)target.WindowHandle)
+                return ProcessId == target.ProcessId ? ForegroundKind.Target : ForegroundKind.Unverified;
+            if (ProcessId == Environment.ProcessId) return ForegroundKind.HandoffSource;
+            var owner = DesktopApplicationIdentity.Resolve(ProcessId);
+            if (owner is null) return ForegroundKind.Unverified;
+            return target.Application.IsSameApplication(owner.Application) ? ForegroundKind.HandoffSource : ForegroundKind.Unrelated;
+        }
     }
+
+    private static string? ForegroundRefusal(ForegroundKind kind, bool handoff = false) => kind switch
+    {
+        ForegroundKind.Target or ForegroundKind.HandoffSource => null,
+        // Windows can briefly report no foreground while deactivating a window. Wait through that
+        // gap only after a handoff from a verified source; never start a handoff or deliver into it.
+        ForegroundKind.None when handoff => null,
+        ForegroundKind.None => "Refused [no-foreground]: Windows has no foreground window. Select Hub or the target and observe again.",
+        ForegroundKind.Unrelated => "Refused [user-takeover]: an unrelated application has the foreground. Select Hub or the target and observe again.",
+        _ => "Refused [foreground-unverified]: the foreground window's owner could not be verified. Select Hub or the target and observe again.",
+    };
+
+    // The tool result retains this diagnostic; never include captions, executable paths or content.
+    private static string FocusFailure(string refusal, string stage, long started, Foreground foreground, bool? activation = null)
+        => $"{refusal} (stage={stage}; elapsed={Environment.TickCount64 - started} ms; "
+            + $"foreground HWND=0x{foreground.Handle:X}, PID={foreground.ProcessId}; SetForegroundWindow={activation?.ToString() ?? "not-called"})";
 
     private static string? Activate(CapturableWindow window, ComputerUseTarget target, ComputerActionRequest request)
     {
+        const int timeoutMs = 1500;
+        const string interrupted = "Refused [focus-interrupted]: permission, window identity or geometry changed during the focus check.";
+        var started = Environment.TickCount64;
+        bool? activation = null;
+        string Refuse(string reason, Foreground foreground) => FocusFailure(reason,
+            activation.HasValue ? "handoff" : "before-handoff", started, foreground, activation);
         bool Permitted()
         {
             request.Cancellation.ThrowIfCancellationRequested();
             return request.StillAuthorized?.Invoke() != false && WindowMatches(window, target);
         }
-        if (!Permitted()) return Interrupted;
-        if (GetForegroundWindow() == window.Handle) return null;
-        if (!CanHandOff(GetForegroundWindow(), target))
-            return "Refused: another application has the foreground. Switch to Hub or the authorized app and observe again.";
-        if (!Permitted() || !CanHandOff(GetForegroundWindow(), target)) return Interrupted;
+        if (!Permitted()) return Refuse(interrupted, Foreground.Read());
+        var foreground = Foreground.Read();
+        var kind = foreground.Classify(target);
+        if (kind == ForegroundKind.Target) return null;
+        if (ForegroundRefusal(kind) is { } blocked) return Refuse(blocked, foreground);
+        // Recheck authorization and the foreground immediately before requesting activation.
+        if (!Permitted()) return Refuse(interrupted, Foreground.Read());
+        foreground = Foreground.Read();
+        kind = foreground.Classify(target);
+        if (kind == ForegroundKind.Target) return null;
+        if (ForegroundRefusal(kind) is { } changed) return Refuse(changed, foreground);
         // No AttachThreadInput, synthetic Alt, or foreground-lock workaround. Windows may deny this request.
-        SetForegroundWindow(window.Handle);
-        var deadline = Environment.TickCount64 + 1500;
-        do
+        started = Environment.TickCount64;
+        var deadline = started + timeoutMs;
+        activation = SetForegroundWindow(window.Handle);
+        while (true)
         {
-            if (!Permitted()) return Interrupted;
-            var foreground = GetForegroundWindow();
-            if (foreground == window.Handle) return null;
-            if (!CanHandOff(foreground, target))
-                return "Refused: a third application took focus during handoff. No target input was attempted.";
-            if (request.Cancellation.WaitHandle.WaitOne(25)) request.Cancellation.ThrowIfCancellationRequested();
-        } while (Environment.TickCount64 < deadline);
-        return "Refused: Windows did not give the exact target window focus within 1500 ms. Select the app and observe again; no target input was attempted.";
+            if (!Permitted()) return Refuse(interrupted, Foreground.Read());
+            foreground = Foreground.Read();
+            kind = foreground.Classify(target);
+            if (ForegroundRefusal(kind, handoff: true) is { } takeover) return Refuse(takeover, foreground);
+            var remaining = deadline - Environment.TickCount64;
+            if (remaining <= 0)
+                return Refuse($"Refused [focus-timeout]: Windows did not give the exact target window focus within {timeoutMs} ms. Select the app and observe again.", foreground);
+            if (kind == ForegroundKind.Target) return null;
+            if (request.Cancellation.WaitHandle.WaitOne((int)Math.Min(25, remaining))) request.Cancellation.ThrowIfCancellationRequested();
+        }
     }
 
     private static string? Deliver(CapturableWindow window, ComputerActionRequest r, Func<bool> authorized)
