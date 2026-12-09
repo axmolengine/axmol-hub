@@ -2752,6 +2752,9 @@ public partial class MainWindow : Window
         // The same hook also runs the plate's click: answering HTMAXBUTTON turns that point into a non-client
         // press, which Avalonia never sees as a click, so the flip is handed to it as the one thing both callers
         // do (and the glyph and the tooltip follow it through the window's own state change).
+        // On Windows 10, attach before Show() so the very first ExtendClientArea/ShowWindow WM_NCCALCSIZE omits the
+        // 1px white top strip instead of waiting for Opened after the initial frame is already mapped.
+        if (TitleBarSnapHook.NeedsTopBorderFix) TitleBarSnapHook.Install(this, MaximizeButton, ToggleMaximized);
         Opened += (_, _) => TitleBarSnapHook.Install(this, MaximizeButton, ToggleMaximized);
 
         // The system keeps a few pixels of resize frame between the client area and the window's outer edge, and

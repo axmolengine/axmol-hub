@@ -34,6 +34,8 @@ namespace AxmolHub;
 internal static partial class TitleBarSnapHook
 {
     private const int WmCancelMode = 0x001F;
+    private const int WmNcDestroy = 0x0082;
+    private const int WmNcCalcSize = 0x0083;
     private const int WmNcHitTest = 0x0084;
     private const int WmNcMouseMove = 0x00A0;
     private const int WmNcLButtonDown = 0x00A1;
@@ -41,10 +43,27 @@ internal static partial class TitleBarSnapHook
     private const int WmNcMouseLeave = 0x02A2;
     private const int HtMaxButton = 9;
     private const int GwlWndProc = -4;
+    private const int RectTopOffset = sizeof(int);
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpFrameChanged = 0x0020;
+    private const uint SwpNoCopyBits = 0x0100;
+    private const uint RdwInvalidate = 0x0001;
+    private const uint RdwAllChildren = 0x0080;
+    private const uint RdwUpdateNow = 0x0100;
+    private const uint RdwFrame = 0x0400;
     private const int SmCxSizeFrame = 32;
     private const int SmCxPaddedBorder = 92;
     private const int SmCySizeFrame = 33;
     private const int SmCyPaddedBorder = 93;
+
+    // On Windows 10 (< 22000), Avalonia 12.2.1's WM_NCCALCSIZE leaves a 1 physical pixel top non-client strip
+    // for WindowDecorations.BorderOnly (WS_BORDER without WS_CAPTION), which DWM paints solid white above the
+    // extended dark title bar (the outer 1px translucent hairline frame already sits outside that row).
+    internal static bool NeedsTopBorderFix =>
+        OperatingSystem.IsWindows() && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
 
     /// <summary>The thickness of the window's own resize frame, in physical pixels — the strip the system keeps
     /// between the client area and the window's outer edge. A caption button centred on that edge has to reach it
@@ -150,13 +169,28 @@ internal static partial class TitleBarSnapHook
     /// client click calls, so the glyph and the tooltip follow either way through one path.
     /// </summary>
     internal static void Install(Window window, Button maximizeButton, Action toggleMaximize)
+        => InstalledForCheck = InstallCore(window, maximizeButton, toggleMaximize);
+
+    /// <summary>Installs only the Windows 10 top-border <c>WM_NCCALCSIZE</c> fix for windows without a maximize
+    /// plate (internal dialogs framed by <see cref="HubDialogChrome"/>). No-op outside Windows 10.</summary>
+    internal static void InstallTopBorderFix(Window window)
     {
-        if (!OperatingSystem.IsWindows()) return;
+        if (!NeedsTopBorderFix) return;
+        InstallCore(window, maximizeButton: null, toggleMaximize: null);
+    }
+
+    private static bool InstallCore(Window window, Button? maximizeButton, Action? toggleMaximize)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
 
         try
         {
-            if (window.TryGetPlatformHandle()?.Handle is not { } hwnd || hwnd == IntPtr.Zero) return;
-            if (Bridges.ContainsKey(hwnd)) return;
+            if (window.TryGetPlatformHandle()?.Handle is not { } hwnd || hwnd == IntPtr.Zero) return false;
+            if (Bridges.ContainsKey(hwnd))
+            {
+                if (NeedsTopBorderFix && IsWindowVisible(hwnd)) RefreshWindowFrame(hwnd);
+                return true;
+            }
 
             var bridge = new WindowBridge(window, maximizeButton, toggleMaximize);
             var previous = SetWindowLongPtr(hwnd, GwlWndProc, bridge.Proc);
@@ -164,25 +198,26 @@ internal static partial class TitleBarSnapHook
             {
                 // Nothing was subclassed, so the delegate must not be kept alive either.
                 GC.KeepAlive(bridge);
-                return;
+                return false;
             }
 
             bridge.Previous = previous;
             Bridges[hwnd] = bridge;
-            InstalledForCheck = true;
+            if (NeedsTopBorderFix) RefreshWindowFrame(hwnd);
+            return true;
         }
         catch (Exception ex)
         {
-            InstalledForCheck = false;
-            System.Diagnostics.Trace.TraceWarning($"Could not install the Snap Layouts hit test: {ex}");
+            System.Diagnostics.Trace.TraceWarning($"Could not install the window non-client hook: {ex}");
+            return false;
         }
     }
 
     private sealed class WindowBridge
     {
         private readonly Window _window;
-        private readonly Button _maximize;
-        private readonly Action _toggleMaximize;
+        private readonly Button? _maximize;
+        private readonly Action? _toggleMaximize;
         private readonly WndProc _proc;
         private bool _hovered;
 
@@ -192,7 +227,7 @@ internal static partial class TitleBarSnapHook
 
         internal IntPtr Previous;
 
-        internal WindowBridge(Window window, Button maximizeButton, Action toggleMaximize)
+        internal WindowBridge(Window window, Button? maximizeButton, Action? toggleMaximize)
         {
             _window = window;
             _maximize = maximizeButton;
@@ -211,55 +246,77 @@ internal static partial class TitleBarSnapHook
                 return IntPtr.Zero;
             }
 
-            try
+            if (msg == WmNcDestroy)
             {
-                // Only these four carry a screen point in lParam. Asking the others would convert a size or a
-                // command into a coordinate and answer a question nobody asked.
-                var overPlate = (msg == WmNcHitTest || msg == WmNcMouseMove
-                                 || msg == WmNcLButtonDown || msg == WmNcLButtonUp)
-                                && _maximize.Bounds.Width > 0
-                                && IsOverMaximizeButton(lParam);
-
-                switch (Classify(msg, overPlate, _pressed))
-                {
-                    case NcAction.HitTest:
-                        return (IntPtr)HtMaxButton;
-
-                    // The action is run here, inside the window procedure, the way a real caption button does it:
-                    // posting it instead would land the toggle a frame after the click and add a state to race.
-                    case NcAction.Toggle:
-                        SetPressed(false);
-                        _toggleMaximize();
-                        return IntPtr.Zero;
-
-                    case NcAction.Press:
-                        SetPressed(true);
-                        return IntPtr.Zero;
-
-                    case NcAction.Release:
-                        SetPressed(false);
-                        SetMaximizeHover(false);
-                        return IntPtr.Zero;
-
-                    case NcAction.CancelPress:
-                        SetPressed(false);
-                        SetMaximizeHover(false);
-                        break;
-
-                    case NcAction.HoverOn:
-                        SetMaximizeHover(true);
-                        break;
-
-                    case NcAction.HoverOff:
-                        SetMaximizeHover(false);
-                        break;
-                }
+                var destroyResult = CallWindowProc(Previous, hwnd, msg, wParam, lParam);
+                Bridges.Remove(hwnd);
+                return destroyResult;
             }
-            catch (Exception ex)
+
+            if (NeedsTopBorderFix && msg == WmNcCalcSize && wParam != IntPtr.Zero && lParam != IntPtr.Zero
+                && _window.ExtendClientAreaToDecorationsHint && !IsZoomed(hwnd) && !IsIconic(hwnd))
             {
-                // A message hook that throws takes the whole window with it, and this one runs on every mouse
-                // move. A failed hit test must cost at most the flyout.
-                System.Diagnostics.Trace.TraceWarning($"Snap Layouts hit test failed: {ex.Message}");
+                var originalTop = Marshal.ReadInt32(lParam, RectTopOffset);
+                var calcResult = CallWindowProc(Previous, hwnd, msg, wParam, lParam);
+                if (calcResult == IntPtr.Zero)
+                {
+                    Marshal.WriteInt32(lParam, RectTopOffset, originalTop);
+                }
+                return calcResult;
+            }
+
+            if (_maximize is not null && _toggleMaximize is not null)
+            {
+                try
+                {
+                    // Only these four carry a screen point in lParam. Asking the others would convert a size or a
+                    // command into a coordinate and answer a question nobody asked.
+                    var overPlate = (msg == WmNcHitTest || msg == WmNcMouseMove
+                                     || msg == WmNcLButtonDown || msg == WmNcLButtonUp)
+                                    && _maximize.Bounds.Width > 0
+                                    && IsOverMaximizeButton(lParam);
+
+                    switch (Classify(msg, overPlate, _pressed))
+                    {
+                        case NcAction.HitTest:
+                            return (IntPtr)HtMaxButton;
+
+                        // The action is run here, inside the window procedure, the way a real caption button does it:
+                        // posting it instead would land the toggle a frame after the click and add a state to race.
+                        case NcAction.Toggle:
+                            SetPressed(false);
+                            _toggleMaximize();
+                            return IntPtr.Zero;
+
+                        case NcAction.Press:
+                            SetPressed(true);
+                            return IntPtr.Zero;
+
+                        case NcAction.Release:
+                            SetPressed(false);
+                            SetMaximizeHover(false);
+                            return IntPtr.Zero;
+
+                        case NcAction.CancelPress:
+                            SetPressed(false);
+                            SetMaximizeHover(false);
+                            break;
+
+                        case NcAction.HoverOn:
+                            SetMaximizeHover(true);
+                            break;
+
+                        case NcAction.HoverOff:
+                            SetMaximizeHover(false);
+                            break;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // A message hook that throws takes the whole window with it, and this one runs on every mouse
+                    // move. A failed hit test must cost at most the flyout.
+                    System.Diagnostics.Trace.TraceWarning($"Snap Layouts hit test failed: {ex.Message}");
+                }
             }
 
             return CallWindowProc(Previous, hwnd, msg, wParam, lParam);
@@ -269,7 +326,7 @@ internal static partial class TitleBarSnapHook
         /// other two plates get from <c>:pointerover</c>, so all three read as one set.</summary>
         private void SetMaximizeHover(bool hovered)
         {
-            if (hovered == _hovered) return;
+            if (hovered == _hovered || _maximize is null) return;
             _hovered = hovered;
             _maximize.Classes.Set("nchover", hovered);
         }
@@ -279,7 +336,7 @@ internal static partial class TitleBarSnapHook
         /// while it works on the two beside it.</summary>
         private void SetPressed(bool pressed)
         {
-            if (pressed == _pressed) return;
+            if (pressed == _pressed || _maximize is null) return;
             _pressed = pressed;
             _maximize.Classes.Set("ncpressed", pressed);
         }
@@ -289,6 +346,7 @@ internal static partial class TitleBarSnapHook
         /// DPI cancels out and no scale factor has to be assumed.</summary>
         private bool IsOverMaximizeButton(IntPtr lParam)
         {
+            if (_maximize is null) return false;
             var position = UnpackPoint(lParam);
             var local = _window.PointToClient(position);
             var origin = _maximize.TranslatePoint(new Point(0, 0), _window);
@@ -313,8 +371,59 @@ internal static partial class TitleBarSnapHook
     [DllImport("user32.dll", EntryPoint = "CallWindowProcW", ExactSpelling = true)]
     private static extern IntPtr CallWindowProc(IntPtr previous, IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+    private static void RefreshWindowFrame(IntPtr hwnd)
+    {
+        if (GetWindowRect(hwnd, out var rect))
+        {
+            SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, 0, 0,
+                SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged | SwpNoCopyBits);
+        }
+        else
+        {
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged | SwpNoCopyBits);
+        }
+        if (IsWindowVisible(hwnd))
+        {
+            RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RdwInvalidate | RdwAllChildren | RdwUpdateNow | RdwFrame);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsZoomed(IntPtr hwnd);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hwnd);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RedrawWindow(IntPtr hwnd, IntPtr updateRect, IntPtr updateRegion, uint flags);
     /// <summary>A screen point packed into an <c>lParam</c> the way the non-client messages carry it: x in the low
     /// word, y in the high word, both signed 16-bit. Shared with the check on purpose, so a probe cannot disagree
     /// with <see cref = "WindowBridge.IsOverMaximizeButton"/> about what a coordinate means.</summary>

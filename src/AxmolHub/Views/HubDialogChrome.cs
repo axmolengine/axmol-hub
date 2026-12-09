@@ -139,7 +139,13 @@ internal sealed class HubDialogChrome
         // window has been shown — the shell's bar installs its own inset on Opened for the same reason — so the
         // inset is applied now and again then.
         ApplyCaptionInset();
-        window.Opened += (_, _) => ApplyCaptionInset();
+        // Attach before Show() on Windows 10 so the initial WM_NCCALCSIZE already drops the 1px white top strip.
+        TitleBarSnapHook.InstallTopBorderFix(window);
+        window.Opened += (_, _) =>
+        {
+            ApplyCaptionInset();
+            TitleBarSnapHook.InstallTopBorderFix(window);
+        };
     }
 
     /// <summary>The header, for the caller to put in row 0 of its <c>RowDefinitions="Auto,*"</c> grid — the row
