@@ -753,7 +753,7 @@ public sealed partial class HubWorkspace : IDisposable
             EngineInstallIdentity(version),
             "TaskEnginePackage",
             version,
-            "Install official engine",
+            "Install Axmol",
             async (item, token) =>
             {
                 // A website link names a version from the current online catalog. Wait for any

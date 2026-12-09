@@ -27,7 +27,7 @@ public sealed class DownloadManager(HttpClient client, Action<string> log)
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, deadline.Token);
             try
             {
-                log($"Download attempt {attempt}: {uri}");
+                log($"Download #{attempt}: {uri}");
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
                 var offset = File.Exists(partial) ? new FileInfo(partial).Length : 0;
                 if (offset > 0)
