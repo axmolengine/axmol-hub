@@ -262,7 +262,7 @@ internal sealed class ShellLayoutChecks
         // machine usually just one state is reachable.
         foreach (var (state, executable, version) in new (HostShellState State, string? Path, string? Version)[]
                  {
-                     (HostShellState.Ready, "/usr/local/bin/pwsh", "7.6.6"),
+                     (HostShellState.Ready, "/usr/local/bin/pwsh", HostPowerShellInstaller.FallbackVersion),
                      (HostShellState.TooOld, "/usr/local/bin/pwsh", "7.3.9"),
                      (HostShellState.Missing, null, null),
                      (HostShellState.Unknown, "/usr/local/bin/pwsh", null),

@@ -42,8 +42,8 @@ internal static class HostShellChecks
         Check(hostShell.Installable == (hostShell.State != HostShellState.Ready), "Installable is exactly the opposite of Ready, so Unknown still offers a re-check");
         if (CommandShells.Resolve("pwsh")is not null)
             Check(hostShell.State is not HostShellState.Missing, "Probe cannot report Missing while pwsh is on PATH: Hub keeps one answer to 'is pwsh there'");
-        Check(HostPowerShell.Evaluate(HostPowerShell.MinimumVersion) == HostShellState.Ready && HostPowerShell.Evaluate("7.6.6") == HostShellState.Ready && HostPowerShell.Evaluate("7.3.9") == HostShellState.TooOld && HostPowerShell.Evaluate(null) == HostShellState.Unknown, $"The version floor is {HostPowerShell.MinimumVersion}, taken from pwshi.sh's pwsh_min_ver so Hub and the engine agree");
-        Check(HostPowerShell.Normalize("7.6.6.500") == "7.6.6" && HostPowerShell.Normalize("7.4.0") == "7.4.0", "The fourth FileVersion segment (7.6.6 measures 7.6.6.500) is trimmed so the UI matches `pwsh --version`");
+        Check(HostPowerShell.Evaluate(HostPowerShell.MinimumVersion) == HostShellState.Ready && HostPowerShell.Evaluate(version) == HostShellState.Ready && HostPowerShell.Evaluate("7.3.9") == HostShellState.TooOld && HostPowerShell.Evaluate(null) == HostShellState.Unknown, $"The version floor is {HostPowerShell.MinimumVersion}, taken from pwshi.sh's pwsh_min_ver so Hub and the engine agree");
+        Check(HostPowerShell.Normalize($"{version}.500") == version && HostPowerShell.Normalize("7.4.0") == "7.4.0", "The fourth FileVersion segment is trimmed so the UI matches `pwsh --version`");
         // ProbeVersionAsync is the only host-shell path that may start a process, so both of its promises need a
         // witness: it must not re-spawn when a version is already known, and an "found, no version" status must
         // come back decided — from the version resource on Windows, from `pwsh --version` (~190 ms measured)
@@ -53,7 +53,7 @@ internal static class HostShellChecks
         });
         if (hostShell.Executable is { } shellPath)
         {
-            var carried = new HostShellStatus(HostShellState.Ready, shellPath, "7.6.6");
+            var carried = new HostShellStatus(HostShellState.Ready, shellPath, version);
             var shortStart = System.Diagnostics.Stopwatch.GetTimestamp();
             Check(await HostPowerShell.ProbeVersionAsync(shellRunner, carried) == carried && System.Diagnostics.Stopwatch.GetElapsedTime(shortStart) < TimeSpan.FromMilliseconds(80), "A status that already carries a version is returned untouched — no second process per re-check");
             var resolvedVersion = await HostPowerShell.ProbeVersionAsync(shellRunner, new HostShellStatus(HostShellState.Unknown, shellPath));

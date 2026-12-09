@@ -101,11 +101,10 @@ public static class HostPowerShell
     /// Re-check, around an install, and once in the background at startup — never from <c>Refresh()</c>.
     ///
     /// <b>Why a process is unavoidable here</b>: off Windows there is no file to read a version out of — pwsh is
-    /// an ELF binary or a wrapper script, and the path only reveals the version line (<c>/7/</c>), not the
-    /// patch level that decides 7.3 against the 7.4 floor. <c>-V</c>, <c>-v</c> and <c>-Version</c> are the same
-    /// parameter matched by prefix (all four print <c>PowerShell 7.6.6</c>, measured), so the spelling buys
-    /// nothing; the cost is the ~190 ms start-up, measured. <c>--version</c> is what the engine's own
-    /// <c>pwshi.sh</c> asks for, so Hub asks the same way.
+    /// an ELF binary or a wrapper script, and the path does not reveal the full version needed to check
+    /// <see cref="MinimumVersion"/>. <c>-V</c>, <c>-v</c> and <c>-Version</c> report the same version as
+    /// <c>--version</c>; the cost is the measured ~190 ms start-up. Hub uses <c>--version</c> to match
+    /// the engine's <c>pwshi.sh</c>.
     /// </summary>
     public static async Task<HostShellStatus> ProbeVersionAsync(ProcessRunner runner, HostShellStatus current, CancellationToken cancellation = default)
     {
@@ -206,8 +205,7 @@ public static class HostPowerShell
         }
     }
 
-    /// <summary>Collapses <c>7.6.6.500</c> (measured: that really is pwsh 7.6.6's FileVersion) to <c>7.6.6</c>:
-    /// the fourth segment is a build number with no meaning for a user, and this line has to agree with what
+    /// <summary>Trims the build number from a four-part Windows file version so it matches what
     /// <c>pwsh --version</c> prints.</summary>
     public static string? Normalize(string? version)
     {

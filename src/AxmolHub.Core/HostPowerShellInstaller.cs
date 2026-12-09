@@ -89,7 +89,7 @@ public sealed class HostPowerShellInstaller(HttpClient http, ProcessRunner runne
     public const string WingetId = "Microsoft.PowerShell";
 
     /// <summary>Pinned Windows MSI fallback when <c>releases/latest</c> cannot be reached.</summary>
-    public const string FallbackVersion = "7.6.6";
+    public const string FallbackVersion = "7.6.11";
 
     /// <summary>The official engine PowerShell bootstrap, shared by both Unix hosts.</summary>
     public const string BootstrapUrl = "https://raw.githubusercontent.com/axmolengine/axmol/dev/1k/pwshi.sh";
