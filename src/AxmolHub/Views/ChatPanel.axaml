@@ -1084,19 +1084,9 @@
     <Style Selector="Border.speed-cost-pill.ultrafast">
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.DangerBorder}" />
     </Style>
-    <!-- The caret every composer chip carries, so they read as one affordance: "this opens a menu".
-         Declared after the permission chip's own Path rules on purpose — the caret keeps its muted colour
-         even when the tier it sits beside uses warning orange. -->
+    <!-- Keep the shared caret muted even when the permission tier's own icon uses warning orange. -->
     <Style Selector="Path.chip-caret">
-      <Setter Property="Width" Value="10" />
-      <Setter Property="Height" Value="5" />
-      <Setter Property="Stretch" Value="Uniform" />
-      <Setter Property="Fill" Value="Transparent" />
       <Setter Property="Stroke" Value="{DynamicResource Hub.TextTertiary}" />
-      <Setter Property="StrokeThickness" Value="1.6" />
-      <Setter Property="StrokeLineCap" Value="Round" />
-      <Setter Property="StrokeJoin" Value="Round" />
-      <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <!-- The workspace picker sits under the composer instead of in its row: the directory is the sandbox the
          session is born into, not a setting to fiddle with between requests, and it goes away once the chat
@@ -1812,7 +1802,7 @@
                         Fill="Transparent" StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round"
                         VerticalAlignment="Center" />
                   <TextBlock x:Name="PermissionChipLabel" VerticalAlignment="Center" />
-                  <Path Classes="chip-caret" Data="{StaticResource Hub.Icon.Caret}" />
+                  <Path Classes="dropdown-caret chip-caret" />
                 </StackPanel>
               </Button>
               <!-- The plan marker: it names the mode of the session on screen, and only plan wears one — an
@@ -1852,7 +1842,7 @@
                           VerticalAlignment="Center" />
                     <TextBlock x:Name="SelectedSpeedLabel" FontSize="12" VerticalAlignment="Center" />
                   </StackPanel>
-                  <Path Classes="chip-caret" Data="{StaticResource Hub.Icon.Caret}" />
+                  <Path Classes="dropdown-caret chip-caret" />
                 </StackPanel>
               </Button>
               <Button x:Name="SendButton" Classes="send" VerticalAlignment="Center" />
@@ -1872,7 +1862,7 @@
                   VerticalAlignment="Center" />
             <TextBlock x:Name="WorkspaceChipLabel" VerticalAlignment="Center" MaxWidth="120"
                        TextTrimming="CharacterEllipsis" />
-            <Path x:Name="WorkspaceChipCaret" Classes="chip-caret" Data="{StaticResource Hub.Icon.Caret}" />
+            <Path x:Name="WorkspaceChipCaret" Classes="dropdown-caret chip-caret" />
           </StackPanel>
         </Button>
         <TextBlock x:Name="RequestSpeedLabel" Classes="composer-metric" Grid.Column="2"

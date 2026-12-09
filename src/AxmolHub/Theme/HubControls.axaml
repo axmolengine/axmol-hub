@@ -294,15 +294,7 @@
                             HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
                             VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
                             IsHitTestVisible="False" />
-            <Path Name="DropDownGlyph"
-                  Grid.Column="1"
-                  Width="11" Height="11"
-                  Margin="0,0,11,0"
-                  HorizontalAlignment="Right" VerticalAlignment="Center"
-                  Stretch="Uniform"
-                  IsHitTestVisible="False"
-                  Fill="{DynamicResource Hub.TextSecondary}"
-                  Data="{StaticResource Hub.Icon.Chevron}" />
+            <Path Name="DropDownGlyph" Grid.Column="1" Classes="dropdown-caret" />
             <Popup Name="PART_Popup"
                    IsOpen="{TemplateBinding IsDropDownOpen, Mode=TwoWay}"
                    PlacementTarget="Frame"

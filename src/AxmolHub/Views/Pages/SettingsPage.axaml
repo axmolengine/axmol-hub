@@ -605,10 +605,7 @@
                     VerticalAlignment="Center" IsVisible="False" />
               <TextBlock x:Name="ArchivedScopeLabel" Grid.Column="1"
                          TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-              <Path Grid.Column="2" Data="{StaticResource Hub.Icon.Caret}" Width="10" Height="10"
-                    Stretch="Uniform" Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
-                    StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
-                    VerticalAlignment="Center" />
+              <Path Grid.Column="2" Classes="dropdown-caret" />
             </Grid>
           </Button>
         </Grid>

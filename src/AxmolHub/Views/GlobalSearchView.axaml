@@ -154,10 +154,7 @@
         <Button x:Name="ScopePillButton" Grid.Column="0" Classes="scope-pill" Margin="0,0,2,0">
           <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
             <TextBlock x:Name="ScopePillLabel" VerticalAlignment="Center" />
-            <Path Data="{StaticResource Hub.Icon.Caret}" Width="8" Height="4.5" Stretch="Uniform"
-                  Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
-                  StrokeThickness="1.4" StrokeLineCap="Round" StrokeJoin="Round"
-                  VerticalAlignment="Center" Margin="0,1,0,0" />
+            <Path Classes="dropdown-caret" />
           </StackPanel>
         </Button>
         <TextBox x:Name="SearchBox" Grid.Column="1"

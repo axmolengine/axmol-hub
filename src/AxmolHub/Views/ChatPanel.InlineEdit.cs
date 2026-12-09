@@ -838,8 +838,7 @@ public partial class ChatPanel
 
     private static Avalonia.Controls.Shapes.Path BuildChipCaret() => new()
     {
-        Classes = { "chip-caret" },
-        Data = ThemeGeometry("Hub.Icon.Caret"),
+        Classes = { "dropdown-caret", "chip-caret" },
     };
 
     private static Button BuildInlineCancelButton(Action onClick)

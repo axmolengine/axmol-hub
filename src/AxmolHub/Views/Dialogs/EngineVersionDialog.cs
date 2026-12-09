@@ -164,23 +164,6 @@ public sealed class EngineVersionDialog : Window
         _customSourceBar.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("Hub.BorderSubtle"));
 
         // Footer bar: download source dropdown on the left, index status + refresh on the right.
-        var caret = new Avalonia.Controls.Shapes.Path
-        {
-            // Hub.Icon.Caret's geometry is ~2:1 (11x5.4). Matching its aspect ratio prevents
-            // Stretch.Uniform from pinning the chevron to the top of a square box.
-            Width = 10,
-            Height = 5,
-            Stretch = Stretch.Uniform,
-            StrokeThickness = 1.6,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(2, 1, 0, 0),
-        };
-        if (Application.Current?.TryFindResource("Hub.Icon.Caret", null, out var caretRes) == true && caretRes is Geometry caretGeo)
-            caret.Data = caretGeo;
-        caret.Bind(Shape.StrokeProperty, new DynamicResourceExtension("Hub.TextSecondary"));
-
         var sourceButtonContent = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -189,7 +172,7 @@ public sealed class EngineVersionDialog : Window
         };
         sourceButtonContent.Children.Add(_sourceDot);
         sourceButtonContent.Children.Add(_sourceLabel);
-        sourceButtonContent.Children.Add(caret);
+        sourceButtonContent.Children.Add(new Avalonia.Controls.Shapes.Path { Classes = { "dropdown-caret" } });
 
         _sourceButton = new Button
         {
