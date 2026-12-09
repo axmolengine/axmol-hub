@@ -273,6 +273,36 @@ public partial class MainWindow : Window
         };
     }
 
+    public override void Show()
+    {
+        if (!_windowIsOpen && WindowState == WindowState.Normal) FitStartupSize();
+        base.Show();
+    }
+
+    private void FitStartupSize()
+    {
+        // Match CenterScreen's monitor selection before Avalonia measures and centers the window.
+        var screen = Screens?.ScreenFromPoint(Position) ?? Screens?.Primary;
+        if (screen is null || screen.WorkingArea.Width <= 0 || screen.WorkingArea.Height <= 0) return;
+
+        var area = screen.WorkingArea.Size.ToSize(screen.Scaling > 0 ? screen.Scaling : 1);
+        var frame = (FrameSize ?? ClientSize) - ClientSize;
+        var width = FitStartupDimension(Width, area.Width, frame.Width);
+        var height = FitStartupDimension(Height, area.Height, frame.Height);
+        // If the usual minimum is too large, leave room to shrink the fitted window further.
+        if (MinWidth >= width) MinWidth = Math.Floor(width * 0.9);
+        if (MinHeight >= height) MinHeight = Math.Floor(height * 0.9);
+        Width = width;
+        Height = height;
+    }
+
+    private static double FitStartupDimension(double preferred, double available, double frame)
+    {
+        var limit = available - Math.Max(0, frame);
+        const double edgeGap = 8; // Leave the resize border reachable on both sides when shrinking to fit.
+        return preferred <= limit ? preferred : Math.Max(1, Math.Floor(limit - 2 * edgeGap));
+    }
+
     internal void ActivateFromRequest()
     {
         ShowForActivation();
