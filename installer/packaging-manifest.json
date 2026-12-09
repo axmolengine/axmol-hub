@@ -10,9 +10,9 @@
   "packages": [
     {
       "id": "vpk",
-      "version": "1.2.161",
-      "url": "https://api.nuget.org/v3-flatcontainer/vpk/1.2.161/vpk.1.2.161.nupkg",
-      "sha256": "ac9be73846d9a7a76483f8684abd1503cd50703b992727429dcdc045589c5e08"
+      "version": "1.3.39-g8d2844f",
+      "url": "https://api.nuget.org/v3-flatcontainer/vpk/1.3.39-g8d2844f/vpk.1.3.39-g8d2844f.nupkg",
+      "sha256": "1a7e031f285768b6418cae43baf98d3bc295510c140a7dc5757bf99af9b78ecf"
     }
   ]
 }

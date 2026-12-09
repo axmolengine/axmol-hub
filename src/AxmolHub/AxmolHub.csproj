@@ -92,7 +92,7 @@
          pins and the per-RID native-asset set is untouched, which is the thing an SVG bump used to threaten. -->
     <PackageReference Include="Svg.Controls.Avalonia" Version="12.2.0" />
     <PackageReference Include="Markdig" Version="1.6.0" />
-    <PackageReference Include="Velopack" Version="1.2.161" />
+    <PackageReference Include="Velopack" Version="1.3.39-g8d2844f" />
     <PackageReference Include="Avalonia" Version="12.2.1" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <!-- Already resolved through Avalonia.FreeDesktop; also used for Linux launcher counts. -->
