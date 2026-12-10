@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using AxmolHub.Core;
 
 namespace AxmolHub;
@@ -39,6 +40,11 @@ public partial class ToolchainsPage : UserControl
     {
         _workspace = workspace;
         InitializeComponent();
+
+        EnginePicker.ItemTemplate = new FuncDataTemplate<EngineEntry>((engine, _) => new TextBlock
+        {
+            Text = engine is null ? null : HubStrings.EngineName(engine),
+        });
 
         _workspace.Changed += Reload;
         _workspace.ComponentsChanged += ReloadTools;
@@ -135,7 +141,7 @@ public partial class ToolchainsPage : UserControl
         var hint = HubStrings.Get("EngineSetupHint");
         if (OperatingSystem.IsLinux()) hint += "\n\n" + HubStrings.Get("EngineSetupConfirmLinux");
         if (OperatingSystem.IsWindows()) hint += "\n\n" + HubStrings.Get("EngineSetupConfirmWindows");
-        var prompt = engine is null ? hint : engine + "\n\n" + hint;
+        var prompt = engine is null ? hint : HubStrings.EngineName(engine) + "\n\n" + hint;
         var android = new CheckBox { Content = HubStrings.Get("EngineSetupInstallAndroid"), IsChecked = false };
         var wasm = new CheckBox { Content = HubStrings.Get("EngineSetupInstallWasm"), IsChecked = false };
         var options = new StackPanel { Spacing = 4, Children = { android, wasm } };

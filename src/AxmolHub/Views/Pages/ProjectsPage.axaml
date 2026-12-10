@@ -121,7 +121,7 @@
                       <TextBlock Text="{Binding Project.Version}" FontWeight="SemiBold" IsVisible="{Binding HasEngineVersion}" TextWrapping="NoWrap" />
                       <TextBlock Text="-" Classes="muted" IsVisible="{Binding !HasEngineVersion}" TextWrapping="NoWrap" />
                       <TextBlock Text="{Binding EngineChannel}" Classes="muted" IsVisible="{Binding HasEngineChannel}"
-                                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Project.Channel}" />
+                                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding EngineChannel}" />
                     </StackPanel>
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>

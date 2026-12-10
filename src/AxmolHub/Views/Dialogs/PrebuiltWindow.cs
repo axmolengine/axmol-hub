@@ -23,7 +23,7 @@ public sealed class PrebuiltWindow : Window
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(new TextBlock
         {
-            Text = project.Name + "\n" + engine + " · " + target.Name + " · " + project.Configuration,
+            Text = project.Name + "\n" + HubStrings.EngineName(engine) + " · " + target.Name + " · " + project.Configuration,
             Classes = { "muted" },
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 6, 0, 0),

@@ -50,8 +50,8 @@ public sealed record ProjectListItem(ProjectEntry Project, bool IsPreviewRunning
     public string Target => BuildTargets.Get(Project.Platform).Name;
     public string ProjectTypeLabel => HubStrings.Get(Project.ProjectType);
     public string ProjectTypeAndStatus => ProjectTypeLabel + " · " + ConfigurationAndStatus;
-    public string Engine => HasEngineVersion ? Project.Version + (Project.Channel == "local" ? "" : " · " + Project.Channel) : "";
-    public string EngineChannel => Project.Channel;
+    public string Engine => HasEngineVersion ? Project.Version + (HasEngineChannel ? " · " + EngineChannel : "") : "";
+    public string EngineChannel => HubStrings.EngineChannel(Project.Channel);
     public bool HasEngineVersion => !Project.IsPlainCmake && !string.IsNullOrWhiteSpace(Project.Version);
     public bool HasEngineChannel => HasEngineVersion && !string.IsNullOrWhiteSpace(Project.Channel) && Project.Channel != "local";
     public string ConfigurationAndStatus => Project.Configuration + " · " + HubStrings.Get(Project.BuildStatus);
@@ -341,9 +341,9 @@ public partial class ProjectsPage : UserControl
         var engineChoices = new List<ProjectFilterChoice> { new(HubStrings.Get("AllEngines"), "") };
         engineChoices.AddRange(_workspace.State.Projects
             .Where(p => !p.IsPlainCmake && !string.IsNullOrWhiteSpace(p.Version))
-            .Select(p => p.Version + "|" + p.Channel).Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-            .Select(x => new ProjectFilterChoice(x.Replace('|', ' '), x)));
+            .Select(p => new ProjectFilterChoice(p.Version + " " + HubStrings.EngineChannel(p.Channel), p.Version + "|" + p.Channel))
+            .DistinctBy(choice => choice.Value, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(choice => choice.Value, StringComparer.OrdinalIgnoreCase));
         if (_workspace.State.Projects.Any(p => p.IsPlainCmake))
             engineChoices.Add(new ProjectFilterChoice(HubStrings.Get(ProjectService.PlainCmakeType), ProjectService.PlainCmakeType));
         EngineFilter.ItemsSource = engineChoices.ToArray();

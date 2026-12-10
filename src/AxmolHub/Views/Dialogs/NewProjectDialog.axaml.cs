@@ -22,7 +22,7 @@ public partial class NewProjectDialog : Window
         ProjectLocationBox.Text = string.IsNullOrWhiteSpace(draftLocation) ? workspace.ProjectDirectory : draftLocation;
         ProjectEnginePicker.ItemsSource = workspace.State.Engines
             .OrderBy(engine => engine.Version, StringComparer.OrdinalIgnoreCase)
-            .Select(engine => new ProjectEngineChoice(engine, engine.Version + " · " + engine.Channel)).ToArray();
+            .Select(engine => new ProjectEngineChoice(engine, engine.Version + " · " + HubStrings.EngineChannel(engine.Channel))).ToArray();
         ProjectEnginePicker.SelectedItem = ProjectEnginePicker.Items.Cast<ProjectEngineChoice>()
             .FirstOrDefault(e => e.Engine.Path == workspace.State.DefaultEnginePath)
             ?? ProjectEnginePicker.Items.Cast<ProjectEngineChoice>().FirstOrDefault();

@@ -31,6 +31,16 @@ public static class HubStrings
 
     public static string Get(string key) => HubTexts.Get(key, Language);
 
+    internal static string EngineChannel(string channel) => channel.ToLowerInvariant() switch
+    {
+        EngineReleases.LtsChannel => Get("EngineBadgeLts"),
+        EngineReleases.PreviewChannel => Get("EngineBadgePreview"),
+        "local" => Get("EngineChannelLocal"),
+        _ => channel,
+    };
+
+    internal static string EngineName(EngineEntry engine) => $"Axmol {engine.Version} ({EngineChannel(engine.Channel)})";
+
     public static string EditorName(EditorBinding binding)
         => binding.Preset.Id == CodeEditors.BuiltInId ? Get("BuiltInEditor") : binding.Preset.DisplayName;
 

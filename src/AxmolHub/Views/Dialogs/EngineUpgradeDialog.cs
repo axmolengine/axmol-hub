@@ -18,7 +18,7 @@ public sealed class EngineUpgradeDialog : Window
 
     private sealed record Row(EngineEntry Engine, bool IsCrossMajor)
     {
-        public override string ToString() => Engine.Version + " · " + Engine.Channel;
+        public override string ToString() => Engine.Version + " · " + HubStrings.EngineChannel(Engine.Channel);
     }
 
     private EngineUpgradeDialog(ProjectEntry project, IReadOnlyList<EngineEntry> candidates)
@@ -34,7 +34,7 @@ public sealed class EngineUpgradeDialog : Window
         var body = new StackPanel();
         body.Children.Add(new TextBlock
         {
-            Text = string.Format(HubStrings.Get("UpgradeEngineCurrent"), project.Version + " · " + project.Channel),
+            Text = string.Format(HubStrings.Get("UpgradeEngineCurrent"), project.Version + " · " + HubStrings.EngineChannel(project.Channel)),
             TextWrapping = TextWrapping.Wrap,
         });
         body.Children.Add(new TextBlock
@@ -73,7 +73,7 @@ public sealed class EngineUpgradeDialog : Window
         }
 
         _apply.IsEnabled = true;
-        _detail.Text = string.Format(HubStrings.Get("UpgradeEngineTarget"), row.Engine.Version + " · " + row.Engine.Channel);
+        _detail.Text = string.Format(HubStrings.Get("UpgradeEngineTarget"), row);
         _warning.IsVisible = row.IsCrossMajor;
         _warning.Text = row.IsCrossMajor ? HubStrings.Get("UpgradeEngineCrossMajor") : "";
     }
