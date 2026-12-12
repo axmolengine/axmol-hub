@@ -137,6 +137,47 @@
     <Setter Property="Stroke" Value="{DynamicResource Hub.WindowButtonCloseForeground}" />
   </Style>
 
+  <!-- Internal dialogs keep the 46x32 top-right hit area flush to the window edge while centering a 24x24
+       rounded hover/pressed surface around the 12x12 glyph so both share one layout center and never clip.
+       MainWindow's close button omits .dialog-close and keeps its red full-plate hover. -->
+  <Style Selector="Button.window-control.close.dialog-close">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.window-control.close.dialog-close:pointerover">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.window-control.close.dialog-close:pressed">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.window-control.close.dialog-close:pointerover /template/ Border#Frame">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Button.window-control.close.dialog-close:pressed /template/ Border#Frame">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Button.window-control.close.dialog-close Border.dialog-close-surface">
+    <Setter Property="Width" Value="24" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.window-control.close.dialog-close:pointerover Border.dialog-close-surface">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+  </Style>
+  <Style Selector="Button.window-control.close.dialog-close:pressed Border.dialog-close-surface">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfacePressed}" />
+  </Style>
+  <Style Selector="Button.window-control.close.dialog-close Path.glyph">
+    <Setter Property="Stroke" Value="{DynamicResource Hub.TextSecondary}" />
+  </Style>
+  <Style Selector="Button.window-control.close.dialog-close:pointerover Path.glyph">
+    <Setter Property="Stroke" Value="{DynamicResource Hub.TextPrimary}" />
+  </Style>
+  <Style Selector="Button.window-control.close.dialog-close:pressed Path.glyph">
+    <Setter Property="Stroke" Value="{DynamicResource Hub.TextPrimary}" />
+  </Style>
+
   <!-- The 32px header an internal dialog draws for itself. Same plate colour as the shell's bar, plus the
        hairline the shell's bar does not need: the shell's bar sits above the page that belongs to it, while a
        dialog's body is a separate surface and the two would run into each other. -->

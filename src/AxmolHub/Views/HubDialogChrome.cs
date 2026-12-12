@@ -89,22 +89,39 @@ internal sealed class HubDialogChrome
         };
         title.Bind(TextBlock.TextProperty, window.GetObservable(Window.TitleProperty));
 
+        // The × is authored 1:1 in the 12×12 box it is drawn in, with Stretch="None" — the same reason the
+        // shell's three caption glyphs are: scaling a 1-DIP stroke by the fit factor is what made the
+        // minimise bar render as a dot, and the 0-24 grid icon of the same name is drawn scaled.
+        // Keeping the glyph inside the centered 24×24 visual surface guarantees both share one layout center
+        // inside the 46×32 outer hit target.
+        var closeGlyph = new Avalonia.Controls.Shapes.Path
+        {
+            Classes = { "glyph" },
+            Data = Geometry.Parse("M2 2L10 10 M10 2L2 10"),
+            Width = 12,
+            Height = 12,
+            Stretch = Stretch.None,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+        };
+
+        var closeSurface = new Border
+        {
+            Name = "DialogCloseSurface",
+            Classes = { "dialog-close-surface" },
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            Child = closeGlyph,
+        };
+
         _closeButton = new Button
         {
             Name = "DialogCloseButton",
-            Classes = { "window-control", "close" },
+            Classes = { "window-control", "close", "dialog-close" },
             VerticalAlignment = VerticalAlignment.Top,
-            // The × is authored 1:1 in the 12×12 box it is drawn in, with Stretch="None" — the same reason the
-            // shell's three caption glyphs are: scaling a 1-DIP stroke by the fit factor is what made the
-            // minimise bar render as a dot, and the 0-24 grid icon of the same name is drawn scaled.
-            Content = new Avalonia.Controls.Shapes.Path
-            {
-                Classes = { "glyph" },
-                Data = Geometry.Parse("M2 2L10 10 M10 2L2 10"),
-                Width = 12,
-                Height = 12,
-                Stretch = Stretch.None,
-            },
+            Content = closeSurface,
         };
         _closeButton.Bind(ToolTip.TipProperty, new DynamicResourceExtension(closeTipResourceKey));
         _closeButton.Click += (_, _) => close();
@@ -133,19 +150,9 @@ internal sealed class HubDialogChrome
         _dragArea.PointerMoved += OnDragMoved;
         _dragArea.PointerReleased += OnDragReleased;
 
-        // The system keeps a few pixels of frame between the client area and the window's outer edge, and the
-        // plate has to reach it or its hover highlight stops short of the corner. A non-resizable dialog has
-        // no such frame, so this is zero there and nothing moves. RenderScaling is only reliable once the
-        // window has been shown — the shell's bar installs its own inset on Opened for the same reason — so the
-        // inset is applied now and again then.
-        ApplyCaptionInset();
         // Attach before Show() on Windows 10 so the initial WM_NCCALCSIZE already drops the 1px white top strip.
         TitleBarSnapHook.InstallTopBorderFix(window);
-        window.Opened += (_, _) =>
-        {
-            ApplyCaptionInset();
-            TitleBarSnapHook.InstallTopBorderFix(window);
-        };
+        window.Opened += (_, _) => TitleBarSnapHook.InstallTopBorderFix(window);
     }
 
     /// <summary>The header, for the caller to put in row 0 of its <c>RowDefinitions="Auto,*"</c> grid — the row
@@ -269,25 +276,6 @@ internal sealed class HubDialogChrome
             LinuxWindowSurface.AttachResizeGrip(_window, grip, edge);
             grips.Children.Add(grip);
         }
-    }
-
-    /// <summary>Pushes the plate out over the window's own frame (see the constructor).
-    ///
-    /// <para>The margin is always written, including where the frame is zero. The base <c>Button</c> theme
-    /// carries a right gutter of 8 so a row of buttons does not touch, and a dialog holds exactly one plate —
-    /// for it that gutter is pure error, eight pixels short of the corner the hover highlight is supposed to
-    /// fill. Returning early on a host with no frame left the inherited value standing, which is why the plate
-    /// reached the edge on Windows (where the negative inset overwrote it) and stopped short everywhere else.
-    /// Writing zero here is also what makes the negative case below a replacement rather than an accident.</para>
-    ///
-    /// <para>Only this plate is touched: the main window's three buttons keep the gutter as their spacing, and
-    /// that bar pulls its own negative inset on the whole panel instead.</para>
-    /// </summary>
-    private void ApplyCaptionInset()
-    {
-        var scaling = _window.RenderScaling <= 0 ? 1 : _window.RenderScaling;
-        var frame = TitleBarSnapHook.ResizeFrameWidth;
-        _closeButton.Margin = new Thickness(0, 0, frame > 0 ? -(frame / scaling) : 0, 0);
     }
 
     private void OnDragPressed(object? sender, PointerPressedEventArgs e)

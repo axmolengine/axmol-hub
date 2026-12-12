@@ -27,6 +27,7 @@
       <SolidColorBrush x:Key="Hub.SurfaceSunken" Color="#16181D" />
       <SolidColorBrush x:Key="Hub.ProviderSurface" Color="#1E2128" />
       <SolidColorBrush x:Key="Hub.SurfaceHover" Color="#2C313C" />
+      <SolidColorBrush x:Key="Hub.SurfacePressed" Color="#353B48" />
       <!-- Right-edge fade behind a workspace tab's hover close button, matching Hub.SurfaceHover. -->
       <LinearGradientBrush x:Key="Hub.WorkspaceTabFade" StartPoint="0%,0%" EndPoint="100%,0%">
         <GradientStop Offset="0" Color="#002C313C" />
@@ -213,6 +214,7 @@
       <SolidColorBrush x:Key="Hub.SurfaceSunken" Color="#FFFFFF" />
       <SolidColorBrush x:Key="Hub.ProviderSurface" Color="#EEF0F5" />
       <SolidColorBrush x:Key="Hub.SurfaceHover" Color="#E3E6EE" />
+      <SolidColorBrush x:Key="Hub.SurfacePressed" Color="#D5D9E4" />
       <!-- Light counterpart matching Hub.SurfaceHover behind a workspace tab's hover close button. -->
       <LinearGradientBrush x:Key="Hub.WorkspaceTabFade" StartPoint="0%,0%" EndPoint="100%,0%">
         <GradientStop Offset="0" Color="#00E3E6EE" />
