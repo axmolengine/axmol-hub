@@ -421,6 +421,7 @@ public partial class ChatPanel : UserControl
             InputBox.Focus();
         };
         InitializeVirtualTranscript();
+        InitializeFind();
         ScrollToBottomButton.Click += (_, _) => ScrollToEnd();
         MessageScroller.SizeChanged += (_, _) => UpdateMessageColumnWidth();
         MessageScroller.ScrollChanged += (_, change) =>
@@ -505,7 +506,7 @@ public partial class ChatPanel : UserControl
         // the same handler for the same reason. Tunnel, so this runs before the composer's own key handling gets a turn.
         AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
-            if (TryChooseQuestionOptionByKey(e)) return;
+            if (HandleFindKey(e) || TryChooseQuestionOptionByKey(e)) return;
             if (e.Key != Key.Escape) return;
             if (_activeInlineEdit is { } activeEdit && activeEdit.Row.IsKeyboardFocusWithin)
             {
@@ -3924,7 +3925,9 @@ public partial class ChatPanel : UserControl
             Classes = { "activity-detail-label" },
             Text = HubStrings.Get("ActivityDetailOutput"),
         });
-        body.Children.Add(BoundedDetailScroll(FormatToolResult(result), 200));
+        var output = BoundedDetailScroll(FormatToolResult(result), 200);
+        output.Classes.Add("tool-output");
+        body.Children.Add(output);
 
         return new Border
         {
@@ -5481,6 +5484,7 @@ public partial class ChatPanel : UserControl
         _lastLiveBuilds = live.Builds;
         _live = null;
         SyncVirtualTails();
+        RefreshLiveFind();
         _liveRepaintPending = false;
         UpdateSendState();
         UpdateScrollAffordance();
@@ -5547,6 +5551,7 @@ public partial class ChatPanel : UserControl
         }
 
         RefreshGlyphPhase(bubble);
+        RefreshLiveFind();
         ScrollToEndIfSticky();
         UpdateScrollAffordance();
     }

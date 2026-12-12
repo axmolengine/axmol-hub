@@ -24,6 +24,9 @@ public sealed class TranscriptProjectionState
     private static long _next;
     private readonly Dictionary<long, int> _indices = new();
 
+    /// <summary>Freeze the turns in exactly the order of the last projection, even during a pending edit.</summary>
+    public ChatTurn[] SnapshotTurns() => _seen.ToArray();
+
     public long KeyAt(int sourceIndex) => _keys[sourceIndex];
     public bool TryResolve(long key, out int sourceIndex) => _indices.TryGetValue(key, out sourceIndex);
 

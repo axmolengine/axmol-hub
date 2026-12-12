@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AxmolHub.Core;
 
 namespace AxmolHub;
@@ -352,6 +353,14 @@ public partial class MainWindow
 
         switch (e.Key)
         {
+            case Key.F when _currentKey == "Assistant" && !GlobalSearchOverlayHost.IsVisible
+                && !SettingsOverlayHost.IsVisible && !NewWorkspaceOverlayHost.IsVisible
+                && _chatPanel is { IsEffectivelyVisible: true } panel
+                && (e.Source as Control)?.FindAncestorOfType<AvaloniaEdit.TextEditor>(includeSelf: true) is null
+                && (panel.IsKeyboardFocusWithin || _chatSidebar?.IsKeyboardFocusWithin == true || e.Source == this):
+                panel.OpenFind();
+                e.Handled = true;
+                break;
             case Key.K:
                 if (!NewWorkspaceOverlayHost.IsVisible)
                 {

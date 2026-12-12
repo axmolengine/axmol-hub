@@ -1665,8 +1665,44 @@
   <Grid RowDefinitions="*,Auto">
 
     <!-- Message area: messages flow directly on the background, centered 820px column. -->
-    <Grid Grid.Row="0">
-      <ScrollViewer x:Name="MessageScroller"
+    <Grid Grid.Row="0" RowDefinitions="Auto,*" ClipToBounds="True">
+      <!-- Reserve space only while finding, so even the first line of a tall hit remains readable. -->
+      <Grid x:Name="ChatFindBar" IsVisible="False" Margin="6,6,18,0" ClipToBounds="True">
+        <Border HorizontalAlignment="Right" Width="516" MaxWidth="{Binding #ChatFindBar.Bounds.Width}"
+                Padding="6" CornerRadius="6" ClipToBounds="True"
+                Background="{DynamicResource Hub.Surface}" BorderBrush="{DynamicResource Hub.Border}" BorderThickness="1">
+          <Border.Styles>
+            <StyleInclude Source="avares://AxmolHub/Theme/HubCodeSearchStyles.axaml" />
+          </Border.Styles>
+          <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+            <TextBox x:Name="ChatFindBox" Classes="find-field" MinWidth="0"
+                     PlaceholderText="{DynamicResource ChatFindPlaceholder}" AutomationProperties.Name="{DynamicResource FindInConversation}" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" Margin="4,0,0,0">
+              <ToggleButton x:Name="ChatFindCase" Theme="{StaticResource HubCodeSearchToggle}" ToolTip.Tip="{DynamicResource ChatFindCase}">
+                <Path Data="{StaticResource CaseSensitiveIconPath}" Width="12" Stretch="Uniform" Fill="{Binding $parent[ToggleButton].Foreground}" />
+              </ToggleButton>
+              <ToggleButton x:Name="ChatFindWord" Theme="{StaticResource HubCodeSearchToggle}" ToolTip.Tip="{DynamicResource ChatFindWord}">
+                <Path Data="{StaticResource CompleteWordIconPath}" Width="14" Stretch="Uniform" Fill="{Binding $parent[ToggleButton].Foreground}" />
+              </ToggleButton>
+              <ToggleButton x:Name="ChatFindRegex" Theme="{StaticResource HubCodeSearchToggle}" ToolTip.Tip="{DynamicResource ChatFindRegex}">
+                <Path Data="{StaticResource RegularExpressionIconPath}" Width="12" Stretch="Uniform" Fill="{Binding $parent[ToggleButton].Foreground}" />
+              </ToggleButton>
+              <Button x:Name="ChatFindPrevious" Classes="icon-square code-search-action" ToolTip.Tip="{DynamicResource ChatFindPrevious}">
+                <Path Classes="find-action" Data="{StaticResource Hub.FindPrevious}" />
+              </Button>
+              <Button x:Name="ChatFindNext" Classes="icon-square code-search-action" ToolTip.Tip="{DynamicResource ChatFindNext}">
+                <Path Classes="find-action" Data="{StaticResource Hub.FindNext}" />
+              </Button>
+              <Button x:Name="ChatFindClose" Classes="icon-square code-search-action" ToolTip.Tip="{DynamicResource ChatFindClose}">
+                <Path Classes="find-action" Height="8" Data="{StaticResource Hub.FindClose}" />
+              </Button>
+            </StackPanel>
+            <TextBlock x:Name="ChatFindStatus" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,4,0,0" IsVisible="False"
+                       FontSize="11" Foreground="{DynamicResource Hub.TextSecondary}" TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </Border>
+      </Grid>
+      <ScrollViewer x:Name="MessageScroller" Grid.Row="1"
                     HorizontalScrollBarVisibility="Disabled"
                     VerticalScrollBarVisibility="Hidden">
         <!-- The reading column's gutter. Hub's ScrollBar is opaque, always visible once the transcript overflows,
@@ -1687,12 +1723,13 @@
           </ItemsControl>
         </Border>
       </ScrollViewer>
+      <Border x:Name="FindMarks" Grid.Row="1" IsHitTestVisible="False" IsVisible="False" ClipToBounds="True" />
       <!-- Keep the scrollbar independent of the virtual panel's changing physical extent. -->
-      <ScrollBar x:Name="TranscriptScrollBar" Orientation="Vertical" HorizontalAlignment="Right"
+      <ScrollBar x:Name="TranscriptScrollBar" Grid.Row="1" Orientation="Vertical" HorizontalAlignment="Right"
                  VerticalAlignment="Stretch" IsVisible="False" Focusable="False" />
 
       <!-- Empty state: centered greeting without prefilled prompts. -->
-      <StackPanel x:Name="EmptyState" IsVisible="False"
+      <StackPanel x:Name="EmptyState" Grid.Row="1" IsVisible="False"
                   HorizontalAlignment="Center" VerticalAlignment="Center"
                   Spacing="12" Margin="24">
         <TextBlock x:Name="GreetingLabel"

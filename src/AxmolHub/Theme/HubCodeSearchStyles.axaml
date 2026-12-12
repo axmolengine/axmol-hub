@@ -34,6 +34,10 @@
       </Style>
     </ControlTheme>
 
+    <StreamGeometry x:Key="Hub.FindPrevious">M4 10V0M0 4L4 0L8 4</StreamGeometry>
+    <StreamGeometry x:Key="Hub.FindNext">M4 0V10M0 6L4 10L8 6</StreamGeometry>
+    <StreamGeometry x:Key="Hub.FindClose">M0 0L8 8M8 0L0 8</StreamGeometry>
+
     <!-- Only the visual template changes. AvaloniaEdit still owns search, replacement and keyboard input.
          Keep its named parts and bindings, including options that Hub's TextBox does not render inline. -->
     <ControlTheme x:Key="HubCodeSearchPanel" TargetType="search:SearchPanel"
@@ -64,7 +68,7 @@
                       Stroke="{Binding $parent[ToggleButton].Foreground}" StrokeThickness="1.4"
                       StrokeLineCap="Round" StrokeJoin="Round" />
               </ToggleButton>
-              <TextBox Name="PART_searchTextBox" Grid.Column="1" Grid.Row="0"
+              <TextBox Classes="find-field" Name="PART_searchTextBox" Grid.Column="1" Grid.Row="0"
                        PlaceholderText="{x:Static ae:SR.SearchLabel}"
                        Text="{Binding SearchPattern, RelativeSource={RelativeSource TemplatedParent}}" />
               <StackPanel Grid.Column="2" Grid.Row="0" Orientation="Horizontal" Spacing="2" Margin="4,0,0,0">
@@ -88,23 +92,17 @@
                 </ToggleButton>
                 <Button Classes="icon-square code-search-action" Command="{x:Static search:SearchCommands.FindPrevious}"
                         ToolTip.Tip="{x:Static ae:SR.SearchFindPreviousText}">
-                  <Path Data="M4 10V0M0 4L4 0L8 4" Width="8" Height="10" Stretch="None"
-                        Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.4"
-                        StrokeLineCap="Round" StrokeJoin="Round" />
+                  <Path Classes="find-action" Data="{StaticResource Hub.FindPrevious}" />
                 </Button>
                 <Button Classes="icon-square code-search-action" Command="{x:Static search:SearchCommands.FindNext}"
                         ToolTip.Tip="{x:Static ae:SR.SearchFindNextText}">
-                  <Path Data="M4 0V10M0 6L4 10L8 6" Width="8" Height="10" Stretch="None"
-                        Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.4"
-                        StrokeLineCap="Round" StrokeJoin="Round" />
+                  <Path Classes="find-action" Data="{StaticResource Hub.FindNext}" />
                 </Button>
                 <Button Classes="icon-square code-search-action" Command="{x:Static search:SearchCommands.CloseSearchPanel}">
-                  <Path Data="M0 0L8 8M8 0L0 8" Width="8" Height="8" Stretch="None"
-                        Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.4"
-                        StrokeLineCap="Round" />
+                  <Path Classes="find-action" Height="8" Data="{StaticResource Hub.FindClose}" />
                 </Button>
               </StackPanel>
-              <TextBox Name="PART_replaceTextBox" Grid.Column="1" Grid.Row="1" Margin="0,4,0,0"
+              <TextBox Classes="find-field" Name="PART_replaceTextBox" Grid.Column="1" Grid.Row="1" Margin="0,4,0,0"
                        IsVisible="{Binding IsReplaceMode, RelativeSource={RelativeSource TemplatedParent}}"
                        PlaceholderText="{x:Static ae:SR.ReplaceLabel}"
                        Text="{Binding ReplacePattern, RelativeSource={RelativeSource TemplatedParent}}" />
@@ -136,13 +134,6 @@
       </Style>
       <Style Selector="^ /template/ TextBox">
         <Setter Property="Width" Value="220" />
-        <Setter Property="Height" Value="28" />
-        <Setter Property="MinHeight" Value="0" />
-        <Setter Property="Margin" Value="0" />
-        <Setter Property="Padding" Value="8,0" />
-        <Setter Property="FontSize" Value="12" />
-        <Setter Property="FontFamily" Value="{DynamicResource Hub.Font.Ui}" />
-        <Setter Property="PlaceholderForeground" Value="{DynamicResource Hub.TextSecondary}" />
       </Style>
     </ControlTheme>
     </ResourceDictionary>
@@ -150,6 +141,25 @@
 
   <Style Selector="search|SearchPanel">
     <Setter Property="Theme" Value="{StaticResource HubCodeSearchPanel}" />
+  </Style>
+  <!-- Shared by the editor/log template and the transcript's read-only find bar. -->
+  <Style Selector="TextBox.find-field">
+    <Setter Property="Height" Value="28" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontFamily" Value="{DynamicResource Hub.Font.Ui}" />
+    <Setter Property="PlaceholderForeground" Value="{DynamicResource Hub.TextSecondary}" />
+  </Style>
+  <Style Selector="Path.find-action">
+    <Setter Property="Width" Value="8" />
+    <Setter Property="Height" Value="10" />
+    <Setter Property="Stretch" Value="None" />
+    <Setter Property="Stroke" Value="{Binding $parent[Button].Foreground}" />
+    <Setter Property="StrokeThickness" Value="1.4" />
+    <Setter Property="StrokeLineCap" Value="Round" />
+    <Setter Property="StrokeJoin" Value="Round" />
   </Style>
   <Style Selector="Button.code-search-action">
     <Setter Property="Background" Value="Transparent" />

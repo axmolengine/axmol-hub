@@ -111,6 +111,7 @@ public partial class ChatPanel
         {
             if (!HasTranscriptViewport()) return;
             UpdateTranscriptScrollMapping();
+            if (FindMarks.IsVisible) FindMarks.Child?.InvalidateVisual();
             if (TranscriptTailVisible()) _tailFollowMisses = 0;
             var wantsTail = _pendingTailFollow;
             if (wantsTail && !_thumbDragging && !_repairQueued && _transcriptItems.Count > 0
@@ -370,7 +371,7 @@ public partial class ChatPanel
                     Content = BuildActivityGroupHead(groupTurns, item.GroupCalls) };
                 head.IsCheckedChanged += (_, _) =>
                 {
-                    if (item.Session != _chat.ViewedConversationId) return;
+                    if (item.Session != _chat.ViewedConversationId || _reconcilingTranscript) return;
                     _stickToBottom = false;
                     RememberFold(_expandedGroups, item.Session, item.GroupKey!, head.IsChecked == true);
                     RenderMessages();
@@ -421,6 +422,14 @@ public partial class ChatPanel
         while (_virtualParked.Count > ParkedTranscriptDepth) _virtualParked.RemoveLast();
     }
 
+    private static Dictionary<string, ChatTurn> ActivityCalls(IEnumerable<ChatTurn> turns)
+    {
+        var calls = new Dictionary<string, ChatTurn>();
+        foreach (var turn in turns)
+            if (turn.Role == ChatRoles.Assistant && turn.ToolCallId is { } id) calls[id] = turn;
+        return calls;
+    }
+
     private void RenderVirtualTranscript()
     {
         if (_chat is null) return;
@@ -431,6 +440,7 @@ public partial class ChatPanel
         var following = !hasPendingJump && (switched || _stickToBottom);
         if (switched)
         {
+            if (ChatFindBar.IsVisible) CloseFind(restoreFocus: false);
             if (_heldItems is not null)
             {
                 _discardTranscriptDrag = true;
@@ -511,9 +521,7 @@ public partial class ChatPanel
                             var turn = conversation.Messages[source];
                             slice.Add((source, turn, turn.ToolCallId is { } id ? names.GetValueOrDefault(id) : null));
                         }
-                    var calls = new Dictionary<string, ChatTurn>();
-                    foreach (var slot in slice)
-                        if (slot.Turn.Role == ChatRoles.Assistant && slot.Turn.ToolCallId is { } callId) calls[callId] = slot.Turn;
+                    var calls = ActivityCalls(slice.Select(slot => slot.Turn));
                     if (piece.Folded)
                     {
                         var summary = GroupSummary(slice, calls.Count);
@@ -570,6 +578,7 @@ public partial class ChatPanel
         if (!switched && _transcriptItems.Count > 0 && _realizedTranscript.Count == 0)
             RequestTranscriptRepair("reconcile-empty");
         ScheduleMarkdownPromotion();
+        RefreshTranscriptFind(conversation);
     }
 
     private void AddVirtualTails(List<VirtualTranscriptItem> items)
@@ -607,7 +616,10 @@ public partial class ChatPanel
                     existing.GroupStamp = incoming[i].GroupStamp;
                     if (_realizedTranscript.TryGetValue(existing.Key, out var view)
                         && view.Host.GetVisualDescendants().OfType<ToggleButton>().FirstOrDefault() is { } head)
+                    {
                         head.Content = BuildActivityGroupHead(existing.GroupTurns!, existing.GroupCalls);
+                        head.IsChecked = IsFoldOpen(_expandedGroups, existing.Session, existing.GroupKey!);
+                    }
                 }
                 existing.Source = incoming[i].Source;
                 incoming[i] = existing;
@@ -749,6 +761,11 @@ public partial class ChatPanel
             .FirstOrDefault();
         if (match is null) return;
 
+        JumpToRow(match);
+    }
+
+    private void JumpToRow(VirtualTranscriptItem match, FindHit? hit = null)
+    {
         _stickToBottom = false;
         _pendingTailFollow = false;
         var generation = ++_transcriptGeneration;
@@ -757,8 +774,10 @@ public partial class ChatPanel
 
         Dispatcher.UIThread.Post(() =>
         {
-            if (generation != _transcriptGeneration || _renderedConversationId != target.Session
-                || targetOrdinal < 0 || targetOrdinal >= _transcriptItems.Count) return;
+            if (generation != _transcriptGeneration || _renderedConversationId != match.Session
+                || targetOrdinal < 0 || targetOrdinal >= _transcriptItems.Count
+                || _transcriptItems[targetOrdinal].Key != targetKey
+                || hit.HasValue && (_currentHit < 0 || _hits[_currentHit] != hit.Value)) return;
 
             _lastReadingOrdinal = targetOrdinal;
             _repairFailures = 0;
@@ -767,12 +786,14 @@ public partial class ChatPanel
             {
                 MessageFlow.ScrollIntoView(targetOrdinal);
                 MessageFlow.UpdateLayout();
-                if (_realizedTranscript.TryGetValue(targetKey, out var row)
-                    && row.Host.TranslatePoint(default, MessageScroller) is { } point)
+                if (_realizedTranscript.TryGetValue(targetKey, out var row))
                 {
+                    var top = hit is { } found ? RevealMatchInRow(row.Host, found) : null;
+                    top ??= row.Host.TranslatePoint(default, MessageScroller)?.Y;
+                    if (top is null) return;
                     var desiredTop = Math.Min(96, MessageScroller.Viewport.Height * 0.22);
                     MessageScroller.Offset = MessageScroller.Offset.WithY(
-                        Math.Max(0, MessageScroller.Offset.Y + point.Y - desiredTop));
+                        Math.Max(0, MessageScroller.Offset.Y + top.Value - desiredTop));
                 }
             }
             finally

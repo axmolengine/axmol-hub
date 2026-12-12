@@ -2681,7 +2681,15 @@ public partial class MainWindow : Window
             openFolderRequested: () => _ = OpenWorkspaceFolderAsync(),
             cloneRepositoryRequested: OpenCloneRepository,
             workspaceProjectsRequested: NavigationViews.Normalize(_preferences.NavigationView) == NavigationViews.WorkbenchPlus
-                ? OpenNewWorkspace : null);
+                ? OpenNewWorkspace : null)
+        {
+            FindRequested = id =>
+            {
+                if (_chat.ActiveConversation?.Id != id) OpenConversationFromGlobalSearch(id);
+                else RevealAssistantChat();
+                if (_chat.ActiveConversation?.Id == id) _chatPanel?.OpenFind();
+            },
+        };
 
     /// <summary>
     /// Builds the conversation sidebar section, applies persisted sidebar state, and wires the collapse

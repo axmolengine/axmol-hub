@@ -64,6 +64,7 @@ public partial class ChatSidebar : UserControl
     /// a card. Left unsettable because a sidebar built without a shell still has to work.
     /// </summary>
     internal Action<UserFeedback>? StatusReporter { get; init; }
+    internal Action<string>? FindRequested { get; init; }
     internal Action? OpenFolderRequested { get; init; }
     internal Action? CloneRepositoryRequested { get; init; }
     internal Action? WorkspaceProjectsRequested { get; set; }
@@ -889,6 +890,14 @@ public partial class ChatSidebar : UserControl
         };
         pinItem.Click += (_, _) => _chat.SetPinned(summary.Id, !summary.Pinned);
         menu.Items.Add(pinItem);
+
+        if (FindRequested is { } find)
+        {
+            var findItem = new MenuItem { Header = HubStrings.Get("FindInConversation"),
+                InputGesture = new KeyGesture(Key.F, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control) };
+            findItem.Click += (_, _) => find(summary.Id);
+            menu.Items.Add(findItem);
+        }
 
         var copyIdItem = new MenuItem { Header = HubStrings.Get("CopyConversationId") };
         copyIdItem.Click += (_, _) => _ = CopySidebarTextAsync(summary.Id, "ConversationIdCopied");

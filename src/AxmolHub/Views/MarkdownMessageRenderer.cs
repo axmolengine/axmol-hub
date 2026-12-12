@@ -31,6 +31,8 @@ internal static partial class MarkdownMessageRenderer
         .UseAdvancedExtensions()
         .UseAutoLinks()
         .Build();
+    internal static string ReadingText(string markdown) => Markdig.Markdown.ToPlainText(markdown, AutoLinkPipeline);
+
     private static readonly Regex BareUrlPattern = new(@"https?://[^\s<>""'`|]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     // One line, no nested delimiter: the pair this pass may rewrite is a bold a chip split, not a heading that
     // happens to start one, and `***both***` is the engine's to get right rather than this regex's.

@@ -139,6 +139,41 @@ internal static class MarkdownSelection
         return null;
     }
 
+    // Use the block's own wrapped runs without touching its selection or clipboard state.
+    internal static IEnumerable<Rect> MatchBounds(CTextBlock block, int start, int end)
+    {
+        // The integer overload excludes the final caret on some runs. A streaming block can also
+        // have new text before its measured geometry has caught up with that text.
+        PhysicalTextPointer? Pointer(int index)
+        {
+            try
+            {
+                return (index == block.Text.Length ? block.GetEnd() : block.CalcuatePointerFrom(index)) as PhysicalTextPointer;
+            }
+            catch (ArgumentOutOfRangeException) { return null; }
+        }
+        if (Pointer(start) is not { } first) yield break;
+        var run = Geometry(first);
+        var left = Distance(first);
+        for (var offset = start + 1; offset <= end; offset++)
+        {
+            if (Pointer(offset) is not { } cursor)
+            {
+                if (run.Width > left) yield return new Rect(run.Left + left, run.Top, run.Width - left, run.Height);
+                yield break;
+            }
+            var next = Geometry(cursor);
+            if (next != run)
+            {
+                if (run.Width > left) yield return new Rect(run.Left + left, run.Top, run.Width - left, run.Height);
+                run = next;
+                left = 0;
+            }
+            if (offset == end && Distance(cursor) > left)
+                yield return new Rect(run.Left + left, run.Top, Distance(cursor) - left, run.Height);
+        }
+    }
+
     private static PhysicalTextPointer Normalize(PhysicalTextPointer pointer)
     {
         var trailing = Trailing(pointer);
