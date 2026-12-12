@@ -1,16 +1,16 @@
 # 安装包
 
-安装包由 [Velopack](https://velopack.io) 的 `vpk` 打包器生成：Windows 出一键安装器 + `Portable.zip`，macOS 出 `.pkg`（另有便携 zip），Linux 只出 `.AppImage`。一套脚本、三种产物，并且自带自动更新与增量包。本地 Windows 打包默认输出 `AxmolHub.exe`；发布流水线使用带版本和 RID 的文件名，见下。
+更新链路与跨平台载荷由 [Velopack](https://velopack.io) 的 `vpk` 打包器生成：Windows 由 `vpk --noInst` 生成更新包并签名载荷（打包后移除未使用的 `Portable.zip`），再由固定版本 NSIS 3.13 直接将已签名的 Velopack 布局打成单个 `.exe` 安装向导（支持首次安装自选目录）；macOS 由 `vpk --noInst` 出更新包并打包 `.dmg`；Linux 出 `.AppImage`。本地 Windows 打包默认输出 `AxmolHub.exe`；发布流水线使用带版本和 RID 的文件名，见下。
 
-## 前置：准备固定版本的打包器
+## 前置：准备固定版本的打包工具
 
-`vpk` 是 .NET 全局工具，但这里不装到 PATH、也不做全局安装，而是按 `installer/packaging-manifest.json` 锁定的版本与 SHA-256 下载后装进工作区：
+`vpk`（全平台）与 NSIS 3.13 工具包（仅 Windows）都不装到 PATH、也不复用系统已装工具，而是按 `installer/packaging-manifest.json` 锁定的版本与 SHA-256 装进工作区：
 
 ```powershell
 dotnet run --project tests/AxmolHub.Checks -- cache/packaging-tools --prepare-packaging
 ```
 
-该命令先校验 `.nupkg` 的 SHA-256，再从已校验的本地源安装，产出 `cache/packaging-tools/vpk/`。
+该命令先校验 `vpk` `.nupkg` 的 SHA-256 并从本地源安装到 `cache/packaging-tools/vpk/`；在 Windows 上同时校验 `cache/packaging-tools/cache/nsis-3.13-bundle.zip`（可通过 `--nsis-archive <路径>`、`HUB_NSIS_ARCHIVE`，或在 CI 中配置受控的 `HUB_NSIS_ARCHIVE_URL` / `vars.NSIS_ARCHIVE_URL` 提供，均走同一 SHA-256 校验，不解析 SourceForge 倒计时页）并解压到 `cache/packaging-tools/nsis/`。
 
 ## 构建与验收
 
@@ -23,8 +23,7 @@ dotnet run --project tests/AxmolHub.Checks -- cache/packaging-tools --prepare-pa
 
 | 文件 | 用途 |
 | --- | --- |
-| `AxmolHub.exe` | 本地打包的一键安装器（**自定义名**），含 SHA-256；CI 发布时改为 `axmol-hub-<version>-<runtime>.exe` |
-| `dev.axmol.hubapp-<runtime>-Portable.zip` | 免安装版，含 SHA-256。**当前不上传 release 页** |
+| `AxmolHub.exe` | 本地打包的 NSIS 安装器（**自定义名**，支持首次安装选目录），含 SHA-256；CI 发布时改为 `axmol-hub-<version>-<runtime>.exe` |
 | `dev.axmol.hubapp-<version>-<runtime>-full.nupkg` / `-delta.nupkg` | 自更新载荷（打包器产出名；上传时改名为 `axmol-hub-…`，见下） |
 | `releases.<runtime>.json` | 更新索引，自动更新的唯一入口 |
 | `assets.<channel>.json` / `RELEASES-<channel>` | vpk 内部用（`vpk upload` 的清单 / Squirrel 迁移），不上传 |
@@ -87,10 +86,12 @@ Windows 安装时为当前用户注册协议，应用启动时刷新，卸载时
 
 这次将已发布应用身份从 `Axmol.Hub` 切换为 `dev.axmol.hubapp`，Velopack 会把它视为另一个应用，旧安装不会被原位升级；安装前建议先从 Windows“已安装的应用”中卸载旧版。卸载旧版不会删除 `%LocalAppData%\AxmolHub\` 用户数据。此后必须保持 `dev.axmol.hubapp` 不变；`assetPrefix=axmol-hub` 继续保证公开下载资产名不变。
 
-## 与原 Inno 链路的差异（有意接受）
+## Windows 安装目录与更新策略
 
-- **没有向导。** Velopack 的 Windows 安装器是一键式的：不提供安装目录选择页，也不提供安装语言选择。目录可用 `Setup.exe --installto <DIR>` 覆盖；安装语言不再存在，界面语言由应用内设置决定，冷启动默认 `en-US`（可切到 `zh-CN`；默认值单点定义在 `HubTexts.DefaultLanguage`）。
-- **桌面与开始菜单快捷方式都创建。** 一键安装没有界面承载“是否建桌面快捷方式”这个选项，因此打包时固定 `--shortcuts Desktop,StartMenuRoot`，两处各建一个 `Axmol Hub.lnk`（名带空格，由 `--packTitle` 决定）。
+- **首次安装可选目录，升级沿用原目录。** 首次安装默认 `%LocalAppData%\dev.axmol.hubapp`，无需管理员权限，可在向导中选择当前用户可写的专用目录（点击浏览选择父目录如 `D:\Apps` 时自动补全 `\Axmol Hub`）。检测到已有安装时读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\dev.axmol.hubapp` 的 `InstallLocation` 原位升级，跳过目录页，不支持跨目录迁移。
+- **目录安全校验（交互与静默一致）。** 因为卸载仍由 `Update.exe --uninstall` 负责并会清理整个安装目录，NSIS 在安装前会拒绝盘符根目录、网络路径、符号链接/目录联接、系统及用户根目录、Hub 用户数据目录（`%LocalAppData%\AxmolHub`、`%USERPROFILE%\.axmolhub` 及其父目录）、无写入权限目录以及非空的非 Hub 目录。静默安装继续兼容 `-s` / `--silent`、`-t` / `--installto` 以及原生 `/S` / `/D=`。
+- **桌面与开始菜单快捷方式均创建**（`Axmol Hub.lnk`，指向 `current\AxmolHub.exe`，与 Velopack 1.3 约定一致），卸载与后续应用内更新均由 `Update.exe` 托管。全新 NSIS 安装后首次应用内更新会下载 full 包写入 `packages\`，从第二次更新起恢复使用 delta 增量包（与 macOS `.dmg` 一致）。
+- **安装语言随系统区域自动选择**（英文 / 简体中文）；应用内界面语言仍由应用设置决定（冷启动默认 `en-US`，见 `HubTexts.DefaultLanguage`）。
 - **没有 MSVC/工具链相关行为变化**：安装包仍然只含自包含 Hub、清单与许可文件，不捆绑引擎、工具链、Debug CRT 或用户设置。
 
 ## 发布到 GitHub Release
@@ -162,7 +163,7 @@ macOS 验收：先确认新 release 有该 RID 的 full、delta，且 `releases.
     -SigningThumbprint $thumbprint -TimestampUrl $timestampUrl -SignToolPath $signTool
 ```
 
-脚本只从指定 run 下载四个非 Windows RID，直接在同一提交本机打包两个 Windows RID。Velopack 在写入更新包时签内部二进制，生成安装器后签外层；脚本最后写 `.sha256`。两个 Windows RID 任一验签或时间戳失败、六个 RID 任一缺件、tag/SHA 不匹配，都会阻止公开。已公开的 release 不覆盖；上传失败保留 draft。不要在流程运行期间手动编辑或公开同一个 draft。
+脚本只从指定 run 下载四个非 Windows RID，直接在同一提交本机打包两个 Windows RID。Velopack（`--noInst`）在写入更新包时签内部二进制与 `Update.exe`、`Axmol Hub.exe` 启动器，NSIS 编译出安装器后由 `signtool` 签外层 `.exe`；脚本最后写 `.sha256`。两个 Windows RID 任一验签或时间戳失败、六个 RID 任一缺件、tag/SHA 不匹配，都会阻止公开。已公开的 release 不覆盖；上传失败保留 draft。不要在流程运行期间手动编辑或公开同一个 draft。
 
 ## 其他平台代码签名
 - **macOS**：Gatekeeper 只认 Apple 签发的 Developer ID + 公证，`.app` / `.pkg` / `.dmg` 没有免费 OSS 签名通路。macOS 通道接入时只有两条路：Apple Developer Program，或在下载页给出 `xattr -r -d com.apple.quarantine` 的指引。

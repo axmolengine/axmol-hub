@@ -10,6 +10,8 @@ param(
     [string]$OutputDir,
     [string]$SigningThumbprint,
     [string]$TimestampUrl,
+    [string]$SignToolPath,
+    [string]$NsisArchive,
     [string]$MacSignIdentity,
     [string]$MacSignInstallIdentity,
     [string]$MacSignKeychain,
@@ -23,6 +25,10 @@ if ($SigningThumbprint -or $TimestampUrl) {
         throw 'Pass both signing options with -Stage Build on Windows. Use Release-WindowsSigned.ps1 to publish.'
     }
     $taskSigning = @{ SigningThumbprint = $SigningThumbprint; TimestampUrl = $TimestampUrl }
+    if (-not [string]::IsNullOrWhiteSpace($SignToolPath)) { $taskSigning['SignToolPath'] = $SignToolPath }
+}
+if (-not [string]::IsNullOrWhiteSpace($NsisArchive)) {
+    $taskSigning['NsisArchive'] = $NsisArchive
 }
 if ($MacSignIdentity -or $MacSignInstallIdentity -or $MacSignKeychain -or $MacNotaryProfile) {
     if ($Stage -ne 'Build' -or -not $IsMacOS -or $Runtime -notlike 'osx-*') {

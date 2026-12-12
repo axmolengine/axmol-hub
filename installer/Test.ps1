@@ -88,13 +88,29 @@ try {
         $taskReleases[$taskVersion] = $taskSetup[0].FullName
     }
 
-    # 1. Silent install (Velopack's Setup.exe is one-click, no wizard; --installto overrides the install directory).
+    # 0. Directory safety check: refuse non-empty non-Hub directories without touching existing files.
+    $taskNonEmptyDir = Join-Path $taskWork 'non-empty-guard'
+    New-Item -ItemType Directory -Force -Path $taskNonEmptyDir | Out-Null
+    $taskSentinel = Join-Path $taskNonEmptyDir 'keep-me.txt'
+    Set-Content -LiteralPath $taskSentinel -Encoding UTF8 -Value 'do-not-delete'
+    $taskRefuseNonEmpty = Start-Process -FilePath $taskReleases[$Version] -ArgumentList @('-s', '-t', (Quote $taskNonEmptyDir)) -WindowStyle Hidden -Wait -PassThru
+    if ($taskRefuseNonEmpty.ExitCode -eq 0) { throw 'Installer unexpectedly accepted a non-empty non-Hub directory.' }
+    if ((Get-Content -Raw -LiteralPath $taskSentinel).Trim() -ne 'do-not-delete') { throw 'Rejected install modified an existing file.' }
+    if (Test-Path -LiteralPath (Join-Path $taskNonEmptyDir 'current')) { throw 'Rejected install created payload files.' }
+
+    # 1. Silent install (NSIS supports Velopack-compatible -s / -t flags alongside /S /D=).
     $taskInstallProcess = Start-Process -FilePath $taskReleases[$Version] -ArgumentList @('-s', '-t', (Quote $taskInstall)) -WindowStyle Hidden -Wait -PassThru
     if ($taskInstallProcess.ExitCode -ne 0) { throw "Install failed: $($taskInstallProcess.ExitCode)" }
     $taskInstalled = $true
 
-    # 2. Installed payload is complete: Velopack puts the app under current\, the outer layer is the stable-path launch stub.
+    # 2. Installed payload is complete: Velopack layout under current\, Update.exe, stable launcher stub, and packages\.
     $taskCurrent = Join-Path $taskInstall 'current'
+    if (-not (Test-Path -LiteralPath (Join-Path $taskInstall 'Update.exe') -PathType Leaf)) { throw 'Missing Update.exe at install root.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $taskInstall 'packages') -PathType Container)) { throw 'Missing packages directory at install root.' }
+    $taskSqMeta = ([xml](Get-Content -Raw -LiteralPath (Join-Path $taskCurrent 'sq.version'))).package.metadata
+    if ($taskSqMeta.id -ne $taskPackId -or $taskSqMeta.version -ne $Version -or $taskSqMeta.channel -ne $Runtime) {
+        throw "Unexpected sq.version metadata: id=$($taskSqMeta.id), version=$($taskSqMeta.version), channel=$($taskSqMeta.channel)."
+    }
     foreach ($taskFile in @($taskMainExe, 'coreclr.dll', 'hostfxr.dll', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/Velopack.txt',
             'manifests/engine-manifest.json', 'manifests/android-gradle-verification.xml')) {
         if (-not (Test-Path -LiteralPath (Join-Path $taskCurrent $taskFile))) { throw "Missing installed file: $taskFile" }
@@ -173,7 +189,12 @@ try {
     $taskSmoke = Start-Process -FilePath $taskStub -ArgumentList @('--data-root', (Quote $taskData), '--preferences', (Quote $taskSettings), '--smoke', (Quote $taskImage)) -WindowStyle Hidden -Wait -PassThru
     if ($taskSmoke.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $taskImage)) { throw 'Installed self-contained Hub did not start.' }
 
-    # 4. Upgrade: user data must stay outside the install directory, because Velopack replaces current\ wholesale.
+    # 4. Upgrade: reject cross-directory upgrades, then upgrade in place while preserving user data outside the install directory.
+    $taskOtherDir = Join-Path $taskWork 'other-upgrade-dir'
+    $taskRefuseOtherDir = Start-Process -FilePath $taskReleases[$taskUpgraded] -ArgumentList @('-s', '-t', (Quote $taskOtherDir)) -WindowStyle Hidden -Wait -PassThru
+    if ($taskRefuseOtherDir.ExitCode -eq 0) { throw 'Upgrade unexpectedly allowed switching to a different install directory.' }
+    if (Test-Path -LiteralPath (Join-Path $taskOtherDir 'current')) { throw 'Rejected cross-directory upgrade created payload files.' }
+
     Set-Content -LiteralPath $taskSettings -Encoding UTF8 -Value '{"Language":"en-US"}'
     New-Item -ItemType Directory -Force -Path $taskData | Out-Null
     Set-Content -LiteralPath (Join-Path $taskData 'keep-user-data.txt') -Value 'preserve'
@@ -205,7 +226,8 @@ try {
     if (-not (Test-Path -LiteralPath $taskSettings)) { throw 'Uninstall removed user settings.' }
 
     [pscustomobject]@{
-        Install = 'Passed'; PayloadComplete = 'Passed'; SelfContainedStartup = 'Passed'; NonAsciiPath = 'Passed'
+        Install = 'Passed'; NonEmptyRefused = 'Passed'; CrossDirUpgradeRefused = 'Passed'
+        PayloadComplete = 'Passed'; SelfContainedStartup = 'Passed'; NonAsciiPath = 'Passed'
         UpgradeApplies = 'Passed'; UpgradePreservesData = 'Passed'
         UninstallRemovesPayload = 'Passed'; UninstallRemovesRegistration = 'Passed'; UninstallPreservesData = 'Passed'
         IsolatedIdentity = [bool]$Isolated; ResidualInstallDirectory = $taskResidual; Evidence = $taskWork

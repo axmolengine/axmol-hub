@@ -361,7 +361,9 @@ jobs:
           key: nuget-release-${{ hashFiles('**/*.csproj') }}
           restore-keys: nuget-release-
 
-      - name: Prepare pinned Velopack CLI
+      - name: Prepare pinned packaging tools
+        env:
+          HUB_NSIS_ARCHIVE_URL: ${{ vars.NSIS_ARCHIVE_URL }}
         run: dotnet run --project tests/AxmolHub.Checks -c Release -- cache/packaging-tools --prepare-packaging
 
       - name: Build unsigned release packages before signing cutover
@@ -577,7 +579,9 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
-      - name: Prepare pinned Velopack CLI
+      - name: Prepare pinned packaging tools
+        env:
+          HUB_NSIS_ARCHIVE_URL: ${{ vars.NSIS_ARCHIVE_URL }}
         run: dotnet run --project tests/AxmolHub.Checks -c Release -- cache/packaging-tools --prepare-packaging
       - name: Build release packages
         shell: pwsh

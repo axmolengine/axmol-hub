@@ -12,6 +12,10 @@ param(
     [string]$SigningThumbprint,
     [ValidatePattern('\Ahttps?://[a-zA-Z0-9.-]+(?::[0-9]+)?(?:/[a-zA-Z0-9._~/-]*)?\z')]
     [string]$TimestampUrl,
+    # Optional signtool.exe path for signing the final Windows NSIS installer; defaults to vpk's vendored signtool.exe.
+    [string]$SignToolPath,
+    # Optional path to the pinned NSIS bundle archive (forwarded to --prepare-packaging on Windows).
+    [string]$NsisArchive,
     # Optional macOS code-signing identity (subject name, SHA-1, 'auto' for the best matching
     # code-signing identity in the login keychain, or '-' for ad-hoc bundle signing).
     # When omitted: local non-CI builds check HUB_MAC_SIGN_IDENTITY, then auto-select the best
@@ -64,11 +68,14 @@ if (-not $PackTitle) {
 
 # Single source of the version: Directory.Build.props at the repo root (auto-imported by MSBuild, one value shared by five projects).
 # The hand-copied HubVersion in the old .iss was removed along with Inno; this no longer reads the App project file either.
+[xml]$taskProduct = Get-Content -LiteralPath "$taskRoot/Directory.Build.props"
 if (-not $Version) {
-    [xml]$taskProduct = Get-Content -LiteralPath "$taskRoot/Directory.Build.props"
     $Version = @($taskProduct.Project.PropertyGroup.Version) | Where-Object { $_ } | Select-Object -First 1
 }
 if (-not $Version) { throw 'Version was not supplied and could not be read from Directory.Build.props.' }
+$taskCopyright = @($taskProduct.Project.PropertyGroup.Copyright) | Where-Object { $_ } | Select-Object -First 1
+if ([string]::IsNullOrWhiteSpace($taskCopyright)) { $taskCopyright = 'Copyright (c) 2026 Simdsoft Limited' }
+$taskCopyright = $taskCopyright.Replace([string][char]0x00A9, '(c)')
 
 if (-not $Channel) {
     # channel uses the full RID (win-x64/osx-arm64/osx-x64/linux-x64): each architecture is an independent update stream,
@@ -77,16 +84,41 @@ if (-not $Channel) {
     $Channel = $Runtime
 }
 
-# Pinned packager version, installed inside the workspace: does not touch PATH, and does not reuse any vpk that may already be on the system.
+# Pinned packager tools, installed inside the workspace: does not touch PATH, and does not reuse any tool on the system.
 $taskVpk = Join-Path $taskRoot 'cache/packaging-tools/vpk/vpk.exe'
 if (-not (Test-Path -LiteralPath $taskVpk)) { $taskVpk = Join-Path $taskRoot 'cache/packaging-tools/vpk/vpk' }
 $taskVpkExpected = [regex]::Escape("Velopack CLI $($taskPack.version)")
-if (-not (Test-Path -LiteralPath $taskVpk) -or ((& $taskVpk --help 2>&1 | Out-String) -notmatch $taskVpkExpected)) {
-    Write-Host "Preparing pinned Velopack CLI $($taskPack.version)..."
+$taskNeedVpk = (-not (Test-Path -LiteralPath $taskVpk)) -or ((& $taskVpk --help 2>&1 | Out-String) -notmatch $taskVpkExpected)
+$taskMakeNsis = Join-Path $taskRoot 'cache/packaging-tools/nsis/makensis.exe'
+$taskNeedNsis = $false
+if ($Runtime -like 'win-*') {
+    $taskNsisManifest = $taskManifest.nsis
+    if (-not $taskNsisManifest) { throw 'Missing nsis tool entry in installer/packaging-manifest.json.' }
+    $taskNsisReceiptPath = Join-Path $taskRoot 'cache/packaging-tools/nsis/.hub-install.json'
+    $taskNeedNsis = $true
+    if ((Test-Path -LiteralPath $taskMakeNsis -PathType Leaf) -and (Test-Path -LiteralPath $taskNsisReceiptPath -PathType Leaf)) {
+        try {
+            $taskNsisReceipt = Get-Content -Raw -LiteralPath $taskNsisReceiptPath | ConvertFrom-Json
+            if ($taskNsisReceipt.Id -eq $taskNsisManifest.id -and
+                $taskNsisReceipt.Version -eq $taskNsisManifest.version -and
+                $taskNsisReceipt.Sha256 -ieq $taskNsisManifest.sha256) {
+                $taskNeedNsis = $false
+            }
+        } catch {
+            $taskNeedNsis = $true
+        }
+    }
+}
+if ($taskNeedVpk -or $taskNeedNsis) {
+    Write-Host "Preparing pinned packaging tools (vpk $($taskPack.version))..."
     Push-Location -LiteralPath $taskRoot
     try {
-        dotnet run --project (Join-Path $taskRoot 'tests/AxmolHub.Checks') -c Release -- (Join-Path $taskRoot 'cache/packaging-tools') --prepare-packaging
-        if ($LASTEXITCODE -ne 0) { throw "Failed to prepare the pinned Velopack CLI $($taskPack.version)." }
+        $taskPrepArgs = @('run', '--project', (Join-Path $taskRoot 'tests/AxmolHub.Checks'), '-c', 'Release', '--', (Join-Path $taskRoot 'cache/packaging-tools'), '--prepare-packaging')
+        if (-not [string]::IsNullOrWhiteSpace($NsisArchive)) {
+            $taskPrepArgs += @('--nsis-archive', $NsisArchive)
+        }
+        & dotnet @taskPrepArgs
+        if ($LASTEXITCODE -ne 0) { throw "Failed to prepare pinned packaging tools." }
     }
     finally {
         Pop-Location
@@ -96,6 +128,9 @@ if (-not (Test-Path -LiteralPath $taskVpk) -or ((& $taskVpk --help 2>&1 | Out-St
 }
 if (-not (Test-Path -LiteralPath $taskVpk)) { throw "Prepare the pinned Velopack CLI $($taskPack.version) first: dotnet run --project tests/AxmolHub.Checks -- cache/packaging-tools --prepare-packaging" }
 if ((& $taskVpk --help 2>&1 | Out-String) -notmatch $taskVpkExpected) { throw "The workspace Velopack CLI is not the pinned $($taskPack.version)." }
+if ($Runtime -like 'win-*' -and -not (Test-Path -LiteralPath $taskMakeNsis -PathType Leaf)) {
+    throw "Prepare the pinned NSIS $($taskManifest.nsis.version) tool first: dotnet run --project tests/AxmolHub.Checks -- cache/packaging-tools --prepare-packaging"
+}
 
 # All three platforms run `vpk pack` on their native runner: Windows yields Setup.exe, macOS yields .pkg,
 # Linux yields .AppImage. Velopack's osx/linux packaging runners depend on platform tools (pkgbuild/codesign,
@@ -169,11 +204,15 @@ $taskArguments = @(
 # Only --shortcuts is Windows/Inno-specific (only Velopack.Packaging.Windows.dll has it);
 # passing it to the Linux/macOS vpk errors with "Unrecognized command or argument" and also messes up the parsing that follows.
 if ($Runtime -like 'win-*') {
-    # Shortcut locations: Velopack's legal values are only Desktop and StartMenuRoot (comma-separated, multi-select).
-    # One-click install has no wizard to carry a "create desktop shortcut?" option, so this is fixed to one on the desktop + one in the Start menu.
-    $taskArguments += @('--shortcuts', 'Desktop,StartMenuRoot')
+    # Windows skips vpk's Setup.exe (--noInst; vpk disallows combining --noInst with --noPortable,
+    # so the unused *-Portable.zip is deleted right after packing): NSIS compiles the user-facing
+    # installer directly from the signed Velopack layout inside full.nupkg so users can choose the install
+    # folder on first install, while Velopack still owns in-app full/delta updates and Update.exe uninstall.
+    # Keep --shortcuts so sq.version preserves shortcutLocations for Update.exe apply/uninstall.
+    $taskArguments += @('--noInst', '--shortcuts', 'Desktop,StartMenuRoot')
     if ($SigningThumbprint) {
-        # vpk signs the staged payload before packaging and the installer after embedding it.
+        # vpk signs the staged payload binaries (AxmolHub.exe, ExecutionStub, Squirrel.exe, DLLs) before
+        # packing full.nupkg/delta.nupkg. The final NSIS installer .exe is signed with signtool below.
         # The token middleware prompts in the release operator's Windows session; no PIN is passed.
         $taskArguments += @('--signParams', "/sha1 $SigningThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256")
     }
@@ -294,6 +333,123 @@ try {
 finally {
     if ($taskMacPlist -and (Test-Path -LiteralPath $taskMacPlist)) {
         Remove-Item -LiteralPath $taskMacPlist -Force
+    }
+}
+if ($Runtime -like 'win-*') {
+    # Remove vpk's unused portable bundle so Windows outputs only the NSIS installer and update payloads.
+    Get-ChildItem -LiteralPath $taskOutput -File -Filter '*-Portable.zip' | Remove-Item -Force
+    $taskFullUpdatePackage = Join-Path $taskOutput "$PackId-$Version-$Channel-full.nupkg"
+    if (-not (Test-Path -LiteralPath $taskFullUpdatePackage)) {
+        $taskFullUpdatePackage = Join-Path $taskOutput "$PackId-$Version-full.nupkg"
+    }
+    if (-not (Test-Path -LiteralPath $taskFullUpdatePackage)) {
+        throw "Velopack did not produce the Windows full update package for $PackId $Version ($Channel)."
+    }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $taskNsisStage = Join-Path ([IO.Path]::GetTempPath()) ('axmolhub-nsis-stage-' + [Guid]::NewGuid().ToString('N'))
+    $taskNsisCurrent = Join-Path $taskNsisStage 'current'
+    New-Item -ItemType Directory -Force -Path $taskNsisCurrent | Out-Null
+    try {
+        $taskStubEntryName = "${PackTitle}_ExecutionStub.exe"
+        $taskNuspecEntry = $null
+        $taskZip = [IO.Compression.ZipFile]::OpenRead($taskFullUpdatePackage)
+        try {
+            foreach ($entry in $taskZip.Entries) {
+                $normalized = $entry.FullName.Replace('\', '/')
+                if ($normalized.EndsWith('/')) { continue }
+                if (-not $normalized.Contains('/') -and $normalized -like '*.nuspec') {
+                    $taskNuspecEntry = $entry
+                    continue
+                }
+                if (-not $normalized.StartsWith('lib/app/', [StringComparison]::OrdinalIgnoreCase)) { continue }
+                $relative = $normalized.Substring('lib/app/'.Length)
+                if ([string]::IsNullOrWhiteSpace($relative)) { continue }
+                if ($relative -ieq 'Squirrel.exe') {
+                    $dest = Join-Path $taskNsisStage 'Update.exe'
+                } elseif ($relative -ieq $taskStubEntryName) {
+                    $dest = Join-Path $taskNsisStage ($PackTitle + '.exe')
+                } else {
+                    $dest = Join-Path $taskNsisCurrent ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))
+                }
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
+            }
+            $taskSqVersion = Join-Path $taskNsisCurrent 'sq.version'
+            if (-not (Test-Path -LiteralPath $taskSqVersion -PathType Leaf)) {
+                if (-not $taskNuspecEntry) { throw "Missing sq.version and nuspec in $taskFullUpdatePackage." }
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($taskNuspecEntry, $taskSqVersion, $true)
+            }
+        }
+        finally {
+            $taskZip.Dispose()
+        }
+
+        foreach ($required in @(
+            (Join-Path $taskNsisStage 'Update.exe'),
+            (Join-Path $taskNsisStage ($PackTitle + '.exe')),
+            (Join-Path $taskNsisCurrent $taskMainExe),
+            (Join-Path $taskNsisCurrent 'sq.version')
+        )) {
+            if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+                throw "Staged Velopack payload is missing required file: $required"
+            }
+        }
+
+        $taskStageBytes = (Get-ChildItem -LiteralPath $taskNsisStage -Recurse -File | Measure-Object -Property Length -Sum).Sum
+        $taskEstimatedSizeKb = [Math]::Max(1, [int][Math]::Ceiling([double]$taskStageBytes / 1024.0))
+        $taskInstallDate = (Get-Date).ToString('yyyyMMdd')
+        $taskNumericVersion = ($Version -split '-', 2)[0]
+        $taskVersionParts = @($taskNumericVersion.Split('.') | Where-Object { $_ -match '^\d+$' })
+        while ($taskVersionParts.Count -lt 4) { $taskVersionParts += '0' }
+        $taskViVersion = ($taskVersionParts[0..3] -join '.')
+
+        $taskNsisOutput = Join-Path $taskOutput "$PackId-$Channel-Setup.exe"
+        if (Test-Path -LiteralPath $taskNsisOutput) { Remove-Item -LiteralPath $taskNsisOutput -Force }
+        $taskNsiScript = Join-Path $PSScriptRoot 'AxmolHub.nsi'
+        $taskNsisArgs = @(
+            '/INPUTCHARSET', 'UTF8',
+            '/V3',
+            "/DPACK_ID=$PackId",
+            "/DPACK_TITLE=$PackTitle",
+            "/DPACK_VERSION=$Version",
+            "/DTARGET_RID=$Runtime",
+            "/DVI_VERSION=$taskViVersion",
+            '/DPACK_AUTHORS=Simdsoft Limited',
+            "/DLEGAL_COPYRIGHT=$taskCopyright",
+            "/DMAIN_EXE=$taskMainExe",
+            "/DSTAGE_DIR=$taskNsisStage",
+            "/DAPP_ICON=$taskIcon",
+            "/DOUT_FILE=$taskNsisOutput",
+            "/DESTIMATED_SIZE_KB=$taskEstimatedSizeKb",
+            "/DINSTALL_DATE=$taskInstallDate",
+            $taskNsiScript
+        )
+        & $taskMakeNsis @taskNsisArgs
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $taskNsisOutput -PathType Leaf)) {
+            throw "NSIS installer build failed (exit $LASTEXITCODE)."
+        }
+
+        if ($SigningThumbprint) {
+            $taskResolvedSignTool = $SignToolPath
+            if ([string]::IsNullOrWhiteSpace($taskResolvedSignTool)) {
+                $taskVendoredSignTool = Join-Path $taskRoot "cache/packaging-tools/vpk/.store/vpk/$($taskPack.version)/vpk/$($taskPack.version)/vendor/signing/signtool.exe"
+                if (Test-Path -LiteralPath $taskVendoredSignTool -PathType Leaf) {
+                    $taskResolvedSignTool = $taskVendoredSignTool
+                } else {
+                    $taskSignCmd = Get-Command 'signtool.exe' -CommandType Application -ErrorAction SilentlyContinue
+                    if ($taskSignCmd) { $taskResolvedSignTool = $taskSignCmd.Source }
+                }
+            }
+            if ([string]::IsNullOrWhiteSpace($taskResolvedSignTool) -or -not (Test-Path -LiteralPath $taskResolvedSignTool -PathType Leaf)) {
+                throw 'Could not locate signtool.exe to sign the Windows NSIS installer. Pass -SignToolPath.'
+            }
+            & $taskResolvedSignTool sign /sha1 $SigningThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $taskNsisOutput
+            if ($LASTEXITCODE -ne 0) { throw "SignTool failed to sign Windows NSIS installer (exit $LASTEXITCODE)." }
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $taskNsisStage) { Remove-Item -LiteralPath $taskNsisStage -Recurse -Force }
     }
 }
 if ($Runtime -like 'osx-*') {

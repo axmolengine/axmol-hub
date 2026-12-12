@@ -53,10 +53,10 @@ foreach ($rid in @('osx-arm64', 'osx-x64', 'linux-arm64', 'linux-x64')) {
 }
 
 & dotnet run --project (Join-Path $root 'tests/AxmolHub.Checks') -c Release -- (Join-Path $root 'cache/packaging-tools') --prepare-packaging
-if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the pinned Velopack CLI.' }
+if ($LASTEXITCODE -ne 0) { throw 'Could not prepare pinned Windows packaging tools (vpk + NSIS).' }
 foreach ($rid in @('win-x64', 'win-arm64')) {
     & "$PSScriptRoot/Publish.ps1" -Stage Build -Runtime $rid -Version $version -PrereleaseBuild:$release.IsPrerelease `
-        -OutputDir (Join-Path $artifactDir $rid) -SigningThumbprint $SigningThumbprint -TimestampUrl $TimestampUrl
+        -OutputDir (Join-Path $artifactDir $rid) -SigningThumbprint $SigningThumbprint -TimestampUrl $TimestampUrl -SignToolPath $SignToolPath
 }
 
 $notes = Get-ReleaseNotesForCommit -Root $root -Commit $Commit -Tag "v$version" -RepositoryUrl $repoUrl
