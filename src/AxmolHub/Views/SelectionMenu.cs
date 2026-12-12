@@ -241,7 +241,7 @@ internal static partial class SelectionMenu
     /// appears at the pointer. And unlike a message's menu this one always opens: a text box with nothing selected
     /// still has 粘贴 to offer, and the two verbs that cannot act are greyed instead of absent.</para>
     /// </summary>
-    internal static void AttachTextBox(TextBox box)
+    internal static void AttachTextBox(TextBox box, Func<Task> pasteAsync)
     {
         var menu = new MenuFlyout();
 
@@ -254,7 +254,7 @@ internal static partial class SelectionMenu
         menu.Items.Add(copy);
 
         var paste = new MenuItem { Header = HubStrings.Get("PasteText") };
-        paste.Click += (_, _) => box.Paste();
+        paste.Click += async (_, _) => await pasteAsync();
         menu.Items.Add(paste);
 
         // Enabled as the menu opens, per box state: rows that come and go under the pointer are worse than rows
@@ -263,7 +263,8 @@ internal static partial class SelectionMenu
         {
             cut.IsEnabled = box.CanCut;
             copy.IsEnabled = box.CanCopy;
-            paste.IsEnabled = box.CanPaste;
+            // The composer also accepts image-only transfers, independent of TextBox.CanPaste.
+            paste.IsEnabled = !box.IsReadOnly && box.IsEffectivelyEnabled && TopLevel.GetTopLevel(box)?.Clipboard is not null;
         };
         box.ContextFlyout = menu;
         Attached.AddOrUpdate(box, menu);

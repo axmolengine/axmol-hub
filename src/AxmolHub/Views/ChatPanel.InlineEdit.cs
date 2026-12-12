@@ -114,20 +114,23 @@ public partial class ChatPanel
     /// </summary>
     private void AttachComposerGestures(ComposerTarget target)
     {
-        SelectionMenu.AttachTextBox(target.Editor);
+        async Task PasteAsync()
+        {
+            if (target.Editor.IsReadOnly || !target.IsCurrent()) return;
+            var epoch = _composerEpoch;
+            if (!await TryPastePictureAsync(target) && epoch == _composerEpoch && target.IsCurrent())
+                target.Editor.Paste();
+        }
 
-        // Ctrl/Cmd+V is claimed here rather than left to the box, and the text paste is then asked for by name:
-        // a clipboard holding a screenshot has to become a chip, and a clipboard holding text has to keep pasting
-        // text. Reading the clipboard is async, so the alternative — peek and decide — would either drop the
-        // picture or paste the file path a copied image also carries.
+        SelectionMenu.AttachTextBox(target.Editor, PasteAsync);
+
+        // Claim the key before awaiting the clipboard so TextBox cannot also paste the file path.
         target.Editor.AddHandler(InputElement.KeyDownEvent, async (_, e) =>
         {
             if (e.Key != Key.V) return;
             if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Meta)) return;
             e.Handled = true;
-            var epoch = _composerEpoch;
-            if (!await TryPastePictureAsync(target) && epoch == _composerEpoch && target.IsCurrent())
-                target.Editor.Paste();
+            await PasteAsync();
         }, RoutingStrategies.Tunnel);
 
         // Dropping a capture or file onto the composer frame attaches it to this surface.

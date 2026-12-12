@@ -1257,7 +1257,15 @@ internal sealed class ShellTranscriptChecks
             Check(!await panel.PasteTransferForCheck(words) && panel.PendingPictureCountForCheck == 1,
                 "剪贴板里只有文字时粘贴不收图、也不声称收过：Ctrl+V 仍然是大家预期的粘贴文本");
 
+            // A second paste of the same image must add one more chip, not one per representation.
             var droppedFile = await shell.StorageProvider.TryGetFileFromPathAsync(png);
+            if (droppedFile is not null) pasted.Add(DataTransferItem.CreateFile(droppedFile));
+            Check(droppedFile is not null && await panel.PasteTransferForCheck(pasted)
+                  && panel.PendingPictureCountForCheck == 2 && panel.PictureChipsForCheck == 2,
+                "再次粘贴同一张图时，剪贴板里的位图和文件两项只新增一张附件（实际共 "
+                + panel.PendingPictureCountForCheck + " 张）");
+            panel.RemovePictureChipForCheck(1);
+
             var dropped = new DataTransfer();
             if (droppedFile is not null) dropped.Add(DataTransferItem.CreateFile(droppedFile));
             panel.DropForCheck(dropped);

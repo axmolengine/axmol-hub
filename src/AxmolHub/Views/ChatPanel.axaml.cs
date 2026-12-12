@@ -2277,8 +2277,9 @@ public partial class ChatPanel : UserControl
 
     /// <summary>Same admission for a picture that arrives as a file — picked, dropped, or copied from Explorer.
     /// The size is checked before the bytes are read, so dropping a folder of raw captures cannot freeze the
-    /// window on a gigabyte Hub was going to refuse anyway.</summary>
-    private void AddPictureFromPath(string path, ComposerTarget? target = null)
+    /// window on a gigabyte Hub was going to refuse anyway. Returns true if the file supplied an image,
+    /// even when the composer is already full.</summary>
+    private bool AddPictureFromPath(string path, ComposerTarget? target = null)
     {
         var t = ResolveComposerTarget(target);
         byte[]? bytes;
@@ -2291,7 +2292,7 @@ public partial class ChatPanel : UserControl
                                    or System.Security.SecurityException or ArgumentException)
         {
             AppendNotice(HubStrings.Get("ChatAttachmentFailed") + ex.Message, danger: true);
-            return;
+            return false;
         }
 
         if (bytes is null)
@@ -2305,14 +2306,15 @@ public partial class ChatPanel : UserControl
                 && ChatContextReader.AdmitFile(path) != ChatContextReader.FileAttachmentVerdict.Unreadable)
             {
                 AddFileAttachment(path, t);
-                return;
+                return false;
             }
 
             AppendNotice(ImageNotice(verdict), danger: true);
-            return;
+            return false;
         }
 
         AddPendingPicture(bytes, System.IO.Path.GetFileName(path), target: t);
+        return true;
     }
 
     private static string ImageNotice(ChatImageVerdict verdict) => verdict switch
@@ -2373,13 +2375,10 @@ public partial class ChatPanel : UserControl
         new("WebP") { Patterns = ["*.webp"] },
     ];
 
-    /// <summary>Ctrl+V in the composer: a picture on the clipboard becomes a chip, and everything else keeps
-    /// being the text paste the box already does. Claiming the keystroke only once there is a picture to take is
-    /// what keeps an ordinary paste working — a paste handler that eats text is a worse bug than no paste.</summary>
-    private async Task<bool> TryPastePictureAsync(ComposerTarget? target = null)
+    /// <summary>Handle Hub messages and attachments before falling back to the editor's native text paste.</summary>
+    private async Task<bool> TryPastePictureAsync(ComposerTarget target)
     {
         if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return false;
-        var t = ResolveComposerTarget(target);
         var epoch = _composerEpoch;
         IAsyncDataTransfer? transfer;
         try
@@ -2391,7 +2390,7 @@ public partial class ChatPanel : UserControl
             return false;
         }
 
-        return epoch != _composerEpoch || !t.IsCurrent() || await TakeClipboardAsync(transfer, t);
+        return epoch != _composerEpoch || !target.IsCurrent() || await TakeClipboardAsync(transfer, target);
     }
 
     /// <summary>The paste's one decision: did a picture get taken, or should the box paste text as it always
@@ -2428,38 +2427,37 @@ public partial class ChatPanel : UserControl
             }
             return true;
         }
-        return epoch != _composerEpoch || !t.IsCurrent() || await TakePicturesAsync(transfer, t) > 0;
+        return epoch != _composerEpoch || !t.IsCurrent() || await TakePicturesAsync(transfer, t);
     }
 
-    /// <summary>
-    /// The paste's actual decision, separated from the clipboard so it can be handed a transfer of a known shape.
-    /// A screenshot arrives as a bitmap with no file name, a copied file arrives as a storage item, and a copy
-    /// from some applications arrives as both — the loop takes what is a picture and leaves the rest alone.
-    /// </summary>
-    private async Task<int> TakePicturesAsync(IAsyncDataTransfer transfer, ComposerTarget? target = null)
+    private async Task<bool> TakePicturesAsync(IAsyncDataTransfer transfer, ComposerTarget target)
     {
-        var t = ResolveComposerTarget(target);
-        var taken = 0;
+        // QQ and Feishu expose a file and its bitmap as separate items. Prefer the original files
+        // across this paste, regardless of item order, and keep every file in a multi-selection.
         var epoch = _composerEpoch;
+        var handled = false;
+        var hasImageFile = false;
         foreach (var item in transfer.Items)
         {
-            if (item.Formats.Contains(DataFormat.Bitmap)
-                && await item.TryGetRawAsync(DataFormat.Bitmap) is Bitmap bitmap)
-            {
-                if (epoch != _composerEpoch || !t.IsCurrent()) return Math.Max(taken, 1);
-                AddPendingPicture(EncodePng(bitmap), HubStrings.Get("ChatPastedImageName"), target: t);
-                taken++;
-            }
-            else if (item.Formats.Contains(DataFormat.File)
-                     && await item.TryGetRawAsync(DataFormat.File) is { } raw)
-            {
-                if (epoch != _composerEpoch || !t.IsCurrent()) return Math.Max(taken, 1);
-                foreach (var path in LocalPathsOf(raw)) AddPictureFromPath(path, t);
-                taken++;
-            }
+            if (!item.Formats.Contains(DataFormat.File)
+                || await item.TryGetRawAsync(DataFormat.File) is not { } raw) continue;
+            if (epoch != _composerEpoch || !target.IsCurrent()) return true;
+            foreach (var path in LocalPathsOf(raw))
+                hasImageFile |= AddPictureFromPath(path, target);
+            handled = true;
         }
+        if (hasImageFile) return true;
 
-        return taken;
+        // Screenshots and copies with an unavailable backing file still have usable pixels.
+        foreach (var item in transfer.Items)
+        {
+            if (!item.Formats.Contains(DataFormat.Bitmap)
+                || await item.TryGetRawAsync(DataFormat.Bitmap) is not Bitmap bitmap) continue;
+            if (epoch != _composerEpoch || !target.IsCurrent()) return true;
+            AddPendingPicture(EncodePng(bitmap), HubStrings.Get("ChatPastedImageName"), target: target);
+            handled = true;
+        }
+        return handled;
     }
 
     /// <summary>A clipboard or drop payload hands back one item, a list of them, or an array — the shape is the
