@@ -926,16 +926,13 @@ internal sealed partial class ShellDecisionsChecks
             shell.CloseInspector();
             Relayout(shell, panel, measure: true);
             panel.ClickScrollToBottomForCheck();
-            Relayout(shell, panel, measure: true);
+            // Let the virtualized tail finish measuring at each width without reloading the conversation.
+            SettleTranscript(shell, panel, 4);
             Check(panel.ViewAtBottomForCheck && panel.TranscriptTailVisibleForCheck
                   && panel.ReviewCardTextForCheck.Length > 0,
                 "夹具在打开侧栏前确实贴着含审阅卡的转录底部");
             shell.OpenInspector("repo", -1);
-            for (var pass = 0; pass < 4; pass++)
-            {
-                Relayout(shell, panel, measure: true);
-                Dispatcher.UIThread.RunJobs();
-            }
+            SettleTranscript(shell, panel, 4);
             Check(panel.ViewAtBottomForCheck && panel.TranscriptTailVisibleForCheck
                   && panel.ReviewCardTextForCheck.Length > 0,
                 "贴底时打开右侧栏，窄列换行重排后仍留在最底且审阅卡可见（底部 "

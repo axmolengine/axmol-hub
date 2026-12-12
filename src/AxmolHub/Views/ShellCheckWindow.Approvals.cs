@@ -1321,37 +1321,46 @@ internal sealed class ShellApprovalsChecks
                 screenClient.CallsRemaining = 1;
                 screenClient.Arguments = tool == ToolNames.CaptureScreen
                     ? new() { ["target"] = title }
-                    : new() { ["application"] = title, ["action"] = action, ["key"] = "Tab", ["frame_id"] = frameId,
-                        ["x"] = 1, ["y"] = 1 };
-                chat.TryEnqueueSend(session.Id, $"Computer grant round {screenClient.Requests}: {tool} {title}", null, out _);
-                await WaitForIdleAsync(chat);
-                return session.Messages.LastOrDefault(turn => turn.ToolName == tool && turn.Role == ChatRoles.Assistant);
+                    : new() { ["application"] = title, ["action"] = action, ["frame_id"] = frameId };
+                if (action == "press_key") screenClient.Arguments["key"] = "Tab";
+                if (action == "move")
+                {
+                    screenClient.Arguments["x"] = screenClient.Arguments["y"] = 1;
+                    screenClient.Arguments["modifiers"] = null;
+                }
+                // Match this round only. A previous call of the same tool is not evidence of execution.
+                var start = session.Messages.Count;
+                if (!chat.TryEnqueueSend(session.Id, $"Computer grant round {screenClient.Requests}: {tool} {title}", null, out var refusal))
+                    throw new InvalidOperationException($"Could not start {tool} {action}: {refusal}");
+                await panel.WaitForRunToFinishForCheck();
+                return session.Messages.Skip(start).SingleOrDefault(turn => turn.ToolName == tool && turn.Role == ChatRoles.Assistant);
             }
             void DenyComputer(Conversation session, ChatTurn? turn)
             {
                 if (turn?.ApprovalState == ChatApprovalStates.Pending)
                     chat.TryResolveApproval(session.Id, turn.ToolCallId!, approved: false, alwaysAllow: false, out _);
             }
+            static ChatTurn? ComputerResult(Conversation session, ChatTurn? call) => call?.ToolCallId is { } id
+                ? session.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Tool && turn.ToolCallId == id) : null;
             var reuse = new List<bool>();
             foreach (var title in new[] { "Button review: layout", "Button review: layout", "Button review: colors" })
             {
                 previewWindow = previewWindow with { Title = title };
                 var count = capturedWindows.Count;
                 var turn = await ComputerRound(screenSession, ToolNames.CaptureScreen, title);
-                reuse.Add(turn?.ApprovalState != ChatApprovalStates.Pending && capturedWindows.Count == count + 1);
+                reuse.Add(turn is { ApprovalState: not ChatApprovalStates.Pending } && capturedWindows.Count == count + 1);
                 DenyComputer(screenSession, turn);
             }
             var beforeAlternate = capturedWindows.Count;
             var alternating = await ComputerRound(screenSession, ToolNames.ComputerUse, "review: colors");
-            reuse.Add(capturedWindows.Count == beforeAlternate + 1);
+            reuse.Add(alternating is { ApprovalState: not ChatApprovalStates.Pending } && capturedWindows.Count == beforeAlternate + 1);
             DenyComputer(screenSession, alternating);
             var inputTurn = await ComputerRound(screenSession, ToolNames.ComputerUse, previewWindow.Title, "press_key");
-            reuse.Add(inputTurn?.ApprovalState != ChatApprovalStates.Pending && operatedWindows.Count == 0);
+            reuse.Add(inputTurn is { ApprovalState: not ChatApprovalStates.Pending } && operatedWindows.Count == 0);
             panel.Reload();
             shell.UpdateLayout();
             var inputCard = panel.ApprovalCardForCheck;
-            Check(inputCard is null && screenSession.Messages.Any(turn => turn.Role == ChatRoles.Tool
-                      && turn.ToolCallId == inputTurn?.ToolCallId && turn.Text.StartsWith("Refused:", StringComparison.Ordinal)),
+            Check(inputCard is null && ComputerResult(screenSession, inputTurn)?.Text.StartsWith("Refused:", StringComparison.Ordinal) == true,
                 "已授权应用缺少有效观察时直接拒绝输入，不弹无意义的逐次审批卡");
             // A confirmed input runs exactly once and returns a fresh frame. The fixture never touches the desktop.
             using (var bitmap = new Avalonia.Media.Imaging.WriteableBitmap(new PixelSize(2, 2), new Vector(96, 96),
@@ -1366,56 +1375,44 @@ internal sealed class ShellApprovalsChecks
             }
             DenyComputer(screenSession, inputTurn);
             await WaitForIdleAsync(chat);
-            await ComputerRound(screenSession, ToolNames.CaptureScreen, previewWindow.Title);
-            var frameResult = screenSession.Messages.Last(turn => turn.Role == ChatRoles.Tool && turn.Images.Count > 0);
-            var fixtureFrameId = frameResult.Text.Split(';')[0].Split('=')[1];
-            screenClient.CallsRemaining = 1;
-            screenClient.ToolName = ToolNames.ComputerUse;
-            screenClient.Arguments = new() { ["application"] = previewWindow.Title, ["action"] = "press_key",
-                ["key"] = "Tab", ["frame_id"] = fixtureFrameId };
-            chat.TryEnqueueSend(screenSession.Id, "Confirm one observed input", null, out _);
-            var confirmedInput = await WaitForPendingCallAsync(screenSession);
-            Check(confirmedInput is not null && chat.TryResolveApproval(screenSession.Id, confirmedInput,
-                approved: true, alwaysAllow: false, out _), "宿主未识别风险的输入仍需单次确认并可恢复原调用");
-            await WaitForIdleAsync(chat);
-            Check(operatedWindows.Count == 1 && screenSession.Messages.Any(turn => turn.Role == ChatRoles.Tool
-                    && turn.ToolCallId == confirmedInput && turn.Images.Count == 1
-                    && turn.Text.StartsWith("Input delivered (", StringComparison.Ordinal)),
+            static string FrameId(ChatTurn? result) => System.Text.RegularExpressions.Regex.Match(
+                result?.Text ?? "", @"frame_id=([a-f0-9]+)").Groups[1].Value;
+            var capture = await ComputerRound(screenSession, ToolNames.CaptureScreen, previewWindow.Title);
+            var confirmedInput = await ComputerRound(screenSession, ToolNames.ComputerUse, previewWindow.Title,
+                "press_key", FrameId(ComputerResult(screenSession, capture)));
+            Check(confirmedInput is { ApprovalState: ChatApprovalStates.Pending } && chat.TryResolveApproval(screenSession.Id,
+                confirmedInput.ToolCallId!, approved: true, alwaysAllow: false, out _), "宿主未识别风险的输入仍需单次确认并可恢复原调用");
+            await panel.WaitForRunToFinishForCheck();
+            var confirmedResult = ComputerResult(screenSession, confirmedInput);
+            Check(operatedWindows.Count == 1 && confirmedResult is { Images.Count: 1 }
+                    && confirmedResult.Text.StartsWith("Input delivered (", StringComparison.Ordinal),
                 "单次确认只执行一次输入并附上新截图，不把输入送达当成任务成功");
             ordinaryInput = true;
-            var nextFrame = System.Text.RegularExpressions.Regex.Match(
-                screenSession.Messages.Last(turn => turn.Role == ChatRoles.Tool && turn.Images.Count > 0).Text,
-                @"frame_id=([a-f0-9]+)").Groups[1].Value;
-            var ordinaryTurn = await ComputerRound(screenSession, ToolNames.ComputerUse, previewWindow.Title, "move", nextFrame);
-            reuse.Add(ordinaryTurn?.ApprovalState != ChatApprovalStates.Pending && operatedWindows.Count == 2);
+            var ordinaryTurn = await ComputerRound(screenSession, ToolNames.ComputerUse, previewWindow.Title, "move", FrameId(confirmedResult));
+            reuse.Add(operatedWindows.Count == 2 && ComputerResult(screenSession, ordinaryTurn)?.Text
+                .StartsWith("Input delivered (move)", StringComparison.Ordinal) == true);
             // Keep the model's tool declarations alive while a grant replaces the observation registry.
             // The previous one-call-per-run fixture rebuilt ScopeFor each time and could not expose this bug.
             var declarationsBeforeRevoke = chat.WorkspaceScopeFor(screenSession.Id);
             var oldObservation = declarationsBeforeRevoke.ComputerObservation!();
             chat.RevokeComputerControl(screenSession.Id);
-            await ComputerRound(screenSession, ToolNames.CaptureScreen, previewWindow.Title);
-            var renewedGrant = screenSession.Messages.Last(turn => turn.Role == ChatRoles.Assistant && turn.ToolName == ToolNames.CaptureScreen);
-            Check(renewedGrant.ApprovalState == ChatApprovalStates.Pending && chat.TryResolveApproval(screenSession.Id,
+            var renewedGrant = await ComputerRound(screenSession, ToolNames.CaptureScreen, previewWindow.Title);
+            Check(renewedGrant is { ApprovalState: ChatApprovalStates.Pending } && chat.TryResolveApproval(screenSession.Id,
                 renewedGrant.ToolCallId!, approved: true, alwaysAllow: false, out _),
                 "撤销后明确重新授权应用，不继承旧审批");
-            await WaitForIdleAsync(chat);
+            await panel.WaitForRunToFinishForCheck();
             var liveObservation = declarationsBeforeRevoke.ComputerObservation!();
-            screenClient.CallsRemaining = 1;
-            screenClient.ToolName = ToolNames.ComputerUse;
-            screenClient.Arguments = new() { ["application"] = previewWindow.Title, ["action"] = "move",
-                ["x"] = 1, ["y"] = 1, ["modifiers"] = null, ["frame_id"] = liveObservation.Record(previewWindow, fixtureFrame!) };
-            chat.TryEnqueueSend(screenSession.Id, "Move with renewed observation and null modifiers", null, out _);
-            await WaitForIdleAsync(chat);
+            var renewedMove = await ComputerRound(screenSession, ToolNames.ComputerUse, previewWindow.Title, "move",
+                liveObservation.Record(previewWindow, fixtureFrame!));
             reuse.Add(!ReferenceEquals(oldObservation, liveObservation) && operatedWindows.Count == 3
-                && screenSession.Messages.Last(turn => turn.Role == ChatRoles.Tool).Text.StartsWith("Input delivered (move)", StringComparison.Ordinal));
+                && ComputerResult(screenSession, renewedMove)?.Text.StartsWith("Input delivered (move)", StringComparison.Ordinal) == true);
             previewWindow = previewWindow with { Handle = 44, ProcessId = 102,
                 Owner = new ComputerProcessIdentity(previewApplication, 3000), Title = "New document colors" };
             var newWindowTurn = await ComputerRound(screenSession, ToolNames.CaptureScreen, "New document colors");
-            reuse.Add(newWindowTurn?.ApprovalState != ChatApprovalStates.Pending
+            reuse.Add(newWindowTurn is { ApprovalState: not ChatApprovalStates.Pending }
                 && chat.ComputerControlFor(screenSession.Id)?.Covers(ComputerUseTarget.FromWindow(previewWindow)) == true);
             previewWindow = previewWindow with { Title = "Button review: colors" };
             ordinaryInput = false;
-            fixtureFrame = null;
             Check(reuse.All(value => value),
                 $"应用授权复用截图，无有效观察时不允许输入（实际 {string.Join(',', reuse)}）");
 
@@ -1429,7 +1426,9 @@ internal sealed class ShellApprovalsChecks
             var beforeGlobal = capturedWindows.Count;
             var globallyGranted = await ComputerRound(screenPeerSession, ToolNames.ComputerUse, "colors");
             var globalReused = capturedWindows.Count == beforeGlobal + 1
+                               && ComputerResult(screenPeerSession, globallyGranted) is { Images.Count: 1 }
                                && chat.StoredCopyForCheck(screenPeerSession.Id)?.AllowedComputerApps.Count == 0;
+            fixtureFrame = null;
             DenyComputer(screenPeerSession, globallyGranted);
             chat.RevokeTrustedComputerApp(previewApplication);
             var revoked = await ComputerRound(screenPeerSession, ToolNames.CaptureScreen, "review: colors");

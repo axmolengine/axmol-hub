@@ -244,7 +244,22 @@ public sealed class StateStore(string root, string? indexRoot = null)
             // Folded here because a data root copied between hosts should not differ by a byte per line. Only
             // the formatter's own newlines are folded: a CR inside a stored string reaches disk as an escape.
             File.WriteAllText(temporary, TextEol.ToLf(JsonSerializer.Serialize(data, Json)));
-            File.Move(temporary, path, overwrite: true);
+            // A Windows reader without delete sharing can briefly block an atomic replacement.
+            // Retry only the rename, never truncate the old file or swallow a persistent failure.
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    File.Move(temporary, path, overwrite: true);
+                    break;
+                }
+                catch (Exception ex) when (OperatingSystem.IsWindows() && attempt < 3
+                    && ex is UnauthorizedAccessException or IOException
+                    && (ex.HResult & 0xffff) is 5 or 32 && File.Exists(path))
+                {
+                    Thread.Sleep(10 << attempt);
+                }
+            }
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

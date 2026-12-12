@@ -147,9 +147,11 @@ public sealed class ConversationStore(string root)
 
             try
             {
-                var bytes = File.ReadAllBytes(IndexPath);
+                // Like the session reader, let another store atomically replace the file on Windows.
+                List<ConversationSummary>? rows;
+                using (var stream = File.Open(IndexPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                    rows = JsonSerializer.Deserialize<SessionIndexFile>(stream, Json)?.Sessions;
                 var after = new FileInfo(IndexPath);
-                var rows = JsonSerializer.Deserialize<SessionIndexFile>(bytes, Json)?.Sessions;
                 if (rows is null || !HasValidHeaders(rows))
                 {
                     _cachedIndex = null;
