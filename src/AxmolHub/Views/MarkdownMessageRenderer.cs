@@ -27,9 +27,12 @@ namespace AxmolHub;
 internal static partial class MarkdownMessageRenderer
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextEditor, object> SyntaxThemeHooks = new();
+    // The viewer does not install the HTML plugin. Treat <vector> and <T> as literal text both
+    // when preparing links and when extracting the searchable body, not as invisible HTML tags.
     private static readonly MarkdownPipeline AutoLinkPipeline = new MarkdownPipelineBuilder()
         .UseAdvancedExtensions()
         .UseAutoLinks()
+        .DisableHtml()
         .Build();
     internal static string ReadingText(string markdown) => Markdig.Markdown.ToPlainText(markdown, AutoLinkPipeline);
 

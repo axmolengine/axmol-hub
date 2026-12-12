@@ -155,9 +155,16 @@ internal static class MarkdownSelection
         if (Pointer(start) is not { } first) yield break;
         var run = Geometry(first);
         var left = Distance(first);
+        // Most hits lie entirely in one shaped run, regardless of the length of the query.
+        var last = Pointer(end);
+        if (last is not null && Geometry(last) == run)
+        {
+            if (Distance(last) > left) yield return new Rect(run.Left + left, run.Top, Distance(last) - left, run.Height);
+            yield break;
+        }
         for (var offset = start + 1; offset <= end; offset++)
         {
-            if (Pointer(offset) is not { } cursor)
+            if ((offset == end ? last : Pointer(offset)) is not { } cursor)
             {
                 if (run.Width > left) yield return new Rect(run.Left + left, run.Top, run.Width - left, run.Height);
                 yield break;

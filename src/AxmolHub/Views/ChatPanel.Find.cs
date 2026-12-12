@@ -42,6 +42,7 @@ public partial class ChatPanel
         _findTurns = [];
         _findLiveDirty = false;
         _hits = [];
+        _findRows.Clear();
         _findRanges.Clear();
         _currentHit = -1;
         UpdateFindStatus(keepStatusSpace && ChatFindStatus.IsVisible ? "…" : null);
@@ -50,7 +51,7 @@ public partial class ChatPanel
     private void UpdateFindStatus(string? message)
     {
         FindMarks.IsVisible = ChatFindPrevious.IsEnabled = ChatFindNext.IsEnabled = _hits.Count > 0;
-        FindMarks.Child?.InvalidateVisual();
+        UpdateFindMarks(changed: true);
         ChatFindStatus.Text = _hits.Count > 0
             ? string.Format(HubStrings.Get("ChatFindCount"), _currentHit + 1, _hits.Count)
             : message;
@@ -126,11 +127,23 @@ public partial class ChatPanel
             _findLiveDirty = false;
             var body = _live?.PaintedText;
             var thought = thinking && _live?.Thought.Shell.IsVisible == true ? _live.Thought.Text.Text : null;
-            var hits = await Task.Run(() => SearchTranscript(options, snapshot, turns, thinking, token, body, thought), token);
+            List<FindHit> hits;
+            try
+            {
+                hits = await Task.Run(() => SearchTranscript(options, snapshot, turns, thinking, token, body, thought), token);
+            }
+            catch (Exception ex) when (ex is RegexParseException or RegexMatchTimeoutException)
+            {
+                if (token.IsCancellationRequested) return;
+                ResetFind();
+                UpdateFindStatus(HubStrings.Get(ex is RegexMatchTimeoutException ? "ChatFindTimeout" : "ChatFindInvalid"));
+                return;
+            }
             if (token.IsCancellationRequested) return;
             var previous = _currentHit < 0 ? default : _hits[_currentHit];
             if (liveOnly)
             {
+                _findRows.Remove("live");
                 if (_findRanges.Remove(0, out var tail)) _hits.RemoveRange(tail.Start, tail.End - tail.Start);
                 if (hits.Count > 0) _findRanges[0] = (_hits.Count, _hits.Count + hits.Count);
                 _hits.AddRange(hits);
@@ -159,12 +172,6 @@ public partial class ChatPanel
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is RegexMatchTimeoutException or ArgumentException)
-        {
-            if (token.IsCancellationRequested) return;
-            ResetFind();
-            UpdateFindStatus(HubStrings.Get(ex is RegexMatchTimeoutException ? "ChatFindTimeout" : "ChatFindInvalid"));
-        }
         finally
         {
             if (_findWork == work)

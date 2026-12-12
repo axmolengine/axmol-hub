@@ -111,7 +111,7 @@ public partial class ChatPanel
         {
             if (!HasTranscriptViewport()) return;
             UpdateTranscriptScrollMapping();
-            if (FindMarks.IsVisible) FindMarks.Child?.InvalidateVisual();
+            if (FindMarks.IsVisible) UpdateFindMarks();
             if (TranscriptTailVisible()) _tailFollowMisses = 0;
             var wantsTail = _pendingTailFollow;
             if (wantsTail && !_thumbDragging && !_repairQueued && _transcriptItems.Count > 0
@@ -323,6 +323,7 @@ public partial class ChatPanel
                     && _inlineDrafts.ContainsKey((item.Session, item.Key.Occurrence))))
                 _interactionRows[item.Key] = realized;
             _realizedTranscript.Remove(item.Key);
+            if (_findRows.Remove(item.Key)) FindMarks.Child?.InvalidateVisual();
             _pendingMarkdownRows.RemoveAll(pending => ReferenceEquals(pending.Parent, realized.Host));
         }
     }
@@ -788,7 +789,7 @@ public partial class ChatPanel
                 MessageFlow.UpdateLayout();
                 if (_realizedTranscript.TryGetValue(targetKey, out var row))
                 {
-                    var top = hit is { } found ? RevealMatchInRow(row.Host, found) : null;
+                    var top = hit is { } found ? RevealMatchInRow(targetKey, row.Host, found) : null;
                     top ??= row.Host.TranslatePoint(default, MessageScroller)?.Y;
                     if (top is null) return;
                     var desiredTop = Math.Min(96, MessageScroller.Viewport.Height * 0.22);
