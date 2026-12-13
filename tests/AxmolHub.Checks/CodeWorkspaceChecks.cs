@@ -776,6 +776,79 @@ internal static class CodeWorkspaceChecks
                 if (Directory.Exists(plainRoot)) Directory.Delete(plainRoot, recursive: true);
             }
         });
+        await Claim("workspace file actions create, rename (including case-only), delete, and enforce sandbox boundaries", async () =>
+        {
+            var actionRoot = Path.Combine(folder, "file-actions");
+            Directory.CreateDirectory(actionRoot);
+            var actionScope = new WorkspaceToolScope(actionRoot, guards, guards.DataRoot, "actions-check", [], null, null);
+
+            var createdFile = WorkspaceFileActions.CreateFile(actionScope, actionRoot, "nested/hello.cpp");
+            Require(createdFile.Succeeded && createdFile.Path is { Length: > 0 } && File.Exists(createdFile.Path),
+                "nested file creation failed: " + createdFile);
+            var filePath = createdFile.Path!;
+            var createdDir = WorkspaceFileActions.CreateDirectory(actionScope, actionRoot, "assets/ui");
+            Require(createdDir.Succeeded && createdDir.Path is { Length: > 0 } && Directory.Exists(createdDir.Path),
+                "nested directory creation failed: " + createdDir);
+
+            // Reject collisions, path traversal, rooted paths, and invalid segments.
+            Require(WorkspaceFileActions.CreateFile(actionScope, actionRoot, "nested/hello.cpp") is { Succeeded: false, ErrorKey: "WorkspaceNameExists" },
+                "duplicate file creation was not refused");
+            Require(WorkspaceFileActions.CreateFile(actionScope, actionRoot, "../escape.txt") is { Succeeded: false, ErrorKey: "WorkspaceNameInvalid" },
+                "parent traversal was not refused");
+            Require(WorkspaceFileActions.CreateDirectory(actionScope, actionRoot, "/abs/path") is { Succeeded: false, ErrorKey: "WorkspaceNameInvalid" },
+                "absolute path was not refused");
+            Require(WorkspaceFileActions.Rename(actionScope, filePath, "../escape.cpp") is { Succeeded: false, ErrorKey: "WorkspaceNameInvalid" },
+                "rename with path separator was not refused");
+
+            // Rename file, including case-only rename on Windows/macOS, and rename folder.
+            var renamed = WorkspaceFileActions.Rename(actionScope, filePath, "world.cpp");
+            Require(renamed.Succeeded && renamed.Path is { Length: > 0 } && File.Exists(renamed.Path) && !File.Exists(filePath),
+                "file rename failed: " + renamed);
+            var worldPath = renamed.Path!;
+            var caseRenamed = WorkspaceFileActions.Rename(actionScope, worldPath, "World.cpp");
+            Require(caseRenamed.Succeeded && caseRenamed.Path is { Length: > 0 } && FileOperation.ExistsExact(caseRenamed.Path),
+                "case-only rename failed: " + caseRenamed);
+            var upperPath = caseRenamed.Path!;
+
+            var renamedDir = WorkspaceFileActions.Rename(actionScope, Path.Combine(actionRoot, "assets"), "res");
+            Require(renamedDir.Succeeded && renamedDir.Path is { Length: > 0 } && Directory.Exists(Path.Combine(renamedDir.Path, "ui")),
+                "directory rename failed: " + renamedDir);
+            var resPath = renamedDir.Path!;
+
+            // Read-only and protected scopes must refuse mutations.
+            var readonlyScope = new WorkspaceToolScope(null, guards, guards.DataRoot, "ro", [], null, null)
+            {
+                Sandbox = new WorkspaceSandbox(null, [], [actionRoot]),
+            };
+            Require(!WorkspaceFileActions.CanCreateIn(readonlyScope, actionRoot)
+                && !WorkspaceFileActions.CanManage(readonlyScope, upperPath)
+                && !WorkspaceFileActions.CreateFile(readonlyScope, actionRoot, "denied.txt").Succeeded
+                && !WorkspaceFileActions.Rename(readonlyScope, upperPath, "denied.cpp").Succeeded,
+                "readonly scope allowed file tree mutations");
+            var protectedScope = new WorkspaceToolScope(actionRoot, new WorkspaceGuards(actionRoot, []), guards.DataRoot, "prot", [], null, null);
+            Require(!WorkspaceFileActions.CanCreateIn(protectedScope, actionRoot)
+                && !WorkspaceFileActions.CanManage(protectedScope, upperPath),
+                "protected scope allowed file tree mutations");
+            Require(!WorkspaceFileActions.CanManage(actionScope, actionRoot), "workspace root itself was manageable");
+
+            if (!OperatingSystem.IsWindows())
+            {
+                var outsideFile = Path.Combine(folder, "outside-target.txt");
+                File.WriteAllText(outsideFile, "keep");
+                var linkPath = Path.Combine(actionRoot, "link.txt");
+                File.CreateSymbolicLink(linkPath, outsideFile);
+                Require(!WorkspaceFileActions.Rename(actionScope, linkPath, "moved-link.txt").Succeeded
+                    && (await WorkspaceFileActions.DeleteAsync(actionScope, linkPath, useRecycleBin: false)).Kind == FileOperationResultKind.Failed
+                    && File.ReadAllText(outsideFile) == "keep",
+                    "symlink was not refused by file actions");
+            }
+
+            var deletedFile = await WorkspaceFileActions.DeleteAsync(actionScope, upperPath, useRecycleBin: false);
+            var deletedDir = await WorkspaceFileActions.DeleteAsync(actionScope, resPath, useRecycleBin: false);
+            Require(deletedFile.Kind == FileOperationResultKind.Succeeded && !File.Exists(upperPath)
+                && deletedDir.Kind == FileOperationResultKind.Succeeded && !Directory.Exists(resPath),
+                $"delete failed: file={deletedFile}, dir={deletedDir}");
+        });
         Console.WriteLine($"RESULT: {passed}/{total} code workspace checks passed");
         if (passed != total) Environment.ExitCode = 1;
     }

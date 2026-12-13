@@ -29,7 +29,7 @@ internal static class CodeSurface
         => editor.TextArea.TextView.Bind(TextView.LinkTextForegroundBrushProperty, new DynamicResourceExtension("Hub.Link"));
 
     internal static TextEditor ForFile(string? path, string text, string? syntaxSource = null, bool manageSyntax = true,
-        bool regularSyntaxWeight = false)
+        bool regularSyntaxWeight = false, Func<string?>? pathFor = null)
     {
         TextEditor editor = regularSyntaxWeight ? new RegularSyntaxTextEditor() : new TextEditor();
         editor.Text = text;
@@ -62,17 +62,19 @@ internal static class CodeSurface
         if (manageSyntax)
         {
             // Fragments receive their full source for detection; ordinary editors follow their current text.
-            void RefreshSyntax()
-            {
-                var prefix = syntaxSource ?? editor.Document.GetText(0, Math.Min(editor.Document.TextLength, 4096));
-                var definition = DarkSyntax.ForBackdrop(CodeSyntax.ForFile(path, prefix));
-                if (!ReferenceEquals(editor.SyntaxHighlighting, definition)) editor.SyntaxHighlighting = definition;
-            }
-            editor.ActualThemeVariantChanged += (_, _) => RefreshSyntax();
-            editor.TextChanged += (_, _) => RefreshSyntax();
-            RefreshSyntax();
+            void Refresh() => RefreshSyntax(editor, pathFor is not null ? pathFor() : path, syntaxSource);
+            editor.ActualThemeVariantChanged += (_, _) => Refresh();
+            editor.TextChanged += (_, _) => Refresh();
+            Refresh();
         }
         return editor;
+    }
+
+    internal static void RefreshSyntax(TextEditor editor, string? path, string? syntaxSource = null)
+    {
+        var prefix = syntaxSource ?? editor.Document.GetText(0, Math.Min(editor.Document.TextLength, 4096));
+        var definition = DarkSyntax.ForBackdrop(CodeSyntax.ForFile(path, prefix));
+        if (!ReferenceEquals(editor.SyntaxHighlighting, definition)) editor.SyntaxHighlighting = definition;
     }
 
     private sealed class RegularSyntaxTextEditor : TextEditor

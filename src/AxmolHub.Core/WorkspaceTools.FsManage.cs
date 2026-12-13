@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Security.Cryptography;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
@@ -86,7 +85,7 @@ public sealed partial class WorkspaceTools
                 {
                     // A case-only rename may refer to the same directory entry on a case-insensitive volume.
                     if (!string.Equals(src.Full, resolved.Full, comparison)
-                        || ExistsExact(resolved.Full))
+                        || FileOperation.ExistsExact(resolved.Full))
                         return Refuse($"Refused: destination {resolved.Display} already exists.");
                 }
                 var parent = Path.GetDirectoryName(resolved.Full);
@@ -162,7 +161,7 @@ public sealed partial class WorkspaceTools
                     var allowed = WorkspacePaths.ResolveManage(context.Sandbox, parent, context.Guards);
                     if (!allowed.IsAllowed || File.Exists(parent) || Directory.Exists(parent))
                         throw new IOException($"Destination parent changed: {parent}");
-                    CreateDirectoryExclusive(parent);
+                    FileOperation.CreateDirectoryExclusive(parent);
                     created.Add(parent);
                 }
                 var check = PrepareManagement(context, source, destination, recursive);
@@ -171,7 +170,7 @@ public sealed partial class WorkspaceTools
                     || !SameTree(plan.Entries, check.Entries)) throw new IOException("The source or destination changed.");
                 if (ManagementMayBreakCache(context, source) && !context.ApprovedCacheBreak)
                     throw new IOException("Build cache appeared after the operation was prepared.");
-                Rename(plan.Source.Full, target.Full, plan.Entries[0].IsDirectory);
+                FileOperation.RenameWithCaseSupport(plan.Source.Full, target.Full, plan.Entries[0].IsDirectory);
                 moved = true;
                 batch = ChatChangeStore.RecordBatchProgress(context.DataRoot, batch, ".");
                 ChatChangeStore.CompleteBatch(context.DataRoot, batch, ChatChangeStore.Complete);
@@ -202,7 +201,7 @@ public sealed partial class WorkspaceTools
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             var failures = new List<string>();
-            if (ex is IncompleteRename incomplete)
+            if (ex is FileOperation.IncompleteRenameException incomplete)
             {
                 failures.Add(incomplete.TemporaryPath);
                 if (batch?.Management is { } management)
@@ -215,7 +214,7 @@ public sealed partial class WorkspaceTools
                     var rollback = PrepareManagement(context, target.Full, initial.Source.Full, true);
                     if (rollback.Error is not null || !SameTree(initial.Entries, rollback.Entries))
                         throw new IOException("The moved tree changed before rollback.");
-                    Rename(target.Full, initial.Source.Full, initial.Entries[0].IsDirectory);
+                    FileOperation.RenameWithCaseSupport(target.Full, initial.Source.Full, initial.Entries[0].IsDirectory);
                 }
                 catch (Exception undo) when (undo is IOException or UnauthorizedAccessException or NotSupportedException) { failures.Add(target.Full); }
             }
@@ -279,93 +278,11 @@ public sealed partial class WorkspaceTools
             && pair.First.Mode == pair.Second.Mode && (pair.First.Bytes is null ? pair.Second.Bytes is null
                 : pair.Second.Bytes is not null && pair.First.Bytes.AsSpan().SequenceEqual(pair.Second.Bytes)));
 
-    private static void Rename(string source, string destination, bool directory)
-    {
-        if ((OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
-            && string.Equals(source, destination, StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(source, destination, StringComparison.Ordinal))
-        {
-            var temporary = source + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            RenameNoReplace(source, temporary, directory);
-            try { RenameNoReplace(temporary, destination, directory); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
-            {
-                try { RenameNoReplace(temporary, source, directory); }
-                catch (Exception undo) when (undo is IOException or UnauthorizedAccessException or NotSupportedException)
-                { throw new IncompleteRename(temporary, ex); }
-                throw;
-            }
-            return;
-        }
-        RenameNoReplace(source, destination, directory);
-    }
-
-    private static void RenameNoReplace(string source, string destination, bool directory)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            if (!MoveFileWindows(source, destination))
-            {
-                var error = Marshal.GetLastPInvokeError();
-                throw new IOException(error == 17 ? "Cross-volume moves are not supported."
-                    : $"Native rename failed (OS error {error}).");
-            }
-            return;
-        }
-        int result;
-        try
-        {
-            result = OperatingSystem.IsMacOS()
-                ? RenameExclusive(source, destination, 4)
-                : OperatingSystem.IsLinux() ? RenameNoReplaceLinux(-100, source, -100, destination, 1)
-                : throw new NotSupportedException("Native no-replace rename is not available on this platform.");
-        }
-        catch (EntryPointNotFoundException ex)
-        { throw new NotSupportedException("Native no-replace rename is not available on this host.", ex); }
-        if (result != 0)
-        {
-            var error = Marshal.GetLastPInvokeError();
-            throw new IOException(error == 18 ? "Cross-volume moves are not supported."
-                : $"Native rename failed (OS error {error}).");
-        }
-    }
-
-    [DllImport("libc", EntryPoint = "renamex_np", SetLastError = true)]
-    private static extern int RenameExclusive(string source, string destination, uint flags);
-
-    [DllImport("libc", EntryPoint = "renameat2", SetLastError = true)]
-    private static extern int RenameNoReplaceLinux(int sourceDirectory, string source, int destinationDirectory,
-        string destination, uint flags);
-
-    [DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
-    private static extern int MakeDirectoryUnix(string path, uint mode);
-
-    [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool MakeDirectoryWindows(string path, IntPtr securityAttributes);
-
-    [DllImport("kernel32.dll", EntryPoint = "MoveFileW", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool MoveFileWindows(string source, string destination);
-
-    private static void CreateDirectoryExclusive(string path)
-    {
-        var created = OperatingSystem.IsWindows() ? MakeDirectoryWindows(path, IntPtr.Zero)
-            : MakeDirectoryUnix(path, 0x1ff) == 0;
-        if (!created) throw new IOException($"Directory creation failed for {path} (OS error {Marshal.GetLastPInvokeError()}).");
-    }
-
-    private sealed class IncompleteRename(string temporaryPath, Exception inner)
-        : IOException($"The temporary rename could not be restored: {temporaryPath}", inner)
-    {
-        public string TemporaryPath { get; } = temporaryPath;
-    }
-
     private static void RestoreManagedEntry(FsManageEntry entry, bool restoreMetadata = true)
     {
         if (File.Exists(entry.Path) || Directory.Exists(entry.Path)) throw new IOException("The restore target exists.");
         if (!Directory.Exists(Path.GetDirectoryName(entry.Path))) throw new IOException("The restore parent is missing.");
-        if (entry.IsDirectory) CreateDirectoryExclusive(entry.Path);
+        if (entry.IsDirectory) FileOperation.CreateDirectoryExclusive(entry.Path);
         else
         {
             using var output = new FileStream(entry.Path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -404,11 +321,11 @@ public sealed partial class WorkspaceTools
                 var currentPath = operation.TemporaryPath ?? destination;
                 var progress = batch.UndoProgress?.GetValueOrDefault(context.ConversationId) ?? [];
                 if (progress.Contains(".", StringComparer.Ordinal) || progress.Contains("move-pending", StringComparer.Ordinal)
-                    && ExistsExact(operation.Source) && !ExistsExact(currentPath))
+                    && FileOperation.ExistsExact(operation.Source) && !FileOperation.ExistsExact(currentPath))
                 {
                     var restoredTree = PrepareManagement(context, operation.Source, null, true);
                     if (restoredTree.Error is not null || !MatchesSnapshot(restoredTree.Entries, operation.Entries)
-                        || ExistsExact(currentPath)) return UndoVerdict.ChangedSince;
+                        || FileOperation.ExistsExact(currentPath)) return UndoVerdict.ChangedSince;
                     if (!progress.Contains(".", StringComparer.Ordinal))
                         ChatChangeStore.RecordBatchUndo(context.DataRoot, batch, context.ConversationId, ".");
                     return UndoVerdict.Reverted;
@@ -417,7 +334,7 @@ public sealed partial class WorkspaceTools
                 if (current.Error is not null || !MatchesSnapshot(current.Entries, operation.Entries))
                     return UndoVerdict.ChangedSince;
                 batch = ChatChangeStore.RecordBatchUndo(context.DataRoot, batch, context.ConversationId, "move-pending");
-                Rename(currentPath, operation.Source, operation.Entries[0].Directory);
+                FileOperation.RenameWithCaseSupport(currentPath, operation.Source, operation.Entries[0].Directory);
                 batch = ChatChangeStore.RecordBatchUndo(context.DataRoot, batch, context.ConversationId, ".");
                 foreach (var parent in operation.CreatedParents.Reverse())
                     try
@@ -483,17 +400,6 @@ public sealed partial class WorkspaceTools
             && (OperatingSystem.IsWindows() || entry.UnixMode is null || (int)File.GetUnixFileMode(path) == entry.UnixMode)
             && string.Equals(Convert.ToHexString(SHA256.HashData(ReadFileBytes(path))),
             entry.ContentHash, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool ExistsExact(string path)
-    {
-        var parent = Path.GetDirectoryName(path);
-        if (parent is null || !Directory.Exists(parent)) return false;
-        foreach (var item in Directory.EnumerateFileSystemEntries(parent))
-        {
-            if (string.Equals(Path.GetFileName(item), Path.GetFileName(path), StringComparison.Ordinal)) return true;
-        }
-        return false;
     }
 
     private static bool ExistingTreeMatches(WorkspaceToolScope scope, FsManagementRecord operation)

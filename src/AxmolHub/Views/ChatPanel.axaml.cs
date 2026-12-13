@@ -2276,6 +2276,16 @@ public partial class ChatPanel : UserControl
         t.OnPicturesChanged();
     }
 
+    /// <summary>Attaches a workspace file (image or supported text file) to the active composer.</summary>
+    internal bool AttachWorkspaceFile(string path)
+    {
+        var t = ResolveComposerTarget(null);
+        var beforePictures = t.Pictures().Count;
+        var beforeFiles = t.Attachments().Count;
+        AddPictureFromPath(path, t);
+        return t.Pictures().Count > beforePictures || t.Attachments().Count > beforeFiles;
+    }
+
     /// <summary>Same admission for a picture that arrives as a file — picked, dropped, or copied from Explorer.
     /// The size is checked before the bytes are read, so dropping a folder of raw captures cannot freeze the
     /// window on a gigabyte Hub was going to refuse anyway. Returns true if the file supplied an image,

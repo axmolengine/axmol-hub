@@ -1777,9 +1777,7 @@ public sealed partial class HubWorkspace : IDisposable
         {
             var project = requested ?? RequiredProject();
             if (!CheckProjectDirectory(project)) return;
-            var engineRoot = project.IsPlainCmake
-                ? ActiveCmakeEngine()?.Path
-                : State.Engines.FirstOrDefault(e => e.Version == project.Version && e.Channel == project.Channel)?.Path;
+            var engineRoot = EngineRootForProject(project);
             await OpenTerminalAsync(project.Path, engineRoot);
         }
         catch (Exception ex)
@@ -1787,6 +1785,21 @@ public sealed partial class HubWorkspace : IDisposable
             await ReportFailureAsync(ex);
         }
     }
+
+    internal string? EngineRootForWorkspace(string? workspaceRoot)
+    {
+        if (string.IsNullOrWhiteSpace(workspaceRoot)
+            || WorkspacePaths.CanonicalRoot(workspaceRoot) is not { } canonical)
+            return null;
+        var project = State.Projects.FirstOrDefault(item =>
+            string.Equals(WorkspacePaths.CanonicalRoot(item.Path), canonical, StringComparison.Ordinal));
+        return project is null ? null : EngineRootForProject(project);
+    }
+
+    private string? EngineRootForProject(ProjectEntry project)
+        => project.IsPlainCmake
+            ? ActiveCmakeEngine()?.Path
+            : State.Engines.FirstOrDefault(e => e.Version == project.Version && e.Channel == project.Channel)?.Path;
 
     public async Task OpenEngineFolderAsync(EngineEntry? requested = null) => await ExecuteAsync("Open engine folder", _ =>
     {

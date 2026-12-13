@@ -16,8 +16,8 @@ internal sealed class WorkspaceView : Grid, IDisposable
 {
     private sealed class Document(string path, string title, Control content, Func<bool> dirty)
     {
-        internal string Path { get; } = path;
-        internal string Title { get; } = title;
+        internal string Path { get; set; } = path;
+        internal string Title { get; set; } = title;
         internal Control Content { get; } = content;
         internal Func<bool> Dirty { get; } = dirty;
     }
@@ -124,6 +124,11 @@ internal sealed class WorkspaceView : Grid, IDisposable
     internal event Action<string>? ToolRequested;
     internal event Action? OpenRequested;
     internal event Action? OpenFolderRequested;
+    internal event Action<string>? OpenInTerminalRequested;
+    internal event Action<string>? AddToChatRequested;
+    internal event Action<UserFeedback>? FeedbackRequested;
+    internal event Action<string?, string, string, bool>? PathRenamed;
+    internal event Action<string?, string, bool>? PathDeleted;
     internal event Action? DocumentsEmptied;
     internal event Action<string, int, int>? DocumentActivated;
     internal event Action<string, int, int>? DocumentCursorMoved;
@@ -226,13 +231,77 @@ internal sealed class WorkspaceView : Grid, IDisposable
     private State CreateState(string key, string? root, Func<WorkspaceToolScope> scopeFor)
     {
         State? created = null;
-        var tree = new WorkspaceFileTree(root, () => created!.ScopeFor());
+        var tree = new WorkspaceFileTree(
+            root,
+            () => created!.ScopeFor(),
+            () => _owner,
+            () => _assistantMode,
+            (path, isDirectory) => created is not null && HasDirtyDocumentsUnder(created, path, isDirectory));
         created = new State(root, tree) { ScopeFor = scopeFor };
         tree.CloseRequested += HideFiles;
         tree.FileRequested += path => FileRequested?.Invoke(path);
         tree.OpenFolderRequested += () => OpenFolderRequested?.Invoke();
+        tree.OpenInTerminalRequested += dir => OpenInTerminalRequested?.Invoke(dir);
+        tree.AddToChatRequested += path => AddToChatRequested?.Invoke(path);
+        tree.FeedbackRequested += feedback => FeedbackRequested?.Invoke(feedback);
+        tree.PathRenamed += (oldPath, newPath, isDirectory) => HandlePathRenamed(created, oldPath, newPath, isDirectory);
+        tree.PathDeleted += (path, isDirectory) => HandlePathDeleted(created, path, isDirectory);
         _states[key] = created;
         return created;
+    }
+
+    private static bool HasDirtyDocumentsUnder(State state, string path, bool isDirectory)
+        => state.Documents.Any(document => WorkspaceFileTree.IsPathAffected(document.Path, path, isDirectory) && document.Dirty());
+
+    private void HandlePathRenamed(State state, string oldPath, string newPath, bool isDirectory)
+    {
+        var tabsChanged = false;
+        foreach (var document in state.Documents)
+        {
+            if (WorkspaceFileTree.TryRemapPath(document.Path, oldPath, newPath, isDirectory) is not { } mapped) continue;
+            document.Path = mapped;
+            document.Title = Path.GetFileName(mapped);
+            if (document.Content is CodeEditorView editor) editor.UpdatePath(mapped);
+            tabsChanged = true;
+        }
+        if (state.Selected is { } selected && WorkspaceFileTree.TryRemapPath(selected, oldPath, newPath, isDirectory) is { } mappedSelected)
+            state.Selected = mappedSelected;
+        for (var i = 0; i < state.RecentFiles.Count; i++)
+        {
+            if (WorkspaceFileTree.TryRemapPath(state.RecentFiles[i], oldPath, newPath, isDirectory) is { } mappedRecent)
+                state.RecentFiles[i] = mappedRecent;
+        }
+        if (tabsChanged)
+        {
+            if (ReferenceEquals(_tabsState, state)) _tabsState = null;
+            if (ReferenceEquals(state, _state)) Render();
+        }
+        PathRenamed?.Invoke(state.Root, oldPath, newPath, isDirectory);
+    }
+
+    private void HandlePathDeleted(State state, string path, bool isDirectory)
+    {
+        var affectedIndices = new List<int>();
+        for (var i = 0; i < state.Documents.Count; i++)
+        {
+            if (WorkspaceFileTree.IsPathAffected(state.Documents[i].Path, path, isDirectory)) affectedIndices.Add(i);
+        }
+        var selectedAffected = state.Selected is { } selected && WorkspaceFileTree.IsPathAffected(selected, path, isDirectory);
+        var firstIndex = affectedIndices.Count > 0 ? affectedIndices[0] : 0;
+        for (var i = affectedIndices.Count - 1; i >= 0; i--)
+        {
+            var document = state.Documents[affectedIndices[i]];
+            state.Documents.RemoveAt(affectedIndices[i]);
+            UnsubscribeDocument(document);
+        }
+        state.RecentFiles.RemoveAll(recent => WorkspaceFileTree.IsPathAffected(recent, path, isDirectory));
+        if (selectedAffected) ChooseRemaining(state, firstIndex);
+        if (affectedIndices.Count > 0 && ReferenceEquals(state, _state))
+        {
+            Render();
+            if (!_assistantMode && state.Documents.Count == 0) DocumentsEmptied?.Invoke();
+        }
+        PathDeleted?.Invoke(state.Root, path, isDirectory);
     }
 
     private WorkspaceBrowserView AddBrowser(State state)
@@ -313,10 +382,13 @@ internal sealed class WorkspaceView : Grid, IDisposable
             _state.Documents.Add(existing);
             if (content is CodeEditorView editor)
             {
+                var ownerState = _state;
                 editor.EditorFontSize = _editorFontSize;
                 editor.ZoomRequested += SetEditorFontSize;
                 editor.StateChanged += RenderTabs;
                 editor.CaretPositionChanged += OnEditorCaretPositionChanged;
+                editor.CanRevealInTree = target => WorkspaceFileTree.IsUnderRoot(ownerState.Root, target);
+                editor.RevealInTree = target => RevealFileInTree(ownerState, target);
             }
         }
         _state.Selected = existing.Path;
@@ -350,12 +422,24 @@ internal sealed class WorkspaceView : Grid, IDisposable
             if (document.Content is CodeEditorView editor) editor.EditorFontSize = size;
     }
 
+    private void RevealFileInTree(State state, string path)
+    {
+        if (!ReferenceEquals(state, _state) || !WorkspaceFileTree.IsUnderRoot(state.Root, path)) return;
+        state.TreeVisible = true;
+        state.ManuallyHidden = false;
+        state.Tree.Reveal(path, clearFilter: true, scrollIntoView: true, focusRow: true);
+        ApplyTreeLayout();
+        OpenRequested?.Invoke();
+    }
+
     private void UnsubscribeDocument(Document document)
     {
         if (document.Content is not CodeEditorView editor) return;
         editor.ZoomRequested -= SetEditorFontSize;
         editor.StateChanged -= RenderTabs;
         editor.CaretPositionChanged -= OnEditorCaretPositionChanged;
+        editor.CanRevealInTree = null;
+        editor.RevealInTree = null;
     }
 
     internal bool SelectExisting(string path)
@@ -725,8 +809,16 @@ internal sealed class WorkspaceView : Grid, IDisposable
         else if (id == "plan") FileRevealMenu.Add(menu, _owner, () => _inspector.PlanFilePathFor?.Invoke());
         if (state.Documents.Any(document => document.Path == id))
         {
-            AddPathCopy(relative: false);
-            AddPathCopy(relative: true);
+            var revealInTree = new MenuItem { Tag = "revealInTree" };
+            revealInTree.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension("WorkspaceRevealInTree"));
+            revealInTree.Click += (_, _) => RevealFileInTree(state, id);
+            menu.Opened += (_, _) => revealInTree.IsEnabled = ReferenceEquals(state, _state)
+                && WorkspaceFileTree.IsUnderRoot(state.Root, id);
+            menu.Items.Add(revealInTree);
+            FileRevealMenu.AddCopyPath(menu, _owner, () => id, relative: false,
+                report: feedback => FeedbackRequested?.Invoke(feedback));
+            FileRevealMenu.AddCopyPath(menu, _owner, () => FileRevealMenu.RelativePathFor(state.Root, id), relative: true,
+                report: feedback => FeedbackRequested?.Invoke(feedback));
         }
         if (menu.Items.Count > 0) menu.Items.Add(new Separator());
         foreach (var (scope, tag, caption) in new[]
@@ -745,34 +837,6 @@ internal sealed class WorkspaceView : Grid, IDisposable
                 && CloseTargets(state, id, scope).Length > 0;
         }
         return menu;
-
-        void AddPathCopy(bool relative)
-        {
-            string? PathFor()
-            {
-                if (!relative) return id;
-                if (state.Root is not { Length: > 0 } root) return null;
-                var path = Path.GetRelativePath(root, id);
-                return Path.IsPathRooted(path) ? null : path;
-            }
-            var item = new MenuItem { Tag = relative ? "copyRelativePath" : "copyPath" };
-            item.Bind(HeaderedSelectingItemsControl.HeaderProperty,
-                new DynamicResourceExtension(relative ? "WorkspaceCopyRelativePath" : "WorkspaceCopyPath"));
-            menu.Opened += (_, _) =>
-            {
-                var path = PathFor();
-                item.IsEnabled = path is not null && _owner.Clipboard is not null;
-                ToolTip.SetTip(item, path);
-            };
-            item.Click += async (_, _) =>
-            {
-                if (PathFor() is not { } path || _owner.Clipboard is not { } clipboard) return;
-                var data = new DataTransfer();
-                data.Add(DataTransferItem.Create(DataFormat.Text, path));
-                await clipboard.SetDataAsync(data);
-            };
-            menu.Items.Add(item);
-        }
     }
 
     private string[] CloseTargets(State state, string id, TabCloseScope scope)

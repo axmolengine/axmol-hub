@@ -196,9 +196,9 @@ internal sealed class ShellChangesEditChecks(Action<bool, string> check)
         }
         finally { window.Close(); ChangesEditSession.DiscardAll(); }
         var diffAlongside = Open()!;
-        var fullEditor = new CodeEditorView(path, TextFile.Read(path), (baseline, text) =>
+        var fullEditor = new CodeEditorView(path, TextFile.Read(path), (currentPath, baseline, text) =>
         {
-            using var lease = TextFile.AcquireWrite(path);
+            using var lease = TextFile.AcquireWrite(currentPath);
             return lease.Save(() => WorkspacePaths.ResolveWrite(scope.Sandbox, "probe.cpp", scope.Guards), baseline, text);
         }, writable: true, owner: null);
         var fullWindow = new Window { Width = 800, Height = 600, Content = fullEditor };

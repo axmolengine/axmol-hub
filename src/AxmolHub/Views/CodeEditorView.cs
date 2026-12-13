@@ -19,10 +19,10 @@ internal sealed class CodeEditorView : Grid
     internal const double DefaultWorkspaceFontSize = 12.5;
 
     private readonly TextEditor _editor;
-    private readonly string _path;
+    private string _path;
     private TextFileSnapshot _baseline;
-    private readonly Func<TextFileSnapshot, string, TextReplaceResult> _save;
-    private readonly Func<bool> _canRead;
+    private readonly Func<string, TextFileSnapshot, string, TextReplaceResult> _save;
+    private readonly Func<string, bool> _canRead;
     private readonly TextBlock _status;
     private readonly Window? _owner;
     private string? _lastObservedIdentity;
@@ -34,19 +34,22 @@ internal sealed class CodeEditorView : Grid
     internal event Action? StateChanged;
     internal event Action<double>? ZoomRequested;
     internal event Action<string, int, int>? CaretPositionChanged;
+    internal Action<string>? RevealInTree { get; set; }
+    internal Func<string, bool>? CanRevealInTree { get; set; }
 
     internal CodeEditorView(string path, TextFileSnapshot baseline,
-        Func<TextFileSnapshot, string, TextReplaceResult> save, bool writable, Window? owner, Func<bool>? canRead = null,
-        bool isWorkspaceTab = false)
+        Func<string, TextFileSnapshot, string, TextReplaceResult> save, bool writable, Window? owner,
+        Func<string, bool>? canRead = null, bool isWorkspaceTab = false)
     {
         _path = Path.GetFullPath(path);
         _owner = owner;
         _baseline = baseline;
         _lastObservedIdentity = baseline.Identity;
         _save = save;
-        _canRead = canRead ?? (() => true);
+        _canRead = canRead ?? (_ => true);
         RowDefinitions = new RowDefinitions("*,Auto");
-        _editor = CodeSurface.ForFile(path, TextEol.ToLf(baseline.Text), regularSyntaxWeight: isWorkspaceTab);
+        _editor = CodeSurface.ForFile(path, TextEol.ToLf(baseline.Text), regularSyntaxWeight: isWorkspaceTab,
+            pathFor: () => _path);
         _editor.IsReadOnly = !writable;
         _editor.ShowLineNumbers = true;
         _editor.Options.HighlightCurrentLine = true;
@@ -189,6 +192,7 @@ internal sealed class CodeEditorView : Grid
         var reload = Add("reload", "CodeReload", () => _ = ReloadAsync());
         menu.Items.Add(new Separator());
         AddFileReveal(menu);
+        var revealInTree = Add("revealInTree", "WorkspaceRevealInTree", () => RevealInTree?.Invoke(_path));
         menu.Opened += (_, _) =>
         {
             undo.IsEnabled = !_editor.IsReadOnly && _editor.CanUndo;
@@ -200,13 +204,21 @@ internal sealed class CodeEditorView : Grid
             find.IsEnabled = true;
             replace.IsVisible = !_editor.IsReadOnly;
             save.IsEnabled = CanSave;
-            reload.IsEnabled = !_saving && _canRead();
+            reload.IsEnabled = !_saving && _canRead(_path);
+            revealInTree.IsVisible = RevealInTree is not null;
+            revealInTree.IsEnabled = RevealInTree is not null && _canRead(_path) && (CanRevealInTree?.Invoke(_path) ?? true);
         };
         return menu;
     }
 
     internal void AddFileReveal(ContextMenu menu)
-        => FileRevealMenu.Add(menu, _owner, () => _canRead() ? _path : null);
+        => FileRevealMenu.Add(menu, _owner, () => _canRead(_path) ? _path : null);
+
+    internal void UpdatePath(string newPath)
+    {
+        _path = Path.GetFullPath(newPath);
+        CodeSurface.RefreshSyntax(_editor, _path);
+    }
 
     internal bool Save()
     {
@@ -215,7 +227,7 @@ internal sealed class CodeEditorView : Grid
         _saving = true;
         try
         {
-            var result = _save(_baseline, _editor.Text);
+            var result = _save(_path, _baseline, _editor.Text);
             if (result.Verdict is TextReplaceVerdict.Written or TextReplaceVerdict.Unchanged)
             {
                 var refreshed = TextFile.Read(_path, TextFile.MaxEditorBytes);
@@ -248,7 +260,7 @@ internal sealed class CodeEditorView : Grid
     {
         if (IsDirty && await HubDialog.ShowAsync(_owner, HubStrings.Get("CodeReload"),
                 HubStrings.Get("CodeReloadConfirm"), HubDialogButtons.OkCancel, danger: true) != HubDialogResult.Ok) return;
-        if (!_canRead()) { SetStatus(HubStrings.Get("CodeUnreadable")); return; }
+        if (!_canRead(_path)) { SetStatus(HubStrings.Get("CodeUnreadable")); return; }
         var current = TextFile.Read(_path, TextFile.MaxEditorBytes);
         if (current.State != TextFileState.Text)
         {
@@ -263,7 +275,7 @@ internal sealed class CodeEditorView : Grid
 
     private void ObserveDisk()
     {
-        if (!_canRead()) { SetStatus(HubStrings.Get("CodeUnreadable")); return; }
+        if (!_canRead(_path)) { SetStatus(HubStrings.Get("CodeUnreadable")); return; }
         var current = TextFile.Read(_path, TextFile.MaxEditorBytes);
         if (current.State != TextFileState.Text || current.Identity == _baseline.Identity
             || current.Identity == _lastObservedIdentity) return;

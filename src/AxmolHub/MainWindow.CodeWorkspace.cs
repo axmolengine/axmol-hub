@@ -39,6 +39,11 @@ public partial class MainWindow
             };
             _workspaceView.OpenRequested += ShowWorkspace;
             _workspaceView.OpenFolderRequested += () => _ = OpenWorkspaceFolderAsync();
+            _workspaceView.OpenInTerminalRequested += dir => _ = OpenWorkspaceTerminalAsync(dir);
+            _workspaceView.AddToChatRequested += AddWorkspaceFileToChat;
+            _workspaceView.FeedbackRequested += ShowFeedback;
+            _workspaceView.PathRenamed += OnWorkspacePathRenamed;
+            _workspaceView.PathDeleted += OnWorkspacePathDeleted;
             _workspaceView.DocumentsEmptied += () =>
             {
                 if (_currentKey != "Assistant") CloseInspector();
@@ -88,6 +93,54 @@ public partial class MainWindow
         var error = CodeFileWindow.ShowEditor(this, path, () => _chat.EditorScopeFor(id, root), RefreshInspector, preloaded);
         if (error is null && root is { Length: > 0 }) RecordWorkspaceRecentFile(root, path);
         return error;
+    }
+
+    private async Task OpenWorkspaceTerminalAsync(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+        {
+            ShowFeedback(UserFeedback.Warning(HubStrings.Get("OpenTerminalFailed"), "open-terminal"));
+            return;
+        }
+        var engineRoot = _workspace.EngineRootForWorkspace(_chat.ActiveWorkspaceRoot);
+        if (!await TerminalLauncher.TryOpenAsync(directory, engineRoot, WriteLog))
+            await HubDialog.ShowAsync(this, HubStrings.Get("OpenInTerminal"), HubStrings.Get("OpenTerminalFailed"));
+    }
+
+    private void AddWorkspaceFileToChat(string path)
+    {
+        var id = _chat.ActiveConversation?.Id ?? "";
+        var root = _chat.ActiveWorkspaceRoot;
+        var scope = _chat.EditorScopeFor(id, root);
+        var read = WorkspacePaths.ResolveRead(scope.Sandbox, path, scope.Guards);
+        if (!read.IsAllowed || !File.Exists(read.Full))
+        {
+            ShowFeedback(UserFeedback.Warning(HubStrings.Get("InspectorOpenFileUnavailable"), "add-to-chat"));
+            return;
+        }
+        var panel = _chatPanel ??= CreateChatPanel();
+        if (panel.AttachWorkspaceFile(read.Full))
+            ShowFeedback(UserFeedback.Success(HubStrings.Get("WorkspaceAddedToChat"), "add-to-chat"));
+    }
+
+    private void OnWorkspacePathRenamed(string? root, string oldPath, string newPath, bool isDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(root)) return;
+        var canonical = WorkspacePaths.CanonicalRoot(root) ?? root;
+        if (!_recentWorkspaceFiles.TryGetValue(canonical, out var list)) return;
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (WorkspaceFileTree.TryRemapPath(list[i], oldPath, newPath, isDirectory) is { } mapped)
+                list[i] = mapped;
+        }
+    }
+
+    private void OnWorkspacePathDeleted(string? root, string path, bool isDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(root)) return;
+        var canonical = WorkspacePaths.CanonicalRoot(root) ?? root;
+        if (!_recentWorkspaceFiles.TryGetValue(canonical, out var list)) return;
+        list.RemoveAll(item => WorkspaceFileTree.IsPathAffected(item, path, isDirectory));
     }
 
     internal static bool IsPreviewableImagePath(string path)

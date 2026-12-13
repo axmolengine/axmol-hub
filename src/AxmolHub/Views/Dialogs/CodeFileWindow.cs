@@ -55,23 +55,23 @@ public sealed class CodeFileWindow : Window
         var baseline = preloaded ?? TextFile.Read(read.Full, TextFile.MaxEditorBytes);
         if (baseline.State != TextFileState.Text) return "InspectorOpenFileUnavailable";
         var write = WorkspacePaths.ResolveWrite(initialScope.Sandbox, read.Full, initialScope.Guards);
-        var editor = new CodeEditorView(read.Full, baseline, (snapshot, text) =>
+        var editor = new CodeEditorView(read.Full, baseline, (currentTarget, snapshot, text) =>
         {
-            using var lease = TextFile.AcquireWrite(read.Full);
+            using var lease = TextFile.AcquireWrite(currentTarget);
             var result = lease.Save(() =>
             {
                 var currentScope = scopeFor();
-                var currentPath = WorkspacePaths.ResolveWrite(currentScope.Sandbox, read.Full, currentScope.Guards);
-                return currentPath.IsAllowed && WorkspaceFileTree.WorkspacePathComparer.Equals(currentPath.Full, read.Full)
+                var currentPath = WorkspacePaths.ResolveWrite(currentScope.Sandbox, currentTarget, currentScope.Guards);
+                return currentPath.IsAllowed && WorkspaceFileTree.WorkspacePathComparer.Equals(currentPath.Full, currentTarget)
                     ? currentPath
-                    : WorkspacePath.Refuse(currentPath.IsAllowed ? WorkspacePathVerdict.ReparsePoint : currentPath.Verdict, read.Full);
+                    : WorkspacePath.Refuse(currentPath.IsAllowed ? WorkspacePathVerdict.ReparsePoint : currentPath.Verdict, currentTarget);
             }, snapshot, text);
             if (result.Verdict == TextReplaceVerdict.Written) saved?.Invoke();
             return result;
-        }, write.IsAllowed, owner, () =>
+        }, write.IsAllowed, owner, currentTarget =>
         {
             var current = scopeFor();
-            return WorkspacePaths.ResolveRead(current.Sandbox, read.Full, current.Guards).IsAllowed;
+            return WorkspacePaths.ResolveRead(current.Sandbox, currentTarget, current.Guards).IsAllowed;
         }, isWorkspaceTab: shell is not null);
         if (shell is not null)
         {

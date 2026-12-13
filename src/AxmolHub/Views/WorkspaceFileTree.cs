@@ -1,10 +1,13 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AxmolHub.Core;
 
 namespace AxmolHub;
@@ -15,8 +18,15 @@ namespace AxmolHub;
 internal sealed class WorkspaceFileTree : Grid, IDisposable
 {
     private readonly Func<WorkspaceToolScope> _scopeFor;
+    private readonly Func<Window?> _ownerFor;
+    private readonly Func<bool> _isAssistantMode;
+    private readonly Func<string, bool, bool> _hasDirtyDocumentsUnder;
     private readonly string? _root;
     private readonly StackPanel _rows = new() { Spacing = 2 };
+    private readonly ScrollViewer _scroll;
+    private readonly ContextMenu _contextMenu = new();
+    private Button? _contextTargetButton;
+    private bool _contextMenuOpen;
     private readonly Dictionary<string, WorkspaceDirectoryListing> _directories = new(WorkspacePathComparer);
     private readonly HashSet<string> _expanded = new(WorkspacePathComparer);
     private readonly Dictionary<string, FileSystemWatcher> _watchers = new(WorkspacePathComparer);
@@ -37,6 +47,8 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
     private readonly Button _close;
     private string? _selected;
     private string? _browseSelected;
+    private string? _pendingScrollPath;
+    private bool _pendingFocusRow;
     private bool _searching;
     private bool _active;
     private bool _disposed;
@@ -46,14 +58,59 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
 
     internal static StringComparer WorkspacePathComparer => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    internal static StringComparison WorkspacePathComparison => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+        ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    internal static bool IsUnderRoot(string? root, string path)
+    {
+        if (root is not { Length: > 0 } || string.IsNullOrWhiteSpace(path)) return false;
+        var relative = Path.GetRelativePath(root, path);
+        return !Path.IsPathRooted(relative)
+            && relative != ".."
+            && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
+    internal static bool IsPathAffected(string candidate, string target, bool isDirectory)
+    {
+        if (WorkspacePathComparer.Equals(candidate, target)) return true;
+        if (!isDirectory) return false;
+        var prefix = Path.TrimEndingDirectorySeparator(target) + Path.DirectorySeparatorChar;
+        return candidate.StartsWith(prefix, WorkspacePathComparison);
+    }
+
+    internal static string? TryRemapPath(string candidate, string oldPath, string newPath, bool isDirectory)
+    {
+        if (WorkspacePathComparer.Equals(candidate, oldPath)) return newPath;
+        if (!isDirectory) return null;
+        var prefix = Path.TrimEndingDirectorySeparator(oldPath) + Path.DirectorySeparatorChar;
+        return candidate.Length > prefix.Length && candidate.StartsWith(prefix, WorkspacePathComparison)
+            ? Path.Combine(newPath, candidate[prefix.Length..])
+            : null;
+    }
+
     internal event Action? CloseRequested;
     internal event Action<string>? FileRequested;
     internal event Action? OpenFolderRequested;
+    internal event Action<string>? OpenInTerminalRequested;
+    internal event Action<string>? AddToChatRequested;
+    internal event Action<UserFeedback>? FeedbackRequested;
+    internal event Action<string, string, bool>? PathRenamed;
+    internal event Action<string, bool>? PathDeleted;
 
-    internal WorkspaceFileTree(string? root, Func<WorkspaceToolScope> scopeFor)
+    internal WorkspaceFileTree(
+        string? root,
+        Func<WorkspaceToolScope> scopeFor,
+        Func<Window?>? ownerFor = null,
+        Func<bool>? isAssistantMode = null,
+        Func<string, bool, bool>? hasDirtyDocumentsUnder = null)
     {
         _root = NormalizeRoot(root);
         _scopeFor = scopeFor;
+        _ownerFor = ownerFor ?? (() => TopLevel.GetTopLevel(this) as Window);
+        _isAssistantMode = isAssistantMode ?? (() => true);
+        _hasDirtyDocumentsUnder = hasDirtyDocumentsUnder ?? ((_, _) => false);
         RowDefinitions = new RowDefinitions("Auto,Auto,*");
         ClipToBounds = true;
         Bind(BackgroundProperty, new DynamicResourceExtension("Hub.SurfaceAlt"));
@@ -81,6 +138,11 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         refresh.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension("WorkspaceRefreshFiles"));
         refresh.Click += (_, _) => _ = RefreshAsync();
         actionsMenu.Items.Add(refresh);
+        var collapseAll = new MenuItem { Name = "WorkspaceCollapseAll", IsEnabled = false };
+        collapseAll.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension("WorkspaceCollapseAll"));
+        collapseAll.Click += (_, _) => CollapseAll();
+        actionsMenu.Items.Add(collapseAll);
+        actionsMenu.Opening += (_, _) => collapseAll.IsEnabled = _root is { Length: > 0 } && _expanded.Count > 0;
         Grid.SetColumn(actions, 1);
         header.Children.Add(actions);
         _close = ActionButton("WorkspaceCloseFiles", "Hub.Icon.Close");
@@ -126,14 +188,23 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         search.Children.Add(clear);
         Grid.SetRow(search, 1);
         Children.Add(search);
-        var scroll = new ScrollViewer
+        _scroll = new ScrollViewer
         {
             Content = _rows,
+            Background = Brushes.Transparent,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            ContextMenu = _contextMenu,
         };
-        Grid.SetRow(scroll, 2);
-        Children.Add(scroll);
+        _scroll.AddHandler(Control.ContextRequestedEvent, OnTreeContextRequested, RoutingStrategies.Tunnel);
+        _contextMenu.Opened += (_, _) =>
+        {
+            _contextMenuOpen = true;
+            _contextTargetButton?.Classes.Set("context-open", true);
+        };
+        _contextMenu.Closed += OnContextMenuClosed;
+        Grid.SetRow(_scroll, 2);
+        Children.Add(_scroll);
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _refreshTimer.Tick += (_, _) => { _refreshTimer.Stop(); _ = FlushPendingRefreshAsync(); };
     }
@@ -169,6 +240,10 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
         if (active) _ = RefreshAsync();
         else
         {
+            if (_contextMenu.IsOpen) _contextMenu.Close();
+            ClearContextHighlight();
+            _pendingScrollPath = null;
+            _pendingFocusRow = false;
             ++_generation;
             _refreshTimer.Stop();
             _dirtyDirectories.Clear();
@@ -183,30 +258,32 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
 
     internal void FocusFilter() => _filter.Focus();
 
-    internal void Reveal(string path)
+    internal void Reveal(string path, bool clearFilter = false, bool scrollIntoView = false, bool focusRow = false)
     {
+        if (clearFilter && Query.Length > 0) _filter.Text = "";
         _selected = path;
-        List<string>? missing = null;
-        if (!_searching && _root is { Length: > 0 })
+        if (scrollIntoView)
         {
-            var relative = Path.GetRelativePath(_root, path);
-            if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            _pendingScrollPath = path;
+            _pendingFocusRow = focusRow;
+        }
+        List<string>? missing = null;
+        if (!_searching && _root is { Length: > 0 } && IsUnderRoot(_root, path))
+        {
+            var immediateParent = Path.GetDirectoryName(path);
+            var parent = immediateParent;
+            while (parent is not null && !WorkspacePathComparer.Equals(parent, _root))
             {
-                var immediateParent = Path.GetDirectoryName(path);
-                var parent = immediateParent;
-                while (parent is not null && !WorkspacePathComparer.Equals(parent, _root))
-                {
-                    _expanded.Add(parent);
-                    if (!_directories.ContainsKey(parent)) (missing ??= []).Add(parent);
-                    parent = Path.GetDirectoryName(parent);
-                }
-                if (!_directories.ContainsKey(_root)) (missing ??= []).Add(_root);
-                if (immediateParent is not null
-                    && _directories.TryGetValue(immediateParent, out var listing)
-                    && !listing.Entries.Any(entry => WorkspacePathComparer.Equals(entry.Path, path)))
-                {
-                    (missing ??= []).Add(immediateParent);
-                }
+                _expanded.Add(parent);
+                if (!_directories.ContainsKey(parent)) (missing ??= []).Add(parent);
+                parent = Path.GetDirectoryName(parent);
+            }
+            if (!_directories.ContainsKey(_root)) (missing ??= []).Add(_root);
+            if (immediateParent is not null
+                && _directories.TryGetValue(immediateParent, out var listing)
+                && !listing.Entries.Any(entry => WorkspacePathComparer.Equals(entry.Path, path)))
+            {
+                (missing ??= []).Add(immediateParent);
             }
         }
         RenderRows();
@@ -261,7 +338,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
 
     private async Task FlushPendingRefreshAsync()
     {
-        if (!_active) return;
+        if (!_active || _contextMenuOpen) return;
         if (_fullRefreshNeeded)
         {
             _fullRefreshNeeded = false;
@@ -769,10 +846,12 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
             Padding = new Thickness(searching ? 8 : 6 + depth * 14, searching ? 5 : 4, 6, searching ? 5 : 4),
             Margin = searching ? new Thickness(4, 0) : default,
             CornerRadius = new CornerRadius(6), Classes = { "workspace-file-row" },
+            Tag = entry,
         };
         button.Classes.Set("selected", WorkspacePathComparer.Equals(_selected, entry.Path));
         button.Classes.Set("ignored", !searching && entry.IsIgnored);
         ToolTip.SetTip(button, entry.Path);
+        button.KeyDown += (_, e) => OnRowKeyDown(entry, e);
         button.Click += (_, _) =>
         {
             if (entry.IsDirectory)
@@ -798,6 +877,406 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
             }
         };
         _rows.Children.Add(button);
+        if (_active && _pendingScrollPath is { } scrollTarget && WorkspacePathComparer.Equals(scrollTarget, entry.Path))
+        {
+            var shouldFocus = _pendingFocusRow;
+            _pendingScrollPath = null;
+            _pendingFocusRow = false;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!button.IsAttachedToVisualTree()) return;
+                button.BringIntoView();
+                if (shouldFocus) button.Focus();
+            }, DispatcherPriority.Loaded);
+        }
+    }
+
+    private void OnRowKeyDown(WorkspaceDirectoryEntry entry, KeyEventArgs e)
+    {
+        if (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None)
+        {
+            if (WorkspaceFileActions.CanManage(_scopeFor(), entry.Path))
+            {
+                e.Handled = true;
+                _ = RenameEntryAsync(entry);
+            }
+            return;
+        }
+        var isDelete = (e.Key == Key.Delete && e.KeyModifiers == KeyModifiers.None)
+            || (OperatingSystem.IsMacOS() && e.Key == Key.Back && e.KeyModifiers == KeyModifiers.Meta);
+        if (isDelete && WorkspaceFileActions.CanManage(_scopeFor(), entry.Path))
+        {
+            e.Handled = true;
+            _ = DeleteEntryAsync(entry);
+        }
+    }
+
+    private void OnTreeContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (_root is not { Length: > 0 } || IsInsideScrollBar(e.Source as Visual))
+        {
+            e.Handled = true;
+            return;
+        }
+        var rowButton = FindRowButton(e.Source as Visual);
+        var entry = rowButton?.Tag as WorkspaceDirectoryEntry;
+        PrepareContextMenu(entry, rowButton);
+    }
+
+    private static bool IsInsideScrollBar(Visual? source)
+    {
+        for (var current = source; current is not null; current = current.GetVisualParent())
+        {
+            if (current is ScrollBar) return true;
+        }
+        return false;
+    }
+
+    private static Button? FindRowButton(Visual? source)
+    {
+        for (var current = source; current is not null; current = current.GetVisualParent())
+        {
+            if (current is Button button && button.Classes.Contains("workspace-file-row"))
+                return button;
+        }
+        return null;
+    }
+
+    private void OnContextMenuClosed(object? sender, RoutedEventArgs e)
+    {
+        if (_contextMenu.IsOpen) return;
+        _contextMenuOpen = false;
+        ClearContextHighlight();
+        if (_fullRefreshNeeded || _dirtyDirectories.Count > 0 || _searchRefreshNeeded)
+            _ = FlushPendingRefreshAsync();
+    }
+
+    private void ClearContextHighlight()
+    {
+        if (_contextTargetButton is null) return;
+        _contextTargetButton.Classes.Set("context-open", false);
+        _contextTargetButton = null;
+    }
+
+    private void PrepareContextMenu(WorkspaceDirectoryEntry? entry, Button? rowButton)
+    {
+        if (_contextMenu.IsOpen) _contextMenu.Close();
+        ClearContextHighlight();
+        _contextTargetButton = rowButton;
+        _contextMenu.Items.Clear();
+
+        if (_root is not { Length: > 0 } root) return;
+
+        var scope = _scopeFor();
+        var searching = Query.Length > 0;
+        var hasPreviousSection = false;
+
+        void AddSection(Action populate)
+        {
+            var before = _contextMenu.Items.Count;
+            if (hasPreviousSection) _contextMenu.Items.Add(new Separator());
+            var afterSeparator = _contextMenu.Items.Count;
+            populate();
+            if (_contextMenu.Items.Count == afterSeparator)
+            {
+                if (hasPreviousSection) _contextMenu.Items.RemoveAt(before);
+            }
+            else
+            {
+                hasPreviousSection = true;
+            }
+        }
+
+        MenuItem AddItem(string tag, string captionKey, Action click, bool enabled = true)
+        {
+            var item = new MenuItem { Tag = tag, IsEnabled = enabled };
+            item.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension(captionKey));
+            item.Click += (_, _) => click();
+            _contextMenu.Items.Add(item);
+            return item;
+        }
+
+        void EmitFeedback(UserFeedback feedback) => FeedbackRequested?.Invoke(feedback);
+
+        if (entry is { IsDirectory: false })
+        {
+            if (searching)
+            {
+                AddSection(() =>
+                {
+                    AddItem("revealInTree", "WorkspaceRevealInTree",
+                        () => Reveal(entry.Path, clearFilter: true, scrollIntoView: true, focusRow: true));
+                });
+            }
+
+            if (_isAssistantMode())
+            {
+                AddSection(() =>
+                {
+                    var canRead = WorkspacePaths.ResolveRead(scope.Sandbox, entry.Path, scope.Guards).IsAllowed;
+                    AddItem("addToChat", "WorkspaceAddToChat", () => AddToChatRequested?.Invoke(entry.Path), enabled: canRead);
+                });
+            }
+
+            AddSection(() =>
+            {
+                _contextMenu.Items.Add(FileRevealMenu.Create(_ownerFor, () => entry.Path, directory: false));
+                _contextMenu.Items.Add(FileRevealMenu.CreateCopyPath(_ownerFor, () => entry.Path, relative: false, report: EmitFeedback));
+                _contextMenu.Items.Add(FileRevealMenu.CreateCopyPath(_ownerFor,
+                    () => FileRevealMenu.RelativePathFor(_root, entry.Path), relative: true, report: EmitFeedback));
+            });
+
+            AddSection(() =>
+            {
+                var canManage = WorkspaceFileActions.CanManage(scope, entry.Path);
+                AddItem("rename", "WorkspaceRename", () => _ = RenameEntryAsync(entry), enabled: canManage);
+                AddItem("delete", "WorkspaceDelete", () => _ = DeleteEntryAsync(entry), enabled: canManage);
+            });
+            return;
+        }
+
+        if (entry is { IsDirectory: true })
+        {
+            var canCreate = WorkspaceFileActions.CanCreateIn(scope, entry.Path);
+            var canManage = WorkspaceFileActions.CanManage(scope, entry.Path);
+
+            AddSection(() =>
+            {
+                AddItem("newFile", "WorkspaceNewFile", () => _ = CreateInDirectoryAsync(entry.Path, isDirectory: false), enabled: canCreate);
+                AddItem("newFolder", "WorkspaceNewFolder", () => _ = CreateInDirectoryAsync(entry.Path, isDirectory: true), enabled: canCreate);
+            });
+
+            AddSection(() =>
+            {
+                _contextMenu.Items.Add(FileRevealMenu.Create(_ownerFor, () => entry.Path, directory: true));
+                AddItem("openInTerminal", "OpenInTerminal", () => OpenInTerminalRequested?.Invoke(entry.Path),
+                    enabled: Directory.Exists(entry.Path));
+                _contextMenu.Items.Add(FileRevealMenu.CreateCopyPath(_ownerFor, () => entry.Path, relative: false, report: EmitFeedback));
+                _contextMenu.Items.Add(FileRevealMenu.CreateCopyPath(_ownerFor,
+                    () => FileRevealMenu.RelativePathFor(_root, entry.Path), relative: true, report: EmitFeedback));
+            });
+
+            AddSection(() =>
+            {
+                AddItem("rename", "WorkspaceRename", () => _ = RenameEntryAsync(entry), enabled: canManage);
+                AddItem("delete", "WorkspaceDelete", () => _ = DeleteEntryAsync(entry), enabled: canManage);
+            });
+
+            AddSection(() =>
+            {
+                AddItem("refresh", "WorkspaceRefreshFolder", () => _ = RefreshDirectoryAsync(entry.Path));
+            });
+            return;
+        }
+
+        // Empty space targets the workspace root directory.
+        var canCreateRoot = WorkspaceFileActions.CanCreateIn(scope, root);
+        AddSection(() =>
+        {
+            AddItem("newFile", "WorkspaceNewFile", () => _ = CreateInDirectoryAsync(root, isDirectory: false), enabled: canCreateRoot);
+            AddItem("newFolder", "WorkspaceNewFolder", () => _ = CreateInDirectoryAsync(root, isDirectory: true), enabled: canCreateRoot);
+        });
+
+        AddSection(() =>
+        {
+            _contextMenu.Items.Add(FileRevealMenu.Create(_ownerFor, () => root, directory: true));
+            AddItem("openInTerminal", "OpenInTerminal", () => OpenInTerminalRequested?.Invoke(root),
+                enabled: Directory.Exists(root));
+            _contextMenu.Items.Add(FileRevealMenu.CreateCopyPath(_ownerFor, () => root, relative: false, report: EmitFeedback));
+        });
+
+        AddSection(() =>
+        {
+            AddItem("refresh", "WorkspaceRefreshFiles", () => _ = RefreshAsync());
+            AddItem("collapseAll", "WorkspaceCollapseAll", CollapseAll, enabled: _expanded.Count > 0);
+        });
+    }
+
+    private async Task CreateInDirectoryAsync(string parentDirectory, bool isDirectory)
+    {
+        var title = HubStrings.Get(isDirectory ? "WorkspaceNewFolderTitle" : "WorkspaceNewFileTitle");
+        var placeholder = HubStrings.Get(isDirectory ? "WorkspaceNewFolderPlaceholder" : "WorkspaceNewFilePlaceholder");
+        var typed = await PromptWindow.ShowAsync(
+            _ownerFor(),
+            title,
+            initialValue: "",
+            placeholder: placeholder,
+            primaryCaption: HubStrings.Get("WorkspaceCreateAction"),
+            validate: text => WorkspaceFileActions.ValidateCreateTarget(_scopeFor(), parentDirectory, text, isDirectory) is { } key
+                ? HubStrings.Get(key)
+                : null);
+        if (typed is null) return;
+
+        var scope = _scopeFor();
+        var result = isDirectory
+            ? WorkspaceFileActions.CreateDirectory(scope, parentDirectory, typed)
+            : WorkspaceFileActions.CreateFile(scope, parentDirectory, typed);
+        if (!result.Succeeded || result.Path is not { Length: > 0 } created)
+        {
+            await ShowActionErrorAsync(title, result);
+            return;
+        }
+
+        InvalidateCatalog();
+        var refreshTargets = new List<string>();
+        if (_root is { Length: > 0 })
+        {
+            if (IsUnderRoot(_root, created))
+            {
+                var current = Path.GetDirectoryName(created);
+                while (current is { Length: > 0 } && !WorkspacePathComparer.Equals(current, _root))
+                {
+                    _expanded.Add(current);
+                    refreshTargets.Add(current);
+                    current = Path.GetDirectoryName(current);
+                }
+            }
+            refreshTargets.Add(_root);
+        }
+        _selected = created;
+        if (Query.Length > 0)
+        {
+            _browseSelected = created;
+            await SearchAsync();
+        }
+        else
+        {
+            RenderRows();
+            await LoadDirectoriesAsync(refreshTargets, includeExpandedDescendants: false);
+        }
+        if (!isDirectory) FileRequested?.Invoke(created);
+    }
+
+    private async Task RenameEntryAsync(WorkspaceDirectoryEntry entry)
+    {
+        var title = HubStrings.Get("WorkspaceRenameTitle");
+        var typed = await PromptWindow.ShowAsync(
+            _ownerFor(),
+            title,
+            initialValue: entry.Name,
+            primaryCaption: HubStrings.Get("WorkspaceRenameAction"),
+            validate: text => WorkspaceFileActions.ValidateRenameTarget(_scopeFor(), entry.Path, text) is { } key
+                ? HubStrings.Get(key)
+                : null,
+            selectStem: !entry.IsDirectory);
+        if (typed is null) return;
+
+        var result = WorkspaceFileActions.Rename(_scopeFor(), entry.Path, typed);
+        if (!result.Succeeded || result.Path is not { Length: > 0 } renamed)
+        {
+            await ShowActionErrorAsync(title, result);
+            return;
+        }
+
+        if (string.Equals(renamed, entry.Path, StringComparison.Ordinal)) return;
+        await ApplyPathRenamedAsync(entry.Path, renamed, entry.IsDirectory);
+    }
+
+    private async Task DeleteEntryAsync(WorkspaceDirectoryEntry entry)
+    {
+        var title = HubStrings.Get(entry.IsDirectory ? "WorkspaceDeleteFolderTitle" : "WorkspaceDeleteFileTitle");
+        var message = HubStrings.Get(entry.IsDirectory ? "WorkspaceDeleteFolderConfirm" : "WorkspaceDeleteFileConfirm");
+        if (_hasDirtyDocumentsUnder(entry.Path, entry.IsDirectory))
+            message += "\n\n" + HubStrings.Get("WorkspaceDeleteUnsavedWarning");
+
+        var answer = await DeleteConfirmation.ShowAsync(
+            _ownerFor(),
+            title,
+            entry.Name,
+            entry.Path,
+            message,
+            HubStrings.Get("WorkspaceDeleteAction"));
+        if (answer is not { } useRecycleBin) return;
+
+        var result = await WorkspaceFileActions.DeleteAsync(_scopeFor(), entry.Path, useRecycleBin);
+        if (result.Kind != FileOperationResultKind.Succeeded)
+        {
+            if (result.Kind != FileOperationResultKind.Cancelled)
+                await HubDialog.ShowAsync(_ownerFor(), title, DeleteConfirmation.FailureReason(result));
+            return;
+        }
+
+        await ApplyPathDeletedAsync(entry.Path, entry.IsDirectory);
+    }
+
+    private async Task ApplyPathRenamedAsync(string oldPath, string newPath, bool isDirectory)
+    {
+        if (isDirectory)
+        {
+            var updatedExpanded = new HashSet<string>(WorkspacePathComparer);
+            foreach (var expanded in _expanded)
+                updatedExpanded.Add(TryRemapPath(expanded, oldPath, newPath, isDirectory: true) ?? expanded);
+            _expanded.Clear();
+            foreach (var expanded in updatedExpanded) _expanded.Add(expanded);
+
+            var remappedListings = _directories
+                .Where(pair => IsPathAffected(pair.Key, oldPath, isDirectory: true))
+                .Select(pair => pair.Key)
+                .ToArray();
+            foreach (var stale in remappedListings) _directories.Remove(stale);
+        }
+
+        if (_selected is { } sel && TryRemapPath(sel, oldPath, newPath, isDirectory) is { } mappedSel)
+            _selected = mappedSel;
+        if (_browseSelected is { } browseSel && TryRemapPath(browseSel, oldPath, newPath, isDirectory) is { } mappedBrowse)
+            _browseSelected = mappedBrowse;
+
+        InvalidateCatalog();
+        PathRenamed?.Invoke(oldPath, newPath, isDirectory);
+
+        var parent = Path.GetDirectoryName(newPath);
+        if (parent is { Length: > 0 } && IsVisibleDirectory(parent))
+            await LoadDirectoriesAsync([parent], includeExpandedDescendants: isDirectory);
+        else
+            RenderRows();
+        if (Query.Length > 0) await SearchAsync();
+    }
+
+    private async Task ApplyPathDeletedAsync(string path, bool isDirectory)
+    {
+        _expanded.RemoveWhere(expanded => IsPathAffected(expanded, path, isDirectory));
+        if (_selected is { } sel && IsPathAffected(sel, path, isDirectory)) _selected = null;
+        if (_browseSelected is { } browseSel && IsPathAffected(browseSel, path, isDirectory)) _browseSelected = null;
+
+        InvalidateCatalog();
+        PathDeleted?.Invoke(path, isDirectory);
+
+        var parent = Path.GetDirectoryName(path);
+        if (parent is { Length: > 0 } && IsVisibleDirectory(parent))
+            await LoadDirectoriesAsync([parent], includeExpandedDescendants: false);
+        else
+        {
+            PruneUnreachableDirectories();
+            SyncWatchers(VisibleWatchedDirectories());
+            RenderRows();
+        }
+        if (Query.Length > 0) await SearchAsync();
+    }
+
+    private async Task RefreshDirectoryAsync(string directory)
+    {
+        InvalidateCatalog();
+        if (IsVisibleDirectory(directory))
+            await LoadDirectoriesAsync([directory], includeExpandedDescendants: true);
+        else if (Path.GetDirectoryName(directory) is { Length: > 0 } parent && IsVisibleDirectory(parent))
+            await LoadDirectoriesAsync([parent], includeExpandedDescendants: false);
+    }
+
+    private void CollapseAll()
+    {
+        if (_expanded.Count == 0) return;
+        _expanded.Clear();
+        PruneUnreachableDirectories();
+        SyncWatchers(VisibleWatchedDirectories());
+        RenderRows();
+    }
+
+    private Task ShowActionErrorAsync(string title, WorkspaceFileActionResult result)
+    {
+        var message = result.ErrorKey is { Length: > 0 } key ? HubStrings.Get(key) : HubStrings.Get("OperationFailed");
+        if (!string.IsNullOrWhiteSpace(result.Detail) && result.ErrorKey == "OperationFailed")
+            message += "\n" + result.Detail;
+        return HubDialog.ShowAsync(_ownerFor(), title, message);
     }
 
     internal static Control FileTypeIcon(string name)
@@ -882,4 +1361,28 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
     internal string? SelectedForCheck => _selected;
     internal IReadOnlyCollection<string> ExpandedForCheck => _expanded;
     internal int EntryCountForCheck => _directories.Values.Sum(listing => listing.Entries.Count);
+
+    internal ContextMenu OpenContextMenuForCheck(string? path)
+    {
+        Button? rowButton = null;
+        WorkspaceDirectoryEntry? entry = null;
+        if (path is not null)
+        {
+            rowButton = _rows.Children.OfType<Button>().FirstOrDefault(button =>
+                button.Tag is WorkspaceDirectoryEntry candidate && WorkspacePathComparer.Equals(candidate.Path, path));
+            entry = rowButton?.Tag as WorkspaceDirectoryEntry;
+        }
+        PrepareContextMenu(entry, rowButton);
+        return _contextMenu;
+    }
+
+    internal async Task<bool> RenameForCheckAsync(string sourcePath, string newName)
+    {
+        var isDirectory = Directory.Exists(sourcePath);
+        var result = WorkspaceFileActions.Rename(_scopeFor(), sourcePath, newName);
+        if (!result.Succeeded || result.Path is not { Length: > 0 } renamed) return false;
+        if (!string.Equals(renamed, sourcePath, StringComparison.Ordinal))
+            await ApplyPathRenamedAsync(sourcePath, renamed, isDirectory);
+        return true;
+    }
 }

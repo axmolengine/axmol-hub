@@ -111,6 +111,101 @@ public static partial class FileOperation
         }
     }
 
+    /// <summary>Renames a file or directory without overwriting an existing destination, supporting case-only
+    /// renames on case-insensitive Windows and macOS volumes via a temporary sibling path.</summary>
+    internal static void RenameWithCaseSupport(string source, string destination, bool directory)
+    {
+        if ((OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+            && string.Equals(source, destination, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(source, destination, StringComparison.Ordinal))
+        {
+            var temporary = source + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            RenameNoReplace(source, temporary, directory);
+            try { RenameNoReplace(temporary, destination, directory); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                try { RenameNoReplace(temporary, source, directory); }
+                catch (Exception undo) when (undo is IOException or UnauthorizedAccessException or NotSupportedException)
+                { throw new IncompleteRenameException(temporary, ex); }
+                throw;
+            }
+            return;
+        }
+        RenameNoReplace(source, destination, directory);
+    }
+
+    internal static void RenameNoReplace(string source, string destination, bool directory)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if (!MoveFileWindows(source, destination))
+            {
+                var error = Marshal.GetLastPInvokeError();
+                throw new IOException(error == 17 ? "Cross-volume moves are not supported."
+                    : $"Native rename failed (OS error {error}).");
+            }
+            return;
+        }
+        int result;
+        try
+        {
+            result = OperatingSystem.IsMacOS()
+                ? RenameExclusive(source, destination, 4)
+                : OperatingSystem.IsLinux() ? RenameNoReplaceLinux(-100, source, -100, destination, 1)
+                : throw new NotSupportedException("Native no-replace rename is not available on this platform.");
+        }
+        catch (EntryPointNotFoundException ex)
+        { throw new NotSupportedException("Native no-replace rename is not available on this host.", ex); }
+        if (result != 0)
+        {
+            var error = Marshal.GetLastPInvokeError();
+            throw new IOException(error == 18 ? "Cross-volume moves are not supported."
+                : $"Native rename failed (OS error {error}).");
+        }
+    }
+
+    internal static void CreateDirectoryExclusive(string path)
+    {
+        var created = OperatingSystem.IsWindows() ? MakeDirectoryWindows(path, IntPtr.Zero)
+            : MakeDirectoryUnix(path, 0x1ff) == 0;
+        if (!created) throw new IOException($"Directory creation failed for {path} (OS error {Marshal.GetLastPInvokeError()}).");
+    }
+
+    internal static bool ExistsExact(string path)
+    {
+        var parent = Path.GetDirectoryName(path);
+        if (parent is null || !Directory.Exists(parent)) return false;
+        foreach (var item in Directory.EnumerateFileSystemEntries(parent))
+        {
+            if (string.Equals(Path.GetFileName(item), Path.GetFileName(path), StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    internal sealed class IncompleteRenameException(string temporaryPath, Exception inner)
+        : IOException($"The temporary rename could not be restored: {temporaryPath}", inner)
+    {
+        public string TemporaryPath { get; } = temporaryPath;
+    }
+
+    [DllImport("libc", EntryPoint = "renamex_np", SetLastError = true)]
+    private static extern int RenameExclusive(string source, string destination, uint flags);
+
+    [DllImport("libc", EntryPoint = "renameat2", SetLastError = true)]
+    private static extern int RenameNoReplaceLinux(int sourceDirectory, string source, int destinationDirectory,
+        string destination, uint flags);
+
+    [DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
+    private static extern int MakeDirectoryUnix(string path, uint mode);
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MakeDirectoryWindows(string path, IntPtr securityAttributes);
+
+    [DllImport("kernel32.dll", EntryPoint = "MoveFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MoveFileWindows(string source, string destination);
+
     private static class MacTrash
     {
         private const string LibObjc = "/usr/lib/libobjc.A.dylib";

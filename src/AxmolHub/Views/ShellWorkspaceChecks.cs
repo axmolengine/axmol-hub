@@ -44,7 +44,9 @@ internal sealed partial class ShellDecisionsChecks
             && ReferenceEquals(view.SelectedContentForCheck, editor);
         var tabMenu = view.TabMenuForCheck(path)!;
         commands &= menu.Items.OfType<MenuItem>().Any(item => Equals(item.Tag, "reveal"))
+            && menu.Items.OfType<MenuItem>().Any(item => Equals(item.Tag, "revealInTree"))
             && tabMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Tag, "reveal"))
+            && tabMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Tag, "revealInTree"))
             && !tabMenu.Items.OfType<MenuItem>().Any(item => item.Tag is "save" or "reload");
         editor.EditorForCheck.Document.Insert(editor.EditorForCheck.Document.TextLength, "// Unsaved fixture\n");
         var buffer = editor.EditorForCheck.Text;
@@ -71,6 +73,19 @@ internal sealed partial class ShellDecisionsChecks
         shell.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
         var tree = view.TreeForCheck;
+        var folderMenuTags = tree.OpenContextMenuForCheck(folder).Items.OfType<MenuItem>().Select(item => item.Tag as string).ToHashSet();
+        var fileMenuTags = tree.OpenContextMenuForCheck(path).Items.OfType<MenuItem>().Select(item => item.Tag as string).ToHashSet();
+        var rootMenuTags = tree.OpenContextMenuForCheck(null).Items.OfType<MenuItem>().Select(item => item.Tag as string).ToHashSet();
+        commands &= folderMenuTags.IsSupersetOf(["newFile", "newFolder", "reveal", "openInTerminal", "copyPath", "copyRelativePath", "rename", "delete", "refresh"])
+            && fileMenuTags.IsSupersetOf(["addToChat", "reveal", "copyPath", "copyRelativePath", "rename", "delete"])
+            && rootMenuTags.IsSupersetOf(["newFile", "newFolder", "reveal", "openInTerminal", "copyPath", "refresh", "collapseAll"]);
+        var renamedPath = Path.Combine(folder, "buffer-renamed.cs");
+        var renamed = await tree.RenameForCheckAsync(path, "buffer-renamed.cs");
+        commands &= renamed && view.SelectedTitleForCheck == "buffer-renamed.cs"
+            && ReferenceEquals(view.SelectedContentForCheck, editor)
+            && editor.IsDirty && editor.EditorForCheck.Text == buffer && editor.EditorForCheck.CanUndo;
+        var restoredName = await tree.RenameForCheckAsync(renamedPath, "buffer.cs");
+        commands &= restoredName && view.SelectedTitleForCheck == "buffer.cs" && File.Exists(path);
         tree.FilterForCheck.Text = "buffer";
         var expanded = tree.ExpandedForCheck.ToArray();
         tree.CloseButtonForCheck.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
