@@ -1,14 +1,33 @@
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml.MarkupExtensions;
+using AvaloniaEdit;
 using AvaloniaEdit.Editing;
+using AxmolHub.Core;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace AxmolHub;
 
-/// <summary>Displays the English third-party package licenses and upstream notices shipped with Axmol Hub.</summary>
+/// <summary>
+/// Displays legal documents shipped with Axmol Hub: third-party package licenses and upstream notices, or the
+/// localized End-User License Agreement (EULA).
+/// </summary>
 public partial class LicenseWindow : Window
 {
-    public LicenseWindow()
+    private enum DocumentKind
+    {
+        ThirdPartyNotices,
+        EndUserLicenseAgreement,
+    }
+
+    private static readonly Regex MarkdownLinkRegex = new(@"\[([^\]]+)\]\(([^)]+)\)", RegexOptions.Compiled);
+    private static readonly Regex MarkdownInlineRegex = new(@"\*\*([^*]+)\*\*|`([^`]+)`", RegexOptions.Compiled);
+
+    public LicenseWindow() : this(DocumentKind.ThirdPartyNotices)
+    {
+    }
+
+    private LicenseWindow(DocumentKind kind)
     {
         InitializeComponent();
         new HubDialogChrome(this, "CloseWindow", Close).InstallXamlChrome(ChromeHost);
@@ -17,13 +36,32 @@ public partial class LicenseWindow : Window
         LicenseText.Options.AcceptsTab = false;
         LicenseText.TextArea.Bind(TextArea.SelectionBrushProperty, new DynamicResourceExtension("Hub.Selection"));
         LicenseText.TextArea.Bind(TextArea.SelectionForegroundProperty, new DynamicResourceExtension("Hub.TextPrimary"));
-        LicenseText.Text = LoadLicenseText();
+
+        if (kind == DocumentKind.EndUserLicenseAgreement)
+        {
+            var isChinese = HubStrings.Language == HubTexts.ChineseLanguage;
+            Title = isChinese ? "最终用户许可协议" : "End-User License Agreement";
+            LicenseText.WordWrap = true;
+            LicenseText.Bind(TextEditor.FontFamilyProperty, new DynamicResourceExtension("Hub.Font.Ui"));
+            LicenseText.FontSize = 13.5;
+            LicenseText.Text = LoadEulaText(isChinese);
+            LicenseCloseButton.Content = HubStrings.Get("Ok");
+        }
+        else
+        {
+            LicenseText.Text = LoadLicenseText();
+        }
+
         LicenseCloseButton.Click += (_, _) => Close();
     }
 
-    internal static Task ShowAsync(Window owner)
+    internal static Task ShowAsync(Window owner) => ShowDocumentAsync(owner, DocumentKind.ThirdPartyNotices);
+
+    internal static Task ShowEulaAsync(Window owner) => ShowDocumentAsync(owner, DocumentKind.EndUserLicenseAgreement);
+
+    private static Task ShowDocumentAsync(Window owner, DocumentKind kind)
     {
-        var dialog = new LicenseWindow();
+        var dialog = new LicenseWindow(kind);
         if (owner is { IsVisible: true })
         {
             return dialog.ShowDialog(owner);
@@ -31,6 +69,46 @@ public partial class LicenseWindow : Window
 
         dialog.Show();
         return Task.CompletedTask;
+    }
+
+    private static string LoadEulaText(bool isChinese)
+    {
+        var fileName = isChinese ? "eula-zh-cn.md" : "eula-en-us.md";
+        var path = Path.Combine(AppContext.BaseDirectory, "eula", fileName);
+        if (!File.Exists(path))
+        {
+            throw new FileNotFoundException($"Required EULA file is missing: {fileName}", path);
+        }
+
+        var raw = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var lines = raw.Split('\n');
+        var sb = new StringBuilder(raw.Length);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (i > 0) sb.Append('\n');
+            var line = lines[i];
+            if (line.StartsWith("### ", StringComparison.Ordinal)) line = line[4..];
+            else if (line.StartsWith("## ", StringComparison.Ordinal)) line = line[3..];
+            else if (line.StartsWith("# ", StringComparison.Ordinal)) line = line[2..];
+            else if (line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("* ", StringComparison.Ordinal))
+                line = "• " + line[2..];
+
+            sb.Append(StripInlineMarkdown(line));
+        }
+
+        return sb.ToString().TrimEnd('\n');
+    }
+
+    private static string StripInlineMarkdown(string line)
+    {
+        var expandedLinks = MarkdownLinkRegex.Replace(line, m =>
+        {
+            var label = m.Groups[1].Value;
+            var url = m.Groups[2].Value;
+            return label == url ? url : $"{label} ({url})";
+        });
+        return MarkdownInlineRegex.Replace(expandedLinks, m =>
+            m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
     }
 
     private static string LoadLicenseText()

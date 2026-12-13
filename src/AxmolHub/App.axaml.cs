@@ -150,6 +150,7 @@ public partial class App : Application
     private const string AboutTitle = "About Axmol Hub";
     private const string AboutProductName = "Axmol Hub";
     private const string AboutLicenseLabel = "License and Open Source Notices";
+    private const string AboutEulaLabel = "End-User License Agreement";
 
     private const string AboutTagline =
         "Axmol Hub is the desktop workspace for Axmol development: engines, projects, toolchains and an AI "
@@ -191,7 +192,11 @@ public partial class App : Application
                 new(website, website, "Website:"),
                 new("Simdsoft Limited.", "https://simdsoft.com", "Copyright © 2026"),
             ],
-            footerLink: new(AboutLicenseLabel, OnClick: dialog => _ = LicenseWindow.ShowAsync(dialog)),
+            footerLinks:
+            [
+                new(AboutLicenseLabel, OnClick: dialog => _ = LicenseWindow.ShowAsync(dialog)),
+                new(AboutEulaLabel, OnClick: dialog => _ = LicenseWindow.ShowEulaAsync(dialog)),
+            ],
             centerBody: true);
     }
 

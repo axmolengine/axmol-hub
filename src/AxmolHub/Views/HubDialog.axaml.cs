@@ -79,7 +79,7 @@ public partial class HubDialog : Window
         bool danger = false,
         Bitmap? picture = null,
         IReadOnlyList<HubDialogLink>? links = null,
-        HubDialogLink? footerLink = null,
+        IReadOnlyList<HubDialogLink>? footerLinks = null,
         bool centerBody = false,
         Control? options = null,
         string? heading = null,
@@ -122,9 +122,9 @@ public partial class HubDialog : Window
         }
 
         dialog.Build(buttons, danger, primaryCaption);
-        if (footerLink is not null)
+        if (footerLinks is { Count: > 0 })
         {
-            dialog.DialogFooter.Content = dialog.CreateLinkRow(footerLink, "DialogFooterLink");
+            dialog.DialogFooter.Content = dialog.CreateFooterLinks(footerLinks);
             dialog.DialogFooter.IsVisible = true;
         }
 
@@ -180,6 +180,43 @@ public partial class HubDialog : Window
         }
 
         DialogLinks.IsVisible = DialogLinks.Children.Count > 0;
+    }
+
+    private Control CreateFooterLinks(IReadOnlyList<HubDialogLink> footerLinks)
+    {
+        if (footerLinks.Count == 1)
+            return CreateLinkRow(footerLinks[0], "DialogFooterLink");
+
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        for (var i = 0; i < footerLinks.Count; i++)
+        {
+            if (i > 0)
+            {
+                row.Children.Add(new TextBlock
+                {
+                    Text = "·",
+                    Classes = { "muted" },
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
+
+            var name = i == 0 ? "DialogFooterLink" : "DialogFooterLink" + (i + 1);
+            var linkRow = CreateLinkRow(footerLinks[i], name);
+            // Keep multi-link footers compact so two legal links sit cleanly on one centered row within 460px.
+            foreach (var child in linkRow.Children)
+            {
+                if (child is Button btn) btn.FontSize = 12.5;
+            }
+
+            row.Children.Add(linkRow);
+        }
+
+        return row;
     }
 
     private StackPanel CreateLinkRow(HubDialogLink destination, string name)
