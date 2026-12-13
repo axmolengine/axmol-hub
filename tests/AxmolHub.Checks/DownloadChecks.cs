@@ -66,6 +66,47 @@ internal static class DownloadChecks
         });
         var corruptFile = await corruptDownloads.DownloadAsync(new Uri("https://fixture.test/corrupt.zip"), corruptSha, corruptCache);
         Check(File.ReadAllBytes(corruptFile).SequenceEqual(corruptBytes), "Corrupted resume content is discarded and re-downloaded cleanly");
+
+        // Managed engine ownership and uninstall: remote-index / prerelease installs resolve from their receipt
+        // under <root>/engines/ without depending on the built-in manifest, while imported/external folders stay unmanaged.
+        var managedRoot = Path.Combine(root, "managed-engine-" + Guid.NewGuid().ToString("N"));
+        var outsideDir = Path.Combine(root, "outside-engine-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var installer = new PackageInstaller(downloadManager, managedRoot, _ => { });
+            var ltsDir = Path.Combine(managedRoot, "engines", EngineReleases.LtsChannel, "2.11.7");
+            var previewDir = Path.Combine(managedRoot, "engines", EngineReleases.PreviewChannel, "3.0.0-beta1");
+            Directory.CreateDirectory(ltsDir);
+            Directory.CreateDirectory(previewDir);
+            Directory.CreateDirectory(outsideDir);
+            StateStore.WriteJson(Path.Combine(ltsDir, ".hub-install.json"), new { Id = "axmol-2.11.7", Version = "2.11.7", Sha256 = "abc", Url = "https://fixture.test/axmol-2.11.7.zip", InstallationId = "fixture" });
+            StateStore.WriteJson(Path.Combine(previewDir, ".hub-install.json"), new { Id = "axmol-3.0.0-beta1", Version = "3.0.0-beta1", Sha256 = "abc", Url = "https://fixture.test/axmol-3.0.0-beta1.zip", InstallationId = "fixture" });
+            StateStore.WriteJson(Path.Combine(outsideDir, ".hub-install.json"), new { Id = "axmol-2.11.7", Version = "2.11.7", Sha256 = "abc", Url = "https://fixture.test/axmol-2.11.7.zip", InstallationId = "fixture" });
+
+            var managedLts = installer.TryManagedEngine(new EngineEntry("2.11.7", ltsDir, EngineReleases.LtsChannel));
+            var managedPreview = installer.TryManagedEngine(new EngineEntry("3.0.0", previewDir, EngineReleases.PreviewChannel));
+            var importedLocal = installer.TryManagedEngine(new EngineEntry("2.11.7", ltsDir));
+            var externalNonLocal = installer.TryManagedEngine(new EngineEntry("2.11.7", outsideDir, EngineReleases.LtsChannel));
+            var ltsUninstall = managedLts is not null
+                ? await installer.UninstallAsync(managedLts, useRecycleBin: false)
+                : new FileOperationResult(FileOperationResultKind.Failed, "not recognized");
+            var previewUninstall = managedPreview is not null
+                ? await installer.UninstallAsync(managedPreview, useRecycleBin: false)
+                : new FileOperationResult(FileOperationResultKind.Failed, "not recognized");
+            Check(managedLts is { Id: "axmol-2.11.7", Version: "2.11.7" }
+                && managedPreview is { Id: "axmol-3.0.0-beta1", Version: "3.0.0-beta1" }
+                && importedLocal is null
+                && externalNonLocal is null
+                && ltsUninstall.Kind == FileOperationResultKind.Succeeded && !Directory.Exists(ltsDir)
+                && previewUninstall.Kind == FileOperationResultKind.Succeeded && !Directory.Exists(previewDir),
+                "Hub-installed engines outside the built-in manifest (LTS and prerelease) resolve from their receipt and uninstall while imported or external folders stay unmanaged");
+        }
+        finally
+        {
+            if (Directory.Exists(managedRoot)) Directory.Delete(managedRoot, recursive: true);
+            if (Directory.Exists(outsideDir)) Directory.Delete(outsideDir, recursive: true);
+        }
+
         Console.WriteLine($"{count} checks passed.");
         return;
     }

@@ -58,9 +58,8 @@ public sealed class PackageInstaller(DownloadManager downloads, string root, Act
             if (package.Id.StartsWith("axmol-", StringComparison.Ordinal))
             {
                 var engine = StateStore.ValidateEngine(contents, package.Channel);
-                var matches = engine.Version == package.Version
-                    || (package.Prerelease && engine.Version == EngineReleases.BaseVersion(package.Version));
-                if (!matches) throw new InvalidDataException("Downloaded engine version does not match manifest.");
+                if (!EngineVersionMatches(package.Version, engine.Version, package.Prerelease, package.Channel))
+                    throw new InvalidDataException("Downloaded engine version does not match manifest.");
             }
             else if (!File.Exists(SafePath(contents, package.VerifyFile))) throw new InvalidDataException("Package executable is missing.");
             StateStore.WriteJson(Path.Combine(contents, ".hub-install.json"), new { package.Id, package.Version, package.Sha256, package.Url, InstallationId = Guid.NewGuid().ToString("N") });
@@ -100,14 +99,101 @@ public sealed class PackageInstaller(DownloadManager downloads, string root, Act
             log($"Uninstalled: {destination}; {(useRecycleBin ? "moved to system trash" : "permanently deleted")}.");
         return result;
     }
+    /// <summary>
+    /// True when <paramref name="packageVersion"/> matches the <see cref="EngineEntry.Version"/> read from
+    /// <c>axmolver.h.in</c>: exact match for stable releases, or base-version match for prereleases
+    /// (whose header only records MAJOR.MINOR.PATCH, e.g. <c>3.0.0</c> for <c>3.0.0-beta1</c>).
+    /// </summary>
+    public static bool EngineVersionMatches(string packageVersion, string engineVersion, bool isPrerelease = false, string? channel = null)
+        => packageVersion == engineVersion
+           || ((isPrerelease
+                || string.Equals(channel, EngineReleases.PreviewChannel, StringComparison.OrdinalIgnoreCase)
+                || packageVersion.Contains('-'))
+               && EngineReleases.BaseVersion(packageVersion) == engineVersion);
+
+    /// <summary>
+    /// Resolves a Hub-installed engine to its owned <see cref="PackageEntry"/> from its location under
+    /// <c>&lt;root&gt;/engines/</c> and its <c>.hub-install.json</c> receipt. Returns <c>null</c> for
+    /// imported engines, paths outside Hub's managed engines directory, or folders without a matching receipt.
+    /// </summary>
+    public PackageEntry? TryManagedEngine(EngineEntry engine)
+    {
+        if (engine.IsLocalImport || string.IsNullOrWhiteSpace(engine.Path)) return null;
+
+        string normalizedRoot;
+        string normalizedPath;
+        try
+        {
+            normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            normalizedPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(engine.Path));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+
+        var relative = Path.GetRelativePath(normalizedRoot, normalizedPath).Replace('\\', '/');
+        if (Path.IsPathRooted(relative)
+            || !relative.StartsWith("engines/", StringComparison.OrdinalIgnoreCase)
+            || relative.Length == "engines/".Length)
+            return null;
+
+        string destination;
+        try
+        {
+            destination = SafePath(root, relative);
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!Path.TrimEndingDirectorySeparator(destination).Equals(normalizedPath, comparison)) return null;
+
+        var receiptPath = Path.Combine(destination, ".hub-install.json");
+        if (!File.Exists(receiptPath)) return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(receiptPath));
+            var rootElement = document.RootElement;
+            var id = rootElement.TryGetProperty("Id", out var idProp) ? idProp.GetString() : null;
+            var version = rootElement.TryGetProperty("Version", out var versionProp) ? versionProp.GetString() : null;
+            if (string.IsNullOrWhiteSpace(id)
+                || !id.StartsWith("axmol-", StringComparison.Ordinal)
+                || string.IsNullOrWhiteSpace(version)
+                || !EngineVersionMatches(version, engine.Version, channel: engine.Channel))
+                return null;
+
+            return new PackageEntry
+            {
+                Id = id,
+                Version = version,
+                Channel = engine.Channel,
+                Destination = relative,
+                Url = rootElement.TryGetProperty("Url", out var urlProp) ? urlProp.GetString() ?? "" : "",
+                Sha256 = rootElement.TryGetProperty("Sha256", out var shaProp) ? shaProp.GetString() ?? "" : "",
+                Prerelease = string.Equals(engine.Channel, EngineReleases.PreviewChannel, StringComparison.OrdinalIgnoreCase)
+                    || version.Contains('-'),
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
     private string VerifyOwned(PackageEntry package)
     {
         var destination = SafePath(root, package.Destination);
         if (!Directory.Exists(destination)) throw new DirectoryNotFoundException("Managed installation is missing.");
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         for (var directory = new DirectoryInfo(destination); directory != null; directory = directory.Parent)
         {
             if ((directory.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("Managed installation path contains a directory link.");
-            if (directory.FullName.Equals(Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase)) break;
+            if (Path.TrimEndingDirectorySeparator(directory.FullName).Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase)) break;
         }
         var receipt = Path.Combine(destination, ".hub-install.json");
         if (!File.Exists(receipt)) throw new InvalidOperationException("Only Hub-installed packages can be repaired or uninstalled. Imported folders are preserved.");

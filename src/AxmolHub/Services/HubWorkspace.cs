@@ -847,13 +847,30 @@ public sealed partial class HubWorkspace : IDisposable
         return Task.CompletedTask;
     });
 
+    /// <summary>True when <paramref name="engine"/> is a Hub-installed engine owned by this data root.</summary>
+    public bool IsManagedEngine(EngineEntry engine) => _installer.TryManagedEngine(engine) is not null;
+
+    private PackageEntry ManagedEngineReceipt(EngineEntry engine)
+        => _installer.TryManagedEngine(engine)
+           ?? throw new InvalidOperationException(HubStrings.Get("EngineManageImportedUnsupported"));
+
     private PackageEntry ManagedEnginePackage(EngineEntry engine)
     {
-        var package = PackageManifest.Read(Path.Combine(Manifests, "engine-manifest.json")).Packages
-            .SingleOrDefault(p => p.Version == engine.Version && p.Channel == engine.Channel &&
-                PackageInstaller.SafePath(Store.Root, p.Destination).Equals(engine.Path, StringComparison.OrdinalIgnoreCase));
+        var receipt = ManagedEngineReceipt(engine);
+        var packages = _releases.All().Select(release => release.Package);
+        if (_releases.UsingRemoteIndex)
+        {
+            packages = packages.Concat(PackageManifest.Read(Path.Combine(Manifests, "engine-manifest.json")).Packages);
+        }
 
-        return package ?? throw new InvalidOperationException(HubStrings.Get("EngineManageImportedUnsupported"));
+        var package = packages.FirstOrDefault(p =>
+            p.Id == receipt.Id
+            && p.Version == receipt.Version
+            && string.Equals(p.Channel, engine.Channel, StringComparison.OrdinalIgnoreCase)
+            && PathEquals(PackageInstaller.SafePath(Store.Root, p.Destination), engine.Path));
+
+        return package ?? throw new InvalidOperationException(
+            string.Format(HubStrings.Get("EngineReleaseNotInManifestFormat"), receipt.Version));
     }
 
     /// <summary>
@@ -867,10 +884,12 @@ public sealed partial class HubWorkspace : IDisposable
     public async Task RepairEngineAsync(EngineEntry? requested = null)
     {
         EngineEntry engine;
+        PackageEntry receipt;
         try
         {
             engine = RequiredEngine(requested);
             RequireEngineAtRest(engine);
+            receipt = ManagedEngineReceipt(engine);
         }
         catch (Exception ex)
         {
@@ -888,7 +907,7 @@ public sealed partial class HubWorkspace : IDisposable
             return;
         }
 
-        var prompt = string.Format(HubStrings.Get("RepairPrompt"), engine.Version);
+        var prompt = string.Format(HubStrings.Get("RepairPrompt"), receipt.Version);
         if (await HubDialog.ShowAsync(Owner, HubStrings.Get("Repair"), prompt, HubDialogButtons.OkCancel, danger: true) != HubDialogResult.Ok)
         {
             return;
@@ -897,10 +916,15 @@ public sealed partial class HubWorkspace : IDisposable
         await EnqueueTask(
             EngineRepairIdentity(engine.Version, engine.Channel),
             "TaskEnginePackage",
-            engine.Version,
+            receipt.Version,
             "Repair engine",
             async (item, token) =>
             {
+                if (_engineIndexRefreshTask is { } refresh)
+                {
+                    await refresh;
+                }
+
                 await _installer.RepairAsync(WithDownloadSource(ManagedEnginePackage(engine)), ByteProgress(item), token, item.MarkFinalizing);
                 StateStore.ValidateEngine(engine.Path, engine.Channel);
                 foreach (var project in State.Projects.Where(p => p.Version == engine.Version && p.Channel == engine.Channel))
@@ -955,15 +979,15 @@ public sealed partial class HubWorkspace : IDisposable
         {
             engine = RequiredEngine(requested);
             RequireEngineAtRest(engine);
-            package = ManagedEnginePackage(engine);
+            package = ManagedEngineReceipt(engine);
             if (State.Projects.Any(p => p.Version == engine.Version && p.Channel == engine.Channel))
             {
                 throw new InvalidOperationException(HubStrings.Get("EngineUninstallInUse"));
             }
 
-            var prompt = string.Format(HubStrings.Get("UninstallPrompt"), engine.Version);
+            var prompt = string.Format(HubStrings.Get("UninstallPrompt"), package.Version);
             useRecycleBin = await DeleteConfirmation.ShowAsync(Owner, HubStrings.Get("UninstallEngineTitle"),
-                "Axmol " + engine.Version, engine.Path, prompt, HubStrings.Get("Uninstall"));
+                "Axmol " + package.Version, engine.Path, prompt, HubStrings.Get("Uninstall"));
             if (useRecycleBin is null)
             {
                 return;
@@ -984,7 +1008,7 @@ public sealed partial class HubWorkspace : IDisposable
             if (result.Kind != FileOperationResultKind.Succeeded)
                 throw new IOException(string.Format(HubStrings.Get("UninstallFailed"), DeleteConfirmation.FailureReason(result)));
             State.Engines.Remove(engine);
-            if (State.DefaultEnginePath == engine.Path)
+            if (PathEquals(State.DefaultEnginePath, engine.Path))
             {
                 State.DefaultEnginePath = State.Engines.FirstOrDefault()?.Path;
             }

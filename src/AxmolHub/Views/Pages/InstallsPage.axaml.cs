@@ -231,9 +231,12 @@ public partial class InstallsPage : UserControl
         }
         Add("VerifyEngine", async () => await _workspace.VerifyEngineAsync(engine));
         menu.Items.Add(new Separator());
-        Add("Repair", async () => await _workspace.RepairEngineAsync(engine));
-        var uninstall = Add("Uninstall", async () => await _workspace.UninstallEngineAsync(engine));
-        uninstall.Classes.Add("danger");
+        if (_workspace.IsManagedEngine(engine))
+        {
+            Add("Repair", async () => await _workspace.RepairEngineAsync(engine));
+            var uninstall = Add("Uninstall", async () => await _workspace.UninstallEngineAsync(engine));
+            uninstall.Classes.Add("danger");
+        }
         var remove = Add("RemoveFromList", async () => await _workspace.RemoveEngineAsync(engine));
         remove.Classes.Add("danger");
         menu.ShowAt(button);
