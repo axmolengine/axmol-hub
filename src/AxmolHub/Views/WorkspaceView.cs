@@ -806,7 +806,13 @@ internal sealed class WorkspaceView : Grid, IDisposable
     {
         var menu = new ContextMenu();
         if (editor is not null) editor.AddFileReveal(menu);
-        else if (id == "plan") FileRevealMenu.Add(menu, _owner, () => _inspector.PlanFilePathFor?.Invoke());
+        else if (id == "plan")
+        {
+            string? PlanPathFor() => _inspector.PlanFilePathFor?.Invoke();
+            FileRevealMenu.Add(menu, _owner, PlanPathFor);
+            FileRevealMenu.AddCopyPath(menu, _owner, PlanPathFor, relative: false,
+                report: feedback => FeedbackRequested?.Invoke(feedback));
+        }
         if (state.Documents.Any(document => document.Path == id))
         {
             var revealInTree = new MenuItem { Tag = "revealInTree" };
