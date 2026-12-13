@@ -348,6 +348,7 @@ if ($Runtime -like 'win-*') {
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $taskNsisStage = Join-Path ([IO.Path]::GetTempPath()) ('axmolhub-nsis-stage-' + [Guid]::NewGuid().ToString('N'))
+    $taskNsisEulaDir = Join-Path ([IO.Path]::GetTempPath()) ('axmolhub-nsis-eula-' + [Guid]::NewGuid().ToString('N'))
     $taskNsisCurrent = Join-Path $taskNsisStage 'current'
     New-Item -ItemType Directory -Force -Path $taskNsisCurrent | Out-Null
     try {
@@ -404,6 +405,8 @@ if ($Runtime -like 'win-*') {
         while ($taskVersionParts.Count -lt 4) { $taskVersionParts += '0' }
         $taskViVersion = ($taskVersionParts[0..3] -join '.')
 
+        & "$PSScriptRoot/Build-Eula.ps1" -SourceDir (Join-Path $PSScriptRoot 'eula') -OutputDir $taskNsisEulaDir
+
         $taskNsisOutput = Join-Path $taskOutput "$PackId-$Channel-Setup.exe"
         if (Test-Path -LiteralPath $taskNsisOutput) { Remove-Item -LiteralPath $taskNsisOutput -Force }
         $taskNsiScript = Join-Path $PSScriptRoot 'AxmolHub.nsi'
@@ -419,6 +422,7 @@ if ($Runtime -like 'win-*') {
             "/DLEGAL_COPYRIGHT=$taskCopyright",
             "/DMAIN_EXE=$taskMainExe",
             "/DSTAGE_DIR=$taskNsisStage",
+            "/DEULA_DIR=$taskNsisEulaDir",
             "/DAPP_ICON=$taskIcon",
             "/DOUT_FILE=$taskNsisOutput",
             "/DESTIMATED_SIZE_KB=$taskEstimatedSizeKb",
@@ -450,6 +454,7 @@ if ($Runtime -like 'win-*') {
     }
     finally {
         if (Test-Path -LiteralPath $taskNsisStage) { Remove-Item -LiteralPath $taskNsisStage -Recurse -Force }
+        if (Test-Path -LiteralPath $taskNsisEulaDir) { Remove-Item -LiteralPath $taskNsisEulaDir -Recurse -Force }
     }
 }
 if ($Runtime -like 'osx-*') {

@@ -91,7 +91,7 @@ Windows 安装时为当前用户注册协议，应用启动时刷新，卸载时
 - **首次安装可选目录，升级沿用原目录。** 首次安装默认 `%LocalAppData%\dev.axmol.hubapp`，无需管理员权限，可在向导中选择当前用户可写的专用目录（点击浏览选择父目录如 `D:\Apps` 时自动补全 `\Axmol Hub`）。检测到已有安装时读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\dev.axmol.hubapp` 的 `InstallLocation` 原位升级，跳过目录页，不支持跨目录迁移。
 - **目录安全校验（交互与静默一致）。** 因为卸载仍由 `Update.exe --uninstall` 负责并会清理整个安装目录，NSIS 在安装前会拒绝盘符根目录、网络路径、符号链接/目录联接、系统及用户根目录、Hub 用户数据目录（`%LocalAppData%\AxmolHub`、`%USERPROFILE%\.axmolhub` 及其父目录）、无写入权限目录以及非空的非 Hub 目录。静默安装继续兼容 `-s` / `--silent`、`-t` / `--installto` 以及原生 `/S` / `/D=`。
 - **桌面与开始菜单快捷方式均创建**（`Axmol Hub.lnk`，指向 `current\AxmolHub.exe`，与 Velopack 1.3 约定一致），卸载与后续应用内更新均由 `Update.exe` 托管。全新 NSIS 安装后首次应用内更新会下载 full 包写入 `packages\`，从第二次更新起恢复使用 delta 增量包（与 macOS `.dmg` 一致）。
-- **安装语言随系统区域自动选择**（英文 / 简体中文）；应用内界面语言仍由应用设置决定（冷启动默认 `en-US`，见 `HubTexts.DefaultLanguage`）。
+- **安装语言随系统区域自动选择**（英文 / 简体中文）；应用内界面语言仍由应用设置决定（冷启动默认 `en-US`，见 `HubTexts.DefaultLanguage`）。安装向导的最终用户许可协议以 `installer/eula/eula-*.md` 为唯一源文件，Windows 打包时由纯 PowerShell 脚本 `installer/Build-Eula.ps1` 自动生成临时 RTF 并经 `/DEULA_DIR` 嵌入 NSIS。
 - **没有 MSVC/工具链相关行为变化**：安装包仍然只含自包含 Hub、清单与许可文件，不捆绑引擎、工具链、Debug CRT 或用户设置。
 
 ## 发布到 GitHub Release

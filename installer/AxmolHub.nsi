@@ -80,8 +80,11 @@ Var HeaderHalftoneBmp
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-LicenseLangString MUILicense ${LANG_ENGLISH} "eula\eula-en-us.rtf"
-LicenseLangString MUILicense ${LANG_SIMPCHINESE} "eula\eula-zh-cn.rtf"
+!ifndef EULA_DIR
+  !define EULA_DIR "eula"
+!endif
+LicenseLangString MUILicense ${LANG_ENGLISH} "${EULA_DIR}\eula-en-us.rtf"
+LicenseLangString MUILicense ${LANG_SIMPCHINESE} "${EULA_DIR}\eula-zh-cn.rtf"
 
 LangString WelcomeFresh ${LANG_ENGLISH} "Setup will guide you through the installation of ${PACK_TITLE} ${PACK_VERSION}.$\r$\n$\r$\nYou can choose a user-writable installation folder on the next page. User data and settings remain outside the installation folder."
 LangString WelcomeFresh ${LANG_SIMPCHINESE} "安装向导将引导您安装 ${PACK_TITLE} ${PACK_VERSION}。$\r$\n$\r$\n您可以在下一页选择当前用户可写的安装目录。用户数据与设置保存在安装目录之外。"
