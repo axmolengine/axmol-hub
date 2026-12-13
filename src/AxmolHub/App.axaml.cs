@@ -17,11 +17,17 @@ public partial class App : Application
     internal static HubHostOptions Options { get; set; } = HubHostOptions.Parse([]);
     internal static DeepLinkActivationBroker? Activations { get; set; }
     private WindowsTrayIntegration? _trayIntegration;
+    private NativeMenuItem? _aboutNativeMenuItem;
     private static bool _templateHandlersRegistered;
 
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
+        if (NativeMenu.GetMenu(this) is { } appMenu)
+        {
+            _aboutNativeMenuItem = appMenu.Items.OfType<NativeMenuItem>().FirstOrDefault();
+            appMenu.Opening += (_, _) => RefreshNativeMenuLanguage();
+        }
         if (!_templateHandlersRegistered)
         {
             _templateHandlersRegistered = true;
@@ -142,24 +148,22 @@ public partial class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    /// <summary>
-    /// The About surface's copy. Fixed English: the product's name, its one-sentence
-    /// description and project/publisher links read the same in both UI languages, so they have no second column —
-    /// which is why they live here rather than in <see cref="HubTexts"/>.
-    /// </summary>
-    private const string AboutTitle = "About Axmol Hub";
     private const string AboutProductName = "Axmol Hub";
-    private const string AboutLicenseLabel = "License and Open Source Notices";
-    private const string AboutEulaLabel = "End-User License Agreement";
-
-    private const string AboutTagline =
-        "Axmol Hub is the desktop workspace for Axmol development: engines, projects, toolchains and an AI "
-        + "assistant in one place.";
 
     internal static string AboutWebsite =>
         HubStrings.Language == HubTexts.ChineseLanguage
             ? "https://axmol.dev/zh/hub"
             : "https://axmol.dev/hub";
+
+    /// <summary>Refreshes the native application menu's About item after language changes (a
+    /// <see cref="NativeMenuItem"/> is outside the visual tree so it cannot use <c>{DynamicResource}</c>).</summary>
+    internal void RefreshNativeMenuLanguage()
+    {
+        if (_aboutNativeMenuItem is not null)
+        {
+            _aboutNativeMenuItem.Header = HubStrings.Get("AboutAppMenu");
+        }
+    }
 
     /// <summary>The application menu's About entry, clicked (see the <c>NativeMenu</c> in App.axaml).</summary>
     private void OnAboutMenuClick(object? sender, EventArgs e)
@@ -172,30 +176,33 @@ public partial class App : Application
     /// blocking the suite.
     ///
     /// <para>The header shows the product name and assembly version on separate lines, followed by the one-sentence
-    /// description and links (including third-party licenses). The logo is the same 256 px icon the window wears,
-    /// read once and kept: a box the user can open all day must not reload it on every open, and a missing icon
-    /// file is an appearance problem rather than a reason for the dialog to fail.</para>
+    /// description and links (including third-party licenses and the EULA). The logo is the same 256 px icon the
+    /// window wears, read once and kept: a box the user can open all day must not reload it on every open, and a
+    /// missing icon file is an appearance problem rather than a reason for the dialog to fail.</para>
     /// </summary>
     internal static Task<HubDialogResult> ShowAboutAsync(Window? owner)
     {
         var website = AboutWebsite;
         return HubDialog.ShowAsync(
             owner,
-            AboutTitle,
-            AboutTagline,
+            HubStrings.Get("AboutTitle"),
+            HubStrings.Get("AboutTagline"),
             buttons: HubDialogButtons.None,
             picture: AboutPicture(),
             heading: AboutProductName,
-            subheading: "Version " + HubReleaseInfo.DisplayVersion,
+            subheading: string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                HubStrings.Get("AboutVersionFormat"),
+                HubReleaseInfo.DisplayVersion),
             links:
             [
-                new(website, website, "Website:"),
-                new("Simdsoft Limited.", "https://simdsoft.com", "Copyright © 2026"),
+                new(website, website, HubStrings.Get("AboutWebsiteLabel")),
+                new("Simdsoft Limited.", "https://simdsoft.com", HubStrings.Get("AboutCopyrightLabel")),
             ],
             footerLinks:
             [
-                new(AboutLicenseLabel, OnClick: dialog => _ = LicenseWindow.ShowAsync(dialog)),
-                new(AboutEulaLabel, OnClick: dialog => _ = LicenseWindow.ShowEulaAsync(dialog)),
+                new(HubStrings.Get("AboutLicenseNotices"), OnClick: dialog => _ = LicenseWindow.ShowAsync(dialog)),
+                new(HubStrings.Get("AboutEula"), OnClick: dialog => _ = LicenseWindow.ShowEulaAsync(dialog)),
             ],
             centerBody: true);
     }

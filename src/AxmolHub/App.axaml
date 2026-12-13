@@ -43,10 +43,9 @@
        Windows and Linux have no exporter to read this: the object graph exists on all three hosts, which is
        what the shell self-check reads.
 
-       The header is a literal, not {DynamicResource}: a NativeMenuItem is not in the visual or logical tree, so
-       a resource reference there has no lookup chain and would render blank with no error. The product's name
-       is the same in both UI languages, so nothing is lost — only the dialog's button is copy that follows the
-       language setting (it comes from HubTexts). -->
+       The initial header is a literal, not {DynamicResource}: a NativeMenuItem is not in the visual or logical
+       tree, so a resource reference there has no lookup chain and would render blank with no error. App updates
+       its Header from HubStrings when the language is applied and whenever the menu opens. -->
   <NativeMenu.Menu>
     <NativeMenu>
       <NativeMenuItem Header="About Axmol Hub…" Click="OnAboutMenuClick" />

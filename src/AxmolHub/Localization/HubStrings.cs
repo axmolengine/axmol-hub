@@ -71,6 +71,7 @@ public static class HubStrings
             var existingIndex = merged.IndexOf(current.Dictionary);
             if (existingIndex >= 0 && current.Language == normalized)
             {
+                (application as App)?.RefreshNativeMenuLanguage();
                 return;
             }
 
@@ -86,6 +87,7 @@ public static class HubStrings
 
             current.Language = normalized;
             current.Dictionary = next;
+            (application as App)?.RefreshNativeMenuLanguage();
             return;
         }
 
@@ -96,6 +98,7 @@ public static class HubStrings
             Language = normalized,
             Dictionary = dictionary,
         });
+        (application as App)?.RefreshNativeMenuLanguage();
     }
 
     private static ResourceDictionary BuildDictionary(string language)

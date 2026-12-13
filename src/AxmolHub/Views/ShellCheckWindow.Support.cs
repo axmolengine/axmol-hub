@@ -1224,8 +1224,6 @@ internal static class ShellCheckSupport
         return [.. keys];
     }
 
-    internal const string AboutMenuLabel = "About Axmol Hub…";
-    internal const string AboutTagline = "Axmol Hub is the desktop workspace for Axmol development: engines, projects, toolchains and an AI " + "assistant in one place.";
     internal const string AboutWebsiteEnglish = "https://axmol.dev/hub";
     internal const string AboutWebsiteChinese = "https://axmol.dev/zh/hub";
     internal sealed class ContextBurstClient : IChatClient

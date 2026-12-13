@@ -1607,5 +1607,14 @@
   "NavigateBackTip": "后退 ({0})",
   "NavigateForwardTip": "前进 ({0})",
   "ConversationLoadFailed": "无法打开此会话：会话文件已损坏或不可读。",
-  "LogDiagnosticFileNotFound": "无法从日志打开文件：磁盘上找不到 {0}。"
+  "LogDiagnosticFileNotFound": "无法从日志打开文件：磁盘上找不到 {0}。",
+  "AboutMenu": "关于",
+  "AboutAppMenu": "关于 Axmol Hub…",
+  "AboutTitle": "关于 Axmol Hub",
+  "AboutVersionFormat": "版本 {0}",
+  "AboutTagline": "Axmol Hub 是面向 Axmol 开发的桌面工作台，集引擎、项目、工具链与 AI 编程助手于一体。",
+  "AboutWebsiteLabel": "官网：",
+  "AboutCopyrightLabel": "版权所有 © 2026",
+  "AboutLicenseNotices": "许可与开源声明",
+  "AboutEula": "最终用户许可协议"
 }

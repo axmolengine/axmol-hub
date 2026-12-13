@@ -2125,7 +2125,7 @@ public partial class MainWindow : Window
 
         var about = new MenuItem
         {
-            Header = MenuRow.Build("Hub.Icon.Info", "About", current: false),
+            Header = MenuRow.Build("Hub.Icon.Info", HubStrings.Get("AboutMenu"), current: false),
             Tag = MenuRowTag.About,
         };
         about.Click += async (_, _) =>

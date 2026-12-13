@@ -40,18 +40,19 @@ public partial class LicenseWindow : Window
         if (kind == DocumentKind.EndUserLicenseAgreement)
         {
             var isChinese = HubStrings.Language == HubTexts.ChineseLanguage;
-            Title = isChinese ? "最终用户许可协议" : "End-User License Agreement";
+            Title = HubStrings.Get("AboutEula");
             LicenseText.WordWrap = true;
             LicenseText.Bind(TextEditor.FontFamilyProperty, new DynamicResourceExtension("Hub.Font.Ui"));
             LicenseText.FontSize = 13.5;
             LicenseText.Text = LoadEulaText(isChinese);
-            LicenseCloseButton.Content = HubStrings.Get("Ok");
         }
         else
         {
+            Title = HubStrings.Get("AboutLicenseNotices");
             LicenseText.Text = LoadLicenseText();
         }
 
+        LicenseCloseButton.Content = HubStrings.Get("Ok");
         LicenseCloseButton.Click += (_, _) => Close();
     }
 

@@ -1607,5 +1607,14 @@
   "NavigateBackTip": "Go Back ({0})",
   "NavigateForwardTip": "Go Forward ({0})",
   "ConversationLoadFailed": "Could not open this session because its file is corrupted or unreadable.",
-  "LogDiagnosticFileNotFound": "Cannot open file from log: {0} was not found on disk."
+  "LogDiagnosticFileNotFound": "Cannot open file from log: {0} was not found on disk.",
+  "AboutMenu": "About",
+  "AboutAppMenu": "About Axmol Hub…",
+  "AboutTitle": "About Axmol Hub",
+  "AboutVersionFormat": "Version {0}",
+  "AboutTagline": "Axmol Hub is the desktop workspace for Axmol development: engines, projects, toolchains and an AI assistant in one place.",
+  "AboutWebsiteLabel": "Website:",
+  "AboutCopyrightLabel": "Copyright © 2026",
+  "AboutLicenseNotices": "License and Open Source Notices",
+  "AboutEula": "End-User License Agreement"
 }

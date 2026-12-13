@@ -32,7 +32,8 @@ internal sealed class ShellAboutChecks
         //    exists, since both could be on the bar at once.
         var menu = NativeMenu.GetMenu(Application.Current!);
         var items = menu?.Items.OfType<NativeMenuItem>().ToArray() ?? [];
-        var about = items.FirstOrDefault(item => item.Header == AboutMenuLabel);
+        var aboutMenuLabel = HubStrings.Get("AboutAppMenu");
+        var about = items.FirstOrDefault(item => item.Header == aboutMenuLabel);
 
         var headers = new List<string?>();
         void Collect(NativeMenu? source)
@@ -48,8 +49,8 @@ internal sealed class ShellAboutChecks
         Collect(menu);
 
         Check(menu is not null && about is not null && about.Menu is null
-              && items.Count(item => item.Header == AboutMenuLabel) == 1,
-            "应用级原生菜单里直接有一条「" + AboutMenuLabel + "」，自己不再套一层子菜单（实际 "
+              && items.Count(item => item.Header == aboutMenuLabel) == 1,
+            "应用级原生菜单里直接有一条「" + aboutMenuLabel + "」，自己不再套一层子菜单（实际 "
             + (menu is null ? "没有导出菜单" : items.Length + " 个项：" + string.Join("；", items.Select(item => item.Header)))
             + "）");
         Check(headers.Count > 0
@@ -91,11 +92,15 @@ internal sealed class ShellAboutChecks
         var heading = NamedDescendant<TextBlock>(dialog, "DialogHeading");
         var subheading = NamedDescendant<TextBlock>(dialog, "DialogSubheading");
         var bodyControl = NamedDescendant<TextBlock>(dialog, "DialogMessage");
-        var expectedVersion = "Version " + HubReleaseInfo.DisplayVersion;
+        var expectedVersion = string.Format(
+            System.Globalization.CultureInfo.InvariantCulture,
+            HubStrings.Get("AboutVersionFormat"),
+            HubReleaseInfo.DisplayVersion);
+        var expectedTagline = HubStrings.Get("AboutTagline");
         Check(heading is { IsVisible: true, Text: "Axmol Hub", FontWeight: Avalonia.Media.FontWeight.Bold }
               && bodyControl is not null && heading.FontSize > bodyControl.FontSize
               && subheading is { IsVisible: true } && subheading.Text == expectedVersion
-              && bodyControl.Text == AboutTagline,
+              && bodyControl.Text == expectedTagline,
             "关于信息包含放大加粗的产品名、单独一行的版本号和一句介绍（实际「"
             + heading?.Text + "」/「" + subheading?.Text + "」/「" + bodyControl?.Text + "」）");
 
@@ -129,9 +134,10 @@ internal sealed class ShellAboutChecks
             HubDialog.LinkOpener = savedOpener;
         }
 
+        var expectedLicenseLabel = HubStrings.Get("AboutLicenseNotices");
         Check(link is not null && link.Content?.ToString() == expectedWebsite && opened == expectedWebsite
               && link.Classes.Contains("link")
-              && licenseLink is not null && licenseLink.Content?.ToString() == "License and Open Source Notices"
+              && licenseLink is not null && licenseLink.Content?.ToString() == expectedLicenseLabel
               && licenseLink.Classes.Contains("link"),
             "关于对话框带随语言切换的官网链接与 License 入口（实际「"
             + link?.Content + "」→「" + opened + "」，License「" + licenseLink?.Content + "」）");
