@@ -74,7 +74,7 @@ public sealed class ModelProvider
     /// <summary>Identifies which authentication catalog the saved model selection belongs to.</summary>
     public string ModelAuthKind { get; set; } = "apiKey";
 
-    /// <summary>Selected saved credential, when a provider has more than one account.</summary>
+    /// <summary>Selected credential ID. Null allows a legacy account or keyless use; empty means explicitly disconnected.</summary>
     public string? SelectedCredentialId { get; set; }
 
     /// <summary>Whether the first-use ChatGPT plan notice was acknowledged.</summary>
@@ -358,9 +358,8 @@ public sealed class ModelProvider
 
 
     /// <summary>
-    /// Whether this provider can be called right now: it either needs no credential, or it holds one whose secret
-    /// resolved. <see cref="ChatClientFactory"/> in the Agent project refuses to build a client for anything else,
-    /// and this is the same rule stated once so the rest of the app can ask it instead of inventing its own.
+    /// Whether this provider is available for chat. A custom endpoint can start out keyless, but disconnecting
+    /// an account or losing its secret must not silently switch it to anonymous chat.
     ///
     /// <para>The distinction between <see cref="Credential"/> and this is the whole point. A credential is a
     /// <i>record</i>; the secret lives in the OS store and is rehydrated at load — and it can be absent: a submit
@@ -372,9 +371,15 @@ public sealed class ModelProvider
     /// reachable on a machine where nothing was ever pasted.</para>
     /// </summary>
     [JsonIgnore]
-    public bool IsCallReady => IsAcp
-        ? AcpStatus?.State is not (AcpProbeStates.MissingCli or AcpProbeStates.AuthRequired)
-        : !RequiresCredential || (Credential?.HasSecret == true && !NeedsOpenAiRelogin);
+    public bool IsCallReady
+    {
+        get
+        {
+            if (IsAcp) return AcpStatus?.State is not (AcpProbeStates.MissingCli or AcpProbeStates.AuthRequired);
+            var keyless = IsCustom ? SelectedCredentialId is null && Credential is null : !RequiresCredential;
+            return keyless || (Credential?.HasSecret == true && !NeedsOpenAiRelogin);
+        }
+    }
 
     /// <summary>
     /// The provider's default model name, projected from the model that is marked in use rather than stored

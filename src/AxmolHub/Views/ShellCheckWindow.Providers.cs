@@ -398,7 +398,7 @@ internal sealed class ShellProvidersChecks
               && shell.Chat.Providers.Count == countBeforeDraft,
             "名称、地址、Responses、API key 与合法请求头有效后可添加（状态行「" + liveProblem + "」）");
 
-        var modelListHandler = new ModelListProbeHandler("""{"object":"list","data":[{"id":"custom-model"}]}""");
+        var modelListHandler = new ModelListProbeHandler("""{"object":"list","data":[{"id":"gpt-6.3-astra"}]}""");
         using var modelListHttp = new System.Net.Http.HttpClient(modelListHandler);
         shell.Chat.ModelListHttp = modelListHttp;
         var committed = await settings.ClickAddProviderDraftSaveForCheck();
@@ -414,7 +414,7 @@ internal sealed class ShellProvidersChecks
               && modelListHandler.Requests[0].Headers.TryGetValues("X-Org", out var sentHeader)
               && sentHeader.Single() == "acme"
               && shell.Chat.CredentialFor(drafted.Id)?.Secret == "sk-custom-endpoint"
-              && shell.Chat.CachedModels(drafted.Id).Contains("custom-model", StringComparer.OrdinalIgnoreCase)
+              && shell.Chat.CachedModels(drafted.Id).Contains("gpt-6.3-astra", StringComparer.OrdinalIgnoreCase)
               && shell.Chat.Providers.Count == countBeforeDraft + 1,
             "添加后线路、请求头、密钥与目录模型均生效（实际 "
             + (drafted is null ? "未添加" : "wire=" + drafted.Protocol + " headers=" + drafted.Headers.Count
@@ -434,7 +434,15 @@ internal sealed class ShellProvidersChecks
               && reloadedConfigCustom.CustomHeaders.TryGetValue("x-org", out var savedHeader) && savedHeader == "acme",
             "重开 workspace 后自定义线路与请求头仍持久化");
 
-        if (drafted is not null && await shell.Chat.RemoveProviderAsync(drafted.Id) == ProviderRemoval.Removed) settings.RefreshProviderGroupsForCheck();
+        if (drafted is not null)
+        {
+            bool Offered() => shell.Chat.AvailableChatModels.Any(choice =>
+                choice.Provider.Id == drafted.Id && choice.ModelName == "gpt-6.3-astra");
+            Check(Offered() && shell.Chat.DisconnectProvider(drafted.Id) && !Offered()
+                  && shell.Chat.SetApiKey(drafted.Id, "sk-reconnected") is not null && Offered(),
+                "自定义提供商默认启用 gpt-6.3-astra，断开鉴权后从聊天选择器隐藏，重新鉴权后恢复");
+            if (await shell.Chat.RemoveProviderAsync(drafted.Id) == ProviderRemoval.Removed) settings.RefreshProviderGroupsForCheck();
+        }
 
         // A blank key still tries the catalog. An endpoint rejecting the request must not undo the save.
         var keylessProbe = new ModelListProbeHandler(status: 403);
