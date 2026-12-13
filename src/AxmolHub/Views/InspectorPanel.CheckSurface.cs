@@ -83,11 +83,11 @@ internal sealed partial class InspectorPanel : UserControl
         }
     }
     internal bool PlanCopyButtonVisibleForCheck => _planCopyButton.IsVisible;
-    internal bool FileTreeToggleAlignedForCheck => _fileTreeToggle is { IsVisible: true } button
+    internal bool ExplorerToggleAlignedForCheck => _explorerToggle is { IsVisible: true } button
         && ReferenceEquals(button.Parent, _header) && Grid.GetColumn(button) > Grid.GetColumn(_viewSettings)
         && Math.Abs(button.Bounds.Center.Y - _viewSettings.Bounds.Center.Y) < 0.5
         && button.Bounds.Size == _viewSettings.Bounds.Size;
-    internal bool FileTreeToggleVisibleForCheck => _fileTreeToggle?.IsVisible == true;
+    internal bool ExplorerToggleVisibleForCheck => _explorerToggle?.IsVisible == true;
     internal bool ViewSettingsVisibleForCheck => _viewSettings.IsVisible;
     /// <summary>Whether the plan tab's own document paints its selection from the Hub token. The pane is the
     /// renderer's other audience, and the colour of a selection is exactly the kind of thing a rule written for

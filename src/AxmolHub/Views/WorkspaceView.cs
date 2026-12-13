@@ -11,7 +11,7 @@ using AxmolHub.Core;
 namespace AxmolHub;
 
 /// <summary>One workspace surface, lifted by the shell's existing inspector host. Files are documents;
-/// the file tree is independent navigation. Runtime states outlive conversation switches.</summary>
+/// Explorer View provides independent navigation. Runtime states outlive conversation switches.</summary>
 internal sealed class WorkspaceView : Grid, IDisposable
 {
     private sealed class Document(string path, string title, Control content, Func<bool> dirty)
@@ -21,10 +21,10 @@ internal sealed class WorkspaceView : Grid, IDisposable
         internal Control Content { get; } = content;
         internal Func<bool> Dirty { get; } = dirty;
     }
-    private sealed class State(string? root, WorkspaceFileTree tree)
+    private sealed class State(string? root, WorkspaceExplorer tree)
     {
         internal string? Root { get; } = root;
-        internal WorkspaceFileTree Tree { get; } = tree;
+        internal WorkspaceExplorer Tree { get; } = tree;
         internal List<Document> Documents { get; } = [];
         internal List<string> RecentFiles { get; } = [];
         internal List<WorkspaceBrowserView> Browsers { get; } = [];
@@ -35,8 +35,8 @@ internal sealed class WorkspaceView : Grid, IDisposable
         internal double TreeWidth { get; set; } = 230;
         internal Func<WorkspaceToolScope> ScopeFor { get; set; } = null!;
     }
-    private readonly Dictionary<string, State> _states = new(WorkspaceFileTree.WorkspacePathComparer);
-    private readonly ConcurrentDictionary<string, IReadOnlyList<(string TabId, Uri? Url, bool Active)>> _browserSnapshots = new(WorkspaceFileTree.WorkspacePathComparer);
+    private readonly Dictionary<string, State> _states = new(WorkspaceExplorer.WorkspacePathComparer);
+    private readonly ConcurrentDictionary<string, IReadOnlyList<(string TabId, Uri? Url, bool Active)>> _browserSnapshots = new(WorkspaceExplorer.WorkspacePathComparer);
     private readonly InspectorPanel _inspector;
     private readonly Window _owner;
     private readonly Action<string> _log;
@@ -187,7 +187,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
             Margin = new Thickness(4, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center };
         _folder.Click += (_, _) => { if (_state?.TreeVisible == true) HideFiles(); else ShowFiles(); };
-        inspector.SetFileTreeToggle(_folder);
+        inspector.SetExplorerToggle(_folder);
         _tabGrid.SizeChanged += (_, _) => LayoutTabs();
         TabStrip = _tabGrid;
         _empty = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center,
@@ -210,7 +210,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
     internal void SetContext(string? root, Func<WorkspaceToolScope> scopeFor)
     {
         var key = WorkspacePaths.CanonicalRoot(root) ?? "";
-        if (_state is not null && WorkspaceFileTree.WorkspacePathComparer.Equals(key, _key))
+        if (_state is not null && WorkspaceExplorer.WorkspacePathComparer.Equals(key, _key))
         {
             _state.ScopeFor = scopeFor;
             _state.Tree.RefreshScope();
@@ -231,7 +231,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
     private State CreateState(string key, string? root, Func<WorkspaceToolScope> scopeFor)
     {
         State? created = null;
-        var tree = new WorkspaceFileTree(
+        var tree = new WorkspaceExplorer(
             root,
             () => created!.ScopeFor(),
             () => _owner,
@@ -251,24 +251,24 @@ internal sealed class WorkspaceView : Grid, IDisposable
     }
 
     private static bool HasDirtyDocumentsUnder(State state, string path, bool isDirectory)
-        => state.Documents.Any(document => WorkspaceFileTree.IsPathAffected(document.Path, path, isDirectory) && document.Dirty());
+        => state.Documents.Any(document => WorkspaceExplorer.IsPathAffected(document.Path, path, isDirectory) && document.Dirty());
 
     private void HandlePathRenamed(State state, string oldPath, string newPath, bool isDirectory)
     {
         var tabsChanged = false;
         foreach (var document in state.Documents)
         {
-            if (WorkspaceFileTree.TryRemapPath(document.Path, oldPath, newPath, isDirectory) is not { } mapped) continue;
+            if (WorkspaceExplorer.TryRemapPath(document.Path, oldPath, newPath, isDirectory) is not { } mapped) continue;
             document.Path = mapped;
             document.Title = Path.GetFileName(mapped);
             if (document.Content is CodeEditorView editor) editor.UpdatePath(mapped);
             tabsChanged = true;
         }
-        if (state.Selected is { } selected && WorkspaceFileTree.TryRemapPath(selected, oldPath, newPath, isDirectory) is { } mappedSelected)
+        if (state.Selected is { } selected && WorkspaceExplorer.TryRemapPath(selected, oldPath, newPath, isDirectory) is { } mappedSelected)
             state.Selected = mappedSelected;
         for (var i = 0; i < state.RecentFiles.Count; i++)
         {
-            if (WorkspaceFileTree.TryRemapPath(state.RecentFiles[i], oldPath, newPath, isDirectory) is { } mappedRecent)
+            if (WorkspaceExplorer.TryRemapPath(state.RecentFiles[i], oldPath, newPath, isDirectory) is { } mappedRecent)
                 state.RecentFiles[i] = mappedRecent;
         }
         if (tabsChanged)
@@ -284,9 +284,9 @@ internal sealed class WorkspaceView : Grid, IDisposable
         var affectedIndices = new List<int>();
         for (var i = 0; i < state.Documents.Count; i++)
         {
-            if (WorkspaceFileTree.IsPathAffected(state.Documents[i].Path, path, isDirectory)) affectedIndices.Add(i);
+            if (WorkspaceExplorer.IsPathAffected(state.Documents[i].Path, path, isDirectory)) affectedIndices.Add(i);
         }
-        var selectedAffected = state.Selected is { } selected && WorkspaceFileTree.IsPathAffected(selected, path, isDirectory);
+        var selectedAffected = state.Selected is { } selected && WorkspaceExplorer.IsPathAffected(selected, path, isDirectory);
         var firstIndex = affectedIndices.Count > 0 ? affectedIndices[0] : 0;
         for (var i = affectedIndices.Count - 1; i >= 0; i--)
         {
@@ -294,7 +294,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
             state.Documents.RemoveAt(affectedIndices[i]);
             UnsubscribeDocument(document);
         }
-        state.RecentFiles.RemoveAll(recent => WorkspaceFileTree.IsPathAffected(recent, path, isDirectory));
+        state.RecentFiles.RemoveAll(recent => WorkspaceExplorer.IsPathAffected(recent, path, isDirectory));
         if (selectedAffected) ChooseRemaining(state, firstIndex);
         if (affectedIndices.Count > 0 && ReferenceEquals(state, _state))
         {
@@ -375,7 +375,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
     internal void OpenDocument(string path, string title, Control content, Func<bool>? dirty = null)
     {
         if (_state is null) return;
-        var existing = _state.Documents.Find(document => WorkspaceFileTree.WorkspacePathComparer.Equals(document.Path, path));
+        var existing = _state.Documents.Find(document => WorkspaceExplorer.WorkspacePathComparer.Equals(document.Path, path));
         if (existing is null)
         {
             existing = new Document(path, title, content, dirty ?? (() => false));
@@ -387,8 +387,8 @@ internal sealed class WorkspaceView : Grid, IDisposable
                 editor.ZoomRequested += SetEditorFontSize;
                 editor.StateChanged += RenderTabs;
                 editor.CaretPositionChanged += OnEditorCaretPositionChanged;
-                editor.CanRevealInTree = target => WorkspaceFileTree.IsUnderRoot(ownerState.Root, target);
-                editor.RevealInTree = target => RevealFileInTree(ownerState, target);
+                editor.CanRevealInExplorerView = target => WorkspaceExplorer.IsUnderRoot(ownerState.Root, target);
+                editor.RevealInExplorerView = target => RevealFileInExplorerView(ownerState, target);
             }
         }
         _state.Selected = existing.Path;
@@ -409,7 +409,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
 
     private void OnEditorCaretPositionChanged(string path, int line, int column)
     {
-        if (_state is null || !WorkspaceFileTree.WorkspacePathComparer.Equals(_state.Selected, path))
+        if (_state is null || !WorkspaceExplorer.WorkspacePathComparer.Equals(_state.Selected, path))
             return;
         DocumentCursorMoved?.Invoke(path, line, column);
     }
@@ -422,9 +422,9 @@ internal sealed class WorkspaceView : Grid, IDisposable
             if (document.Content is CodeEditorView editor) editor.EditorFontSize = size;
     }
 
-    private void RevealFileInTree(State state, string path)
+    private void RevealFileInExplorerView(State state, string path)
     {
-        if (!ReferenceEquals(state, _state) || !WorkspaceFileTree.IsUnderRoot(state.Root, path)) return;
+        if (!ReferenceEquals(state, _state) || !WorkspaceExplorer.IsUnderRoot(state.Root, path)) return;
         state.TreeVisible = true;
         state.ManuallyHidden = false;
         state.Tree.Reveal(path, clearFilter: true, scrollIntoView: true, focusRow: true);
@@ -438,13 +438,13 @@ internal sealed class WorkspaceView : Grid, IDisposable
         editor.ZoomRequested -= SetEditorFontSize;
         editor.StateChanged -= RenderTabs;
         editor.CaretPositionChanged -= OnEditorCaretPositionChanged;
-        editor.CanRevealInTree = null;
-        editor.RevealInTree = null;
+        editor.CanRevealInExplorerView = null;
+        editor.RevealInExplorerView = null;
     }
 
     internal bool SelectExisting(string path)
     {
-        if (_state?.Documents.Find(document => WorkspaceFileTree.WorkspacePathComparer.Equals(document.Path, path)) is not { } document) return false;
+        if (_state?.Documents.Find(document => WorkspaceExplorer.WorkspacePathComparer.Equals(document.Path, path)) is not { } document) return false;
         _state.Selected = document.Path;
         RecordRecent(_state, document.Path);
         _state.Tree.Reveal(document.Path);
@@ -457,7 +457,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
 
     internal string? SelectedDocumentPath
         => _state?.Selected is { Length: > 0 } selected
-           && _state.Documents.Find(document => WorkspaceFileTree.WorkspacePathComparer.Equals(document.Path, selected)) is { } document
+           && _state.Documents.Find(document => WorkspaceExplorer.WorkspacePathComparer.Equals(document.Path, selected)) is { } document
             ? document.Path
             : null;
 
@@ -465,11 +465,11 @@ internal sealed class WorkspaceView : Grid, IDisposable
     {
         var key = WorkspacePaths.CanonicalRoot(root) ?? "";
         return _states.TryGetValue(key, out var state)
-               && state.Documents.Any(document => WorkspaceFileTree.WorkspacePathComparer.Equals(document.Path, path));
+               && state.Documents.Any(document => WorkspaceExplorer.WorkspacePathComparer.Equals(document.Path, path));
     }
 
     internal (int Line, int Column)? GetDocumentPosition(string path)
-        => _state?.Documents.Find(document => WorkspaceFileTree.WorkspacePathComparer.Equals(document.Path, path))?.Content
+        => _state?.Documents.Find(document => WorkspaceExplorer.WorkspacePathComparer.Equals(document.Path, path))?.Content
             is CodeEditorView editor
             ? editor.CurrentPosition
             : null;
@@ -481,11 +481,11 @@ internal sealed class WorkspaceView : Grid, IDisposable
         var result = new List<string>(state.RecentFiles.Count + state.Documents.Count);
         foreach (var path in state.RecentFiles)
         {
-            if (!result.Contains(path, WorkspaceFileTree.WorkspacePathComparer)) result.Add(path);
+            if (!result.Contains(path, WorkspaceExplorer.WorkspacePathComparer)) result.Add(path);
         }
         foreach (var doc in state.Documents)
         {
-            if (!result.Contains(doc.Path, WorkspaceFileTree.WorkspacePathComparer)) result.Add(doc.Path);
+            if (!result.Contains(doc.Path, WorkspaceExplorer.WorkspacePathComparer)) result.Add(doc.Path);
         }
         return result;
     }
@@ -507,7 +507,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
     private static void RecordRecent(State state, string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
-        state.RecentFiles.RemoveAll(existing => WorkspaceFileTree.WorkspacePathComparer.Equals(existing, path));
+        state.RecentFiles.RemoveAll(existing => WorkspaceExplorer.WorkspacePathComparer.Equals(existing, path));
         state.RecentFiles.Insert(0, path);
         if (state.RecentFiles.Count > 30) state.RecentFiles.RemoveRange(30, state.RecentFiles.Count - 30);
     }
@@ -519,7 +519,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
         bool suppressNavigationEvent = false,
         bool deferBringIntoView = false)
     {
-        if (_state?.Documents.Find(document => WorkspaceFileTree.WorkspacePathComparer.Equals(document.Path, path))?.Content
+        if (_state?.Documents.Find(document => WorkspaceExplorer.WorkspacePathComparer.Equals(document.Path, path))?.Content
             is CodeEditorView editor)
             editor.GoToPosition(line, column, suppressNavigationEvent, deferBringIntoView);
     }
@@ -683,7 +683,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
         }
         else
         {
-            var fileIcon = WorkspaceFileTree.FileTypeIcon(caption ?? id);
+            var fileIcon = WorkspaceExplorer.FileTypeIcon(caption ?? id);
             fileIcon.HorizontalAlignment = HorizontalAlignment.Left;
             fileIcon.Classes.Add("workspace-tab-file-icon");
             leadingIcon = fileIcon;
@@ -815,12 +815,12 @@ internal sealed class WorkspaceView : Grid, IDisposable
         }
         if (state.Documents.Any(document => document.Path == id))
         {
-            var revealInTree = new MenuItem { Tag = "revealInTree" };
-            revealInTree.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension("WorkspaceRevealInTree"));
-            revealInTree.Click += (_, _) => RevealFileInTree(state, id);
-            menu.Opened += (_, _) => revealInTree.IsEnabled = ReferenceEquals(state, _state)
-                && WorkspaceFileTree.IsUnderRoot(state.Root, id);
-            menu.Items.Add(revealInTree);
+            var revealInExplorerView = new MenuItem { Tag = "revealInExplorerView" };
+            revealInExplorerView.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension("WorkspaceRevealInExplorerView"));
+            revealInExplorerView.Click += (_, _) => RevealFileInExplorerView(state, id);
+            menu.Opened += (_, _) => revealInExplorerView.IsEnabled = ReferenceEquals(state, _state)
+                && WorkspaceExplorer.IsUnderRoot(state.Root, id);
+            menu.Items.Add(revealInExplorerView);
             FileRevealMenu.AddCopyPath(menu, _owner, () => id, relative: false,
                 report: feedback => FeedbackRequested?.Invoke(feedback));
             FileRevealMenu.AddCopyPath(menu, _owner, () => FileRevealMenu.RelativePathFor(state.Root, id), relative: true,
@@ -1233,7 +1233,7 @@ internal sealed class WorkspaceView : Grid, IDisposable
     internal bool DocumentSelectedForCheck => _state?.Documents.Any(document => document.Path == _state.Selected) == true;
     internal Control? SelectedContentForCheck => _content.Content as Control;
     internal string SelectedTitleForCheck => _state?.Documents.Find(document => document.Path == _state.Selected)?.Title ?? "";
-    internal WorkspaceFileTree TreeForCheck => _state!.Tree;
+    internal WorkspaceExplorer TreeForCheck => _state!.Tree;
     internal Button FolderForCheck => _folder;
     internal bool TreeVisibleForCheck => _state?.TreeVisible == true;
     internal bool DrawerForCheck => _drawer;

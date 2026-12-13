@@ -15,7 +15,7 @@ namespace AxmolHub;
 /// <summary>The same browser is docked or drawn as a drawer. Hiding it stops observation, not its browse state.
 /// Browsing reads only expanded folders on demand with local ignore dimming; a search builds one path catalog lazily,
 /// watched while active or queried.</summary>
-internal sealed class WorkspaceFileTree : Grid, IDisposable
+internal sealed class WorkspaceExplorer : Grid, IDisposable
 {
     private readonly Func<WorkspaceToolScope> _scopeFor;
     private readonly Func<Window?> _ownerFor;
@@ -99,7 +99,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
     internal event Action<string, string, bool>? PathRenamed;
     internal event Action<string, bool>? PathDeleted;
 
-    internal WorkspaceFileTree(
+    internal WorkspaceExplorer(
         string? root,
         Func<WorkspaceToolScope> scopeFor,
         Func<Window?>? ownerFor = null,
@@ -1004,7 +1004,7 @@ internal sealed class WorkspaceFileTree : Grid, IDisposable
             {
                 AddSection(() =>
                 {
-                    AddItem("revealInTree", "WorkspaceRevealInTree",
+                    AddItem("revealInExplorerView", "WorkspaceRevealInExplorerView",
                         () => Reveal(entry.Path, clearFilter: true, scrollIntoView: true, focusRow: true));
                 });
             }

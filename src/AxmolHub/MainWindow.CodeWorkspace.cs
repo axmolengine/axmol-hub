@@ -130,7 +130,7 @@ public partial class MainWindow
         if (!_recentWorkspaceFiles.TryGetValue(canonical, out var list)) return;
         for (var i = 0; i < list.Count; i++)
         {
-            if (WorkspaceFileTree.TryRemapPath(list[i], oldPath, newPath, isDirectory) is { } mapped)
+            if (WorkspaceExplorer.TryRemapPath(list[i], oldPath, newPath, isDirectory) is { } mapped)
                 list[i] = mapped;
         }
     }
@@ -140,7 +140,7 @@ public partial class MainWindow
         if (string.IsNullOrWhiteSpace(root)) return;
         var canonical = WorkspacePaths.CanonicalRoot(root) ?? root;
         if (!_recentWorkspaceFiles.TryGetValue(canonical, out var list)) return;
-        list.RemoveAll(item => WorkspaceFileTree.IsPathAffected(item, path, isDirectory));
+        list.RemoveAll(item => WorkspaceExplorer.IsPathAffected(item, path, isDirectory));
     }
 
     internal static bool IsPreviewableImagePath(string path)
@@ -151,7 +151,7 @@ public partial class MainWindow
         var canonical = WorkspacePaths.CanonicalRoot(root) ?? root;
         if (!_recentWorkspaceFiles.TryGetValue(canonical, out var list))
             list = _recentWorkspaceFiles[canonical] = [];
-        list.RemoveAll(existing => WorkspaceFileTree.WorkspacePathComparer.Equals(existing, path));
+        list.RemoveAll(existing => WorkspaceExplorer.WorkspacePathComparer.Equals(existing, path));
         list.Insert(0, path);
         if (list.Count > 30) list.RemoveRange(30, list.Count - 30);
         _workspaceView?.RecordRecentFile(root, path);
@@ -165,7 +165,7 @@ public partial class MainWindow
         {
             foreach (var path in remembered)
             {
-                if (File.Exists(path) && !result.Contains(path, WorkspaceFileTree.WorkspacePathComparer))
+                if (File.Exists(path) && !result.Contains(path, WorkspaceExplorer.WorkspacePathComparer))
                     result.Add(path);
             }
         }
@@ -173,7 +173,7 @@ public partial class MainWindow
         {
             foreach (var path in _workspaceView.GetRecentFilePaths(root))
             {
-                if (File.Exists(path) && !result.Contains(path, WorkspaceFileTree.WorkspacePathComparer))
+                if (File.Exists(path) && !result.Contains(path, WorkspaceExplorer.WorkspacePathComparer))
                     result.Add(path);
             }
         }

@@ -1110,10 +1110,10 @@ internal sealed partial class ShellDecisionsChecks
               && restored.WorkspaceDocumentTitleForCheck == "src/main.cpp"
               && ReferenceEquals(restored.WorkspaceDocumentContentForCheck, workspaceContent)
               && workspaceChecks.Documents,
-            "文件 Tab 去重并保留编辑缓冲；动态文件树单独关闭、恢复，不再使用文件覆盖层");
+            "文件 Tab 去重并保留编辑缓冲；资源视图单独关闭、恢复，不再使用文件覆盖层");
         restored.CloseWorkspaceDocument(discard: true);
         Check(!restored.WorkspaceDocumentVisibleForCheck && workspaceChecks.Layout,
-            "Tab 与文件树独立恢复：无 Tab 入口、窄抽屉、宽分栏及整个工作区放大还原");
+            "Tab 与资源视图独立恢复：无 Tab 入口、窄抽屉、宽分栏及整个工作区放大还原");
         // Run browser checks after closing the fixture code document so navigating to Projects tests
         // hiding an assistant-only pane rather than keeping it open for an active document tab.
         if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())

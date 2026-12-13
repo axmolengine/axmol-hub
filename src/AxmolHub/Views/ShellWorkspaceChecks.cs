@@ -44,9 +44,9 @@ internal sealed partial class ShellDecisionsChecks
             && ReferenceEquals(view.SelectedContentForCheck, editor);
         var tabMenu = view.TabMenuForCheck(path)!;
         commands &= menu.Items.OfType<MenuItem>().Any(item => Equals(item.Tag, "reveal"))
-            && menu.Items.OfType<MenuItem>().Any(item => Equals(item.Tag, "revealInTree"))
+            && menu.Items.OfType<MenuItem>().Any(item => Equals(item.Tag, "revealInExplorerView"))
             && tabMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Tag, "reveal"))
-            && tabMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Tag, "revealInTree"))
+            && tabMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Tag, "revealInExplorerView"))
             && !tabMenu.Items.OfType<MenuItem>().Any(item => item.Tag is "save" or "reload");
         editor.EditorForCheck.Document.Insert(editor.EditorForCheck.Document.TextLength, "// Unsaved fixture\n");
         var buffer = editor.EditorForCheck.Text;
@@ -62,10 +62,10 @@ internal sealed partial class ShellDecisionsChecks
         view.SelectOverflowForCheck("repo");
         shell.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
-        tabs &= view.SelectedContentForCheck is InspectorPanel panel && panel.FileTreeToggleAlignedForCheck
+        tabs &= view.SelectedContentForCheck is InspectorPanel panel && panel.ExplorerToggleAlignedForCheck
             && view.TabLayoutForCheck(shell);
         view.OpenTool("plan");
-        tabs &= !shell.InspectorPaneForCheck!.FileTreeToggleVisibleForCheck;
+        tabs &= !shell.InspectorPaneForCheck!.ExplorerToggleVisibleForCheck;
         view.SelectExisting(path);
         shell.SetInspectorWidthForCheck(initialWidth);
         view.ShowFiles();

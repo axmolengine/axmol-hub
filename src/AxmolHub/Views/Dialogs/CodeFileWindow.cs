@@ -62,7 +62,7 @@ public sealed class CodeFileWindow : Window
             {
                 var currentScope = scopeFor();
                 var currentPath = WorkspacePaths.ResolveWrite(currentScope.Sandbox, currentTarget, currentScope.Guards);
-                return currentPath.IsAllowed && WorkspaceFileTree.WorkspacePathComparer.Equals(currentPath.Full, currentTarget)
+                return currentPath.IsAllowed && WorkspaceExplorer.WorkspacePathComparer.Equals(currentPath.Full, currentTarget)
                     ? currentPath
                     : WorkspacePath.Refuse(currentPath.IsAllowed ? WorkspacePathVerdict.ReparsePoint : currentPath.Verdict, currentTarget);
             }, snapshot, text);

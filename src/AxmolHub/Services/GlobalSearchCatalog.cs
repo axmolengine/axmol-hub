@@ -524,7 +524,7 @@ internal static class GlobalSearchCatalog
         {
             var recentLimit = fileExpansionLevel > 0 ? 30 : RecentFilesEmptyLimit;
             var recentMatches = new List<WorkspaceRankedFileMatch>(Math.Min(recentLimit, recentWorkspaceFiles.Count));
-            var recentPaths = new HashSet<string>(WorkspaceFileTree.WorkspacePathComparer);
+            var recentPaths = new HashSet<string>(WorkspaceExplorer.WorkspacePathComparer);
             foreach (var path in recentWorkspaceFiles)
             {
                 cancellationToken.ThrowIfCancellationRequested();

@@ -624,8 +624,8 @@
     <Setter Property="IsVisible" Value="False" />
   </Style>
 
-  <!-- Seamless 1px hairline splitter for the workspace file tree: 4 DIP drag target whose surface matches
-       the file tree beside it, replacing Fluent's solid dark GridSplitter bar. -->
+  <!-- Seamless 1px hairline splitter for Explorer View: 4 DIP drag target whose surface matches
+       the adjacent pane, replacing Fluent's solid dark GridSplitter bar. -->
   <Style Selector="GridSplitter.workspace-splitter">
     <Setter Property="Background" Value="{DynamicResource Hub.SurfaceAlt}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderSubtle}" />

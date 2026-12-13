@@ -34,8 +34,8 @@ internal sealed class CodeEditorView : Grid
     internal event Action? StateChanged;
     internal event Action<double>? ZoomRequested;
     internal event Action<string, int, int>? CaretPositionChanged;
-    internal Action<string>? RevealInTree { get; set; }
-    internal Func<string, bool>? CanRevealInTree { get; set; }
+    internal Action<string>? RevealInExplorerView { get; set; }
+    internal Func<string, bool>? CanRevealInExplorerView { get; set; }
 
     internal CodeEditorView(string path, TextFileSnapshot baseline,
         Func<string, TextFileSnapshot, string, TextReplaceResult> save, bool writable, Window? owner,
@@ -192,7 +192,7 @@ internal sealed class CodeEditorView : Grid
         var reload = Add("reload", "CodeReload", () => _ = ReloadAsync());
         menu.Items.Add(new Separator());
         AddFileReveal(menu);
-        var revealInTree = Add("revealInTree", "WorkspaceRevealInTree", () => RevealInTree?.Invoke(_path));
+        var revealInExplorerView = Add("revealInExplorerView", "WorkspaceRevealInExplorerView", () => RevealInExplorerView?.Invoke(_path));
         menu.Opened += (_, _) =>
         {
             undo.IsEnabled = !_editor.IsReadOnly && _editor.CanUndo;
@@ -205,8 +205,8 @@ internal sealed class CodeEditorView : Grid
             replace.IsVisible = !_editor.IsReadOnly;
             save.IsEnabled = CanSave;
             reload.IsEnabled = !_saving && _canRead(_path);
-            revealInTree.IsVisible = RevealInTree is not null;
-            revealInTree.IsEnabled = RevealInTree is not null && _canRead(_path) && (CanRevealInTree?.Invoke(_path) ?? true);
+            revealInExplorerView.IsVisible = RevealInExplorerView is not null;
+            revealInExplorerView.IsEnabled = RevealInExplorerView is not null && _canRead(_path) && (CanRevealInExplorerView?.Invoke(_path) ?? true);
         };
         return menu;
     }

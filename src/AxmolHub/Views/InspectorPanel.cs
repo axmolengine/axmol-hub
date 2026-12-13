@@ -60,7 +60,7 @@ internal sealed partial class InspectorPanel : UserControl
     public event Action<string>? TabSelected;
 
     internal Action<string>? SelectToolForCheck;
-    private Button? _fileTreeToggle;
+    private Button? _explorerToggle;
     private readonly Button _viewSettings;
     private readonly Button _refreshChanges;
     private readonly MenuFlyout _viewMenu;
@@ -1209,9 +1209,9 @@ internal sealed partial class InspectorPanel : UserControl
     /// to anything that asks the scroller, which is how a plan tab once looked like two tabs at once.</summary>
     internal Func<string?>? PlanFilePathFor { get; set; }
 
-    internal void SetFileTreeToggle(Button button)
+    internal void SetExplorerToggle(Button button)
     {
-        _fileTreeToggle = button;
+        _explorerToggle = button;
         Grid.SetColumn(button, 4);
         _header.Children.Add(button);
         button.IsVisible = _changesHost.IsVisible;
@@ -1226,7 +1226,7 @@ internal sealed partial class InspectorPanel : UserControl
         UpdateGitHeader(_repository);
         _viewSettings.IsVisible = changes && !EditSession.Editing;
         _refreshChanges.IsVisible = changes;
-        if (_fileTreeToggle is not null) _fileTreeToggle.IsVisible = changes;
+        if (_explorerToggle is not null) _explorerToggle.IsVisible = changes;
         RenderScopeBarVisibility();
     }
 

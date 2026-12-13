@@ -824,11 +824,11 @@ internal static class CodeWorkspaceChecks
                 && !WorkspaceFileActions.CanManage(readonlyScope, upperPath)
                 && !WorkspaceFileActions.CreateFile(readonlyScope, actionRoot, "denied.txt").Succeeded
                 && !WorkspaceFileActions.Rename(readonlyScope, upperPath, "denied.cpp").Succeeded,
-                "readonly scope allowed file tree mutations");
+                "readonly scope allowed workspace file mutations");
             var protectedScope = new WorkspaceToolScope(actionRoot, new WorkspaceGuards(actionRoot, []), guards.DataRoot, "prot", [], null, null);
             Require(!WorkspaceFileActions.CanCreateIn(protectedScope, actionRoot)
                 && !WorkspaceFileActions.CanManage(protectedScope, upperPath),
-                "protected scope allowed file tree mutations");
+                "protected scope allowed workspace file mutations");
             Require(!WorkspaceFileActions.CanManage(actionScope, actionRoot), "workspace root itself was manageable");
 
             if (!OperatingSystem.IsWindows())

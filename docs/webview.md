@@ -6,7 +6,7 @@ Open the assistant's existing right-hand workspace panel, then choose **Browser*
 
 There is one browser tab per workspace, created on demand. It starts without a WebView or remote page; simply opening the tab makes no web request. Reopening selects the same tab. Browsers and navigation history survive conversation switches within a workspace, switching tabs, collapsing the panel, and panel expansion/restoration. Closing the tab (including the existing bulk-close commands) releases it. State is not persisted across Hub restarts.
 
-The existing `WorkspaceView` owns the tab strip, overflow and close menus. Browser views remain attached but hidden when inactive; expansion/restoration uses `NativeWebView.BeginReparenting`. Settings and picture overlays, the narrow file-tree drawer and workspace tab menus explicitly hide the native browser surface. This avoids relying on Avalonia clipping to cover a native child window. No separate browser window or browser-specific panel layout is introduced.
+The existing `WorkspaceView` owns the tab strip, overflow and close menus. Browser views remain attached but hidden when inactive; expansion/restoration uses `NativeWebView.BeginReparenting`. Settings and picture overlays, the narrow Explorer View drawer and workspace tab menus explicitly hide the native browser surface. This avoids relying on Avalonia clipping to cover a native child window. No separate browser window or browser-specific panel layout is introduced.
 
 ## Component and platform prerequisites
 

@@ -6,7 +6,7 @@ public sealed record WorkspaceFileActionResult(
     string? ErrorKey = null,
     string? Detail = null);
 
-/// <summary>Authorized workspace file tree mutations. All paths go through <see cref="WorkspacePaths"/>
+/// <summary>Authorized workspace file operations. All paths go through <see cref="WorkspacePaths"/>
 /// and reuse the exclusive creation and no-replace rename primitives in <see cref="FileOperation"/>.</summary>
 public static class WorkspaceFileActions
 {
@@ -204,7 +204,7 @@ public static class WorkspaceFileActions
         {
             var attributes = File.GetAttributes(resolved.Full);
             if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
-                return new(FileOperationResultKind.Failed, "Refused: links and special files cannot be deleted from the file tree.");
+                return new(FileOperationResultKind.Failed, "Refused: links and special files cannot be deleted from Explorer View.");
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
