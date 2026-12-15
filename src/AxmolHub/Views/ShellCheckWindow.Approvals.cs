@@ -677,9 +677,9 @@ internal sealed class ShellApprovalsChecks
                 Browser = localBrowserScope.Browser! with { PeekTabUrl = (_, _) => new Uri("https://example.com/app") },
             };
             Check(ChatTools.CreateFor(ChatModes.Ask, ChatToolScope.Empty).Count == 0
-                  // Questions and access requests involve the person without enabling workspace mutations.
+                  // Questions, access requests and read-only helper spawning involve no workspace mutations.
                   && planTools.Where(tool => tool.Name != AskUserTool.ToolName
-                                            && tool.Name is not (ToolNames.WebFetch or ToolNames.FsRequestAccess))
+                                            && tool.Name is not (ToolNames.WebFetch or ToolNames.FsRequestAccess or ToolNames.SpawnSession))
                       .All(tool => ChatTools.RiskOf(tool.Name, null, WorkspaceToolScope.Empty) == ToolRisk.ReadOnly)
                   && planTools.Count(tool => tool.Name is ToolNames.WebSearch or ToolNames.WebFetch) == 2
                   && ChatTools.RiskOf(ToolNames.WebSearch, null, WorkspaceToolScope.Empty) == ToolRisk.ReadOnly
@@ -691,9 +691,11 @@ internal sealed class ShellApprovalsChecks
                   && ChatTools.RiskOf(ToolNames.BrowserAct, """{"action":"close"}""", publicBrowserScope) == ToolRisk.WorkspaceCommand
                   && planTools.Count(tool => tool.Name == ToolNames.FsRequestAccess) == 1
                   && ChatTools.RiskOf(ToolNames.FsRequestAccess, null, WorkspaceToolScope.Empty) == ToolRisk.SystemCommand
+                  && planTools.Count(tool => tool.Name == ToolNames.SpawnSession) == 1
+                  && ChatTools.RiskOf(ToolNames.SpawnSession, null, WorkspaceToolScope.Empty) == ToolRisk.AssistantNote
                   && planTools.Any(tool => tool.Name == AskUserTool.ToolName)
                   && ChatTools.RiskOf(AskUserTool.ToolName, null, WorkspaceToolScope.Empty) == ToolRisk.AskUser,
-                "Ask 不给工作区工具；计划给只读工具、提问和一次访问申请，web_search 走只读自动执行，本地 web_fetch 走沙箱命令审批档");
+                "Ask 不给工作区工具；计划给只读工具、只读子会话派生、提问和一次访问申请，web_search 走只读自动执行，本地 web_fetch 走沙箱命令审批档");
 
             // The prompt is the only place the model learns which tools it has: a mode that declares the web pair
             // while its prompt lists only workspace reads gets "I cannot fetch" as the answer — which is what a
@@ -702,9 +704,10 @@ internal sealed class ShellApprovalsChecks
             var spawnedPrompt = ChatWorkspace.ChatModePrompt.ForSpawnedReadOnly();
             Check(planPrompt.Contains(ToolNames.WebSearch, StringComparison.Ordinal)
                   && planPrompt.Contains(ToolNames.WebFetch, StringComparison.Ordinal)
+                  && planPrompt.Contains(ToolNames.SpawnSession, StringComparison.Ordinal)
                   && spawnedPrompt.Contains(ToolNames.WebSearch, StringComparison.Ordinal)
                   && spawnedPrompt.Contains(ToolNames.WebFetch, StringComparison.Ordinal),
-                "只读模式的提示词点名了它实际拥有的 web 工具（读网页不改工作区，本地抓取可能要一张审批卡）");
+                "只读模式的提示词点名了它实际拥有的 web 工具与只读子会话派生（读网页不改工作区，本地抓取可能要一张审批卡）");
 
             // The agent prompt carries the working discipline the tools cannot enforce: verify with the project's
             // own command before claiming a result, and re-run into a file when the output was cut short. It also

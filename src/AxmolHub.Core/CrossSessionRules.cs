@@ -166,6 +166,8 @@ public static class CrossSessionRules
 /// <param name="SourceIsSpawned">Whether the calling session is itself a child — the depth rule's only input.</param>
 /// <param name="SpawningAllowed">The user's switch (<see cref="HubPreferences.AllowSpawnedSessions"/>), read per
 /// call so turning it off takes effect on the next tool call rather than on the next restart.</param>
+/// <param name="SourceIsReadOnly">Whether the calling session is in read-only Plan mode, in which case spawned
+/// helpers are clamped to read-only <c>plan</c> mode and may not escalate to <c>agent</c>.</param>
 public readonly record struct CrossSessionRunState(
     bool TargetRunning,
     bool FleetHasRoom,
@@ -175,7 +177,8 @@ public readonly record struct CrossSessionRunState(
     int ActiveSpawnedSessions = 0,
     bool SourceIsSpawned = false,
     bool SpawningAllowed = false,
-    int MaxSpawnsPerRun = SpawnRules.DefaultMaxSpawnsPerRun);
+    int MaxSpawnsPerRun = SpawnRules.DefaultMaxSpawnsPerRun,
+    bool SourceIsReadOnly = false);
 
 /// <summary>What the app gives the cross-session tools: the live run state, and the ability to write into another
 /// session. Kept as two operations rather than one because the rules have to be applied <b>between</b> them —

@@ -21,14 +21,14 @@ internal static class ChatTools
 {
     /// <summary>The tools for one request. <c>ask</c> gets only enabled read-only web tools (DeepSeek or local
     /// search/fetch), which read external information without touching the workspace. <c>plan</c> gets the ordinary
-    /// read-only tools and those same optional web tools, plus access requests and questions. Access requests still
-    /// need the person's approval; they do not enable editing or commands in plan mode.</summary>
+    /// read-only tools, those same optional web tools, read-only helper spawning, access requests and questions.
+    /// Access requests still need the person's approval; they do not enable editing or commands in plan mode.</summary>
     public static IReadOnlyList<AITool> CreateFor(string mode, ChatToolScope scope) => mode switch
     {
         ChatModes.Ask => [.. AskWebTools(scope)],
-        ChatModes.Plan => [.. ReadOnlyHubTools(scope), .. WebTools(scope), .. AskingTools(scope)],
+        ChatModes.Plan => [.. ReadOnlyHubTools(scope), .. WebTools(scope), .. SpawnTools(scope), .. AskingTools(scope)],
         _ => [.. WebTools(scope), .. HubTools(scope), .. ActingTools(scope),
-              .. AskingTools(scope), .. PlanTaskTools(scope)],
+              .. SpawnTools(scope), .. AskingTools(scope), .. PlanTaskTools(scope)],
     };
 
     /// <summary>Enabled web tools for Ask mode: DeepSeek pair when active, otherwise local <c>web_search</c> and
@@ -72,6 +72,9 @@ internal static class ChatTools
                 : AIFunctionFactory.Create(tools.FetchWebPage, Options(ToolNames.WebFetch)),
         ];
     }
+
+    private static IEnumerable<AITool> SpawnTools(ChatToolScope scope)
+        => [AIFunctionFactory.Create(new WorkspaceTools(scope.Workspace).SpawnSession, Options(ToolNames.SpawnSession))];
 
     /// <summary>The question tool, or nothing. Switched off means the model is never told the capability exists,
     /// which is the only shape of "don't ask me" that cannot leave a run parked on a question nobody will read —
@@ -418,7 +421,6 @@ internal static class ChatTools
             scope.Workspace.PortalComputer is not null
                 ? AIFunctionFactory.Create(tools.ComputerUseAsync, Options(ToolNames.ComputerUse))
                 : AIFunctionFactory.Create(tools.ComputerUse, Options(ToolNames.ComputerUse)),
-            AIFunctionFactory.Create(tools.SpawnSession, Options(ToolNames.SpawnSession)),
         };
         return result;
     }

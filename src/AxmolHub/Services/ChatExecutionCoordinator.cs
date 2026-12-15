@@ -303,6 +303,14 @@ internal sealed partial class ChatExecutionCoordinator
         if (conversation?.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Assistant
                 && turn.PlanApprovalState == PlanApprovalStates.Approved)?.Plan?.Tasks is { Count: > 0 })
             mode += " An approved plan task list is visible above the composer. Use update_plan_task to mark the current step in_progress before starting it, and completed only after its work and checks succeed; leave future steps pending. Do not mark every task complete at once.";
+        if (!isSpawned && !isGroup && normalizedMode is ChatModes.Agent or ChatModes.Plan
+            && PreferencesProvider?.Invoke() is { AllowSpawnedSessions: true } spawnPrefs)
+        {
+            var spawnLimit = SpawnRules.ClampLimit(spawnPrefs.MaxSpawnedSessionsPerRun);
+            mode += normalizedMode == ChatModes.Plan
+                ? $" Helper sessions are enabled (up to {spawnLimit} per turn): for multi-module investigation or broad codebase reading before drafting your plan, proactively spawn parallel read-only helpers via spawn_session in the same turn; Hub will return their conclusions before you finalize the plan."
+                : $" Helper sessions are enabled (up to {spawnLimit} per turn): for multi-module investigation, broad codebase reading, or independent research tracks, proactively spawn parallel read-only plan helpers via spawn_session in the same turn instead of reading everything sequentially here.";
+        }
         var host = HostOsContext.Line;
         var codingStyle = (isSpawned || isGroup) && normalizedMode == ChatModes.Plan ? "" : ChatModePrompt.CodingStyle;
         mode += "\n\n" + host + codingStyle;
@@ -1649,11 +1657,33 @@ internal sealed partial class ChatExecutionCoordinator
         }
         if (_wakeQueue.Remove(conversationId))
         {
+            string? stoppedParentId = null;
             Sessions.Registry.TryUpdate(conversationId, opened =>
             {
                 if (opened.SpawnedBy is not null)
+                {
                     opened.SpawnedState = SpawnedSessionStates.Stopped;
+                    stoppedParentId = opened.SpawnedBy;
+                }
             });
+            if (stoppedParentId is { Length: > 0 } parentId
+                && !HasPendingSpawnedChildren(parentId, conversationId)
+                && (Sessions.Registry.Peek(parentId) ?? Sessions.Registry.Load(parentId)) is { Archived: false } parent
+                && parent.Messages.Count > 0
+                && parent.Messages[^1].Role == ChatRoles.User
+                && parent.Messages[^1].InjectedFrom is { Length: > 0 }
+                && !parent.Messages.Any(turn => turn.ApprovalState == ChatApprovalStates.Pending
+                                                || turn.PlanApprovalState == PlanApprovalStates.Pending))
+            {
+                if (RunFor(parentId) is { IsStreaming: true })
+                {
+                    if (!_wakeQueue.Contains(parentId) && _wakeQueue.Count < CrossSessionRules.MaxQueuedWakes)
+                        _wakeQueue.Add(parentId);
+                }
+                else if (_runs.Count < MaxConcurrentRuns) StartRun(parentId);
+                else if (!_wakeQueue.Contains(parentId) && _wakeQueue.Count < CrossSessionRules.MaxQueuedWakes)
+                    _wakeQueue.Add(parentId);
+            }
             Changed?.Invoke();
             RunsChanged?.Invoke(conversationId);
             return true;
@@ -1671,22 +1701,43 @@ internal sealed partial class ChatExecutionCoordinator
     internal bool IsWakeQueued(string conversationId) => _wakeQueue.Contains(conversationId);
 
     private Task<CrossSessionRunState> CrossSessionRunStateAsync(string sourceId, string targetId)
-        => ReadOnUiAsync(() => new CrossSessionRunState(
-            RunFor(targetId) is { IsStreaming: true },
-            _runs.Count < MaxConcurrentRuns,
-            _wakeQueue.Count < CrossSessionRules.MaxQueuedWakes,
-            RunFor(sourceId)?.WakesUsed ?? 0,
-            // A spawn asks nothing about a target — the session it needs does not exist yet — so the target half
-            // of these facts is simply not consulted, and an empty id reads as "no such run" the way it should.
-            RunFor(sourceId)?.SpawnsUsed ?? 0,
-            LiveSpawnedSessions(),
-            Sessions.Registry.Peek(sourceId)?.SpawnedBy is not null,
-            PreferencesProvider?.Invoke().AllowSpawnedSessions == true,
-            SpawnRules.ClampLimit(PreferencesProvider?.Invoke().MaxSpawnedSessionsPerRun ?? SpawnRules.DefaultMaxSpawnsPerRun)));
+        => ReadOnUiAsync(() =>
+        {
+            var source = Sessions.Registry.Peek(sourceId);
+            return new CrossSessionRunState(
+                RunFor(targetId) is { IsStreaming: true },
+                _runs.Count < MaxConcurrentRuns,
+                _wakeQueue.Count < CrossSessionRules.MaxQueuedWakes,
+                RunFor(sourceId)?.WakesUsed ?? 0,
+                // A spawn asks nothing about a target — the session it needs does not exist yet — so the target half
+                // of these facts is simply not consulted, and an empty id reads as "no such run" the way it should.
+                RunFor(sourceId)?.SpawnsUsed ?? 0,
+                LiveSpawnedSessions(),
+                source?.SpawnedBy is not null,
+                PreferencesProvider?.Invoke().AllowSpawnedSessions == true,
+                SpawnRules.ClampLimit(PreferencesProvider?.Invoke().MaxSpawnedSessionsPerRun ?? SpawnRules.DefaultMaxSpawnsPerRun),
+                source is not null && NormalizeMode(source.Mode) == ChatModes.Plan);
+        });
     private int LiveSpawnedSessions()
         => _runs.Keys.Concat(_wakeQueue)
             .Distinct(StringComparer.Ordinal)
             .Count(id => (Sessions.Registry.Peek(id) ?? Sessions.Registry.Load(id))?.SpawnedBy is not null);
+    private bool HasPendingSpawnedChildren(string parentId, string? excludingChildId = null)
+    {
+        foreach (var id in _runs.Keys.Concat(_wakeQueue).Distinct(StringComparer.Ordinal))
+        {
+            if (string.Equals(id, excludingChildId, StringComparison.Ordinal)) continue;
+            var child = Sessions.Registry.Peek(id) ?? Sessions.Registry.Load(id);
+            if (string.Equals(child?.SpawnedBy, parentId, StringComparison.Ordinal)) return true;
+        }
+        return Sessions.Conversations.Any(summary =>
+            string.Equals(summary.SpawnedBy, parentId, StringComparison.Ordinal)
+            && !string.Equals(summary.Id, excludingChildId, StringComparison.Ordinal)
+            && summary.PendingApprovals > 0);
+    }
+    private bool HasUnansweredQueuedWake(string conversationId)
+        => _wakeQueue.Contains(conversationId)
+           && Sessions.Registry.Peek(conversationId)?.Messages.LastOrDefault()?.Role == ChatRoles.User;
     private async Task<string?> SpawnChildSessionAsync(SpawnRequest request)
     {
         string? childId = null;
@@ -1697,7 +1748,8 @@ internal sealed partial class ChatExecutionCoordinator
 
             var child = Conversation.Create(parent.ProviderId);
             child.ModelName = parent.ModelName;
-            child.Mode = request.Mode;
+            // A read-only Plan parent may only spawn read-only helpers; never escalate to Agent mode.
+            child.Mode = NormalizeMode(parent.Mode) == ChatModes.Plan ? ChatModes.Plan : request.Mode;
             child.ReasoningEffort = parent.ReasoningEffort;
             // The parent's permission posture comes with it: a helper the assistant invented must not end up with
             // more access than the session that asked for it, and must not lose the sandbox it needs either.
@@ -1789,7 +1841,8 @@ internal sealed partial class ChatExecutionCoordinator
             // messages. Keeping the entry would start a third reply to the same silence.
             if (session.Messages.Count == 0 || session.Messages[^1].Role != ChatRoles.User && session.GoalState != ChatGoalStates.Active
                 || Providers.ModelFor(id) is null
-                || session.Messages.Any(turn => turn.ApprovalState == ChatApprovalStates.Pending))
+                || session.Messages.Any(turn => turn.ApprovalState == ChatApprovalStates.Pending
+                                                || turn.PlanApprovalState == PlanApprovalStates.Pending))
             {
                 _wakeQueue.Remove(id);
                 continue;
@@ -4372,6 +4425,8 @@ internal sealed partial class ChatExecutionCoordinator
         RaiseOnUi(() =>
         {
             var pendingPlan = result == RunResult.Completed && receivedText
+                              && !HasPendingSpawnedChildren(run.ConversationId)
+                              && !HasUnansweredQueuedWake(run.ConversationId)
                               && MarkCompletedPlanPending(run.ConversationId);
             run.Finish(result);
             _runs.Remove(run.ConversationId);
@@ -4491,18 +4546,19 @@ internal sealed partial class ChatExecutionCoordinator
                 var body = $"Helper session {run.ConversationId} finished."
                            + (string.IsNullOrWhiteSpace(spawnedTask) ? "" : $"\n\nTask:\n{spawnedTask}")
                            + $"\n\nResult:\n{resultText}";
-                var parentBusy = RunFor(parentId) is { IsStreaming: true }
-                                 || parentSession?.Messages.Any(turn =>
-                                     turn.ApprovalState == ChatApprovalStates.Pending
-                                     || turn.PlanApprovalState == PlanApprovalStates.Pending) == true;
+                var parentStreaming = RunFor(parentId) is { IsStreaming: true };
+                var parentAwaitingDecision = parentSession?.Messages.Any(turn =>
+                    turn.ApprovalState == ChatApprovalStates.Pending
+                    || turn.PlanApprovalState == PlanApprovalStates.Pending) == true;
+                var siblingsPending = HasPendingSpawnedChildren(parentId, run.ConversationId);
                 var wake = CrossSessionRules.Decide(new CrossSessionFacts(
                     run.ConversationId,
                     parentId,
                     parentSession is not null,
-                    parentSession is { Archived: false },
+                    parentSession is { Archived: false } && !siblingsPending,
                     false,
                     0,
-                    parentBusy,
+                    parentStreaming || parentAwaitingDecision,
                     false,
                     _runs.Count < MaxConcurrentRuns,
                     _wakeQueue.Count < CrossSessionRules.MaxQueuedWakes));
@@ -4520,9 +4576,15 @@ internal sealed partial class ChatExecutionCoordinator
                 if (delivered)
                 {
                     Sessions.Registry.TryUpdate(run.ConversationId, child => child.SpawnResultDelivered = true);
-                    if (wake.Verdict == CrossSessionVerdict.Started) StartRun(parentId);
-                    else if (wake.Verdict == CrossSessionVerdict.Queued && !_wakeQueue.Contains(parentId))
-                        _wakeQueue.Add(parentId);
+                    if (!siblingsPending)
+                    {
+                        if (wake.Verdict == CrossSessionVerdict.Started) StartRun(parentId);
+                        else if ((wake.Verdict == CrossSessionVerdict.Queued
+                                  || parentStreaming && !parentAwaitingDecision && parentSession is { Archived: false }
+                                     && _wakeQueue.Count < CrossSessionRules.MaxQueuedWakes)
+                                 && !_wakeQueue.Contains(parentId))
+                            _wakeQueue.Add(parentId);
+                    }
                     Changed?.Invoke();
                     RunsChanged?.Invoke(parentId);
                     Audit(run.ConversationId, $"Returned helper result to parent session {parentId}.");

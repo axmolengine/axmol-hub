@@ -381,11 +381,11 @@ internal static class AiCrossSessionChecks
             new AIFunctionFactoryOptions { Name = "spawn_session" });
         var spawnDescription = spawnFunction.Description;
         var modeSchema = spawnFunction.JsonSchema.GetProperty("properties").GetProperty("mode");
-        if (!spawnDescription.Contains("Do not delegate ordinary approved plan tasks", StringComparison.Ordinal)
-            || !spawnDescription.Contains("context overflow valve", StringComparison.Ordinal)
-            || !modeSchema.GetProperty("description").GetString()!.Contains("user explicitly asks", StringComparison.Ordinal))
-            throw new Exception($"The spawn declaration invites ordinary plan delegation: {spawnDescription}; mode: {modeSchema}");
-        Console.WriteLine("PASS: the spawn declaration reserves helpers for context isolation or explicit delegation, not ordinary plan tasks.");
+        if (!spawnDescription.Contains("parallel read-only", StringComparison.Ordinal)
+            || !spawnDescription.Contains("non-overlapping", StringComparison.Ordinal)
+            || !modeSchema.GetProperty("description").GetString()!.Contains("clamped to \"plan\"", StringComparison.Ordinal))
+            throw new Exception($"The spawn declaration drifted from the balanced delegation policy: {spawnDescription}; mode: {modeSchema}");
+        Console.WriteLine("PASS: the spawn declaration encourages parallel read-only exploration while keeping edits non-overlapping and Plan parents read-only.");
 
         // Both entry points must be read-only when mode is omitted; a safe schema alone cannot protect the body.
         await spawnTools.SpawnSession("只回简短结论");
@@ -399,6 +399,12 @@ internal static class AiCrossSessionChecks
             || modeSchema.GetProperty("default").GetString() != ChatModes.Plan)
             throw new Exception($"An omitted spawn mode is not read-only: direct={directDefault}, wire={wireDefault}, schema={modeSchema}");
         Console.WriteLine("PASS: omitted spawn mode is plan in the declaration, direct call and wire invocation.");
+        spawnLive = spawnLive with { SourceIsReadOnly = true };
+        var clampedReply = await spawnTools.SpawnSession("在 Plan 模式下尝试请求可写子会话", "agent", true);
+        if (spawnRequests[^1].Mode != ChatModes.Plan || !clampedReply.Contains("in plan mode", StringComparison.Ordinal))
+            throw new Exception($"A read-only Plan parent was not clamped to plan mode: {spawnRequests[^1]} / {clampedReply}");
+        spawnLive = spawnLive with { SourceIsReadOnly = false };
+        Console.WriteLine("PASS: a read-only Plan parent is clamped to read-only plan helpers even when requesting agent.");
         await spawnTools.SpawnSession("随便", "不存在的模式", true);
         if (spawnRequests[^1].Mode != ChatModes.Agent)
             throw new Exception("An unknown mode did not fall back to agent, which is the only mode that can act.");

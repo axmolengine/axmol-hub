@@ -1510,23 +1510,23 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
     private static string NoPeers()
         => "Refused: this session cannot reach the other sessions of this Hub. Answer in your own reply instead.";
 
-    [Description("Use a fresh Hub session as a context overflow valve, not a parallel implementation mechanism. "
-                 + "Proactively spawn only when substantial reading (a huge file, directory or build log) would "
-                 + "crowd this context and only a short conclusion is needed back. Do not delegate ordinary "
-                 + "approved plan tasks: editing, UI changes, fixes, builds and tests stay in this session. "
-                 + "An independent task, a multi-step plan or possible parallelism is not a reason to spawn. "
-                 + "Use the default read-only plan mode for reading; choose agent only when the user explicitly "
-                 + "asks to delegate implementation, work in parallel, or execute in a spawned session. Enabling "
-                 + "spawning is permission, not a request to split the plan. Hub returns the child's conclusion "
-                 + "automatically: never wait for it in this turn, and never spawn the same one twice.")]
+    [Description("Spawn a helper Hub session for bounded, independent work in its own context. Good for parallel "
+                 + "read-only codebase exploration across separate modules, heavy file or build-log reading where only "
+                 + "a concise conclusion is needed back, independent code review, or cleanly separable subtasks. "
+                 + "Keep small fixes, single-file edits, and tightly coupled changes in this session. Defaults to "
+                 + "read-only \"plan\" mode; use \"agent\" only for clearly separable, non-overlapping file edits or "
+                 + "when the user asks to delegate or parallelize implementation (read-only Plan sessions always "
+                 + "spawn read-only \"plan\" helpers). You may spawn multiple helpers in the same turn up to the "
+                 + "configured limit. Hub returns each helper's conclusion automatically: never wait for it in this "
+                 + "turn, and never spawn the same task twice.")]
     public async Task<string> SpawnSession(
         [Description("What the child is to do, written self-contained — it cannot see this conversation. Name the "
-                     + "files or the question, and say what conclusion to bring back. Hub returns the child's final "
-                     + "answer to this session automatically.")] string task,
+                     + "files, modules, or question, and say what conclusion to bring back. Hub returns the child's "
+                     + "final answer to this session automatically.")] string task,
         [Description("The child defaults to \"plan\": read-only investigation and a concise conclusion, without "
-                     + "editing files or running commands. Choose \"agent\" to read and edit only when the user "
-                     + "explicitly asks to delegate implementation, work in parallel, or execute in a spawned "
-                     + "session; an approved plan or the spawning setting alone is not that request.")] string mode = "plan",
+                     + "editing files or running commands. Choose \"agent\" to read and edit only for clearly "
+                     + "separable, non-overlapping file edits or when the user asks to delegate or parallelize "
+                     + "implementation; read-only Plan parents are always clamped to \"plan\".")] string mode = "plan",
         [Description("Give the child this session's workspace so it can read the same repository. Leave it false "
                      + "only for a child that needs no files at all.")] bool inherit_workspace = true)
     {
@@ -1542,13 +1542,13 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
                    + "child cannot see this conversation, so write what it needs to do instead of pasting what you "
                    + "already know; do not resend the same text.";
 
-        var childMode = string.Equals(mode.Trim(), ChatModes.Plan, StringComparison.OrdinalIgnoreCase)
-            ? ChatModes.Plan
-            : ChatModes.Agent;
-
         // The target half of the live state is nobody's business here: a spawn starts a session that does not
         // exist yet, so only the source-side counts and the fleet decide anything.
         var live = await bridge.RunState(context.ConversationId, "").ConfigureAwait(false);
+        var childMode = live.SourceIsReadOnly
+            || string.Equals(mode.Trim(), ChatModes.Plan, StringComparison.OrdinalIgnoreCase)
+            ? ChatModes.Plan
+            : ChatModes.Agent;
         var decision = SpawnRules.Decide(new SpawnFacts(live.SpawningAllowed, live.SourceIsSpawned,
             live.SpawnsUsed, live.ActiveSpawnedSessions, live.FleetHasRoom, live.QueueHasRoom, live.MaxSpawnsPerRun));
         if (decision.Verdict is not (SpawnVerdict.Started or SpawnVerdict.Queued))
