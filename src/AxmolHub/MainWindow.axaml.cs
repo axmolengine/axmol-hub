@@ -2532,7 +2532,7 @@ public partial class MainWindow : Window
         // cancel reads the queue itself (UpdateTaskSlot), which is the single place that knows whether there
         // is a change to stop. The gate answers a refused press with a sentence instead of grey.
 
-        _workspace.ProjectBuildStarted += () =>
+        _workspace.BuildStarted += () =>
         {
             if (!LogBody.IsVisible) ShowLog(true, scrollToEnd: true);
         };
