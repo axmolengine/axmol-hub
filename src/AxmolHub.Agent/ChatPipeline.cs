@@ -520,7 +520,7 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
             // re-arming a deadline resets a timer. Ahead of the switch below on purpose — a content type this
             // file has never seen is still activity, and treating it as silence is how a thinking model that
             // streams reasoning was read as a dead stream.
-            onActivity?.Invoke();
+            if (!update.Contents.Any(part => part is ErrorContent)) onActivity?.Invoke();
             // Read off the frame, not off the contents: a response that says why it stopped while carrying nothing
             // else is exactly the case the caller needs the reason for.
             if (update.FinishReason is { } ended) onFinishReason?.Invoke(ended.Value);

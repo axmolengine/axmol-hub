@@ -105,10 +105,10 @@ internal sealed class RequestRetryClient(IChatClient inner, RequestRetryOptions 
                         {
                             if (!await stream.MoveNextAsync().ConfigureAwait(false)) break;
                             update = stream.Current;
-                            activity?.Invoke();
                             if (scope.StreamFailure is { } reported) throw reported;
                             if (update.Contents.OfType<ErrorContent>().FirstOrDefault() is { } error)
                                 throw ProviderFailure.FromStream(error);
+                            activity?.Invoke();
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException and not ModelSelectionChangedException)
                         {

@@ -3399,6 +3399,20 @@ internal sealed partial class ChatExecutionCoordinator
             detail = ex.Message;
         }
 
+        // Timeouts and pipeline cancellations bypass RequestRetryClient (OperationCanceledException), so an active
+        // goal would otherwise pause on the first silent stall. Spend the existing provider cooldown budget instead.
+        if (!run.StopRequested && run.MemberId is null
+            && (result == RunResult.TimedOut || noticeKey == "ChatStreamInterrupted")
+            && Sessions.Registry.Peek(run.ConversationId) is
+                { Goal: { Length: > 0 }, GoalState: ChatGoalStates.Active } activeGoal)
+        {
+            noticeKey = await ParkGoalForProviderAsync(run.ConversationId,
+                ProviderFailure.Backoff(activeGoal.GoalCooldownCount)).ConfigureAwait(false);
+            result = RunResult.Incomplete;
+            noticeDanger = false;
+            detail = null;
+        }
+
         // Freeze the task boundary before the next send can append to this conversation. Generation and I/O
         // run separately after completion, so neither can hold the reply or its continuation open.
         var memory = await ReadOnUiAsync(() => PrepareTaskMemory(run, result, detail)).ConfigureAwait(false);
@@ -3585,11 +3599,8 @@ internal sealed partial class ChatExecutionCoordinator
             {
                 // The partial answer is filed below as its own assistant turn. Resume the goal only after
                 // a bounded provider cooldown, so its next request cannot concatenate with the failed stream.
-                var delay = TimeSpan.FromMilliseconds(Math.Min(
-                    ProviderRetryDefaults.BackoffCeiling.TotalMilliseconds,
-                    ProviderRetryDefaults.RateLimitBaseDelay.TotalMilliseconds
-                    * Math.Pow(2, Math.Clamp(goal.GoalCooldownCount, 0, 10))));
-                var notice = await ParkGoalForProviderAsync(run.ConversationId, delay).ConfigureAwait(false);
+                var notice = await ParkGoalForProviderAsync(run.ConversationId,
+                    ProviderFailure.Backoff(goal.GoalCooldownCount)).ConfigureAwait(false);
                 return (RunResult.Incomplete, notice, false,
                     string.Format(System.Globalization.CultureInfo.CurrentCulture,
                         HubStrings.Get("ChatRetryResultFormat"), ex.Retries, Math.Round(ex.Waited.TotalSeconds), ex.Message));

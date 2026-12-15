@@ -11,7 +11,7 @@ The existing Hub preferences JSON accepts these properties (restart Hub after ed
 | Property | Default | Meaning |
 | --- | ---: | --- |
 | `GoalContinuationLimit` | `0` | Maximum automatic follow-up runs; `0` removes this ceiling only. |
-| `GoalTokenBudget` | `1000000` | Goal-wide reported plus estimated tokens; `0` disables this ceiling only. |
+| `GoalTokenBudget` | `0` | Goal-wide reported plus estimated tokens; `0` disables this ceiling only. |
 | `ProviderMaxRetries` | `5` | SDK retries per request (six attempts), clamped to 0–10. Not goal continuations. |
 | `GoalNoProgressLimit` | `3` | Consecutive unproductive requests/runs before pausing, clamped to 2–20. |
 | `GoalCooldownLimit` | `2` | Recoverable provider cooldowns before pausing, clamped to 0–5. |
@@ -60,8 +60,8 @@ Recoverable 408/429/500/502/503/504 and transport failures use bounded SDK retri
 backoff and jitter. Without `Retry-After`, a non-quota 429 uses 5/10/20/40/80-second exponential bases,
 with ±25% jitter and a final 60-second cap; other transient failures retain the SDK's exponential base.
 Valid `Retry-After` (seconds or HTTP date) and millisecond variants override jitter. Goal waits above
-60 seconds park automation; exhausted recoverable retries also park the goal for 60 seconds, subject
-to its cooldown allowance. Ordinary runs stop with a retry-later notice and a manual retry action when
+60 seconds park automation; silence timeouts, client pipeline cancellations, and partial-response failures
+also park an active goal with exponential backoff, subject to its cooldown allowance. Ordinary runs stop with a retry-later notice and a manual retry action when
 a single requested delay exceeds 120 seconds, rather than holding a run slot indefinitely. This is a
 per-delay limit, not a total retry-duration limit. The rate-limit failure notice reports the number of
 backoff retries in that run. Explicitly saved retry counts remain unchanged by the new default.
