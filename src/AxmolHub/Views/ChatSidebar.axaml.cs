@@ -807,6 +807,19 @@ public partial class ChatSidebar : UserControl
         };
         // Keep the pin immediately before the title so its meaning is clear without consuming trailing space.
         if (summary.Pinned) label.Children.Add(BuildPinBadge());
+        if (summary.MemberCount >= 2)
+        {
+            var countBadge = new TextBlock
+            {
+                Text = $"· {summary.MemberCount}",
+                FontSize = 11,
+                Margin = new Thickness(5, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            countBadge.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextTertiary"));
+            DockPanel.SetDock(countBadge, Dock.Right);
+            label.Children.Add(countBadge);
+        }
         label.Children.Add(titleBlock);
         var item = new Button
         {

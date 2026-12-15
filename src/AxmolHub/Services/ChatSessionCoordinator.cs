@@ -565,12 +565,13 @@ internal sealed partial class ChatSessionCoordinator
         bool MatchesRoot(string? root) => string.IsNullOrWhiteSpace(root)
             || (wanted is not null && SessionGroupKey.Workspace(root) == wanted);
         var drafts = _sessions.List()
-            .Where(summary => !summary.Archived && summary.MessageCount == 0 && MatchesRoot(summary.WorkspaceRoot))
+            .Where(summary => !summary.Archived && summary.MessageCount == 0 && summary.MemberCount < 2
+                              && MatchesRoot(summary.WorkspaceRoot))
             // Prefer this directory's draft over a newer, unclaimed chat so reopening stays idempotent.
             .OrderByDescending(summary => SessionGroupKey.Workspace(summary.WorkspaceRoot) == wanted)
             .ThenByDescending(summary => summary.UpdatedAt);
         return OpenFirstMatching(drafts, session => !session.Archived && session.Messages.Count == 0
-            && MatchesRoot(session.WorkspaceRoot));
+            && !session.IsGroup && MatchesRoot(session.WorkspaceRoot));
     }
 
     private Conversation? OpenFirstMatching(IEnumerable<ConversationSummary> candidates, Predicate<Conversation> matches)
@@ -1292,7 +1293,7 @@ internal sealed partial class ChatSessionCoordinator
     }
 
 
-    private static bool IsListed(ConversationSummary summary) => summary.MessageCount > 0;
+    private static bool IsListed(ConversationSummary summary) => summary.MessageCount > 0 || summary.MemberCount >= 2;
     /// <summary>What approving a plan writes as the user's instruction, <b>without</b> the plan under it. The body
     /// rides on the turn as a <see cref = "PlanReference"/> like the plan turn's own, and the request boundary puts
     /// the text back (<see cref = "MaterializePlans"/>), so the bytes the model is handed are the ones it is handed
@@ -1307,7 +1308,9 @@ internal sealed partial class ChatSessionCoordinator
 
     internal int PruneEmptyConversations()
     {
-        var emptyIds = _sessions.List().Where(summary => summary.MessageCount == 0 && Execution.RunFor(summary.Id)is null).Select(summary => summary.Id).ToList();
+        var emptyIds = _sessions.List()
+            .Where(summary => summary.MessageCount == 0 && summary.MemberCount < 2 && Execution.RunFor(summary.Id) is null)
+            .Select(summary => summary.Id).ToList();
         foreach (var id in emptyIds)
             _sessions.Delete(id);
         if (_active is not null && emptyIds.Contains(_active.Id))
@@ -1319,4 +1322,125 @@ internal sealed partial class ChatSessionCoordinator
 
     internal string SessionImageDirectory(string conversationId) => _sessions.Store.SessionImageDirectory(conversationId);
 
+    // ───────────────────────── Group members on a normal task session ─────────────────────────
+
+    private bool UpdateGroupConversation(string conversationId, Func<Conversation, bool> edit)
+    {
+        var applied = false;
+        if (!_sessions.TryUpdate(conversationId, opened => { if (!opened.Archived) applied = edit(opened); }) || !applied)
+            return false;
+        if (_active?.Id == conversationId) _active = _sessions.Peek(conversationId) ?? _active;
+        Execution.Changed?.Invoke();
+        return true;
+    }
+
+    internal ChatMember? SaveConversationMember(
+        string? conversationId, string? memberId, ChatWorkspace.ChatModelOption choice,
+        string? displayName, string mode, string reasoningEffort, string? rolePrompt, bool setDefault = false)
+    {
+        if (Providers.FindChatModel(choice.Provider.Id, choice.ModelName) is not { } verified) return null;
+        var targetId = string.IsNullOrEmpty(conversationId) ? StartOrOpenEmptyConversation().Id : conversationId;
+        var normalizedMode = NormalizeMode(mode);
+        var normalizedRole = TextEol.ToLf((rolePrompt ?? "").Trim());
+        if (normalizedRole.Length > GroupChatRules.MaxRolePromptLength)
+            normalizedRole = normalizedRole[..GroupChatRules.MaxRolePromptLength];
+        var candidateName = string.IsNullOrWhiteSpace(displayName)
+            ? GroupChatRules.ShortModelLabel(verified.ModelName)
+            : displayName.Trim();
+        var fallbackFirst = Providers.ModelFor(targetId) ?? Providers.SelectedChatModel ?? verified;
+        ChatMember? saved = null;
+
+        var ok = UpdateGroupConversation(targetId, opened =>
+        {
+            if (memberId is null)
+            {
+                opened.Members ??= [];
+                if (opened.Members.Count >= GroupChatRules.MaxMembers) return false;
+                if (opened.Members.Count == 0)
+                {
+                    var firstChoice = Providers.FindChatModel(opened.ProviderId, opened.ModelName) ?? fallbackFirst;
+                    var first = new ChatMember
+                    {
+                        Id = Guid.NewGuid().ToString("N"),
+                        DisplayName = GroupChatRules.ShortModelLabel(firstChoice.ModelName),
+                        ProviderId = firstChoice.Provider.Id,
+                        ModelName = firstChoice.ModelName,
+                        Mode = NormalizeMode(opened.Mode),
+                        ReasoningEffort = ModelCatalog.ResolveReasoningEffort(firstChoice.Provider, firstChoice.ModelName, opened.ReasoningEffort),
+                        AcpSessionId = string.Equals(opened.AcpProviderId, firstChoice.Provider.Id, StringComparison.Ordinal) ? opened.AcpSessionId : null,
+                        AcpSyncedMessageCount = opened.Messages.Count,
+                    };
+                    opened.Members.Add(first);
+                    opened.DefaultMemberId = first.Id;
+                }
+                saved = new ChatMember { Id = Guid.NewGuid().ToString("N") };
+                opened.Members.Add(saved);
+                opened.DefaultMemberId ??= opened.Members[0].Id;
+                if (string.IsNullOrWhiteSpace(opened.Title))
+                    opened.Title = string.Join(" · ", opened.Members.Take(3).Select(m => m.DisplayName));
+                opened.MarkEngaged();
+            }
+            else
+            {
+                saved = opened.Members?.FirstOrDefault(m => m.Id == memberId);
+                if (saved is null) return false;
+                if (!string.Equals(saved.ProviderId, verified.Provider.Id, StringComparison.Ordinal))
+                {
+                    saved.AcpSessionId = null;
+                    saved.AcpSyncedMessageCount = 0;
+                }
+            }
+
+            saved.DisplayName = GroupChatRules.UniqueName(candidateName, opened.Members!, excludeMemberId: saved.Id);
+            saved.ProviderId = verified.Provider.Id;
+            saved.ModelName = verified.ModelName;
+            saved.Mode = normalizedMode;
+            saved.ReasoningEffort = ModelCatalog.ResolveReasoningEffort(verified.Provider, verified.ModelName, reasoningEffort);
+            saved.RolePrompt = normalizedRole;
+            if (setDefault) opened.DefaultMemberId = saved.Id;
+            return true;
+        });
+        return ok ? saved : null;
+    }
+
+    internal bool RemoveConversationMember(string conversationId, string memberId)
+    {
+        if (Execution.RunFor(conversationId) is { MemberId: var runningId } && runningId == memberId)
+            Execution.RequestStop(conversationId);
+        Execution.ClearGroupQueue(conversationId);
+        return UpdateGroupConversation(conversationId, opened =>
+        {
+            if (opened.Members is null || opened.Members.RemoveAll(m => m.Id == memberId) == 0) return false;
+            if (opened.Members.Count <= 1)
+            {
+                if (opened.Members.FirstOrDefault() is { } last)
+                {
+                    opened.ProviderId = last.ProviderId;
+                    opened.ModelName = last.ModelName;
+                    opened.Mode = NormalizeMode(last.Mode);
+                    opened.ReasoningEffort = last.ReasoningEffort;
+                    opened.AcpProviderId = last.AcpSessionId is not null ? last.ProviderId : opened.AcpProviderId;
+                    opened.AcpSessionId = last.AcpSessionId;
+                }
+                opened.Members = null;
+                opened.DefaultMemberId = null;
+            }
+            else if (opened.DefaultMemberId == memberId)
+            {
+                opened.DefaultMemberId = opened.Members[0].Id;
+            }
+            return true;
+        });
+    }
+
+    internal bool SetGroupAutoRelay(string conversationId, bool enabled)
+        => UpdateGroupConversation(conversationId, opened => { opened.GroupAutoRelay = enabled; return true; });
+
+    internal bool SetDefaultGroupMember(string conversationId, string memberId)
+        => UpdateGroupConversation(conversationId, opened =>
+        {
+            if (opened.Members?.Any(m => m.Id == memberId) != true) return false;
+            opened.DefaultMemberId = memberId;
+            return true;
+        });
 }

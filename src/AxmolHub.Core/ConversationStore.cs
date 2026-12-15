@@ -22,6 +22,7 @@ public sealed class ConversationStore(string root)
     /// call each other.
     /// </summary>
     private readonly object _indexGate = new();
+    private const int IndexSchema = 2;
     private List<ConversationSummary>? _cachedIndex;
     private (DateTime LastWriteUtc, long Length) _cachedIndexStamp;
     private string DeletedSessionsDirectory => Path.Combine(root, "ai", "deleted-sessions");
@@ -148,9 +149,10 @@ public sealed class ConversationStore(string root)
             try
             {
                 // Like the session reader, let another store atomically replace the file on Windows.
-                List<ConversationSummary>? rows;
+                SessionIndexFile? index;
                 using (var stream = File.Open(IndexPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
-                    rows = JsonSerializer.Deserialize<SessionIndexFile>(stream, Json)?.Sessions;
+                    index = JsonSerializer.Deserialize<SessionIndexFile>(stream, Json);
+                var rows = index is { Schema: IndexSchema } ? index.Sessions : null;
                 var after = new FileInfo(IndexPath);
                 if (rows is null || !HasValidHeaders(rows))
                 {
@@ -488,7 +490,7 @@ public sealed class ConversationStore(string root)
     private void WriteIndex(IEnumerable<ConversationSummary> rows)
     {
         var ordered = Order(rows).ToList();
-        StateStore.WriteJson(IndexPath, new SessionIndexFile { Sessions = ordered });
+        StateStore.WriteJson(IndexPath, new SessionIndexFile { Schema = IndexSchema, Sessions = ordered });
         // Invalidate rather than stamping our in-memory snapshot with a post-write FileInfo: another instance
         // sharing the data root could replace index.json in between, causing a stale false cache hit.
         _cachedIndex = null;
@@ -513,7 +515,7 @@ public sealed class ConversationStore(string root)
     /// </summary>
     private sealed class SessionIndexFile
     {
-        public int Schema { get; set; } = 1;
+        public int Schema { get; set; }
         public List<ConversationSummary>? Sessions { get; set; }
     }
 

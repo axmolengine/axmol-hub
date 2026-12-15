@@ -273,6 +273,8 @@ public partial class MainWindow
         // at all. On another page there is nothing for it to show or hide unless code documents are open.
         InspectorToggle.IsVisible = pageAllows;
         InspectorExpandToggle.IsVisible = show;
+        ChatDetailsToggle.IsVisible = _currentKey == "Assistant" && !_inspectorExpanded;
+        if (!ChatDetailsToggle.IsVisible) ChatDetailsPopup.IsOpen = false;
         SyncPageHostMargin();
         SyncInspectorDrawerChrome();
     }

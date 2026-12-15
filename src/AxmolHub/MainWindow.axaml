@@ -1114,13 +1114,22 @@
              already occupied by the right-hand action plates. The tab slot is a sibling of TitleBar, so the
              title bar's own star column cannot otherwise see it grow during a grip drag. Clip the lane as well
              as trimming its text, including when the remaining width reaches zero. -->
-        <Grid x:Name="ConversationTitleZone" Grid.Column="1" ClipToBounds="True">
+        <Grid x:Name="ConversationTitleZone" Grid.Column="1" ColumnDefinitions="*,Auto" ClipToBounds="True">
           <!-- Left keeps a MaxWidth-capped title pinned to the lane's start. The full title remains available
                through its tooltip; pointer presses still go to the title bar's window-drag handler. -->
-          <TextBlock x:Name="ConversationTitle"
+          <TextBlock x:Name="ConversationTitle" Grid.Column="0"
                      FontSize="13" Margin="12,0,12,0" MaxWidth="240"
                      HorizontalAlignment="Left"
                      TextTrimming="CharacterEllipsis" />
+          <Button x:Name="ChatDetailsToggle" Grid.Column="1" Classes="titlebar"
+                  IsVisible="False" Margin="0,0,6,0"
+                  ToolTip.Tip="{DynamicResource ChatDetailsTip}">
+            <StackPanel Orientation="Horizontal" Spacing="2.5" VerticalAlignment="Center" HorizontalAlignment="Center">
+              <Ellipse Width="2.5" Height="2.5" Fill="{DynamicResource Hub.TextSecondary}" />
+              <Ellipse Width="2.5" Height="2.5" Fill="{DynamicResource Hub.TextSecondary}" />
+              <Ellipse Width="2.5" Height="2.5" Fill="{DynamicResource Hub.TextSecondary}" />
+            </StackPanel>
+          </Button>
         </Grid>
         <!-- The right column's two buttons, in the order the reader meets them: lift the pane over the whole
              window, then open or shut the column. They are the pane header's own two controls, moved up here
@@ -1496,6 +1505,10 @@
         </Border>
       </Grid>
     </Border>
+
+    <Popup x:Name="ChatDetailsPopup" Grid.Row="0" Grid.ColumnSpan="3" IsLightDismissEnabled="True">
+      <local:ChatDetailsDrawer x:Name="ChatDetailsDrawer" />
+    </Popup>
 
     <!-- The queue's list, anchored under the title-bar task button. It is a Popup rather than a
          MenuFlyout because Avalonia 12's flyouts host menu items only, and a row here is a title, a

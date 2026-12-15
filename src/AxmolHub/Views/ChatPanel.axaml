@@ -1172,6 +1172,30 @@
       <Setter Property="Height" Value="1" />
       <Setter Property="Background" Value="{DynamicResource Hub.BorderSubtle}" />
     </Style>
+    <Style Selector="Border.mention-popover">
+      <Setter Property="Background" Value="{DynamicResource Hub.PopupSurface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="4" />
+      <Setter Property="MinWidth" Value="220" />
+      <Setter Property="MaxWidth" Value="320" />
+      <Setter Property="BoxShadow" Value="{DynamicResource Hub.Shadow.Popover}" />
+    </Style>
+    <Style Selector="Button.mention-item">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="8,5" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.mention-item:pointerover, Button.mention-item.selected">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+    </Style>
     <Style Selector="TextBlock.model-settings-title">
       <Setter Property="FontSize" Value="14" />
       <Setter Property="FontWeight" Value="SemiBold" />
@@ -1994,6 +2018,14 @@
           <TextBlock x:Name="PlanUsageNote" Classes="context-popover-detail" TextWrapping="Wrap"
                      IsVisible="False" />
         </StackPanel>
+      </Border>
+    </Popup>
+    <Popup x:Name="MentionPopup" IsLightDismissEnabled="True"
+           Placement="TopEdgeAlignedLeft" VerticalOffset="-6">
+      <Border Classes="mention-popover">
+        <ScrollViewer MaxHeight="200" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="MentionList" Spacing="2" />
+        </ScrollViewer>
       </Border>
     </Popup>
     <Popup x:Name="ContextPopup" IsLightDismissEnabled="True">

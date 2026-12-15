@@ -1307,6 +1307,18 @@ public sealed partial class ChatWorkspace : IDisposable
     /// up — <see cref = "_runs"/> is dispatcher-confined. The suite drives the same call to assert the wait neither
     /// kills the run nor passes for a dead stream.</summary>
     internal void NoteRetryWait(ConversationRun run, int attempt, TimeSpan delay) => _execution.NoteRetryWait(run, attempt, delay);
+
+    internal IReadOnlyList<string> QueuedGroupMemberNames(string conversationId)
+        => _execution.QueuedGroupMemberNames(conversationId);
+    internal ChatMember? SaveConversationMember(string? conversationId, string? memberId, ChatModelOption choice,
+        string? displayName, string mode, string reasoningEffort, string? rolePrompt, bool setDefault = false)
+        => _sessions.SaveConversationMember(conversationId, memberId, choice, displayName, mode, reasoningEffort, rolePrompt, setDefault);
+    internal bool RemoveConversationMember(string conversationId, string memberId)
+        => _sessions.RemoveConversationMember(conversationId, memberId);
+    internal bool SetGroupAutoRelay(string conversationId, bool enabled)
+        => _sessions.SetGroupAutoRelay(conversationId, enabled);
+    internal bool SetDefaultGroupMember(string conversationId, string memberId)
+        => _sessions.SetDefaultGroupMember(conversationId, memberId);
 }
 
 /// <summary>

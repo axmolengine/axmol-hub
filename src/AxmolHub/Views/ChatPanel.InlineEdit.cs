@@ -159,6 +159,22 @@ public partial class ChatPanel
 
     private void ApplyModelPicker(ComposerChoiceStrip strip)
     {
+        if (_chat.ActiveConversation is { IsGroup: true } groupConv)
+        {
+            var members = groupConv.Members!;
+            var primary = members.FirstOrDefault(m => m.Id == groupConv.DefaultMemberId) ?? members[0];
+            strip.SelectedModelLabel.Text = "@" + primary.DisplayName;
+            strip.SelectedReasoningLabel.IsVisible = true;
+            strip.SelectedReasoningLabel.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                HubStrings.Get("ChatGroupMemberCountFormat"), members.Count);
+            ToolTip.SetTip(strip.SelectedReasoningLabel, null);
+            strip.SelectedSpeedBadge.IsVisible = false;
+            strip.SelectedSpeedLabel.Text = "";
+            ToolTip.SetTip(strip.SelectedSpeedBadge, null);
+            strip.ModelPicker.IsEnabled = !groupConv.Archived;
+            ToolTip.SetTip(strip.ModelPicker, $"{primary.DisplayName} · {primary.ModelName}");
+            return;
+        }
         var choices = _chat.AvailableChatModels.ToArray();
         var selected = _chat.SelectedChatModel is { } active
             ? choices.FirstOrDefault(choice =>

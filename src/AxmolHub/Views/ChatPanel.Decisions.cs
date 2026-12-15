@@ -1077,16 +1077,18 @@ public partial class ChatPanel
         // top tiers carry; naming it after one of them would be the older, narrower claim.
         if (risk is ToolRisk.SystemCommand or ToolRisk.CacheBreak) glyph.Classes.Add("system-command");
         title.Children.Add(glyph);
+        var speaker = turn.SpeakerName ?? _chat.RunFor(conversationId)?.MemberName;
+        var baseTitle = group.Count == 1
+            ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                HubStrings.Get("ChatApprovalWantsFormat"), turn.ToolName ?? "")
+            : string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                HubStrings.Get("ChatApprovalBatchWantsFormat"), group.Count);
         title.Children.Add(new TextBlock
         {
             Classes = { "approval-title" },
             // The tool's name when there is one thing to say, the count when the model asked for several: the
             // decision is about the group, and the rows beneath it name the parts.
-            Text = group.Count == 1
-                ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    HubStrings.Get("ChatApprovalWantsFormat"), turn.ToolName ?? "")
-                : string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    HubStrings.Get("ChatApprovalBatchWantsFormat"), group.Count),
+            Text = string.IsNullOrWhiteSpace(speaker) ? baseTitle : $"@{speaker} · {baseTitle}",
         });
         Grid.SetColumn(title.Children[1], 1);
         Grid.SetRow(title, 0);

@@ -163,7 +163,7 @@ internal sealed partial class ChatProviderCoordinator
         return true;
     }
 
-    private ChatModelOption? FindChatModel(string? providerId, string? modelName)
+    internal ChatModelOption? FindChatModel(string? providerId, string? modelName)
         => string.IsNullOrWhiteSpace(providerId) || string.IsNullOrWhiteSpace(modelName)
             ? null
             : AvailableChatModels.FirstOrDefault(choice =>

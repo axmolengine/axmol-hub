@@ -46,6 +46,7 @@ public partial class ChatPanel
                 ? previous : new ComposerDraft());
         _composerDraft.OwnTurns = conversation?.Messages.Count(turn => turn.Role == ChatRoles.User) ?? 0;
         _restoringComposer = true;
+        CloseMentionPopup();
         try
         {
             InputBox.Text = _composerDraft.Text;
@@ -76,6 +77,7 @@ public partial class ChatPanel
         SaveComposerText();
         _composerDraft.Revision++;
         CapturePlanDraftTarget();
+        UpdateMentionPopup();
     }
 
     private bool ComposerStillCurrent(long epoch, ComposerDraft draft, long revision)

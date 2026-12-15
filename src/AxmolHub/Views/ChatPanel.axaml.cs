@@ -67,6 +67,7 @@ public partial class ChatPanel : UserControl
     /// is: the viewer covers the whole window, so it cannot live in this page, but the sets it pages through
     /// are this page's business (the transcript's pictures, or this composer's draft).</summary>
     internal Action<IReadOnlyList<PictureRef>, int>? ShowPictureViewer { get; set; }
+    internal Action? OpenChatDetails { get; set; }
     internal Action<UserFeedback>? StatusMessage { get; set; }
     internal Action<string, string, int?, int?>? OpenLocalFile { get; set; }
 
@@ -463,6 +464,10 @@ public partial class ChatPanel : UserControl
                 UpdateSendState();
                 UpdateContextRing();
             }
+            else if (e.Property == TextBox.CaretIndexProperty && !_restoringComposer)
+            {
+                UpdateMentionPopup();
+            }
         };
         InputBox.GotFocus += (_, _) => SetComposerFocus(true);
         InputBox.LostFocus += (_, _) => SetComposerFocus(false);
@@ -473,6 +478,7 @@ public partial class ChatPanel : UserControl
         // bubble handled, silently swallowing a normal KeyDown subscriber.
         InputBox.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
+            if (HandleMentionKey(e)) return;
             // While an IME composition is open, Enter arrives as Key.ImeProcessed (confirm candidate), so it
             // falls through; only a bare Enter sends. Shift+Enter is left alone so it still inserts a newline.
             if (e.Key != Key.Enter || e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
@@ -508,6 +514,12 @@ public partial class ChatPanel : UserControl
         {
             if (HandleFindKey(e) || TryChooseQuestionOptionByKey(e)) return;
             if (e.Key != Key.Escape) return;
+            if (MentionPopup.IsOpen)
+            {
+                CloseMentionPopup();
+                e.Handled = true;
+                return;
+            }
             if (_activeInlineEdit is { } activeEdit && activeEdit.Row.IsKeyboardFocusWithin)
             {
                 activeEdit.Close();
@@ -732,10 +744,185 @@ public partial class ChatPanel : UserControl
     private void ShowModelSettings(Control? anchor = null)
     {
         var target = anchor ?? ModelPicker;
+        if (_chat.ActiveConversation is { IsGroup: true } groupConv)
+        {
+            ShowGroupResponderMenu(target, groupConv);
+            return;
+        }
         _modelMenuAnchor = target;
         ModelSettingsPopup.PlacementTarget = target;
         UpdateModelSettingsPopup();
         ModelSettingsPopup.IsOpen = true;
+    }
+
+    private void ShowGroupResponderMenu(Control anchor, Conversation groupConv)
+    {
+        var menu = new MenuFlyout();
+        foreach (var member in groupConv.Members!)
+        {
+            var isDefault = string.Equals(member.Id, groupConv.DefaultMemberId, StringComparison.Ordinal);
+            var label = $"{(isDefault ? "✓ " : "   ")}@{member.DisplayName}  ·  {member.ModelName}";
+            var item = new MenuItem { Header = label };
+            var memberId = member.Id;
+            item.Click += (_, _) => _chat.SetDefaultGroupMember(groupConv.Id, memberId);
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        var manage = new MenuItem { Header = HubStrings.Get("ChatGroupManageMembers") };
+        manage.Click += (_, _) => OpenChatDetails?.Invoke();
+        menu.Items.Add(manage);
+        ShowMenu(menu, anchor);
+    }
+
+    private sealed record MentionCandidate(string InsertText, string Label, string? Subtitle, bool IsEveryone);
+    private List<MentionCandidate> _mentionCandidates = [];
+    private int _mentionSelectedIndex;
+    private int _mentionAtIndex = -1;
+
+    private void CloseMentionPopup()
+    {
+        MentionPopup.IsOpen = false;
+        _mentionCandidates.Clear();
+        _mentionAtIndex = -1;
+        _mentionSelectedIndex = 0;
+    }
+
+    private void UpdateMentionPopup()
+    {
+        if (_chat?.ActiveConversation is not { IsGroup: true, Archived: false } conv)
+        {
+            if (MentionPopup.IsOpen) CloseMentionPopup();
+            return;
+        }
+        var text = InputBox.Text ?? "";
+        var caret = Math.Clamp(InputBox.CaretIndex, 0, text.Length);
+        var beforeCaret = text[..caret];
+        var at = beforeCaret.LastIndexOf('@');
+        if (at < 0 || (at > 0 && !char.IsWhiteSpace(beforeCaret[at - 1])))
+        {
+            if (MentionPopup.IsOpen) CloseMentionPopup();
+            return;
+        }
+        var filter = beforeCaret[(at + 1)..];
+        if (filter.Any(c => char.IsWhiteSpace(c) || c == '@'))
+        {
+            if (MentionPopup.IsOpen) CloseMentionPopup();
+            return;
+        }
+        var everyoneLabel = HubStrings.Get("ChatMentionEveryone");
+        var candidates = new List<MentionCandidate>();
+        foreach (var m in conv.Members!)
+        {
+            if (filter.Length == 0 || m.DisplayName.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                candidates.Add(new MentionCandidate(m.DisplayName, "@" + m.DisplayName, m.ModelName, false));
+        }
+        if (filter.Length == 0
+            || everyoneLabel.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || GroupChatRules.EveryoneKeywordEn.Contains(filter, StringComparison.OrdinalIgnoreCase))
+        {
+            candidates.Add(new MentionCandidate(everyoneLabel, "@" + everyoneLabel, null, true));
+        }
+        if (candidates.Count == 0)
+        {
+            if (MentionPopup.IsOpen) CloseMentionPopup();
+            return;
+        }
+        _mentionAtIndex = at;
+        _mentionCandidates = candidates;
+        _mentionSelectedIndex = Math.Clamp(_mentionSelectedIndex, 0, candidates.Count - 1);
+        RenderMentionList();
+        MentionPopup.PlacementTarget = InputBox;
+        MentionPopup.IsOpen = true;
+    }
+
+    private void RenderMentionList()
+    {
+        MentionList.Children.Clear();
+        for (var i = 0; i < _mentionCandidates.Count; i++)
+        {
+            var candidate = _mentionCandidates[i];
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
+            row.Children.Add(ChatDetailsDrawer.BuildAvatarBadge(candidate.IsEveryone ? "@" : candidate.InsertText));
+            var name = new TextBlock
+            {
+                Text = candidate.Label, FontSize = 12.5, FontWeight = FontWeight.Medium,
+                VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            name.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextPrimary"));
+            Grid.SetColumn(name, 1);
+            row.Children.Add(name);
+            if (!string.IsNullOrWhiteSpace(candidate.Subtitle))
+            {
+                var sub = new TextBlock
+                {
+                    Text = candidate.Subtitle, FontSize = 11, MaxWidth = 120,
+                    VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+                };
+                sub.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextTertiary"));
+                Grid.SetColumn(sub, 2);
+                row.Children.Add(sub);
+            }
+            var button = new Button { Classes = { "mention-item" }, Content = row };
+            if (i == _mentionSelectedIndex) button.Classes.Add("selected");
+            var idx = i;
+            button.Click += (_, _) => CommitMention(idx);
+            MentionList.Children.Add(button);
+        }
+    }
+
+    private bool HandleMentionKey(KeyEventArgs e)
+    {
+        if (!MentionPopup.IsOpen || _mentionCandidates.Count == 0) return false;
+        switch (e.Key)
+        {
+            case Key.Down or Key.Up:
+                var delta = e.Key == Key.Down ? 1 : -1;
+                _mentionSelectedIndex = (_mentionSelectedIndex + delta + _mentionCandidates.Count) % _mentionCandidates.Count;
+                RenderMentionList();
+                break;
+            case Key.Enter or Key.Tab when e.KeyModifiers == KeyModifiers.None:
+                CommitMention(_mentionSelectedIndex);
+                break;
+            case Key.Escape:
+                CloseMentionPopup();
+                break;
+            default:
+                return false;
+        }
+        e.Handled = true;
+        return true;
+    }
+
+    private void CommitMention(int index)
+    {
+        if (index < 0 || index >= _mentionCandidates.Count || _mentionAtIndex < 0) return;
+        var text = InputBox.Text ?? "";
+        var caret = Math.Clamp(InputBox.CaretIndex, _mentionAtIndex, text.Length);
+        var insertion = "@" + _mentionCandidates[index].InsertText + " ";
+        var nextCaret = _mentionAtIndex + insertion.Length;
+        CloseMentionPopup();
+        InputBox.Text = text[.._mentionAtIndex] + insertion + text[caret..];
+        InputBox.CaretIndex = nextCaret;
+        InputBox.Focus();
+    }
+
+    private static Control BuildSpeakerHeader(string speakerName, string? subtitle = null)
+    {
+        var name = new TextBlock { Text = speakerName, FontSize = 12.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        name.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextPrimary"));
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 2),
+            Children = { ChatDetailsDrawer.BuildAvatarBadge(speakerName), name },
+        };
+        if (!string.IsNullOrWhiteSpace(subtitle) && !string.Equals(subtitle, speakerName, StringComparison.OrdinalIgnoreCase))
+        {
+            var meta = new TextBlock { Text = subtitle, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            meta.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextTertiary"));
+            row.Children.Add(meta);
+        }
+        return row;
     }
 
     private static string ReasoningEffortLabel(string effort)
@@ -3075,6 +3262,10 @@ public partial class ChatPanel : UserControl
             && BuildThoughtRowForTurn(conversationId, index, turn, inGroup) is { } reasoning)
             body.Children.Insert(0, reasoning);
 
+        if (!fromUser && !inGroup && turn.Role == ChatRoles.Assistant
+            && turn.SpeakerName is { Length: > 0 } speakerName)
+            body.Children.Insert(0, BuildSpeakerHeader(speakerName));
+
         // Run metadata belongs to the final assistant output, after its body and before any ancillary sources.
         if (!fromUser && turn.Role != ChatRoles.Tool && turn.RunElapsed is { } took)
         {
@@ -5388,6 +5579,15 @@ public partial class ChatPanel : UserControl
         // and then left alone, and only the one still being typed is replaced, at the bottom of the stack.
         var prose = new StackPanel { Spacing = 8 };
         var body = new StackPanel { Spacing = 8 };
+        if (run.MemberName is { Length: > 0 } liveSpeaker)
+        {
+            var queued = _chat.QueuedGroupMemberNames(run.ConversationId);
+            var upNext = queued.Count > 0
+                ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    HubStrings.Get("ChatGroupUpNextFormat"), string.Join(", ", queued.Select(n => "@" + n)))
+                : null;
+            body.Children.Add(BuildSpeakerHeader(liveSpeaker, upNext));
+        }
         body.Children.Add(thought.Shell);
         body.Children.Add(prose);
         // The look is set here rather than through the chat-activity styles in XAML, for the same reason

@@ -156,6 +156,12 @@ internal static class Program
             return;
         }
 
+        if (args.Contains("--check-group-chat"))
+        {
+            await GroupChatChecks.RunAsync();
+            return;
+        }
+
         if (args.Contains("--check-release-receipt"))
         {
             await ReleaseReceiptChecks.RunAsync(root, args);

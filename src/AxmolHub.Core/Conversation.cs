@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AxmolHub.Core;
 
 /// <summary>Who produced a <see cref="ChatTurn"/>. Kept as a string so an unknown future role (e.g. a new
@@ -401,6 +403,14 @@ public sealed record ChatTurn(string Role, string Text, DateTimeOffset At)
     /// (<see cref="ChatPipeline.ToChatMessage"/>) and never stored.</summary>
     public string? InjectedFrom { get; init; }
 
+    /// <summary>Group member that produced this assistant/tool turn. Null for ordinary 1-on-1 sessions.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SpeakerMemberId { get; init; }
+
+    /// <summary>Display name snapshot of the speaking member so renamed or removed members remain identifiable.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SpeakerName { get; init; }
+
     /// <summary>What the endpoint searched for itself on this reply, when it offers hosted search: the queries and
     /// the addresses it read, as one compact JSON line written and read by
     /// <see cref="ServerSearchNotice"/>. Nullable for the standing reason — a conversation written before server-side
@@ -505,6 +515,20 @@ public sealed class Conversation
     public string ProviderId { get; set; } = "";
     public string ModelName { get; set; } = "";
     public List<ChatTurn> Messages { get; set; } = [];
+
+    /// <summary>Participants in a group-enabled task session. Null or fewer than 2 means an ordinary 1-on-1 chat.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ChatMember>? Members { get; set; }
+
+    /// <summary>Member that answers when a user message in a group session does not explicitly @mention anyone.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DefaultMemberId { get; set; }
+
+    /// <summary>Whether an assistant reply that @mentions another member triggers bounded automatic follow-up.</summary>
+    public bool GroupAutoRelay { get; set; } = true;
+
+    [JsonIgnore]
+    public bool IsGroup => Members is { Count: >= 2 };
     /// <summary>Whether the current plan-task card is expanded. Stored per session so switching conversations
     /// and reopening Hub preserve the reader's choice; older sessions default to collapsed.</summary>
     public bool PlanTasksExpanded { get; set; }
@@ -1073,6 +1097,9 @@ public sealed class ConversationSummary
 
     public string? SpawnedState { get; init; }
 
+    /// <summary>Participant count when this task session is a group chat (2+); zero for ordinary 1-on-1 sessions.</summary>
+    public int MemberCount { get; init; }
+
     public static ConversationSummary From(Conversation conversation) => new()
     {
         Id = conversation.Id,
@@ -1087,6 +1114,7 @@ public sealed class ConversationSummary
         SpawnedBy = conversation.SpawnedBy,
         SpawnedTask = conversation.SpawnedTask,
         SpawnedState = conversation.SpawnedState,
+        MemberCount = conversation.IsGroup ? conversation.Members!.Count : 0,
         PendingApprovals = conversation.Messages
             .Count(turn => turn.ApprovalState == ChatApprovalStates.Pending
                            || turn.PlanApprovalState == PlanApprovalStates.Pending),
@@ -1112,3 +1140,23 @@ public sealed class ConversationSummary
 /// the run.</para>
 /// </summary>
 public sealed record SessionNotice(string Key, string? Detail, bool Danger, int UserTurns, DateTimeOffset At);
+
+/// <summary>One AI participant inside a multi-member task session.</summary>
+public sealed class ChatMember
+{
+    public string Id { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string ProviderId { get; set; } = "";
+    public string ModelName { get; set; } = "";
+    public string Mode { get; set; } = ChatModes.Agent;
+    public string ReasoningEffort { get; set; } = ChatReasoningEfforts.Default;
+    public string RolePrompt { get; set; } = "";
+
+    /// <summary>External ACP session handle owned by this member, kept separate from sibling members.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AcpSessionId { get; set; }
+
+    /// <summary>Transcript message count last delivered to <see cref="AcpSessionId"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int AcpSyncedMessageCount { get; set; }
+}
