@@ -676,8 +676,9 @@
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
   </Style>
   <!-- Fluent reserves 24 DIP for PART_InputGestureText even when InputGesture is null, and reserves the chevron
-       column across sibling items. Collapse the unused gesture margin and let leaf items span the trailing columns
-       so right-aligned ticks sit flush with the menu's right edge. -->
+       column across sibling items. Collapse the unused gesture margin and let leaf items without an InputGesture
+       span the trailing columns so right-aligned ticks sit flush with the menu's right edge. App keeps the
+       has-gesture class synced with MenuItem.InputGesture automatically. -->
   <Style Selector="MenuItem /template/ TextBlock#PART_InputGestureText">
     <Setter Property="Margin" Value="0" />
   </Style>

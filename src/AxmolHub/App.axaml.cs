@@ -22,17 +22,18 @@ public partial class App : Application
 
     public override void Initialize()
     {
+        if (!_templateHandlersRegistered)
+        {
+            _templateHandlersRegistered = true;
+            MenuItem.InputGestureProperty.Changed.AddClassHandler<MenuItem>(OnMenuItemInputGestureChanged);
+            TemplatedControl.TemplateAppliedEvent.AddClassHandler<MenuItem>(OnMenuItemTemplateApplied);
+            TemplatedControl.TemplateAppliedEvent.AddClassHandler<DataGrid>(OnDataGridTemplateApplied);
+        }
         AvaloniaXamlLoader.Load(this);
         if (NativeMenu.GetMenu(this) is { } appMenu)
         {
             _aboutNativeMenuItem = appMenu.Items.OfType<NativeMenuItem>().FirstOrDefault();
             appMenu.Opening += (_, _) => RefreshNativeMenuLanguage();
-        }
-        if (!_templateHandlersRegistered)
-        {
-            _templateHandlersRegistered = true;
-            TemplatedControl.TemplateAppliedEvent.AddClassHandler<MenuItem>(OnMenuItemTemplateApplied);
-            TemplatedControl.TemplateAppliedEvent.AddClassHandler<DataGrid>(OnDataGridTemplateApplied);
         }
     }
 
@@ -94,11 +95,19 @@ public partial class App : Application
         return ReferenceEquals(current.Parent, root) ? current : null;
     }
 
+    /// <summary>Keep the has-gesture style class aligned with <see cref="MenuItem.InputGesture"/> so both custom
+    /// and framework-owned menus (such as TextBox context flyouts) reserve a separate column and gap for shortcuts
+    /// without requiring every caller to tag items manually.</summary>
+    private static void OnMenuItemInputGestureChanged(MenuItem item, AvaloniaPropertyChangedEventArgs e)
+        => item.Classes.Set("has-gesture", e.NewValue is not null);
+
     /// <summary>FluentTheme sets PART_ChevronPath's size/data and PART_Popup's border radius/padding as
     /// template LocalValues, which outrank Style setters; patch them once when each MenuItem template applies
     /// so submenus match primary menus and use Hub's compact rounded chevron.</summary>
     private static void OnMenuItemTemplateApplied(MenuItem item, TemplateAppliedEventArgs e)
     {
+        item.Classes.Set("has-gesture", item.InputGesture is not null);
+
         if (e.NameScope.Find<Avalonia.Controls.Shapes.Path>("PART_ChevronPath") is { } chevron)
         {
             chevron.Width = 5.4;

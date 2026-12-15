@@ -121,7 +121,7 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
         var shortcutModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         MenuItem ZoomItem(string textKey, Key key, Action action)
         {
-            var item = new MenuItem { InputGesture = new KeyGesture(key, shortcutModifier), Classes = { "has-gesture" } };
+            var item = new MenuItem { InputGesture = new KeyGesture(key, shortcutModifier) };
             item.Bind(HeaderedSelectingItemsControl.HeaderProperty, new DynamicResourceExtension(textKey));
             item.Click += (_, _) => action();
             return item;
