@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.X11;
 using Velopack;
@@ -6,6 +7,9 @@ namespace AxmolHub;
 
 internal static class Program
 {
+    // Held for the process lifetime: disposing the registration restores the default SIGHUP action.
+    private static PosixSignalRegistration? _hangup;
+
     // Avalonia's startup code must complete before AppMain; the entry point itself is STA.
     // Difference from the WPF version: the official template is natively a [STAThread] Main,
     // so we don't need to change App.xaml from ApplicationDefinition to Page and set
@@ -114,6 +118,13 @@ internal static class Program
                 return;
             }
         }
+
+        // A windowed app has no controlling terminal whose hangup it must answer, and decides its own lifetime.
+        // Children stay in Hub's process group, and on macOS stopping and killing a child (the idle-timeout
+        // process-tree kill) makes the kernel send SIGHUP to that whole group, Hub included: the app would vanish
+        // without a crash log. Children reset signal dispositions on exec, so they still see SIGHUP themselves.
+        if (!OperatingSystem.IsWindows())
+            _hangup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, context => context.Cancel = true);
 
         CrashLog.InstallProcessHandlers();
         try
