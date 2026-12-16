@@ -145,7 +145,12 @@ public static partial class GitRepository
 
     /// <summary>How long git may go quiet before Hub stops waiting on it. A status on a real repository answers
     /// in well under a second; anything slower is a repository Hub should not hold a UI column open for.</summary>
-    public static readonly TimeSpan ReadIdleTimeout = TimeSpan.FromSeconds(15);
+    public static readonly TimeSpan ReadIdleTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a network pull may go quiet before it counts as stalled. Pull is a conversation with a
+    /// remote, not a read of this disk: on a pipe git prints nothing while it negotiates and transfers, so the
+    /// read budget above would abort a slow pull that is still working. Same network budget push already has.</summary>
+    private static readonly TimeSpan PullIdleTimeout = TimeSpan.FromMinutes(2);
 
     private static readonly string[] BaseArguments = ["-c", "core.quotepath=false", "--no-optional-locks", "--no-pager"];
 
@@ -624,7 +629,7 @@ public static partial class GitRepository
         if (!state.HasUpstream) return new(false, "pull-no-upstream", null);
         if (CommandShells.Resolve("git") is not { } git) return new(false, "git-missing", null);
         var result = await runner.RunAsync(git, ["pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-squash"], root,
-            timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+            timeout: PullIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
         return new(result.ExitCode == 0, result.ExitCode == 0 ? null : "pull-failed", FirstText(result.Error, result.Output));
     }
 
