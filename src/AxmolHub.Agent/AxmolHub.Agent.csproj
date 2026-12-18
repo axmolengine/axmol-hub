@@ -23,18 +23,18 @@
     <InternalsVisibleTo Include="AxmolHub" />
     <ProjectReference Include="../AxmolHub.Core/AxmolHub.Core.csproj" />
     <!-- AI capability-layer dependencies go into Agent only: Core / Cli stay dependency-free and can cold-build offline. -->
-    <PackageReference Include="Microsoft.Extensions.AI" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
-    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.0.1" />
-    <PackageReference Include="Anthropic" Version="13.16.0" />
-    <PackageReference Include="Google.GenAI" Version="2.2.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
+    <PackageReference Include="Anthropic" Version="13.22.0" />
+    <PackageReference Include="Google.GenAI" Version="2.6.0" />
     <!-- Windows-specific (DPAPI); macOS Keychain / Linux Secret Service use P/Invoke and need no package.
-         Held at 10.0.15 instead of 11.0.0 on purpose. 11.0.0 dropped its net8.0 group, so a net8.0 target
+         Held at 10.0.16 instead of 11.x on purpose. 11.x dropped its net8.0 group, so a net8.0 target
          falls back to its netstandard2.0 assets and drags System.Memory 4.6.3 along — one more assembly in
          every publish RID and one more entry in licenses/PackageLicenses.txt, bought for nothing: the surface
-         is the same three calls over the same Windows DPAPI, and nothing here uses Span. 10.0.15 is the
-         exact-match net8.0 asset with no dependencies, and it is the same 10.0.15 servicing band that the
-         Microsoft.Extensions.AI 11 upgrade already pulled the System.* packages up to. -->
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.15" />
+         is the same three calls over the same Windows DPAPI, and nothing here uses Span. 10.0.16 is the
+         exact-match net8.0 asset with no dependencies, and it is the same 10.0.16 servicing band that the
+         Microsoft.Extensions.AI 11.1 upgrade already pulled the System.* packages up to. -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
   </ItemGroup>
 </Project>
