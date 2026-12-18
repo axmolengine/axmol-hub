@@ -196,6 +196,8 @@ public partial class MainWindow : Window
         _attention.NotificationActivated += NotificationActivated;
         _toastTimer.Tick += (_, _) => ExpireToasts();
         _attention.Initialize(id => NotificationActivated(id));
+        if (OperatingSystem.IsMacOS())
+            MacUserNotifications.AuthorizationChanged += SyncApprovalBadge;
         // The route GNOME gives a click on a notification's body: the shell raises the already-running window
         // instead of re-running the desktop entry, so no deeplink and no second instance ever reach the broker.
         // That raise produces nothing but this event, and the conversation it belongs to is the one the
@@ -2691,6 +2693,8 @@ public partial class MainWindow : Window
         Closed += (_, _) => _workspace.Dispose();
         Closed += (_, _) => _chat.Dispose();
         Closed += (_, _) => DisposeLocalPreviewServer();
+        if (OperatingSystem.IsMacOS())
+            Closed += (_, _) => MacUserNotifications.AuthorizationChanged -= SyncApprovalBadge;
         Closed += (_, _) => _attention.Dispose();
     }
 

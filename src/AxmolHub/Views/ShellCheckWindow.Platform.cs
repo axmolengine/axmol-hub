@@ -127,9 +127,10 @@ internal sealed class ShellPlatformChecks
     internal void CheckMacNotificationInterop()
     {
         Check(MacUserNotifications.PresentationBannerAndList == ((1 << 3) | (1 << 4))
+              && MacUserNotifications.AuthorizationBadgeAndAlert == ((1 << 0) | (1 << 2))
               && MacUserNotifications.WillPresentTypeEncoding == "v@:@@@?"
               && MacUserNotifications.DidReceiveTypeEncoding == "v@:@@@?",
-            "macOS 通知的呈现选项是 List|Banner（24），两个 delegate 方法注册为 v@:@@@?（与 UserNotifications 头文件一致）");
+            "macOS 通知的呈现选项是 List|Banner（24）、授权选项含 Badge|Alert（5），两个 delegate 方法注册为 v@:@@@?（与 UserNotifications 头文件一致）");
 
         if (!OperatingSystem.IsMacOS())
         {

@@ -41,9 +41,9 @@ internal static class MacUserNotifications
     /// user is looking at another page — the gate above already decided that case deserves an interruption.</summary>
     internal const int PresentationBannerAndList = (1 << 3) | (1 << 4);
 
-    /// <summary><c>UNAuthorizationOptionAlert</c>. Sound is deliberately not requested and no sound is set:
-    /// the legacy path was silent too, and adding a sound is a product decision rather than a migration.</summary>
-    internal const int AuthorizationAlert = 1 << 2;
+    /// <summary><c>UNAuthorizationOptionBadge | UNAuthorizationOptionAlert</c>. Sound is deliberately omitted,
+    /// while Badge is required so macOS does not suppress <c>NSDockTile.badgeLabel</c> once authorized.</summary>
+    internal const int AuthorizationBadgeAndAlert = (1 << 0) | (1 << 2);
 
     /// <summary>The two delegate methods both take three objects plus a block, hence <c>v@:@@@?</c>.</summary>
     internal const string WillPresentTypeEncoding = "v@:@@@?";
@@ -106,6 +106,8 @@ internal static class MacUserNotifications
     private static string? _environmentNote;
     private static bool _environmentReported;
     private static bool _requestReported;
+    private static int _badgeChecked;
+    private static nint _badgeSetting = -1;
     private static Authorization _authorization;
     private static Authorization _lastReported;
     private static Action<string>? _report;
@@ -287,8 +289,8 @@ internal static class MacUserNotifications
         else if (request) RequestAuthorization();
     }
 
-    /// <summary>The dock badge, unchanged from the NSUserNotification implementation: macOS has no
-    /// notification-framework badge, and <c>NSApplication.dockTile.badgeLabel</c> is what the shell draws.</summary>
+    /// <summary>Updates <c>NSApplication.dockTile.badgeLabel</c>, and once per run upgrades an already-authorized
+    /// alert-only install so macOS stops suppressing the Dock badge.</summary>
     internal static void SetBadge(string? label)
     {
         if (!OperatingSystem.IsMacOS()) return;
@@ -308,7 +310,19 @@ internal static class MacUserNotifications
         catch (Exception ex)
         {
             Report("Could not set the macOS dock badge: " + ex);
+            return;
         }
+
+        if (Interlocked.Exchange(ref _badgeChecked, 1) == 0)
+            _ = EnsureBadgeAuthorizationAsync();
+    }
+
+    private static async Task EnsureBadgeAuthorizationAsync()
+    {
+        // Alert-only installs report badgeSetting == 0 (NotSupported); re-requesting Badge|Alert upgrades silently.
+        if (await GetPermissionStatusAsync().ConfigureAwait(false) == MacNotificationPermissionStatus.Authorized
+            && Volatile.Read(ref _badgeSetting) == 0)
+            await RequestPermissionAsync().ConfigureAwait(false);
     }
 
     /// <summary>Queries the live authorization status from <c>UNUserNotificationCenter</c> without prompting
@@ -585,7 +599,7 @@ internal static class MacUserNotifications
             }
 
             SendOptionsBlock(_center, Selector("requestAuthorizationWithOptions:completionHandler:"),
-                (nuint)AuthorizationAlert, _authorizationBlock);
+                (nuint)AuthorizationBadgeAndAlert, _authorizationBlock);
             if (!_requestReported)
             {
                 _requestReported = true;
@@ -672,9 +686,12 @@ internal static class MacUserNotifications
         var status = MacNotificationPermissionStatus.Denied;
         try
         {
-            status = settings != IntPtr.Zero
-                ? MapAuthorizationStatus(SendNInt0(settings, Selector("authorizationStatus")))
-                : FallbackPermissionStatus();
+            if (settings != IntPtr.Zero)
+            {
+                status = MapAuthorizationStatus(SendNInt0(settings, Selector("authorizationStatus")));
+                Volatile.Write(ref _badgeSetting, SendNInt0(settings, Selector("badgeSetting")));
+            }
+            else status = FallbackPermissionStatus();
         }
         catch (Exception ex)
         {

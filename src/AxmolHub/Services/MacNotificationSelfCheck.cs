@@ -62,9 +62,10 @@ internal static class MacNotificationSelfCheck
             "a notification request identifier only accepts a 32-character hex conversation id");
 
         Check(MacUserNotifications.PresentationBannerAndList == ((1 << 3) | (1 << 4))
+              && MacUserNotifications.AuthorizationBadgeAndAlert == ((1 << 0) | (1 << 2))
               && MacUserNotifications.WillPresentTypeEncoding == "v@:@@@?"
               && MacUserNotifications.DidReceiveTypeEncoding == "v@:@@@?",
-            "the presentation options and both delegate encodings match the UserNotifications headers");
+            "the presentation options, authorization options and both delegate encodings match the UserNotifications headers");
 
         report.Skip("a visible banner and a click need a desktop session and a person; use "
                     + "--test-system-attention and the manual checklist in docs/building-from-source.md");
