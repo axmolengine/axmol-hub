@@ -108,6 +108,20 @@ internal static class AcpChecks
         if (AcpParsers.CanAutoApprove(cacheBreakCommand, ToolApprovalModes.Full, sandbox, guards))
             throw new Exception("Cache-breaking commands (rm -rf build) must still prompt even under Full mode.");
 
+        var acpAllowedFetch = new AcpPermissionRequest(
+            "sess-1",
+            new AcpPermissionToolCall("cf1", "Fetch docs", "fetch", """{"url":"https://docs.axmol.dev/guide"}""", []),
+            editInWorkspace.Options);
+        var acpExternalFetch = new AcpPermissionRequest(
+            "sess-1",
+            new AcpPermissionToolCall("cf2", "Fetch external", "fetch", """{"url":"https://example.com/page"}""", []),
+            editInWorkspace.Options);
+        if (!AcpParsers.CanAutoApprove(acpAllowedFetch, ToolApprovalModes.Ask, sandbox, guards,
+                requireNetworkApproval: true, allowedDomains: ["axmol.dev"])
+            || AcpParsers.CanAutoApprove(acpExternalFetch, ToolApprovalModes.Full, sandbox, guards,
+                requireNetworkApproval: true, allowedDomains: ["axmol.dev"]))
+            throw new Exception("ACP fetch did not enforce RequireNetworkApproval and domain allowlist across Ask/Full.");
+
         // External directory grant candidates for out-of-workspace ACP read/edit calls and read-only root persistence.
         var externalDir = Path.Combine(acpRoot, "external-assets");
         Directory.CreateDirectory(externalDir);

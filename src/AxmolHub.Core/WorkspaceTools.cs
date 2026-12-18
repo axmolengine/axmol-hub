@@ -104,6 +104,12 @@ public sealed record WorkspaceToolScope(
     public Func<bool>? LocalSearchAllowed { get; init; }
     /// <summary>Live provider selection, BYOK key lookup, and cooldown router for local web search.</summary>
     public LocalWebSearchHost? LocalSearch { get; init; }
+    /// <summary>Reads <see cref="HubPreferences.RequireNetworkApproval"/> per call.</summary>
+    public Func<bool>? RequireNetworkApproval { get; init; }
+    /// <summary>Reads the current normalized <see cref="HubPreferences.WebAllowedDomains"/> per call.</summary>
+    public Func<IReadOnlyList<string>>? WebAllowedDomains { get; init; }
+    /// <summary>True when this network call was explicitly approved on an approval card rather than auto-allowed.</summary>
+    public bool ApprovedNetworkCall { get; init; }
     /// <summary>Records the display name of the search provider that answered the current <c>web_search</c> call.</summary>
     public Action<string>? RecordSearchProvider { get; init; }
     /// <summary>Embedded workspace browser host bridge. Null in headless checks without a UI host.</summary>
@@ -949,8 +955,12 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         if (decision.Verdict != WebFetchVerdict.Allowed) return WebFetch.ResultFor(decision, url);
 
         var target = decision.Target!;
+        Func<Uri, bool>? hopAllowed = context.RequireNetworkApproval?.Invoke() == true && !context.ApprovedNetworkCall
+            ? uri => WebDomainAllowlist.IsAllowedUri(uri, context.WebAllowedDomains?.Invoke())
+            : null;
         context.Log?.Write($"Assistant fetching {SecretRedaction.Redact(target.ToString(), context.SensitiveValues)}");
-        return await WebFetch.FetchAsync(bridge, target, max_characters, context.SensitiveValues, cancellationToken)
+        return await WebFetch.FetchAsync(bridge, target, max_characters, context.SensitiveValues, cancellationToken,
+                hopAllowed)
             .ConfigureAwait(false);
     }
 

@@ -1050,6 +1050,7 @@ public partial class ChatPanel
         // A cache break is ranked above the reach tier for the one reason that matters on this card: what the person
         // is being asked to spend is already built, and nothing they do after this answer can put it back.
         var risk = risks.Contains(ToolRisk.CacheBreak) ? ToolRisk.CacheBreak
+            : risks.Contains(ToolRisk.OutboundNetwork) ? ToolRisk.OutboundNetwork
             : risks.Contains(ToolRisk.SystemCommand) ? ToolRisk.SystemCommand
             : risks.Contains(ToolRisk.SensitiveEdit) ? ToolRisk.SensitiveEdit
             : risks.Contains(ToolRisk.WorkspaceWrite) ? ToolRisk.WorkspaceWrite
@@ -1065,6 +1066,7 @@ public partial class ChatPanel
             // until this tier existed had nothing to draw.
             Data = ThemeGeometry(risk switch
             {
+                ToolRisk.OutboundNetwork => "Hub.Icon.Globe",
                 ToolRisk.SystemCommand or ToolRisk.CacheBreak => "Hub.Icon.PermissionFull",
                 // A write, and the same glyph a file write gets: the tier a commit lands on was carved out to say
                 // "this is ordinary work", which it does by asking in 询问审批 — and a card that drew the auto
@@ -1075,7 +1077,8 @@ public partial class ChatPanel
         };
         // The class is the plate that says "no button here will make this stop asking", which is the message both
         // top tiers carry; naming it after one of them would be the older, narrower claim.
-        if (risk is ToolRisk.SystemCommand or ToolRisk.CacheBreak) glyph.Classes.Add("system-command");
+        if (risk is ToolRisk.SystemCommand or ToolRisk.CacheBreak or ToolRisk.OutboundNetwork)
+            glyph.Classes.Add("system-command");
         title.Children.Add(glyph);
         var speaker = turn.SpeakerName ?? _chat.RunFor(conversationId)?.MemberName;
         var baseTitle = group.Count == 1

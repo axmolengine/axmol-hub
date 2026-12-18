@@ -119,10 +119,14 @@ internal static class ChatTools
         // Web search is read-only across all routes (DeepSeek, hosted, and local providers) and runs without an
         // approval card while governed by the global search switch. Local web_fetch stays on the sandbox-command
         // tier so Ask approval mode confirms arbitrary URL reads.
-        ToolNames.WebSearch => ToolRisk.ReadOnly,
+        ToolNames.WebSearch => scope.RequireNetworkApproval?.Invoke() == true ? ToolRisk.OutboundNetwork : ToolRisk.ReadOnly,
+        ToolNames.WebFetch when scope.RequireNetworkApproval?.Invoke() == true =>
+            WebDomainAllowlist.IsAllowedFetchJson(argumentsJson, scope.WebAllowedDomains?.Invoke())
+                ? ToolRisk.ReadOnly
+                : ToolRisk.OutboundNetwork,
         ToolNames.WebFetch when scope.DeepSeekWeb is not null => ToolRisk.ReadOnly,
         ToolNames.WebFetch => ToolRisk.WorkspaceCommand,
-        ToolNames.BrowserOpen => BrowserOpenRisk(argumentsJson),
+        ToolNames.BrowserOpen => BrowserOpenRisk(argumentsJson, scope),
         ToolNames.BrowserAct => BrowserActRisk(argumentsJson, scope),
         // Asking for a directory is asking for a place nobody has agreed to yet, so it sits on the tier that always
         // asks. It stays there whatever the path is: the card *is* the mechanism, and a
@@ -234,32 +238,34 @@ internal static class ChatTools
     /// targets escalate to <see cref="ToolRisk.SystemCommand"/> so <c>web_search</c> and <c>web_fetch</c>
     /// remain the low-friction path for ordinary web reading.
     /// </summary>
-    private static ToolRisk BrowserOpenRisk(string? argumentsJson)
+    private static ToolRisk BrowserOpenRisk(string? argumentsJson, WorkspaceToolScope scope)
     {
+        var remoteRisk = scope.RequireNetworkApproval?.Invoke() == true ? ToolRisk.OutboundNetwork : ToolRisk.SystemCommand;
         var url = ArgumentOf(argumentsJson, "url")?.Trim();
-        if (string.IsNullOrEmpty(url)) return ToolRisk.SystemCommand;
+        if (string.IsNullOrEmpty(url)) return remoteRisk;
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && url.Contains("://", StringComparison.Ordinal))
             return WorkspaceBrowserPolicy.IsLocalTarget(uri) && !uri.IsUnc
                 ? ToolRisk.WorkspaceCommand
-                : ToolRisk.SystemCommand;
+                : remoteRisk;
         return ToolRisk.WorkspaceCommand;
     }
 
     /// <summary>
     /// Navigation and observation actions stay on the sandbox tier. Mutating interactions (<c>click</c>, <c>type</c>,
     /// <c>eval</c>) stay on the sandbox tier for local workspace HTML and loopback dev servers, but escalate to
-    /// <see cref="ToolRisk.SystemCommand"/> on public websites or unknown targets so untrusted page content cannot
-    /// drive silent external actions under automatic approval.
+    /// <see cref="ToolRisk.SystemCommand"/> (or <see cref="ToolRisk.OutboundNetwork"/> when network approval is
+    /// required) on public websites or unknown targets so untrusted page content cannot drive silent external actions.
     /// </summary>
     private static ToolRisk BrowserActRisk(string? argumentsJson, WorkspaceToolScope scope)
     {
+        var remoteRisk = scope.RequireNetworkApproval?.Invoke() == true ? ToolRisk.OutboundNetwork : ToolRisk.SystemCommand;
         var action = ArgumentOf(argumentsJson, "action");
-        if (action is null) return ToolRisk.SystemCommand;
+        if (action is null) return remoteRisk;
         if (!WorkspaceBrowserPolicy.IsMutatingAction(action)) return ToolRisk.WorkspaceCommand;
         var tabId = ArgumentOf(argumentsJson, "tab_id");
-        if (tabId is null) return ToolRisk.SystemCommand;
+        if (tabId is null) return remoteRisk;
         var current = scope.Browser?.PeekTabUrl(scope.WorkspaceRoot, tabId.Length > 0 ? tabId : null);
-        return WorkspaceBrowserPolicy.IsLocalTarget(current) ? ToolRisk.WorkspaceCommand : ToolRisk.SystemCommand;
+        return WorkspaceBrowserPolicy.IsLocalTarget(current) ? ToolRisk.WorkspaceCommand : remoteRisk;
     }
 
     /// <summary>

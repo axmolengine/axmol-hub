@@ -190,6 +190,14 @@ public partial class SettingsPage : UserControl
         SpawnCheck.IsCheckedChanged += (_, _) => OnSpawnChanged();
         SpawnLimitSlider.ValueChanged += (_, _) => OnSpawnLimitChanged();
         AskQuestionsCheck.IsCheckedChanged += (_, _) => OnAskQuestionsChanged();
+        RequireNetworkApprovalCheck.IsCheckedChanged += (_, _) => OnRequireNetworkApprovalChanged();
+        WebAllowedDomainsBox.LostFocus += (_, _) => OnWebAllowedDomainsChanged();
+        WebAllowedDomainsBox.KeyDown += (_, e) =>
+        {
+            if (e.Key != Avalonia.Input.Key.Enter) return;
+            OnWebAllowedDomainsChanged();
+            e.Handled = true;
+        };
         WebFetchCheck.IsCheckedChanged += (_, _) => OnWebFetchChanged();
         WebSearchCheck.IsCheckedChanged += (_, _) => OnWebSearchChanged();
         WebSearchProviderPicker.SelectionChanged += (_, _) => OnWebSearchProviderChanged();
@@ -233,6 +241,7 @@ public partial class SettingsPage : UserControl
         DetachedFromVisualTree += (_, _) =>
         {
             FinalizeDownloadSourceDraft();
+            OnWebAllowedDomainsChanged();
             _archivedScopeMenu?.Hide();
             _chat.GitHubPushSignInChanged -= RefreshGitHubPushSignIn;
             _chat.Changed -= RebuildArchivedSessionsIfVisible;
@@ -460,6 +469,9 @@ public partial class SettingsPage : UserControl
             SpawnLimitPanel.IsEnabled = _preferences.AllowSpawnedSessions;
             UpdateSpawnLimitLabel(spawnLimit);
             AskQuestionsCheck.IsChecked = _preferences.AllowAssistantQuestions;
+            RequireNetworkApprovalCheck.IsChecked = _preferences.RequireNetworkApproval;
+            WebAllowedDomainsPanel.IsEnabled = _preferences.RequireNetworkApproval;
+            WebAllowedDomainsBox.Text = string.Join(", ", WebDomainAllowlist.Normalize(_preferences.WebAllowedDomains));
             WebFetchCheck.IsChecked = _preferences.AllowOutboundWebFetch;
             var webSearchEnabled = _preferences.AllowHostedWebSearch || _preferences.AllowDeepSeekWebApi;
             WebSearchCheck.IsChecked = webSearchEnabled;
@@ -1641,6 +1653,30 @@ public partial class SettingsPage : UserControl
         if (value == _preferences.AllowAssistantQuestions) return;
         _preferences.AllowAssistantQuestions = value;
         _preferencesStore.Save(_preferences);
+    }
+
+    private void OnRequireNetworkApprovalChanged()
+    {
+        if (!_ready) return;
+        var value = RequireNetworkApprovalCheck.IsChecked == true;
+        WebAllowedDomainsPanel.IsEnabled = value;
+        if (value == _preferences.RequireNetworkApproval) return;
+        _preferences.RequireNetworkApproval = value;
+        _preferencesStore.Save(_preferences);
+        _chat.NotifyAppSettingsChanged();
+    }
+
+    private void OnWebAllowedDomainsChanged()
+    {
+        if (!_ready) return;
+        var parsed = WebDomainAllowlist.Parse(WebAllowedDomainsBox.Text);
+        var formatted = string.Join(", ", parsed);
+        var changed = !_preferences.WebAllowedDomains.SequenceEqual(parsed, StringComparer.OrdinalIgnoreCase);
+        _preferences.WebAllowedDomains = parsed;
+        WebAllowedDomainsBox.Text = formatted;
+        if (!changed) return;
+        _preferencesStore.Save(_preferences);
+        _chat.NotifyAppSettingsChanged();
     }
 
     /// <summary>Outbound fetching ships <b>on</b>, unlike spawning, so this checkbox is an exit rather than an

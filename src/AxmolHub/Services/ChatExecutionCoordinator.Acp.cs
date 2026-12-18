@@ -389,7 +389,9 @@ internal sealed partial class ChatExecutionCoordinator
                 // they cost there; anything else is read from the CLI's own kind, and an unknown name still asks.
                 var risk = identity.HubTool == AcpHubTool.None
                     ? AcpParsers.ClassifyPermissionRisk(permReq, liveWorkspace.Sandbox, liveWorkspace.Guards,
-                        TrustedCommands)
+                        TrustedCommands,
+                        liveWorkspace.RequireNetworkApproval?.Invoke() == true,
+                        liveWorkspace.WebAllowedDomains?.Invoke())
                     : ChatTools.RiskOf(identity.ToolName, permReq.ToolCall.RawInputJson, liveWorkspace);
                 var verbGrant = normalizedCommandArgs is not null
                     && risk is not (ToolRisk.CacheBreak or ToolRisk.SystemCommand)

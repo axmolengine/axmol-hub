@@ -406,7 +406,12 @@ public static class ToolPreviews
         var url = Text(arguments, "url");
         var asked = SecretRedaction.Redact(
             url.Length > 0 ? url : "(no url given)", scope.SensitiveValues);
-        var decision = WebFetch.Decide(scope.Web, url);
+        if (scope.DeepSeekWeb is { } deepSeek && !deepSeek.Allowed())
+            return $"web_fetch · {asked}\nRefused: DeepSeek Search/Fetch API is disabled in Hub settings.";
+        var web = scope.DeepSeekWeb is not null && scope.Web is not null
+            ? new WebBridge(() => true, scope.Web.Get)
+            : scope.Web;
+        var decision = WebFetch.Decide(web, url);
         if (decision.Verdict != WebFetchVerdict.Allowed) return $"{asked}\n{WebFetch.ResultFor(decision, url)}";
         var target = decision.Target!;
         // The query is shown because it is what gets sent — and redacted in the same breath, because a URL is one

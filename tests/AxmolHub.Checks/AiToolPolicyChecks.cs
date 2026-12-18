@@ -829,6 +829,16 @@ internal static class AiToolPolicyChecks
         if (!new HubPreferences().AllowAssistantQuestions)
             throw new Exception("The app-wide question preference must default to enabled.");
         Console.WriteLine("PASS: the app-wide choice-question preference round-trips and defaults to enabled.");
+
+        if (!ToolApprovalPolicy.RequiresApproval(ToolApprovalModes.Full, ToolRisk.OutboundNetwork)
+            || ToolApprovalPolicy.IsGrantable(ToolRisk.OutboundNetwork)
+            || ToolConcurrency.IsSafe(ToolNames.WebSearch, ToolRisk.OutboundNetwork))
+            throw new Exception("OutboundNetwork risk did not enforce always-ask, non-grantable, non-concurrent policy.");
+        var netStore = new PreferencesStore(Path.Combine(root, "network-approval-preferences.json"));
+        netStore.Save(new HubPreferences { RequireNetworkApproval = true, WebAllowedDomains = [] });
+        if (new HubPreferences().RequireNetworkApproval || !netStore.Load().RequireNetworkApproval
+            || netStore.Load().WebAllowedDomains.Count != 0)
+            throw new Exception("RequireNetworkApproval or explicitly cleared WebAllowedDomains did not persist.");
         return;
     }
 }

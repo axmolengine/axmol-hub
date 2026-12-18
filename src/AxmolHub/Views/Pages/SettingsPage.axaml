@@ -284,6 +284,18 @@
           <CheckBox x:Name="AskQuestionsCheck" Content="{DynamicResource AllowAssistantQuestions}" Margin="0,12,0,0" />
           <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource AllowAssistantQuestionsHint}" />
 
+          <!-- Global outbound network approval gate for closed-source / restricted development: overrides every
+               approval mode and blanket grant, suppresses unapprovable hosted search, and lets only allowlisted
+               public HTTPS domains auto-pass web_fetch / ACP fetch. -->
+          <CheckBox x:Name="RequireNetworkApprovalCheck" Content="{DynamicResource RequireNetworkApproval}" Margin="0,12,0,0" />
+          <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource RequireNetworkApprovalHint}" />
+          <StackPanel x:Name="WebAllowedDomainsPanel" Spacing="4" Margin="24,4,0,0">
+            <TextBlock Text="{DynamicResource WebAllowedDomainsTitle}" FontWeight="SemiBold" />
+            <TextBox x:Name="WebAllowedDomainsBox" TextWrapping="Wrap" AcceptsReturn="False"
+                     PlaceholderText="{DynamicResource WebAllowedDomainsPlaceholder}" />
+            <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource WebAllowedDomainsHint}" />
+          </StackPanel>
+
           <!-- The outbound-network switch, like the one above, is not an approval tier either: tiers decide
                "should this one ask", this decides "is this machine allowed to be read". Default on: fetching
                a page named by the user or the model is a baseline action for this kind of assistant, and

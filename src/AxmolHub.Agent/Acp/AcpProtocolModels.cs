@@ -620,11 +620,18 @@ public static class AcpParsers
         AcpPermissionRequest request,
         WorkspaceSandbox? sandbox,
         WorkspaceGuards? guards,
-        IReadOnlyList<string>? trustedCommands = null)
+        IReadOnlyList<string>? trustedCommands = null,
+        bool requireNetworkApproval = false,
+        IEnumerable<string>? allowedDomains = null)
     {
         var identity = AcpToolIdentity.Resolve(request.ToolCall.Name, request.ToolCall.Title, request.ToolCall.Kind);
         switch (identity.Kind)
         {
+            case "fetch" when requireNetworkApproval:
+                return WebDomainAllowlist.IsAllowedFetchJson(request.ToolCall.RawInputJson, allowedDomains)
+                    ? ToolRisk.ReadOnly
+                    : ToolRisk.OutboundNetwork;
+
             case "read":
             case "search":
             case "think":
@@ -689,9 +696,12 @@ public static class AcpParsers
         string approvalMode,
         WorkspaceSandbox? sandbox,
         WorkspaceGuards? guards,
-        IReadOnlyList<string>? trustedCommands = null)
+        IReadOnlyList<string>? trustedCommands = null,
+        bool requireNetworkApproval = false,
+        IEnumerable<string>? allowedDomains = null)
     {
-        var risk = ClassifyPermissionRisk(request, sandbox, guards, trustedCommands);
+        var risk = ClassifyPermissionRisk(request, sandbox, guards, trustedCommands,
+            requireNetworkApproval, allowedDomains);
         return !ToolApprovalPolicy.RequiresApproval(approvalMode, risk);
     }
 

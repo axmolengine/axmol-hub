@@ -99,6 +99,11 @@ public enum ToolRisk
     /// <summary>A text edit to environment values or editor configuration. Ordinary tool trust does not
     /// cover it; ask in automatic mode without widening the file sandbox.</summary>
     SensitiveEdit,
+
+    /// <summary>An outbound network tool call (<c>web_fetch</c>, <c>web_search</c>, public <c>browser_open</c>,
+    /// or ACP <c>fetch</c>) while <see cref="HubPreferences.RequireNetworkApproval"/> is enabled and not matched
+    /// by <see cref="WebDomainAllowlist"/>. Asks in every approval mode and no blanket grant opens it.</summary>
+    OutboundNetwork,
 }
 
 /// <summary>
@@ -152,6 +157,7 @@ public static class ToolApprovalPolicy
         ToolRisk.AssistantNote => false,
         ToolRisk.AskUser => true,
         ToolRisk.CacheBreak => true,
+        ToolRisk.OutboundNetwork => true,
         _ => ToolApprovalModes.Normalize(mode) switch
         {
             ToolApprovalModes.Full => false,
@@ -170,7 +176,8 @@ public static class ToolApprovalPolicy
     /// not a waived permission but a fabricated result. <see cref="ToolRisk.CacheBreak"/>: the grant is permanent
     /// and the loss is not recoverable, so deleting what the user built needs them awake every single time.</para></summary>
     public static bool IsGrantable(ToolRisk risk)
-        => risk is not (ToolRisk.SystemCommand or ToolRisk.AskUser or ToolRisk.CacheBreak or ToolRisk.SensitiveEdit);
+        => risk is not (ToolRisk.SystemCommand or ToolRisk.AskUser or ToolRisk.CacheBreak
+                        or ToolRisk.SensitiveEdit or ToolRisk.OutboundNetwork);
 }
 
 /// <summary>

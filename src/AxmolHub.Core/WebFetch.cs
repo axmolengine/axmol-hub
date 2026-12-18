@@ -224,7 +224,8 @@ public static class WebFetch
         Uri target,
         int maxCharacters,
         IReadOnlyList<string>? sensitiveValues,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<Uri, bool>? hopAllowed = null)
     {
         var wanted = Math.Clamp(maxCharacters, 1, MaxCharacters);
         var url = target;
@@ -273,6 +274,10 @@ public static class WebFetch
                                + "address worth asking; do not retry the original.";
                     var hop2 = CheckHop(next);
                     if (hop2.Verdict != WebFetchVerdict.Allowed) return ResultFor(hop2, next.ToString());
+                    if (hopAllowed is not null && !hopAllowed(hop2.Target!))
+                        return $"Refused: {url.Host} redirected to {hop2.Target!.Host}, which is outside the "
+                               + "allowed web domains while network approval is required. Call web_fetch directly "
+                               + $"with '{hop2.Target}' so the user can approve it.";
                     if (hop == MaxRedirects)
                         return $"Refused: {target.Host} kept redirecting for {MaxRedirects} hops without reaching a "
                                + "page. Do not retry the same address.";

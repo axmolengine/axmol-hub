@@ -510,6 +510,32 @@ internal static class AiWebSearchChecks
             throw new Exception($"web_search preview did not show route or redact secrets:\n{preview}");
 
         Console.WriteLine("PASS: Tavily + Exa + TinyFish + Parallel keyless/BYOK protocols, SSE/JSON MCP parsing, 4-provider cooldown failover, and redaction all verified.");
+
+        var allowlist = WebDomainAllowlist.Parse("*.axmol.dev, https://docs.github.com/en, invalid, 127.0.0.1");
+        if (!allowlist.SequenceEqual(["axmol.dev", "docs.github.com"], StringComparer.Ordinal)
+            || !WebDomainAllowlist.IsAllowedUrl("https://docs.axmol.dev/manual", allowlist)
+            || WebDomainAllowlist.IsAllowedUrl("https://secret@axmol.dev/hub", allowlist)
+            || WebDomainAllowlist.IsAllowedUrl("https://evilaxmol.dev/hub", allowlist)
+            || WebDomainAllowlist.IsAllowedUrl("http://axmol.dev/hub", allowlist)
+            || !WebDomainAllowlist.IsAllowedFetchJson("""{"url":"https://docs.axmol.dev/api"}""", allowlist)
+            || WebDomainAllowlist.IsAllowedFetchJson("""{"url":"https://docs.axmol.dev/api","target":"https://example.com"}""", allowlist)
+            || WebDomainAllowlist.IsAllowedFetchJson("""{"urls":["https://docs.axmol.dev/api"]}""", allowlist))
+            throw new Exception("WebDomainAllowlist did not enforce exact/subdomain public-HTTPS matching.");
+
+        var hops = 0;
+        var redirectBridge = new WebBridge(() => true, (req, _) =>
+        {
+            hops++;
+            return Task.FromResult(req.Target.Host == "axmol.dev"
+                ? new FetchResponse(302, "text/plain", new Uri("https://untrusted.example.com/x"), Stream.Null)
+                : new FetchResponse(200, "text/plain", null, new MemoryStream("ok"u8.ToArray())));
+        });
+        var autoScope = new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "rg", [], null, Web: redirectBridge)
+            { RequireNetworkApproval = () => true, WebAllowedDomains = () => allowlist };
+        var blocked = await new WorkspaceTools(autoScope).FetchWebPage("https://axmol.dev/start");
+        var followed = await new WorkspaceTools(autoScope with { ApprovedNetworkCall = true }).FetchWebPage("https://axmol.dev/start");
+        if (!blocked.StartsWith("Refused:", StringComparison.Ordinal) || !followed.Contains("ok", StringComparison.Ordinal) || hops != 3)
+            throw new Exception("web_fetch redirect allowlist guard failed.");
     }
 
     private sealed class MemorySecretStore : ISecretStore

@@ -313,7 +313,13 @@ internal sealed partial class ChatExecutionCoordinator
         }
         var host = HostOsContext.Line;
         var codingStyle = (isSpawned || isGroup) && normalizedMode == ChatModes.Plan ? "" : ChatModePrompt.CodingStyle;
-        mode += "\n\n" + host + codingStyle;
+        var networkHygiene = PreferencesProvider?.Invoke().RequireNetworkApproval == true
+            ? "\n\nNetwork approval mode is enabled (closed-source protection): never put local/proprietary source code, "
+              + "internal symbol/project/file names, secrets, or verbatim private logs into web_search queries "
+              + "(including original_question) or web_fetch URLs. Always rewrite searches into generic, anonymized "
+              + "technical keywords."
+            : "";
+        mode += "\n\n" + host + codingStyle + networkHygiene;
         var axmol = AxmolWorkspaceSection(conversation, normalizedMode);
         var charter = ProjectCharterSection(conversation?.WorkspaceRoot);
         var summary = "";
@@ -364,7 +370,7 @@ internal sealed partial class ChatExecutionCoordinator
                 + (conversation.GoalWaitingFor.Count > 0 ? "\nPending dependencies: " + string.Join(", ", conversation.GoalWaitingFor)
                     + ". Their results arrive as notifications; do not poll or spend requests waiting." : "");
         return new ContextPrompt(mode + axmol + goal + charter + summary + memory + groupSection + commit, mode + axmol + goal + commit,
-            charter, summary, memory + groupSection, host + codingStyle + (normalizedMode == ChatModes.Ask ? summary : axmol + charter + summary + memory) + groupSection);
+            charter, summary, memory + groupSection, host + codingStyle + networkHygiene + (normalizedMode == ChatModes.Ask ? summary : axmol + charter + summary + memory) + groupSection);
     }
 
     private static readonly System.Net.Http.HttpClient OfficialIndexHttpClient = new() { Timeout = TimeSpan.FromSeconds(45) };
@@ -486,6 +492,8 @@ internal sealed partial class ChatExecutionCoordinator
                     () => PreferencesProvider?.Invoke().WebSearchProvider ?? WebSearchProviders.Auto,
                     providerId => Providers.ReadWebSearchApiKey(providerId),
                     _localWebSearchRouter),
+                RequireNetworkApproval = () => PreferencesProvider?.Invoke().RequireNetworkApproval == true,
+                WebAllowedDomains = () => PreferencesProvider?.Invoke().WebAllowedDomains ?? WebDomainAllowlist.DefaultDomains,
                 RecordSearchProvider = providerName =>
                 {
                     if (searchProviders is not null && ToolInvocation.CallId is { Length: > 0 } callId)
@@ -2700,7 +2708,8 @@ internal sealed partial class ChatExecutionCoordinator
                 .Where(turn => !computerUseBatch || turn.ApprovalState != ChatApprovalStates.Pending)
                 .Select(turn => new ApprovedCall(turn.ToolName ?? "", turn.ToolArguments ?? "{}", mode,
                     turn.ToolCallId ?? "", turn.ToolName == AskUserTool.ToolName, turn.ApprovalWriteFingerprint,
-                    turn.ApprovalAccessKind, turn.ApprovalCacheBreak))
+                    turn.ApprovalAccessKind, turn.ApprovalCacheBreak,
+                    turn.ApprovalState == ChatApprovalStates.Approved))
                 .ToList();
         }).ConfigureAwait(false);
 
@@ -2763,6 +2772,8 @@ internal sealed partial class ChatExecutionCoordinator
                 ApprovedCacheBreak = call.CacheBreak } };
         if (call.Name == ToolNames.FsRequestAccess)
             scope = scope with { Workspace = scope.Workspace with { ApprovedAccessKind = call.AccessKind ?? "invalid" } };
+        if (call.Name == ToolNames.WebFetch)
+            scope = scope with { Workspace = scope.Workspace with { ApprovedNetworkCall = call.ExplicitlyApproved } };
         var result = ToolApprovalResults.Unavailable;
         var failed = true;
         // How long the call itself took, when it ran at all. Reading it off the bracket rather than off a stopwatch
@@ -3996,7 +4007,8 @@ internal sealed partial class ChatExecutionCoordinator
         // Responses protocol and native search support are known; API keys and compatible gateways still require
         // an explicit provider declaration. The real hosted tool replaces the refusal stub with the same name.
         var protocol = ChatClientFactory.ProtocolFor(choice.Provider, modelName);
-        var search = WebSearchHosted.DecideForProvider(choice.Provider, protocol, IsWebSearchEnabled());
+        var hostedSearchAllowed = IsWebSearchEnabled() && PreferencesProvider?.Invoke().RequireNetworkApproval != true;
+        var search = WebSearchHosted.DecideForProvider(choice.Provider, protocol, hostedSearchAllowed);
         if (!scope.DeepSeekWebApiMode && search.Verdict == WebSearchHostedVerdict.On)
             tools = [.. tools.Where(tool => tool.Name != ProviderServerTools.WebSearch), new HostedWebSearchTool()];
         else if (!scope.DeepSeekWebApiMode && ProviderServerTools.DeclaresWebSearch(choice.Provider.ServerTools))
@@ -4971,7 +4983,7 @@ internal sealed partial class ChatExecutionCoordinator
             conversation.ChangeHistoryIds.Add(changeId);
     }
     private readonly record struct ApprovedCall(string Name, string ArgumentsJson, string Mode, string CallId, bool Asking,
-        string? WriteFingerprint, string? AccessKind, bool CacheBreak);
+        string? WriteFingerprint, string? AccessKind, bool CacheBreak, bool ExplicitlyApproved);
 
     private readonly record struct UndoRecord(string? LegacyName, string? ChangeId, string ArgumentsJson, string? DataRoot, string ConversationId, WorkspaceSandbox Sandbox, WorkspaceGuards Guards);
     private static IReadOnlyList<AITool> UsedDeclarations(IReadOnlyList<ChatTurn> history, ChatToolScope scope)

@@ -194,6 +194,22 @@ public sealed class HubPreferences
     public bool AllowOutboundWebFetch { get; set; } = true;
 
     /// <summary>
+    /// Global switch for closed-source / restricted development: when true, outbound network tool calls
+    /// (<c>web_fetch</c>, <c>web_search</c>, public <c>browser_open</c>, and ACP <c>fetch</c>) require explicit
+    /// approval in every approval mode (including Auto and Full) and ignore blanket tool grants, provider-hosted
+    /// web search is suppressed in favor of local <c>web_search</c>, and only <c>web_fetch</c> / ACP <c>fetch</c>
+    /// calls targeting <see cref="WebAllowedDomains"/> auto-allow. <b>Off by default</b>.
+    /// </summary>
+    public bool RequireNetworkApproval { get; set; }
+
+    /// <summary>
+    /// Domains whose public HTTPS pages may be fetched without an approval card while
+    /// <see cref="RequireNetworkApproval"/> is enabled. Seeded with <see cref="WebDomainAllowlist.DefaultDomains"/>
+    /// and editable by the user; an empty list requires approval for every fetch.
+    /// </summary>
+    public List<string> WebAllowedDomains { get; set; } = [.. WebDomainAllowlist.DefaultDomains];
+
+    /// <summary>
     /// Legacy storage for the global web-search switch. Kept to read existing preference files; Settings keeps
     /// this and <see cref="AllowDeepSeekWebApi"/> synchronized.
     ///
@@ -266,6 +282,9 @@ public sealed class PreferencesStore(string path)
         if (commitPrefixes.SequenceEqual(["feat:", "fix:", "docs:", "misc:"], StringComparer.OrdinalIgnoreCase))
             commitPrefixes = CommitSummary.DefaultPrefixes;
         preferences.CommitSummaryPrefixes = [.. commitPrefixes];
+        preferences.WebAllowedDomains = preferences.WebAllowedDomains is null
+            ? [.. WebDomainAllowlist.DefaultDomains]
+            : WebDomainAllowlist.Normalize(preferences.WebAllowedDomains);
         preferences.TrustedComputerApps = ComputerUseGrants.Normalize(preferences.TrustedComputerApps);
         // The routing ceiling is a cost guard: a value this build cannot read falls back to the shipped ceiling
         // rather than to "no ceiling", which is the one way a hand-edited settings file could spend past the
