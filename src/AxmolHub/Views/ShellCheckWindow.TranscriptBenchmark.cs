@@ -9,11 +9,9 @@ namespace AxmolHub;
 internal sealed class ShellTranscriptBenchmarkChecks
 {
     private readonly Action<bool, string> Check;
-    private readonly ShellCheckFixture Fixture;
     internal ShellTranscriptBenchmarkChecks(CheckReport report, Action<bool, string> check, ShellCheckFixture fixture)
     {
         Check = check;
-        Fixture = fixture;
     }
 
     internal async Task RunTranscriptBenchmarkAsync(MainWindow shell, ChatPanel panel)

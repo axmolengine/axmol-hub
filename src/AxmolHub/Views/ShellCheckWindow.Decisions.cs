@@ -15,11 +15,9 @@ namespace AxmolHub;
 internal sealed partial class ShellDecisionsChecks
 {
     private readonly Action<bool, string> Check;
-    private readonly ShellCheckFixture Fixture;
     internal ShellDecisionsChecks(CheckReport report, Action<bool, string> check, ShellCheckFixture fixture)
     {
         Check = check;
-        Fixture = fixture;
     }
 
     internal async Task CheckActivityOrchestrationAsync(MainWindow shell, ChatPanel panel)

@@ -110,9 +110,6 @@ public static class BuildCommandGrades
     /// <see cref="Grade"/> or <see cref="CommandOf"/>.</summary>
     public static bool IsBuild(string? command) => Grade(command) != BuildGrade.Nothing;
 
-    /// <summary>Whether the line throws away build output. The one answer the tier is built from.</summary>
-    public static bool BreaksCache(string? command) => Grade(command) == BuildGrade.CacheBreak;
-
     private static BuildGrade Grade(string? command, int depth)
     {
         var worst = BuildGrade.Nothing;

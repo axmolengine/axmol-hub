@@ -91,9 +91,6 @@ public static class SpawnRules
     /// <summary>Default maximum helpers per answer. Configurable via <see cref="HubPreferences.MaxSpawnedSessionsPerRun"/>.</summary>
     public const int MaxSpawnsPerRun = DefaultMaxSpawnsPerRun;
 
-    /// <summary>Upper bound on live/queued helpers across Hub, aligned with <see cref="MaxSpawnLimit"/>.</summary>
-    public const int MaxActiveSpawnedSessions = MaxSpawnLimit;
-
     public static int ClampLimit(int value) => Math.Clamp(value, MinSpawnLimit, MaxSpawnLimit);
 
     public static SpawnDecision Decide(SpawnFacts facts)

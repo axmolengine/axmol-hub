@@ -49,7 +49,6 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
     private TaskCompletionSource<NavigationOutcome>? _navigationWaiter;
     internal event Action? Released;
     internal Task Ready => _initializing ? _initialized.Task : Task.CompletedTask;
-    internal double ZoomFactor => _zoom;
     private Uri? _requested;
     private volatile Uri? _committedUri;
     private string? _lastErrorKey;
@@ -235,7 +234,6 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
 
     internal IDisposable? BeginReparenting() => _web?.BeginReparenting(false);
     internal NativeWebView? WebViewForCheck => _web;
-    internal TextBox AddressForCheck => _address;
     internal bool LoadingForCheck => _loading || _initializing;
     internal bool IsNativeVisible => _web?.IsEffectivelyVisible == true;
     internal bool DisposedForCheck => _disposed;

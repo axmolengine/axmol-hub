@@ -69,19 +69,6 @@ public static class ChatSpeedTiers
         _ => SpeedTier.Default,
     };
 
-    public static string ToWireValue(SpeedTier tier) => tier switch
-    {
-        SpeedTier.Flex => Flex,
-        SpeedTier.Fast => Fast,
-        SpeedTier.Ultrafast => Ultrafast,
-        _ => Default,
-    };
-
-    /// <summary>Whether selecting this tier incurs noticeably higher cost or quota burn.</summary>
-    public static bool IsHighCost(string? tier) => Normalize(tier) is Fast or Ultrafast;
-
-    public static bool IsUltrafast(string? tier) => Normalize(tier) == Ultrafast;
-
     /// <summary>Computes the session override for a spawned child session. Child sessions never inherit
     /// <see cref="Ultrafast"/> (whether from the parent override or the global default) to avoid multiplying
     /// high-cost inference across concurrent subtasks.</summary>

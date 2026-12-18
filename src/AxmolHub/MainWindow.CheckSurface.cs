@@ -26,10 +26,6 @@ public partial class MainWindow
     internal Rect SettingsCardBoundsForCheck => InClient(SettingsCard);
     internal Rect SettingsScrimBoundsForCheck => InClient(SettingsScrim);
     internal Rect StatusStripBoundsForCheck => InClient(StatusStrip);
-    /// <summary>The card as a visual, so a render check can photograph **it** rather than the window: a frame
-    /// of the window reads as non-blank off the shell behind the scrim, which would let a card that painted
-    /// nothing pass.</summary>
-    internal Control SettingsCardForCheck => SettingsCard;
 
     /// <summary>Where the layer sits in the stacking order. Nothing sets ZIndex, so document order is the
     /// whole contract, and a layer in the wrong slot still covers the shell just as well — which is exactly
@@ -108,8 +104,6 @@ public partial class MainWindow
     /// from "the gate moved somewhere invisible".</summary>
     internal bool PageEnabledForCheck => PageHost.IsEnabled;
     internal bool SettingsHostEnabledForCheck => SettingsHost.IsEnabled;
-    /// <summary>What the strip's own line says — where a refused press leaves its reason.</summary>
-    internal string StatusTextForCheck => Status.Text ?? "";
     internal string ToastTextForCheck => string.Join(" / ", ToastStack.Children.OfType<Border>()
         .SelectMany(border => border.GetLogicalDescendants().OfType<TextBlock>())
         .Where(block => block.Classes.Contains("toast-text"))
@@ -159,10 +153,7 @@ public partial class MainWindow
         return true;
     }
 
-    /// <summary>The slot and the popover as visuals, for a frame capture. The popover needs this rather
-    /// than a region of the window's frame because a Popup presents in its own PopupRoot — it is a
-    /// top-level visual, and not part of the window's pixels.</summary>
-    internal Visual TaskSlotForCheck => TaskSlot;
+    /// <summary>The popover as a visual, for a frame capture (a Popup presents in its own PopupRoot).</summary>
     internal Visual? TaskPopoverForCheck => TaskPopup.Child;
 
     internal void OpenTaskPopupForCheck() => ToggleTaskPopup();
@@ -213,13 +204,6 @@ public partial class MainWindow
 
     /// <summary>Presses the update button the way the user does, so a check walks the same routing.</summary>
     internal void ClickUpdateActionForCheck() => UpdateActionButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
-    /// <summary>The update plate's corner radius, and the gear's beside it. Two readings rather than one
-    /// constant so the assertion can be the relation the design actually wants — the icon is rounded like
-    /// the control it stands next to, not like a value written down here.</summary>
-    internal double UpdateActionRadiusForCheck => UpdateActionButton.CornerRadius.TopLeft;
-    internal double SettingsRadiusForCheck => SettingsButton.CornerRadius.TopLeft;
-
-    internal MenuFlyout? LogActionsMenuForCheck => LogActionsFlyout;
 
     /// <summary>
     /// What a row draws, for the self-check: the name it shows, the hint line under it — always empty, and the
@@ -288,11 +272,6 @@ public partial class MainWindow
     internal bool WindowResizeGripsVisibleForCheck => WindowResizeGrips.IsVisible;
     internal double TitleBarHeightForCheck => TitleBar.Bounds.Height;
     internal double TitleBarHintForCheck => ExtendClientAreaTitleBarHeightHint;
-    /// <summary>The platform's own caption-strip height. On Windows the three plates are centred in it, so a bar
-    /// that disagrees makes the glyphs sit off the bar's centre line.</summary>
-    internal double WindowDecorationTopForCheck => WindowDecorationMargin.Top;
-    internal Thickness WindowDecorationMarginForCheck => WindowDecorationMargin;
-    internal Thickness OffScreenMarginForCheck => OffScreenMargin;
     internal Rect WindowControlsBoundsForCheck => InClient(WindowControls);
     internal double MinimizeButtonHeightForCheck => MinimizeButton.Bounds.Height;
     internal string MaximizeTipForCheck => ToolTip.GetTip(MaximizeButton) as string ?? "";
@@ -318,14 +297,9 @@ public partial class MainWindow
     /// <see cref = "Window.BeginMoveDrag"/>. What it can prove is that the geometry the placement is computed from is
     /// the pre-maximize one and not the screen size the platform reports while maximized.</summary>
     internal Size NormalClientSizeForCheck => _normalGeometry?.ClientSize ?? default;
-    /// <summary>The position that size belongs to — a restore goes back to the pair, not to a size alone.</summary>
-    internal PixelPoint NormalPositionForCheck => _normalGeometry?.Position ?? default;
     /// <summary>Whether the shell currently holds the work area itself. Read because on WSLg this, not
     /// <c>WindowState</c>, is the state the caption plate toggles.</summary>
     internal bool FillsWorkAreaForCheck => _fillsWorkArea;
-    /// <summary>The work-area rect the shell fills, learned on the first toggle and cached for every later one:
-    /// origin from the screen, size from the window manager's own maximize.</summary>
-    internal PixelRect FillRectForCheck => _fillRect ?? default;
     /// <summary>
     /// How many times the maximize toggle has been asked for. Read because the request is the half of the
     /// protocol a check can hold on a host that will not honour it: this check window is never shown, so on X11
@@ -335,9 +309,6 @@ public partial class MainWindow
     /// </summary>
     internal int MaximizeToggleRequestsForCheck { get; private set; }
 
-    /// <summary>Runs the plate's own flip, so a check can drive the fill and the un-fill through the same door a
-    /// click goes through.</summary>
-    internal void ToggleMaximizedForCheck() => ToggleMaximized();
     /// <summary>The half of the restore-drag that does not need a pointer: take the window out of the maximized
     /// state and put it where the formula says. The check drives this with the press point a bar press would have
     /// carried, and stops before the <see cref = "Window.BeginMoveDrag"/> that would otherwise not return.</summary>
@@ -392,18 +363,6 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Whether the ▯ drawer ends where the window controls begin: its right edge must sit to the left of
-    /// the caption plates' left edge, and close enough that it reads as "just before minimize".</summary>
-    internal (double Gap, bool Before) InspectorToggleMeetsWindowControlsForCheck
-    {
-        get
-        {
-            var toggle = InClient(InspectorToggle);
-            var plates = InClient(WindowControls);
-            return (plates.X - toggle.Right, toggle.Right <= plates.X + 0.5);
-        }
-    }
-
     // ── Sidebar collapse, for the shell self-check ──
     internal bool SidebarExpandedForCheck => IsSidebarExpanded;
     internal double SidebarWidthForCheck => Sidebar.Width;
@@ -452,7 +411,6 @@ public partial class MainWindow
     internal string BrandTitleTextForCheck => BrandHeader.GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text ?? "").FirstOrDefault(text => text == "Axmol Hub") ?? "";
     internal string BrandVersionTextForCheck => BrandVersion.Text ?? "";
     internal bool PreviewBadgeVisibleForCheck => PreviewBadge.IsVisible;
-    internal string PreviewBadgeTextForCheck => PreviewBadge.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault()?.Text ?? "";
     internal bool PreviewBadgeUsesThemeTokensForCheck => ThemeProbe.IsToken(PreviewBadge.Background, "Hub.PreviewBadgeBackground") && ThemeProbe.IsToken(PreviewBadge.BorderBrush, "Hub.PreviewBadgeBorder") && PreviewBadge.GetVisualDescendants().OfType<TextBlock>().Any(text => ThemeProbe.IsToken(text.Foreground, "Hub.PreviewBadgeForeground"));
 
     internal void SetPreviewBadgeVisibleForCheck(bool visible) => PreviewBadge.IsVisible = visible;
@@ -510,19 +468,6 @@ public partial class MainWindow
     /// what the layout is for.</summary>
     internal bool InspectorExpandToggleVisibleForCheck => InspectorExpandToggle.IsVisible;
     internal Rect InspectorExpandToggleBoundsForCheck => InClient(InspectorExpandToggle);
-
-    /// <summary>The gap between the arrow and the drawer, and whether the arrow really is the left one of the pair.
-    /// Mirrors <see cref = "InspectorToggleMeetsWindowControlsForCheck"/>: the two plates are the same size and sit
-    /// one small margin apart, so the pair reads as one group of two rather than as two unrelated buttons.</summary>
-    internal (double Gap, bool Before) InspectorExpandMeetsDrawerForCheck
-    {
-        get
-        {
-            var expand = InClient(InspectorExpandToggle);
-            var drawer = InClient(InspectorToggle);
-            return (drawer.X - expand.Right, expand.Right <= drawer.X + 0.5);
-        }
-    }
 
     /// <summary>Whether the drawer is painted with the given glyph. The rect says where the button is; this says
     /// which of its two faces is on it, which is the half of "the drawer became the way back" that a tooltip
@@ -608,8 +553,6 @@ public partial class MainWindow
     internal bool PictureViewerOpenForCheck => PictureViewerHost.IsVisible;
     internal string PictureViewerCaptionForCheck => PictureViewerCaption.Text ?? "";
     internal int PictureViewerButtonCountForCheck => PictureViewerBar.Children.OfType<Button>().Count();
-    internal int PictureViewerIndexForCheck => _viewerIndex;
-    internal int PictureViewerCountForCheck => _viewerSet.Count;
     internal DataTransfer? PictureViewerCopyPayloadForCheck => BuildViewerCopyPayload();
     /// <summary>The on-screen picture's own size, or -1 when the frame shows nothing: a viewer that "opened" on
     /// a blank image would pass a visibility check and still be useless.</summary>

@@ -33,8 +33,6 @@ public partial class SettingsPage : UserControl
     /// <b>model</b> draft is open means the two drafts share a flag again and one press opened both.</summary>
     internal int ProviderDraftCountForCheck => this.GetLogicalDescendants().OfType<Control>().Count(control => SectionTags.ProviderDraft.Equals(control.Tag));
 
-    /// <summary>Closes whatever draft is open through the same path cancel and save use.</summary>
-    internal void CloseDraftForCheck() => CloseDraft();
     /// <summary>The permission modes declared in XAML, in order. Same contract as <see cref = "DeclaredThemes"/>.</summary>
     internal string[] DeclaredToolApprovalModesForCheck => ToolApprovalPicker.Items.OfType<ComboBoxItem>().Select(item => item.Tag as string ?? "").ToArray();
     /// <summary>The selected mode, with an unrecognized value falling back to ask — the same rule the gate uses,
@@ -88,12 +86,6 @@ public partial class SettingsPage : UserControl
         return changed;
     }
 
-    /// <summary>Reads the switch the way the assistant does, for a self-check that has to prove the preference is
-    /// the thing the tool consults rather than a checkbox that remembers nothing.</summary>
-    internal bool AllowSpawnedSessionsForCheck => _preferences.AllowSpawnedSessions;
-    /// <summary>The same argument as the spawn hook: a self-check that turns fetching off has to read the
-    /// preference the tool consults, not the checkbox that forgot it.</summary>
-    internal bool AllowOutboundWebFetchForCheck => _preferences.AllowOutboundWebFetch;
     internal bool AllowWebSearchForCheck => _preferences.AllowHostedWebSearch || _preferences.AllowDeepSeekWebApi;
     /// <summary>Read off the preference the transcript consults, not off the checkbox that may have forgotten
     /// it — the same seam the two switches above hand to the self-checks.</summary>
@@ -130,12 +122,8 @@ public partial class SettingsPage : UserControl
     /// <summary>Presses the card's button the way the user does, so a check walks the same routing — including
     /// the branch that hands the press to the restart's own armed gate.</summary>
     internal void ClickUpdateCardButtonForCheck() => CheckForUpdatesButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    /// <summary>Runs the real "Add provider" button handler, so the self-check drives the same path a click
-    /// does (the picker dialog is modal and cannot be clicked from the harness).</summary>
-    internal Task ClickAddProviderForCheckAsync() => AddProviderAsync();
 
-    /// <summary>Opens the add-custom-endpoint draft directly, skipping the picker for the same reason the method
-    /// above runs the button handler: what has to be inspected is the draft, and a modal cannot be clicked.</summary>
+    /// <summary>Opens the add-custom-endpoint draft directly, skipping the picker so the harness can inspect the draft without clicking a modal.</summary>
     internal void OpenAddProviderDraftForCheck()
     {
         OpenAddDraft();
@@ -232,16 +220,6 @@ public partial class SettingsPage : UserControl
         toggle.IsChecked = expanded;
         UpdateLayout();
         Dispatcher.UIThread.RunJobs();
-        return true;
-    }
-
-    internal bool SetModelEnabledForCheck(string providerId, string modelName, bool enabled)
-    {
-        var modelRow = GroupCards.Where(group => group.Tag as string == providerId).SelectMany(group => group.GetVisualDescendants().OfType<Border>()).FirstOrDefault(row => row.Tag as string == SectionTags.ModelRow && row.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == modelName));
-        var rowToggle = modelRow?.GetVisualDescendants().OfType<ToggleSwitch>().FirstOrDefault();
-        if (rowToggle is null)
-            return false;
-        rowToggle.IsChecked = enabled;
         return true;
     }
 

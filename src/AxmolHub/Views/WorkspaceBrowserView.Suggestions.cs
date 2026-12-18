@@ -43,9 +43,6 @@ internal sealed partial class WorkspaceBrowserView
     private int _selectedSuggestionIndex = -1;
     private int _suggestionsVersion;
 
-    internal bool SuggestionsOpenForCheck => _suggestionsPopup.IsOpen;
-    internal int SuggestionCountForCheck => _suggestions.Count;
-
     private void InitializeAddressSuggestions()
     {
         _address.Classes.Add("browser-address");

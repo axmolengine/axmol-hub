@@ -18,7 +18,7 @@ internal static class AndroidVerificationChecks
             foreach (var hash in artifact.Elements().Where(node => node.Name.LocalName == "sha256"))
                 hash.SetAttributeValue("value", new string ('0', 64));
             document.Save(file);
-            var command = new AndroidPackageService(packageRunner, Path.Combine(root, "tools")).GradleCommand(entry, environmentEntry, "--offline", "--dependency-verification=strict", "help");
+            var command = new AndroidPackageService(Path.Combine(root, "tools")).GradleCommand(entry, environmentEntry, "--offline", "--dependency-verification=strict", "help");
             var rejected = await packageRunner.RunAsync(command.Executable, command.Arguments, command.WorkingDirectory, environmentEntry, timeout: TimeSpan.FromMinutes(2));
             if (rejected.ExitCode == 0 || !(rejected.Output + rejected.Error).Contains("Dependency verification failed"))
                 throw new InvalidOperationException("Gradle did not reject the altered dependency checksum.");

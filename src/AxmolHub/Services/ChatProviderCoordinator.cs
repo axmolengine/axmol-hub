@@ -515,20 +515,6 @@ internal sealed partial class ChatProviderCoordinator
         SaveProviders();
     }
 
-    internal bool SetActiveModel(string providerId, string name)
-    {
-        var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
-        if (provider is null) return false;
-
-        var target = provider.Models.FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (target is null || !target.Enabled) return false;
-
-        foreach (var model in provider.Models) model.InUse = ReferenceEquals(model, target);
-        SaveProviders();
-        return true;
-    }
-
     internal bool SetModelEnabled(string providerId, string name, bool enabled)
     {
         var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);

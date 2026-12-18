@@ -15,12 +15,10 @@ internal sealed class ShellApprovalsChecks
 {
     private readonly Action<bool, string> Check;
     private readonly CheckReport Report;
-    private readonly ShellCheckFixture Fixture;
     internal ShellApprovalsChecks(CheckReport report, Action<bool, string> check, ShellCheckFixture fixture)
     {
         Check = check;
         Report = report;
-        Fixture = fixture;
     }
 
     internal async Task CheckToolApprovalAsync(MainWindow shell, ChatPanel panel, ChatSidebar sidebar)

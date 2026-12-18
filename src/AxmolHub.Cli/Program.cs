@@ -149,7 +149,6 @@ async Task<int> RunAsync(string[] arguments, string verb, bool asJson, Cancellat
     var log = new HubLog(Path.Combine(store.Root, "logs"));
     void Write(string message) { Console.Error.WriteLine(message); log.Write(message); }
     var runner = new ProcessRunner(Write);
-    var tools = Path.Combine(store.Root, "tools");
     var platform = new PlatformBuildService(runner);
     var commandLine = new EngineCommandLine(runner);
 

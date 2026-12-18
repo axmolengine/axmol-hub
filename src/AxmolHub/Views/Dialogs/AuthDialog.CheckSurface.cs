@@ -13,13 +13,11 @@ public sealed partial class AuthDialog : Window
     internal int StepControlCountForCheck => LogicalControls.Count();
     internal string[] VisibleTextForCheck => LogicalControls.Select(control => Read(control)).Where(text => !string.IsNullOrWhiteSpace(text)).Cast<string>().ToArray();
     internal int BlankTextCountForCheck => LogicalControls.OfType<TextBlock>().Count(block => string.IsNullOrWhiteSpace(block.Text) && block.IsVisible);
-    internal string[] BlankTextClassesForCheck => LogicalControls.OfType<TextBlock>().Where(block => string.IsNullOrWhiteSpace(block.Text) && block.IsVisible).Select(block => string.Join("+", block.Classes)).ToArray();
     internal string[] MethodOptionsForCheck => LogicalControls.OfType<Button>().Select(button => button.Tag as string).Where(tag => tag is not null).Cast<string>().ToArray();
     internal bool HasPasswordBoxForCheck => LogicalControls.OfType<TextBox>().Any(box => box.Classes.Contains("password"));
     internal bool HasLoginButtonForCheck => _login is not null;
     internal bool HasConnectButtonForCheck => _connect is not null;
     internal string? ActionTextForCheck => _connect?.Content as string;
-    internal bool HasStatusForCheck => _status is not null;
 
     private IEnumerable<Control> LogicalControls => this.GetLogicalDescendants().OfType<Control>();
 

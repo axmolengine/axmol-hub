@@ -215,8 +215,6 @@ public sealed record AcpToolIdentity(string ToolName, string Kind, string Title,
     };
 }
 
-public sealed record AcpPromptResult(string StopReason);
-
 /// <summary>Raised when an ACP peer returns a JSON-RPC error object.</summary>
 public sealed class AcpRpcException(int code, string message, string? data = null)
     : InvalidOperationException(message)

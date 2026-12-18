@@ -1686,12 +1686,7 @@ public sealed partial class HubWorkspace : IDisposable
         }
     }
 
-    /// <summary>Whether the wasm preview server is up — the answer the 运行 button needs in order to say
-    /// 停止 instead, and the reason this is a property rather than a local in <see cref="RunAsync"/>.</summary>
-    public bool WebPreviewRunning => _webPreview is not null;
     public bool IsProjectPreviewRunning(ProjectEntry project) => PathEquals(_webPreviewProjectPath, project.Path);
-
-    public string WebPreviewUrl => _webPreview?.Url ?? "";
 
     private async Task WatchWebPreviewExitAsync(PlatformBuildService.WebPreview preview)
     {

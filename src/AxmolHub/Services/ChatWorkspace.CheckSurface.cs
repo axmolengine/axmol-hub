@@ -30,10 +30,6 @@ public sealed partial class ChatWorkspace : IDisposable
     /// request about to be built. The name is what survives a restart, and a name that no longer matches a file is
     /// the failure that would otherwise reach the model as a picture it was told about and never shown.</summary>
     internal int PreparedImagePartsForCheck(string conversationId) => _execution.PreparedImagePartsForCheck(conversationId);
-    /// <summary>The skeleton the summarizing request is given, read back by the self-check rather than trusted
-    /// because it is a constant in a file. The previous-summary tail is included because a second compaction has
-    /// to fold the first one in rather than replace it.</summary>
-    internal string CompressionPromptForCheck() => _execution.CompressionPromptForCheck();
     internal string PreparedSystemPromptForCheck(string conversationId) => PreparedRequestForCheck(conversationId)?.SystemPrompt ?? "";
     /// <summary>What the pump measures between segments. Exposed so a check can tell "compaction did not run"
     /// from "the transcript was never over the threshold" — the two look identical from outside.</summary>
@@ -75,18 +71,4 @@ public sealed partial class ChatWorkspace : IDisposable
     /// served from the snapshot" apart from "the tab ran git again", which is the difference between a cache and
     /// a poll — and nothing on the screen says so by itself.</summary>
     internal int RepositoryReadsForCheck { get => _sessions.RepositoryReadsForCheck; }
-
-    /// <summary>
-    /// Installs a repository answer without running git, through the same tail a landed read uses. The states a
-    /// pane can end on are more than a check machine can grow out of a real directory, and the answer has to be
-    /// installable to be asserted on. A seed is deliberately <em>not</em> counted in
-    /// <see cref = "RepositoryReadsForCheck"/>: a cell that measures that counter has to stay meaning "how many gits
-    /// did the app start", not "how many fixtures were fed to it".
-    /// </summary>
-    internal void SeedRepositoryForCheck(string workspaceRoot, GitRepositoryState state) => _sessions.SeedRepositoryForCheck(workspaceRoot, state);
-    /// <summary>Takes the answer back out, so the next cell starts from the same nothing a fresh session starts
-    /// from. Leaving one seeded would make a later "the tab asked for a read" assertion pass by accident. The
-    /// event goes out with it, because the surfaces that rendered the answer are listening for that event and
-    /// nothing else: without it a cleared slot would keep showing the number it no longer has.</summary>
-    internal void ClearRepositoryForCheck() => _sessions.ClearRepositoryForCheck();
 }

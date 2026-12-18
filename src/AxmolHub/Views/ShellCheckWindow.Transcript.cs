@@ -13,11 +13,9 @@ namespace AxmolHub;
 internal sealed class ShellTranscriptChecks
 {
     private readonly Action<bool, string> Check;
-    private readonly ShellCheckFixture Fixture;
     internal ShellTranscriptChecks(CheckReport report, Action<bool, string> check, ShellCheckFixture fixture)
     {
         Check = check;
-        Fixture = fixture;
     }
 
     internal async Task CheckEmptyStateAsync(MainWindow shell, ChatPanel panel)

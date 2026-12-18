@@ -532,10 +532,6 @@ public partial class SettingsPage : UserControl
         }
     }
 
-    /// <summary>The download-source tags declared in XAML, in order. Same contract as <see cref="DeclaredThemes"/>.</summary>
-    internal string[] DeclaredDownloadSources
-        => DownloadSourcePicker.Items.OfType<ComboBoxItem>().Select(item => item.Tag as string ?? "").ToArray();
-
     /// <summary>The selected download source; unknown tags fall back to the official host (same rule as <see cref="DownloadSources.Normalize"/>).</summary>
     internal string SelectedDownloadSource
         => DownloadSourcePicker.SelectedItem is ComboBoxItem { Tag: string tag } && DownloadSources.IsKnown(tag)
@@ -2459,10 +2455,6 @@ public partial class SettingsPage : UserControl
         => AxmolHub.Agent.ChatClientFactory.PathOf(
             AxmolHub.Agent.ChatClientFactory.ProtocolFor(provider, provider.Model));
 
-    /// <summary>The brush key for a provider's status dot: green when callable, tertiary otherwise.</summary>
-    private static string ProviderStatusBrushKey(ModelProvider provider)
-        => provider.IsCallReady ? "Hub.Success" : "Hub.TextTertiary";
-
     /// <summary>
     /// Custom providers share the add form. Editable presets expose only their supported override.
     /// </summary>
@@ -3540,18 +3532,6 @@ public partial class SettingsPage : UserControl
         return new Viewbox { Width = 14, Height = 14, Child = path };
     }
 
-    private static Border BuildProviderHeaderDivider()
-    {
-        var divider = new Border
-        {
-            Height = 1,
-            Tag = SectionTags.ProviderHeaderDivider,
-        };
-        divider.Bind(Border.BackgroundProperty,
-            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Hub.BorderSubtle"));
-        return divider;
-    }
-
     /// <summary>
     /// The linked state mark: a tick in the success green. Same construction rules as the remove icon — a
     /// <c>Path</c> whose stroke is bound, because an unset <c>Shape.Stroke</c> draws nothing and the failure is
@@ -4343,14 +4323,6 @@ public partial class SettingsPage : UserControl
         return panel.Children.Count > 0 ? panel : null;
     }
 
-    /// <summary>Number of built-in presets the "add provider" dialog would offer for this workspace — the
-    /// catalog minus whatever is already configured.</summary>
-    internal int AvailablePresetCount => _chat.AvailablePresets().Count;
-
-    /// <summary>Whether the provider status line is on screen. It is hidden while empty, so a failed operation
-    /// that wrote nothing would otherwise leave the page looking untouched.</summary>
-    internal bool StatusLineVisible => ProviderStatusLine.IsVisible;
-
     private bool _deviceWindowStaysOffScreen;
 
     /// <summary>
@@ -4414,9 +4386,6 @@ public partial class SettingsPage : UserControl
 
         /// <summary>The in-group edit draft form (opened by the header's pencil icon).</summary>
         internal const string EditProvider = "provider-edit";
-
-        /// <summary>The header enable/disable toggle for the whole provider.</summary>
-        internal const string ProviderEnabled = "provider-enabled";
 
         /// <summary>The collapsed header's status dot (colour compresses the three link states).</summary>
         internal const string StatusDot = "provider-status-dot";

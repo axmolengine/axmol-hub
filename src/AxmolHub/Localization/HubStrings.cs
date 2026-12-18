@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Data.Converters;
 using AxmolHub.Core;
 
 namespace AxmolHub;
@@ -112,19 +111,4 @@ public static class HubStrings
 
         return dictionary;
     }
-}
-
-/// <summary>
-/// Counterpart of WPF's <c>LocalizedValueConverter</c>: translates the English identifiers in the
-/// data (<c>device</c> / <c>Missing</c> / <c>Succeeded</c> …) into UI text.
-/// It exists because these values come from Core's domain model, and Core can't store localized copy
-/// just for display purposes.
-/// </summary>
-public sealed class LocalizedValueConverter : IValueConverter
-{
-    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => HubStrings.Get(value?.ToString() ?? "");
-
-    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotSupportedException();
 }

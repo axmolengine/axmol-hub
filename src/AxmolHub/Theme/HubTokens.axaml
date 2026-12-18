@@ -61,7 +61,6 @@
       <SolidColorBrush x:Key="Hub.TextBody" Color="#CFD4DE" />
       <SolidColorBrush x:Key="Hub.TextSecondary" Color="#9BA3B4" />
       <SolidColorBrush x:Key="Hub.TextTertiary" Color="#757E91" />
-      <SolidColorBrush x:Key="Hub.TextDisabled" Color="#5E6678" />
       <SolidColorBrush x:Key="Hub.TextOnAccent" Color="#FFFFFF" />
 
       <SolidColorBrush x:Key="Hub.Accent" Color="#2A64B8" />
@@ -73,17 +72,12 @@
 
       <!-- Text selection on the reading surfaces (chat Markdown and the inspector's plan tab). A translucent
            accent rather than an opaque plate, so the ink under it keeps its own colour and a bold or code run
-           stays legible the way it does in the reference shells. Two tokens because the inline code chip paints
-           an opaque surface of its own — a translucent brush set on the chip would composite against the
-           selection band already beneath it and come out darker than the band around it, so Hub.SelectionChip
-           is that same mix over Hub.SurfaceRaised, worked out here once instead of at paint time. The band
-           itself is drawn by the library inside CTextBlock.Render, which fills it with SelectionBrush and falls
-           back to Brushes.Cyan when no brush is set — that cyan is what the setter in HubMarkdownStyles
-           replaces. -->
+           stays legible the way it does in the reference shells. The band itself is drawn by the library inside
+           CTextBlock.Render, which fills it with SelectionBrush and falls back to Brushes.Cyan when no brush is
+           set — that cyan is what the setter in HubMarkdownStyles replaces. -->
       <SolidColorBrush x:Key="Hub.Selection" Color="#663675D1" />
       <SolidColorBrush x:Key="Hub.CodeSelection" Color="#2A3B52" />
       <SolidColorBrush x:Key="Hub.CodeCurrentLine" Color="#0AFFFFFF" />
-      <SolidColorBrush x:Key="Hub.SelectionChip" Color="#335382" />
 
       <SolidColorBrush x:Key="Hub.Success" Color="#5AD2A2" />
       <SolidColorBrush x:Key="Hub.StatusWorking" Color="#FFD166" />
@@ -121,7 +115,6 @@
       <SolidColorBrush x:Key="Hub.DiffDeleteSurface" Color="#36232B" />
 
       <SolidColorBrush x:Key="Hub.GridSurface" Color="#1D2026" />
-      <SolidColorBrush x:Key="Hub.GridAlternate" Color="#21252C" />
       <SolidColorBrush x:Key="Hub.GridHeader" Color="#232730" />
       <SolidColorBrush x:Key="Hub.RowHover" Color="#282D37" />
       <SolidColorBrush x:Key="Hub.RowSelected" Color="#303B4E" />
@@ -244,7 +237,6 @@
       <SolidColorBrush x:Key="Hub.TextBody" Color="#2B303B" />
       <SolidColorBrush x:Key="Hub.TextSecondary" Color="#5F6778" />
       <SolidColorBrush x:Key="Hub.TextTertiary" Color="#81899B" />
-      <SolidColorBrush x:Key="Hub.TextDisabled" Color="#A0A7B6" />
       <SolidColorBrush x:Key="Hub.TextOnAccent" Color="#FFFFFF" />
 
       <SolidColorBrush x:Key="Hub.Accent" Color="#265CB0" />
@@ -258,7 +250,6 @@
       <SolidColorBrush x:Key="Hub.Selection" Color="#55265CB0" />
       <SolidColorBrush x:Key="Hub.CodeSelection" Color="#D8E6FB" />
       <SolidColorBrush x:Key="Hub.CodeCurrentLine" Color="#09182436" />
-      <SolidColorBrush x:Key="Hub.SelectionChip" Color="#A3C1F5" />
 
       <SolidColorBrush x:Key="Hub.Success" Color="#1C9B72" />
       <SolidColorBrush x:Key="Hub.StatusWorking" Color="#A66C00" />
@@ -286,7 +277,6 @@
       <SolidColorBrush x:Key="Hub.DiffDeleteSurface" Color="#F6E6EA" />
 
       <SolidColorBrush x:Key="Hub.GridSurface" Color="#FFFFFF" />
-      <SolidColorBrush x:Key="Hub.GridAlternate" Color="#F9FAFC" />
       <SolidColorBrush x:Key="Hub.GridHeader" Color="#F0F2F6" />
       <SolidColorBrush x:Key="Hub.RowHover" Color="#EDF1F7" />
       <SolidColorBrush x:Key="Hub.RowSelected" Color="#D6E4FA" />

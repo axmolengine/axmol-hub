@@ -114,10 +114,6 @@
   <StreamGeometry x:Key="Hub.Icon.Unfold">M8 8.5L12 4.5L16 8.5 M8 15.5L12 19.5L16 15.5</StreamGeometry>
   <StreamGeometry x:Key="Hub.Icon.Fold">M8 4.5L12 8.5L16 4.5 M8 19.5L12 15.5L16 19.5</StreamGeometry>
 
-  <!-- A 300° ring with a 60° gap at the top, no arrowhead = in progress. Unlike Hub.Icon.Refresh,
-       it does not suggest the regenerate action. -->
-  <StreamGeometry x:Key="Hub.Icon.InProgress">M15.5 5.9A7 7 0 1 1 8.5 5.9</StreamGeometry>
-
   <!-- A terminal prompt for a command in flight. The > and underscore fit a square box so they stay centred
        in the same 10 DIP status slot used by finished commands and the hover chevron. -->
   <StreamGeometry x:Key="Hub.Icon.CommandPrompt">M5 5L12 12L5 19M13 19H19</StreamGeometry>

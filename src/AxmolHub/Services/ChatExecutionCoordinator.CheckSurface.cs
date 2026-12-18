@@ -31,7 +31,6 @@ internal sealed partial class ChatExecutionCoordinator
         return parts;
     }
 
-    internal string CompressionPromptForCheck() => CompressionSystemPrompt("上一条摘要");
     internal ContextUsage TranscriptUsageForCheck(string conversationId) => EstimateTranscript(conversationId);
     internal (int Used, int Room) CompactionReadingForCheck(string conversationId)
     {

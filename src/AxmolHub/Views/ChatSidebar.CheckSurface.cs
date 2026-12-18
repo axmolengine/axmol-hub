@@ -130,15 +130,6 @@ public partial class ChatSidebar : UserControl
     internal int SessionRowCountForCheck => _sidebarRows.OfType<SessionItemRow>().Count();
 
     internal void RefreshConversationListForCheck() => RefreshConversationList();
-    internal bool SpawnedChildNestedForCheck(string parentId, string childId)
-    {
-        var rows = RealizedRowControls().OfType<Border>().Where(row => row.Classes.Contains("session-row")).ToArray();
-        var parentIndex = Array.FindIndex(rows, row => row.Tag?.ToString() == parentId);
-        var childIndex = Array.FindIndex(rows, row => row.Tag?.ToString() == childId);
-        return parentIndex >= 0 && childIndex == parentIndex + 1 && rows[childIndex].Margin.Left > rows[parentIndex].Margin.Left;
-    }
-
-    internal bool HasSpawnedCompletionMarkForCheck(string id) => Rows(id).SelectMany(row => (row.Child as Grid)?.Children ?? []).OfType<Path>().Any(path => path.Name == "SpawnedSessionCompletedGlyph");
     internal bool HasRowForCheck(string id) => Rows(id).Any();
     internal bool GroupCollapsedForCheck(string key) => IsGroupCollapsed(key);
     /// <summary>
@@ -210,11 +201,6 @@ public partial class ChatSidebar : UserControl
     /// <summary>The ＋'s own words, or empty when there is no button to read them from: a group that should offer
     /// one and does not has to fail an assertion rather than throw one that takes the suite with it.</summary>
     internal string GroupNewTipForCheck(string key) => GroupNewButtons(key).Select(button => ToolTip.GetTip(button)?.ToString() ?? "").FirstOrDefault() ?? "";
-    /// <summary>How see-through the ＋ is when nothing is hovering the row, or -1 when there is no button. Read
-    /// because the style is what makes it quiet, and a style that did not resolve leaves a bright ＋ on every
-    /// group header — which the hover-reveal rule in the shell's charter forbids, and a still frame cannot show
-    /// either way (the button is invisible there, so pixels prove nothing about it).</summary>
-    internal double GroupNewOpacityForCheck(string key) => GroupNewButtons(key).Select(button => button.Opacity).FirstOrDefault(-1);
     /// <summary>Clicks a group's ＋ and hands back the conversation that ended up on screen, so an assertion can
     /// ask both "did something appear" and "does it belong here". Null is the answer for a bucket with no ＋.</summary>
     internal string? NewSessionFromGroupForCheck(string key)
@@ -230,9 +216,6 @@ public partial class ChatSidebar : UserControl
         ? grid.Children.OfType<Button>().Where(button => button.Classes.Contains("group-new"))
         : [];
 
-    private IEnumerable<ToggleButton> GroupToggles() => RealizedRowControls().OfType<Grid>()
-        .Where(grid => grid.Classes.Contains("group-row"))
-        .SelectMany(grid => grid.Children.OfType<ToggleButton>().Where(toggle => toggle.Classes.Contains("group-toggle")));
     private IEnumerable<Button> GroupMenuButtons(string key) => FindGroupHeader(key) is { } grid
         ? grid.Children.OfType<Button>().Where(button => button.Classes.Contains("group-menu"))
         : [];
@@ -295,15 +278,6 @@ public partial class ChatSidebar : UserControl
     }
 
     internal string[] SessionMenuTitlesForCheck(string id) => SessionMenuItems(id).Select(item => item.Header?.ToString() ?? "").ToArray();
-
-    internal bool OpenConversationForCheck(string id)
-    {
-        var item = Rows(id).Select(row => (row.Child as Grid)?.Children.OfType<Button>().FirstOrDefault()).FirstOrDefault(button => button is not null);
-        if (item is null)
-            return false;
-        item.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        return _chat.ActiveConversation?.Id == id;
-    }
 
     internal void RenameConversationForCheck(string id, string title) => _chat.RenameConversation(id, title);
     internal void TogglePinForCheck(string id)
@@ -423,7 +397,6 @@ public partial class ChatSidebar : UserControl
 
     internal (int Moved, WorkspacePathVerdict? Verdict) RepointWorkspaceForCheck(string? from, string to) => _chat.RepointWorkspace(from, to);
     internal int ArchiveWorkspaceForCheck(string? root, bool archived) => _chat.ArchiveWorkspace(root, archived);
-    internal void SetArchivedForCheck(string id, bool archived) => _chat.SetArchived(id, archived);
     /// <summary>True once the conversation list has more content than its viewport — i.e. it is actually
     /// scrolling inside its bounded slot rather than overflowing the sidebar.</summary>
     internal bool ListIsScrollableForCheck => ListIsScrollable;

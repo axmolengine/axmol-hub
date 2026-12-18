@@ -90,7 +90,6 @@ public partial class GlobalSearchView : UserControl
 
     internal GlobalSearchScope Scope => _scope;
     internal bool HasOpenDropDown => _scopeMenuOpen;
-    internal string QueryText => SearchBox.Text ?? "";
     internal IReadOnlyList<GlobalSearchItem> VisibleItems => _flatItems;
     internal GlobalSearchItem? SelectedItem =>
         _selectedIndex >= 0 && _selectedIndex < _flatItems.Count ? _flatItems[_selectedIndex] : null;

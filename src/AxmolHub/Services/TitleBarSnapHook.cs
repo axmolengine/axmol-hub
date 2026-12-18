@@ -56,8 +56,6 @@ internal static partial class TitleBarSnapHook
     private const uint RdwFrame = 0x0400;
     private const int SmCxSizeFrame = 32;
     private const int SmCxPaddedBorder = 92;
-    private const int SmCySizeFrame = 33;
-    private const int SmCyPaddedBorder = 93;
 
     // On Windows 10 (< 22000), Avalonia 12.2.1's WM_NCCALCSIZE leaves a 1 physical pixel top non-client strip
     // for WindowDecorations.BorderOnly (WS_BORDER without WS_CAPTION), which DWM paints solid white above the
@@ -73,13 +71,6 @@ internal static partial class TitleBarSnapHook
     internal static int ResizeFrameWidth =>
         OperatingSystem.IsWindows()
             ? GetSystemMetrics(SmCxSizeFrame) + GetSystemMetrics(SmCxPaddedBorder)
-            : 0;
-
-    /// <summary>The same for the bottom edge. Not used by the title bar, but measured together so the pair can
-    /// never drift apart.</summary>
-    internal static int ResizeFrameHeight =>
-        OperatingSystem.IsWindows()
-            ? GetSystemMetrics(SmCySizeFrame) + GetSystemMetrics(SmCyPaddedBorder)
             : 0;
 
     /// <summary>Every subclassed window's bridge, so the delegate the system holds stays alive for the window's

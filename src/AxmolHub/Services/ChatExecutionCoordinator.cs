@@ -290,7 +290,6 @@ internal sealed partial class ChatExecutionCoordinator
             previousSummary);
     }
 
-    private string EffectiveSystemPrompt(Conversation? conversation) => BuildContextPrompt(conversation).SystemPrompt;
     private ContextPrompt BuildContextPrompt(Conversation? conversation, ChatMember? activeMember = null)
     {
         var isSpawned = conversation?.SpawnedBy is not null;
@@ -776,19 +775,6 @@ internal sealed partial class ChatExecutionCoordinator
     /// </summary>
     internal TurnReview TurnReviewFor(Conversation? conversation)
         => TurnReview.Of(conversation, conversation?.Messages.Count - 1 ?? -1, _dataRoot);
-
-    /// <summary>
-    /// The repository root for a conversation, without paying for a status read to learn it: the cached state if a
-    /// read has landed, otherwise one <c>rev-parse</c>. The Changes pane asks for this when it was never handed a
-    /// readable state — which is the case that used to leave the Committed and Branch scopes permanently empty,
-    /// because a history read was gated on a number that only a landing status read would have set.
-    /// </summary>
-    internal async Task<string?> ResolveRepositoryRootAsync(string conversationId,
-        CancellationToken cancellation = default)
-    {
-        var session = Sessions.Registry.Peek(conversationId) ?? Sessions.Registry.Load(conversationId);
-        return await ResolveWorkspaceRepositoryRootAsync(session?.WorkspaceRoot, cancellation).ConfigureAwait(false);
-    }
 
     internal async Task<string?> ResolveWorkspaceRepositoryRootAsync(string? workspace,
         CancellationToken cancellation = default)
@@ -1341,24 +1327,6 @@ internal sealed partial class ChatExecutionCoordinator
             ResetGoal(opened);
             opened.Goal = null;
             opened.GoalState = null;
-        });
-        if (changed) Changed?.Invoke();
-        return changed;
-    }
-
-    internal bool CompleteGoal(string conversationId)
-    {
-        RevokeComputerControl(conversationId);
-        CancelGoalWake(conversationId);
-        RunFor(conversationId)?.RequestStop();
-        var changed = Sessions.Registry.TryUpdate(conversationId, opened =>
-        {
-            if (opened.Goal is not null)
-            {
-                opened.GoalState = ChatGoalStates.Complete;
-                opened.GoalWakeAt = null;
-                opened.GoalCompletionVerified = true; // A person's explicit completion is authoritative.
-            }
         });
         if (changed) Changed?.Invoke();
         return changed;
@@ -2040,16 +2008,6 @@ internal sealed partial class ChatExecutionCoordinator
         AuditWrite?.Invoke($"Speed tier default: {normalized}");
         NotifyAppSettingsChanged();
         return true;
-    }
-
-    internal string SpeedTierFor(string conversationId)
-    {
-        var conversation = Sessions.Registry.Peek(conversationId) ?? Sessions.Registry.Load(conversationId);
-        var requested = ChatSpeedTiers.Normalize(conversation?.SpeedTier ?? PreferencesProvider?.Invoke()?.DefaultSpeedTier);
-        var choice = Providers.ModelFor(conversationId);
-        return choice is not null
-            ? SpeedTierPolicy.ResolveForModel(choice.Provider, choice.ModelName, requested)
-            : requested;
     }
 
     internal bool SetSpeedTier(string conversationId, string? tier)

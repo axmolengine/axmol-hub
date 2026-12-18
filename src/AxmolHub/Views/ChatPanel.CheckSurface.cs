@@ -373,15 +373,6 @@ public partial class ChatPanel : UserControl
     /// speed but shape: the expensive viewers have to be proportional to what a person can see, not to how long
     /// the session has been going.</summary>
     internal int MarkdownDocumentCountForCheck => MarkdownDocumentCount;
-    /// <summary>Rows drawn as plain text although their turn holds Markdown — the ones no promotion pass has
-    /// reached yet.</summary>
-    internal int PlainTurnRowCountForCheck => RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<Border>().Count(border => border.Classes.Contains(PlainTurnClass));
-    /// <summary>The first control in the flow, as an object. Identity rather than content, because what a check
-    /// wants to say about coming back to a session is that the rows it left came back — not that new ones were
-    /// drawn to look the same.</summary>
-    internal object? FirstTranscriptRowForCheck => RealizedTranscriptRows.FirstOrDefault();
-    /// <summary>Only realized rows contribute to the rendered-control metrics.</summary>
-    internal int PaintedTurnCountForCheck => RealizedItemCountForCheck;
     internal bool HasLoadEarlierRowForCheck => RealizedTranscriptRows.Any(row => row.Classes.Contains("load-earlier-row"));
     internal Conversation? ActiveConversationForCheck => _chat?.ActiveConversation;
     internal bool ShowThinkingForCheck => _chat?.ShowThinking ?? false;
@@ -397,9 +388,6 @@ public partial class ChatPanel : UserControl
     /// drop a real row one day.</para></summary>
     internal long[] ProjectionKeysForCheck => _chat.ActiveConversation is { } conversation && _projection is not null ? Enumerable.Range(0, conversation.Messages.Count).Select(_projection.KeyAt).ToArray() : [];
 
-    /// <summary>The line itself, found by its class. It is deliberately not a message row, so nothing that counts
-    /// rows sees it — which is also why it has to be looked up by name rather than by position.</summary>
-    private Control? LoadEarlierRowForCheck() => RealizedTranscriptRows.FirstOrDefault(child => child.Classes.Contains("load-earlier-row"));
     /// <summary>The left indent a rendered list actually gets, or -1 when no document on screen held one.
     /// GithubLike stamps 40 onto every list grid and a nested list pays it again, so this is the only reading
     /// that tells the winning layer's answer from a style setter that silently did nothing.</summary>
@@ -576,13 +564,9 @@ public partial class ChatPanel : UserControl
     // Both kinds of decision are asked by the host, and the host is the one place a check looks: it is the one place
     // a decision is answered. It sits in its own row above the composer frame, so a question never covers the draft
     // that was being typed when it arrived. The transcript keeps a signpost line (class approval-pending-line)
-    // which is deliberately NOT counted here — these accessors mean "actionable right now", and
-    // FlowApprovalCardCountForCheck below is the negative half that proves the move happened.
+    // which is deliberately NOT counted here — these accessors mean "actionable right now".
     private IEnumerable<Border> ApprovalCards => DecisionHost.IsVisible && _decisionCallId is not null ? [DecisionHost] : [];
     private IEnumerable<Border> PlanApprovalCards => DecisionHost.IsVisible && _decisionPlanIndex >= 0 ? [DecisionHost] : [];
-    /// <summary>The old walk, kept as the negative half of "the card moved": a transcript that still paints an
-    /// actionable approval card is a regression this number catches.</summary>
-    internal int FlowApprovalCardCountForCheck => RealizedTranscriptRows.SelectMany(row => row.GetLogicalDescendants().OfType<Border>()).Count(card => card.Classes.Contains("approval-card"));
     /// <summary>How many calls are asking. A request the user has to answer is never hover-gated — a hidden
     /// actionable request looks exactly like a reply that stopped working — so this reads the flow as painted.</summary>
     internal int PendingApprovalCardsForCheck => ApprovalCards.Count();
@@ -785,7 +769,6 @@ public partial class ChatPanel : UserControl
 
     internal void ClickQuestionChoiceForCheck(string letter) => QuestionCard?.GetLogicalDescendants().OfType<Button>().FirstOrDefault(row => row.Tag as string == letter)?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     internal void ClickQuestionContinueForCheck() => QuestionCard?.GetLogicalDescendants().OfType<Button>().FirstOrDefault(button => button.Name == "QuestionContinueButton")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    internal void ClickQuestionSkipForCheck() => QuestionCard?.GetLogicalDescendants().OfType<Button>().FirstOrDefault(button => button.Tag as string == "ChatQuestionSkip")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     /// <summary>Presses a key on the question card through the routed event, from the composer's box or from the
     /// card's own free-text line. <paramref name = "inFreeLine"/> is what makes the negative half real: with the
     /// caret in that line, A and B are letters, and only the handler's third gate knows the difference.</summary>
@@ -815,9 +798,7 @@ public partial class ChatPanel : UserControl
     /// leave one muted line behind; if those lines say the same thing, the person scrolling back cannot tell
     /// whether their answer was a decision or a permission.</summary>
     internal string[] TranscriptWaitingLinesForCheck => RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<Border>().Where(border => border.Classes.Contains("approval-pending-line")).SelectMany(border => border.GetLogicalDescendants().OfType<TextBlock>()).Select(text => text.Text ?? "").ToArray();
-    /// <summary>The card as a visual, for the frames a check photographs.</summary>
-    internal Border? PlanReviewCardForCheck => PlanApprovalCards.FirstOrDefault();
-    /// <summary>The question card as a visual, on the same terms.</summary>
+    /// <summary>The question card as a visual, for the frames a check photographs.</summary>
     internal Border? QuestionCardForCheck => QuestionCard;
     /// <summary>Drives the decision host's actual routed keyboard handler.</summary>
     internal bool PressPlanCardKeyForCheck(Key key)
@@ -850,17 +831,6 @@ public partial class ChatPanel : UserControl
     /// <summary>How many writes still have a copy behind them. One per spent revert is the whole design: the
     /// button is the record that the pre-image exists.</summary>
     internal int UndoButtonsForCheck => UndoButtons.Count();
-    internal string[] UndoButtonTipsForCheck => UndoButtons.Select(button => ToolTip.GetTip(button)?.ToString() ?? "").ToArray();
-
-    /// <summary>Presses the <paramref name = "index"/>th undo the way a person presses it. A missing button raises
-    /// nothing rather than throwing, so the assertion that follows reports a failed expectation instead of a
-    /// crashed suite.</summary>
-    internal void ClickUndoForCheck(int index)
-    {
-        var button = UndoButtons.ElementAtOrDefault(index);
-        if (button is not null)
-            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    }
 
     /// <summary>Appends a notice row through the real path, so the row's layout can be read back off the
     /// controls instead of inferred from code.</summary>
@@ -986,7 +956,6 @@ public partial class ChatPanel : UserControl
     internal string InputTextForCheck => InputBox.Text ?? "";
     internal string SendButtonTooltipForCheck => ToolTip.GetTip(SendButton)?.ToString() ?? "";
     internal bool ModelPickerIsChipForCheck => ModelPicker.Classes.Contains("chip");
-    internal bool ModelPickerUsesContentWidthForCheck => double.IsNaN(ModelPicker.Width);
     internal string SelectedModeForCheck => _chat.ActiveMode;
     internal string SelectedReasoningForCheck => _chat.ActiveReasoningEffort;
     internal string ReasoningChipTextForCheck => SelectedReasoningLabel.Text ?? "";
@@ -1121,7 +1090,6 @@ public partial class ChatPanel : UserControl
     }
     internal int ReusedPendingPictureCountForCheck => _pendingPictures.Count(picture =>
         picture.ReusedAttachment is not null && picture.SourceConversationId == _chat.ViewedConversationId);
-    internal string? SteerDraftTextForCheck => _steerDraft?.Text;
     internal int SteerDraftPictureCountForCheck => _steerDraft?.Pictures?.Count ?? 0;
     /// <summary>Raises the composer's own drop event, so the drop target and the file extraction run exactly as
     /// they do when a screenshot is dragged in from Explorer.</summary>
@@ -1179,13 +1147,11 @@ public partial class ChatPanel : UserControl
     /// <summary>The session's attachment directory, as the store sees it. A check that claims a deleted session
     /// took its pictures with it has to look at the disk, not at a list this view keeps.</summary>
     internal string SessionImageDirectoryForCheck(string conversationId) => _chat.SessionImageDirectory(conversationId);
-    internal bool HasComposerAddMenuForCheck => AddContextButton is not null;
     /// <summary>What the <c>+</c> menu offers right now, read from the menu that is actually built on click. A
     /// menu item that exists only in a screenshot is not a feature.</summary>
     internal string[] ComposerMenuHeadersForCheck => BuildComposerMenu().Items.OfType<MenuItem>().Select(item => item.Header?.ToString() ?? "").ToArray();
     internal bool ModeIndicatorVisibleForCheck => ModeIndicatorButton.IsVisible;
     internal string ModeIndicatorLabelForCheck => ModeIndicatorLabel.Text ?? "";
-    internal bool GoalDraftSelectedForCheck => GoalDraftSelectedForActiveConversation;
     internal int GoalMessageCardCountForCheck => MessageRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<Border>().Count(border => border.Classes.Contains("goal-message-card"));
     internal bool GoalCapsuleHostVisibleForCheck => GoalCapsuleHost.IsVisible;
     /// <summary>The countdown beside a parked goal, and whether the ring beside it is still turning. The run slot is
@@ -1207,11 +1173,9 @@ public partial class ChatPanel : UserControl
             && row.GetLogicalDescendants().OfType<Button>().Any(button => Equals(button.Tag, "CopyMessage")));
     internal string[] GoalCapsuleActionTooltipsForCheck => GoalCapsuleHost.GetLogicalDescendants().OfType<Button>()
         .Select(button => ToolTip.GetTip(button)?.ToString() ?? "").Where(tip => tip.Length > 0).ToArray();
-    internal bool ComposerPlusCenteredForCheck => AddContextButton.HorizontalContentAlignment == HorizontalAlignment.Center && AddContextButton.VerticalContentAlignment == VerticalAlignment.Center;
     internal bool ContextRingBelowComposerForCheck => ContextButton.Parent is Grid row && Grid.GetRow(row) == Grid.GetRow(ComposerFrame) + 1 && Grid.GetColumn(ContextButton) == 4 && ReferenceEquals(WorkspaceChip.Parent, row) && ContextPercentLabel.Text == ContextPopoverPercent.Text;
     internal string ComposerSpeedForCheck => RequestSpeedLabel.Text ?? "";
     internal (double RowWidth, double SpeedWidth, double ContextRight, double SpeedRight) ComposerStatusBoundsForCheck => (ComposerStatusRow.Bounds.Width, RequestSpeedLabel.Bounds.Width, ContextButton.Bounds.Right, RequestSpeedLabel.Bounds.Right);
-    internal double? ComposerSpeedRateForCheck => _chat.ActiveConversationSpeed();
     internal string ComposerBurnForCheck => SessionBurnLabel.Text ?? "";
     internal (double SpendToContext, double RightInset) ComposerMetricSpacingForCheck => (ContextButton.Bounds.Left - SessionBurnLabel.Bounds.Right, ComposerStatusRow.Bounds.Width - ContextButton.Bounds.Right);
     internal string ComposerBurnTooltipForCheck => ToolTip.GetTip(SessionBurnLabel)?.ToString() ?? "";
@@ -1228,7 +1192,6 @@ public partial class ChatPanel : UserControl
     internal bool ModeIndicatorIconMatchesSelectedModeForCheck => ReferenceEquals(ModeIndicatorIcon.Data, ThemeGeometry(ComposerModeIconKey(_chat.ActiveMode)));
     internal bool ModeIndicatorCloseIsRedForCheck => ModeIndicatorButton.GetLogicalDescendants().OfType<TextBlock>().FirstOrDefault(text => text.Classes.Contains("mode-indicator-close"))is { } close && close.Foreground is ISolidColorBrush closeBrush && closeBrush.Color.R > closeBrush.Color.G && closeBrush.Color.R > closeBrush.Color.B;
     internal string ModeIndicatorCloseColorForCheck => ModeIndicatorButton.GetLogicalDescendants().OfType<TextBlock>().FirstOrDefault(text => text.Classes.Contains("mode-indicator-close"))?.Foreground?.ToString() ?? "unset";
-    internal bool ModeIndicatorCloseIsLeftAndCenteredForCheck => ModeIndicatorButton.GetLogicalDescendants().OfType<TextBlock>().FirstOrDefault(text => text.Classes.Contains("mode-indicator-close"))is { } close && close.VerticalAlignment == VerticalAlignment.Center && close.Parent is Grid grid && Grid.GetColumn(close) == 0;
     internal (string Glyph, double FontSize, string FontFamily) ModeIndicatorCloseGlyphForCheck => ModeIndicatorButton.GetLogicalDescendants().OfType<TextBlock>().FirstOrDefault(text => text.Classes.Contains("mode-indicator-close"))is { } close ? (close.Text ?? "", close.FontSize, close.FontFamily?.ToString() ?? "") : ("", 0, "");
     internal bool ComposerMenuModesHaveIconsForCheck => BuildComposerMenu().Items.OfType<MenuItem>().Where(IsComposerModeItem).All(item => item.Header is StackPanel header && header.Children.OfType<Avalonia.Controls.Shapes.Path>().FirstOrDefault()is { } icon && ReferenceEquals(icon.Data, ThemeGeometry(ComposerModeIconKey((string)item.Tag!))) && header.Children.OfType<TextBlock>().Any());
     internal string[] ComposerMenuModesForCheck => BuildComposerMenu().Items.OfType<MenuItem>().Where(IsComposerModeItem).Select(item => (string)item.Tag!).ToArray();
@@ -1363,44 +1326,8 @@ public partial class ChatPanel : UserControl
     /// <summary>True when the round button currently shows the stop square. Compared by geometry identity
     /// rather than by string, because the icons are resolved from the same cached resource.</summary>
     internal bool SendIconIsStopForCheck => SendButton.Content is Avalonia.Controls.Shapes.Path path && ReferenceEquals(path.Data, ThemeGeometry("Hub.Icon.Stop"));
-    /// <summary>The round button on its own, so a check can render just the circle and its glyph.</summary>
-    internal Control SendButtonForCheck => SendButton;
-    /// <summary>The colour the glyph is drawn in, read from its live brush. The arrow is stroked and the stop
-    /// square is filled, so both ends have to be read — the fill used to come back transparent. A pixel mask
-    /// must not hardcode it: <c>Hub.Accent</c> is a different blue per theme, and a literal would fail on a
-    /// theme switch.</summary>
-    internal Color SendGlyphColorForCheck => SendButton.Content is Avalonia.Controls.Shapes.Path path ? (path.Stroke as ISolidColorBrush)?.Color ?? (path.Fill as ISolidColorBrush)?.Color ?? Colors.Transparent : Colors.Transparent;
-    /// <summary>The plate the glyph sits on: the other end of the line <see cref = "SendGlyphColorForCheck"/>
-    /// reads, so a pixel check can measure the ink as a fraction between two live colours rather than against
-    /// a hardcoded blue.</summary>
-    internal Color SendPlateColorForCheck => SendButton.Background is ISolidColorBrush brush ? brush.Color : Colors.Transparent;
-
-    /// <summary>
-    /// Where the glyph's slot sits inside the button, in DIP, plus the width the hidden "…" affordance
-    /// claims. Measured from layout bounds because it is the ink's placement *inside* the slot that goes
-    /// wrong, not the slot's placement in the button — so the two together say whether a centring failure
-    /// comes from layout or from Stretch. A negative affordance width means the template part was not
-    /// found at all, which is a different failure from "it takes no space".
-    /// </summary>
-    internal (double Dx, double Dy, double SlotWidth, double AffordanceWidth) SendGlyphLayoutForCheck
-    {
-        get
-        {
-            var glyph = SendButton.Content as Visual;
-            double x = 0, y = 0;
-            for (var v = glyph; v is not null && v != SendButton; v = v.GetVisualParent())
-            {
-                x += v.Bounds.X;
-                y += v.Bounds.Y;
-            }
-
-            var affordance = SendButton.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Name == "PART_MoreAffordance");
-            return (x + (glyph?.Bounds.Width ?? 0) / 2 - SendButton.Bounds.Width / 2, y + (glyph?.Bounds.Height ?? 0) / 2 - SendButton.Bounds.Height / 2, glyph?.Bounds.Width ?? 0, affordance?.Bounds.Width ?? -1);
-        }
-    }
 
     internal void SetInputForCheck(string text) => InputBox.Text = text;
-    internal bool SelectModeForCheck(string mode) => _chat.SelectMode(mode);
     internal bool ClickComposerModeMenuForCheck(string mode)
     {
         var menu = BuildComposerMenu();
@@ -1416,12 +1343,6 @@ public partial class ChatPanel : UserControl
 
     internal void ResetModeForCheck() => ModeIndicatorButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static bool IsComposerModeItem(MenuItem item) => item.Tag is string mode && (mode == ChatModes.Ask || mode == ChatModes.Plan || mode == ChatModes.Agent);
-    internal bool SelectReasoningForCheck(string effort)
-    {
-        if (!ReasoningChoices.Any(choice => choice.Value == effort))
-            return false;
-        return _chat.SelectReasoningEffort(effort);
-    }
 
     internal bool SelectModelForCheck(string providerId, string modelName)
     {
@@ -1469,7 +1390,6 @@ public partial class ChatPanel : UserControl
     /// <summary>Everything that has arrived for this answer. Read off the run rather than off a control: the
     /// bubble now lays its text down as Markdown blocks, so no single control holds the whole of it any more.</summary>
     internal string LivePreviewTextForCheck => _live?.Run.LiveText ?? "";
-    internal bool LiveRepaintDeferredForCheck => _liveRepaintPending;
     /// <summary>How many blocks the streaming bubble has laid down. Text arriving with this still at zero means
     /// the answer is being shown as source, which is the one failure the incremental path exists to prevent.</summary>
     internal int LiveBlockCountForCheck => _live?.Prose.Children.Count ?? 0;
@@ -1486,7 +1406,6 @@ public partial class ChatPanel : UserControl
     /// folds and stays reachable.</summary>
     internal bool LiveThoughtVisibleForCheck => _live?.Thought.Shell.IsVisible ?? false;
     internal bool LiveThoughtExpandedForCheck => _live?.Thought.Expanded ?? false;
-    internal string LiveThoughtTextForCheck => _live?.Thought.Text.Text ?? "";
     internal string LiveThoughtLabelForCheck => _live?.Thought.Label.Text ?? "";
 
     /// <summary>The head text of every thinking row the transcript is drawing. Compared against what the live row
@@ -1635,24 +1554,12 @@ public partial class ChatPanel : UserControl
     /// <summary>The size a peer label is drawn at. <c>peer-origin</c> is the handle a check finds the line by; the
     /// quiet 12 it renders at is <c>muted</c>'s, so the two classes stay one decision rather than two.</summary>
     internal double PeerOriginFontSizeForCheck(int visibleIndex) => MessageRows.ElementAtOrDefault(visibleIndex)?.GetLogicalDescendants().OfType<TextBlock>().FirstOrDefault(block => block.Classes.Contains("peer-origin"))?.FontSize ?? 0;
-    /// <summary>The size a turn's plain words are drawn at, and the size a Markdown body is drawn at. Only the
-    /// last forty turns go through the Markdown layer, so the two have to agree or a message changes font as it
-    /// scrolls away.</summary>
-    /// <summary>The turn the plain path paints — the first body block, whether or not it became Markdown. The
-    /// size, line pitch and ink checks below all read it, so the lookup lives once.</summary>
+    /// <summary>The turn the plain path paints — the first body block, whether or not it became Markdown.</summary>
     private TextBlock? PlainTurnForCheck() => RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<TextBlock>().FirstOrDefault(block => block.Classes.Contains("turn-text"));
     /// <summary>The paragraph a rendered answer paints its prose with: the body block, not a heading.</summary>
     private ColorTextBlock.Avalonia.CTextBlock? MarkdownBodyForCheck() => RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<MarkdownScrollViewer>().FirstOrDefault()is { } viewer ? viewer.GetVisualDescendants().OfType<ColorTextBlock.Avalonia.CTextBlock>().FirstOrDefault(text => !text.Classes.Any(name => name.StartsWith("Heading", StringComparison.Ordinal))) : null;
     internal double PlainTurnFontSizeForCheck => PlainTurnForCheck()?.FontSize ?? 0;
     internal double MarkdownBodyFontSizeForCheck => MarkdownBodyForCheck()?.FontSize ?? 0;
-    /// <summary>The line pitch each path arranges its lines at. A class can set the size and still leave the
-    /// leading to the font, which is exactly how Chinese prose ends up touching across two rows.</summary>
-    internal double PlainTurnLineHeightForCheck => PlainTurnForCheck()?.LineHeight ?? 0;
-    internal double MarkdownBodyLineHeightForCheck => MarkdownBodyForCheck()?.LineHeight ?? 0;
-    /// <summary>The ink those two blocks paint with, read off the same elements and for the same reason as the
-    /// size pair above: a message that scrolled out of the Markdown window must not change brightness either.</summary>
-    internal IBrush? PlainTurnForegroundForCheck => PlainTurnForCheck()?.Foreground;
-    internal IBrush? MarkdownBodyForegroundForCheck => MarkdownBodyForCheck()?.Foreground;
     /// <summary>The font a rendered code block actually draws with — empty when the reply had no code to look at.
     /// The fenced block becomes a text editor rather than a text block, so this is the element that answers the
     /// question a person can see the answer to.</summary>
@@ -1693,9 +1600,6 @@ public partial class ChatPanel : UserControl
     /// <summary>The draft the strip is holding up for its second tap. Read off the strip rather than the box:
     /// showing the draft is the whole point of the confirmation, and the box has already been cleared.</summary>
     internal string SteerConfirmTextForCheck => SteerConfirmHost.GetLogicalDescendants().OfType<TextBlock>().FirstOrDefault(block => block.Classes.Contains("steer-confirm-text"))?.Text ?? "";
-    /// <summary>The commit button's own label: 「引导回复」 while a reply is running, 「发送」 once the reply has
-    /// finished and the same tap is an ordinary send.</summary>
-    internal string SteerConfirmCommitLabelForCheck => SteerConfirmHost.GetLogicalDescendants().OfType<Button>().FirstOrDefault(button => button.Name == "SteerCommitButton")?.GetLogicalDescendants().OfType<TextBlock>().LastOrDefault()?.Text ?? "";
     /// <summary>The whole sentence the strip carries in its tip. The line trims, so the tip is the only place a
     /// steer longer than the strip can be read before the second tap says it — and the only thing that makes
     /// trimming an acceptable answer instead of lost words.</summary>

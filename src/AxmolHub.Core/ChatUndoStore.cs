@@ -106,11 +106,6 @@ public static class ChatUndoStore
             ? null
             : Path.Combine(dataRoot, "ai", "undo", SafeName(conversationId));
 
-    /// <summary>The tail a <c>file_write</c> result gets: where the copy went, or why there is none.</summary>
-    public static string NoteFor(ChatUndoEntry entry) => entry.Stored
-        ? Marker + entry.Path
-        : entry.Message.Length > 0 ? " (" + entry.Message + ")" : "";
-
     /// <summary>The copy's file name out of a tool result, or null when it kept none. The name — not the absolute
     /// path — is what goes on the turn, because the path stops meaning anything when the data root moves.</summary>
     public static string? NameFromResult(string? result)

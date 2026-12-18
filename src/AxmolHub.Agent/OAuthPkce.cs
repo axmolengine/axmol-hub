@@ -46,18 +46,6 @@ public static class OAuthPkce
     public static string NewState() => Base64Url(RandomNumberGenerator.GetBytes(24));
 
     /// <summary>
-    /// Whether a verifier satisfies RFC 7636 §4.1: 43–128 characters from the unreserved set
-    /// (<c>A-Z a-z 0-9 - . _ ~</c>). Exposed so the assertion suite can hold <see cref="NewCodeVerifier"/> to
-    /// the spec rather than to itself — comparing a generator to its own output proves nothing.
-    /// </summary>
-    public static bool IsValidVerifier(string verifier)
-    {
-        if (verifier.Length is < 43 or > 128) return false;
-        return verifier.All(character =>
-            char.IsAsciiLetterOrDigit(character) || character is '-' or '.' or '_' or '~');
-    }
-
-    /// <summary>
     /// base64url (RFC 4648 §5): the standard alphabet with <c>+</c>→<c>-</c>, <c>/</c>→<c>_</c>, and padding
     /// removed. Padding in particular is not cosmetic — a <c>=</c> reaching a query string or a form body gets
     /// percent-encoded by some clients and not others, which is the classic source of PKCE mismatches.

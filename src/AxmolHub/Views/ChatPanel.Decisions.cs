@@ -857,12 +857,6 @@ public partial class ChatPanel
             && turn.PlanApprovalState is { Length: > 0 } && PlanMarkdown(turn) is { Length: > 0 });
     }
 
-    /// <summary>The markdown of the newest plan this conversation produced — the pending one if a plan is
-    /// waiting, otherwise the last one it answered, so the card and 「查看计划」 still show something after
-    /// approval.</summary>
-    private string? LatestPlanText(Conversation? conversation)
-        => PlanTurnFor(conversation, -1) is { } turn ? PlanMarkdown(turn) : null;
-
     /// <summary>
     /// What the pane shows for one plan turn: its body, wherever the turn says it is.
     ///

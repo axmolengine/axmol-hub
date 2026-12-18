@@ -3441,41 +3441,6 @@ public partial class ChatPanel : UserControl
         InputBox.Focus();
     }
 
-    /// <summary>Whether a turn is machine work rather than something said: a tool result, a call, or a
-    /// thinking-only answer. These are the turns a run folds into one group; prose and user turns break it.
-    /// A thinking turn that also carries prose is prose — the answer is what was asked for, and folding it
-    /// away would hide the reply.
-    ///
-    /// <para>A plan is prose whatever its text says, so it is excepted by name. Its body lives in its own document
-    /// and its turn's text is legitimately empty, which is the shape this test would otherwise read as
-    /// "thought and said nothing" — and the review card would go inside the collapsed 「Thought for Ns」 fold, on a
-    /// model whose answers always carry thinking.</para></summary>
-    private static bool IsActivityTurn(ChatTurn turn) => turn.Role switch
-    {
-        ChatRoles.Tool => true,
-        ChatRoles.Assistant => turn.ToolCallId is { Length: > 0 }
-                               || (turn.Reasoning is { Length: > 0 } && turn.Text.Length == 0
-                                   && turn.PlanApprovalState is null),
-        _ => false,
-    };
-
-    /// <summary>Whether this turn is a call the model asked for <i>while saying why</i>, and owns no surface of
-    /// its own: an auto-allowed read or command, whose prose would otherwise be filed on the call turn and drawn by
-    /// nobody. A call that owed a decision, or a write that left a copy, is excluded — it already paints its prose
-    /// through its own row, inside the fold, and asserting that is <c>d7c3f9f</c>'s job. Whitespace does not count:
-    /// a blank sentence must not buy a blank row, which is the gap this whole branch used to be argued on.
-    ///
-    /// <para>These are what the flat pieces of the transcript are made of — the sentence goes in the flow and its
-    /// one action sits under it, because the words are the thread the person is reading and hiding them behind a
-    /// collapsed head is indistinguishable from the model having said nothing.</para></summary>
-    private static bool IsNarratedCall(ChatTurn turn) => turn.Role == ChatRoles.Assistant
-                                                         && turn.ToolCallId is { Length: > 0 }
-                                                         && !string.IsNullOrWhiteSpace(turn.Text)
-                                                         && turn.ApprovalState is null && turn.UndoName is null
-                                                         && (turn.ChangeId is null || turn.UndoConsumed)
-                                                         && (turn.ManagementBatchId is null || turn.UndoConsumed);
-
-    /// <summary>
     /// <summary>
     /// The head's row: a chevron, a sentence naming the first action (and how many followed), and an aggregate
     /// <c>+N −M</c> that trails that sentence. Naming the work rather than counting it is what keeps a tools-only
@@ -5991,13 +5956,6 @@ public partial class ChatPanel : UserControl
             ? child.GetLogicalDescendants().OfType<Control>().Where(row => row.Classes.Contains("message-row"))
             : Enumerable.Repeat(child, 1).Where(row => row.Classes.Contains("message-row")));
 
-    /// <summary>Whether any Markdown viewer on screen was handed this text. Read as the negative it is: a leaked
-    /// tool call has to reach the reader as plain text, and the one proof of that is that no viewer ever took
-    /// it — because a viewer is exactly where its pipes turn into a table.</summary>
-    internal bool HasMarkdownHolding(string text)
-        => RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<MarkdownScrollViewer>()
-            .Any(viewer => viewer.Markdown?.Contains(text, StringComparison.Ordinal) == true);
-
     /// <summary>How many times the send button's state has been recomputed. A check asserts it grows when the
     /// input text changes, which is what proves the change notification is actually wired up.</summary>
     internal int SendStateUpdates { get; private set; }
@@ -6016,10 +5974,6 @@ public partial class ChatPanel : UserControl
         public string Caption => $"{Name} · {FormatPictureSize(ByteCount)}";
     }
 
-    internal double BubbleIconActionWidth(int visibleIndex)
-        => MessageRows.ElementAtOrDefault(visibleIndex)?
-            .GetLogicalDescendants().OfType<Button>()
-            .FirstOrDefault(button => button.Classes.Contains("message-action-icon"))?.Bounds.Width ?? -1;
 private int RealizedItemCount=> _realizedTranscript.Count;
 private int MarkdownDocumentCount=> RealizedTranscriptRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<MarkdownScrollViewer>().Count();
 private List<Control> RealizedTranscriptRows    {

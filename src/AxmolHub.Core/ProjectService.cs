@@ -206,9 +206,6 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
         }
     }
 
-    public Task ConfigureAsync(ProjectEntry project, EngineEntry engine, CancellationToken cancellation = default)
-        => BuildAsync(project, engine, true, cancellation);
-
     public async Task BuildAsync(ProjectEntry project, EngineEntry engine, bool configureOnly = false, CancellationToken cancellation = default,
         AndroidSigningPasswords? androidPasswords = null, Action<string>? onLine = null, Action<string, string>? onCommand = null,
         BuildCleanup? cleanup = null)

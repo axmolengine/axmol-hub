@@ -45,8 +45,6 @@ internal static class WindowsToastInterop
     private const string ToastNotificationManagerClass = "Windows.UI.Notifications.ToastNotificationManager";
 
     private const uint RoInitMultithreaded = 1;
-    private const int SFalse = 1;
-    private const int RpcChangedMode = unchecked((int)0x80010106);
 
     /// <summary>Every failure names the step that refused and the HRESULT it answered with: "no notification
     /// appeared" and "a notification was never asked for" have to stay distinguishable in the log, which is

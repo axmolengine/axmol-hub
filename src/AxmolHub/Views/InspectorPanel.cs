@@ -1149,10 +1149,6 @@ internal sealed partial class InspectorPanel : UserControl
         return branches.FirstOrDefault(branch => !branch.IsCurrent)?.Name;
     }
 
-    private int CountIn(GitReviewScope scope) => _repository is { IsReadable: true } repository
-        ? repository.Entries.Count(entry => GitReviewScopes.Applies(scope, entry))
-        : 0;
-
     private static string ScopeNameKey(GitReviewScope scope) => scope switch
     {
         GitReviewScope.LastTurn => "InspectorScopeLastTurn",
@@ -2614,27 +2610,6 @@ internal sealed partial class InspectorPanel : UserControl
             && int.TryParse(match.Groups[2].Value, out var newLine)
             ? (oldLine, newLine)
             : (0, 0);
-    }
-
-    private static Control BuildSnapshotBlock(string text)
-    {
-        var viewer = new TextBox
-        {
-            Text = text,
-            IsReadOnly = true,
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.NoWrap,
-            FontFamily = ThemedFont("Hub.Font.Mono"),
-            FontSize = 11.5,
-        };
-        return new ScrollViewer
-        {
-            Content = new Border { Classes = { "inspector-diff" }, Child = viewer },
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            MaxHeight = 420,
-            ClipToBounds = true,
-        };
     }
 
     private static string DiffLineClass(string line)

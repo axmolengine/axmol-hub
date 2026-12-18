@@ -10,16 +10,4 @@ internal sealed partial class ChatSessionCoordinator
     internal Conversation? StoredCopyForCheck(string conversationId) => _sessions.LoadFromDisk(conversationId);
     internal string? StoredSessionTextForCheck(string conversationId) => _sessions.Store.ReadStoredText(conversationId);
     internal int RepositoryReadsForCheck { get; private set; }
-
-    internal void SeedRepositoryForCheck(string workspaceRoot, GitRepositoryState state)
-    {
-        _repository = new RepositorySnapshot(workspaceRoot, state);
-        RepositoryChanged?.Invoke();
-    }
-
-    internal void ClearRepositoryForCheck()
-    {
-        _repository = null;
-        RepositoryChanged?.Invoke();
-    }
 }

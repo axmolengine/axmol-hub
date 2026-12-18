@@ -152,11 +152,6 @@ public sealed partial class ChatWorkspace : IDisposable
         => _sessions.SearchConversationContentAsync(query, excludeIds, maxResults, cancellationToken);
 
     public bool SelectMode(string mode) => _sessions.SelectMode(mode);
-    /// <summary>Whether the assistant may ask the user to resolve a choice, shared across conversations.</summary>
-    public bool ActiveAskUserEnabled { get => _sessions.ActiveAskUserEnabled; }
-
-    /// <summary>Updates the app-wide preference controlling whether the assistant may ask a choice question.</summary>
-    public bool SelectAskUserEnabled(bool enabled) => _sessions.SelectAskUserEnabled(enabled);
     public bool SelectReasoningEffort(string effort) => _sessions.SelectReasoningEffort(effort);
     public bool SelectReasoningLevel(int level) => _sessions.SelectReasoningLevel(level);
     public int ActiveReasoningLevel { get => _sessions.ActiveReasoningLevel; }
@@ -216,10 +211,6 @@ public sealed partial class ChatWorkspace : IDisposable
     /// "net" mean and where attribution stops.</summary>
     public TurnReview TurnReviewFor(Conversation? conversation) => _execution.TurnReviewFor(conversation);
 
-    /// <summary>The repository root for a conversation, resolved without a status read. See
-    /// <see cref="ChatExecutionCoordinator.ResolveRepositoryRootAsync"/> for why the pane needs it.</summary>
-    internal Task<string?> ResolveRepositoryRootAsync(string conversationId, CancellationToken cancellation = default)
-        => _execution.ResolveRepositoryRootAsync(conversationId, cancellation);
     internal Task<string?> ResolveActiveWorkspaceRepositoryRootAsync(CancellationToken cancellation = default)
         => _execution.ResolveWorkspaceRepositoryRootAsync(ActiveWorkspaceRoot, cancellation);
 
@@ -483,8 +474,6 @@ public sealed partial class ChatWorkspace : IDisposable
     /// models are left disabled, so a person can restore them from the unchanged catalog.
     /// </summary>
     public int RemoveAllModels(string providerId) => _providers.RemoveAllModels(providerId);
-    /// <summary>Marks a model as the one requests are sent with.</summary>
-    public bool SetActiveModel(string providerId, string name) => _providers.SetActiveModel(providerId, name);
     /// <summary>Controls whether a provider model is offered in chat.</summary>
     public bool SetModelEnabled(string providerId, string name, bool enabled) => _providers.SetModelEnabled(providerId, name, enabled);
     /// <summary>
@@ -536,8 +525,6 @@ public sealed partial class ChatWorkspace : IDisposable
     public ModelProvider? AddPreset(string presetId) => _providers.AddPreset(presetId);
     /// <summary>Retries startup reads after the user unlocks or grants access to the credential store.</summary>
     public void RetrySecretReads() => _providers.RetrySecretReads();
-    /// <summary>Persists the credential list; secrets go to the OS credential store, never the JSON.</summary>
-    public void SaveCredentials(bool writeSecrets = true) => _providers.SaveCredentials(writeSecrets);
     /// <summary>
     /// Runs the browser sign-in for a provider that offers it and stores the minted key as a credential.
     ///
@@ -609,9 +596,7 @@ public sealed partial class ChatWorkspace : IDisposable
     /// the caller can say "not fetched yet" rather than "fetched and found nothing".
     /// </summary>
     public IReadOnlyList<string> CachedModels(string providerId) => _providers.CachedModels(providerId);
-    internal HttpClient? DeepSeekWebApiHttp { get => _providers.DeepSeekWebApiHttp; set => _providers.DeepSeekWebApiHttp = value; }
     public static string? Validate(ModelProvider provider) => ChatProviderCoordinator.Validate(provider);
-    public static bool IsHttpUrl(string url) => ChatProviderCoordinator.IsHttpUrl(url);
     /// <summary>The live "can I save yet" rule for the add/edit draft, on the fields collected so far.</summary>
     public static string? ValidateDraft(string name, string baseUrl, string? headersJson = null) => ChatProviderCoordinator.ValidateDraft(name, baseUrl, headersJson);
     /// <summary>
@@ -718,13 +703,6 @@ public sealed partial class ChatWorkspace : IDisposable
 
     internal (Conversation? Conversation, WorkspacePathVerdict? Verdict) OpenWorkspaceConversation(string workspaceRoot)
         => _sessions.OpenWorkspaceConversation(workspaceRoot);
-    /// <summary>
-    /// What the last <see cref = "OpenConversation"/> cost, and whether it had to touch the disk at all. Read by
-    /// the panel's open-cost line (<c>ChatPanel.NoteSessionOpen</c>), which is its only consumer: "opening is
-    /// slow because of the file" is a claim that needs the file's own number under it, and the second open of a
-    /// session is answered from the registry without one.
-    /// </summary>
-    internal (double Milliseconds, bool CameFromCache) LastSessionLoad { get => _sessions.LastSessionLoad; }
     internal SessionOpenMeasurement? CurrentSessionOpen { get => _sessions.CurrentSessionOpen; }
 
     public Conversation? OpenConversation(string id) => _sessions.OpenConversation(id);
@@ -842,7 +820,6 @@ public sealed partial class ChatWorkspace : IDisposable
     public bool ResumeGoal(string conversationId) => _execution.ResumeGoal(conversationId);
     public bool AddGoalBudget(string conversationId) => _execution.AddGoalBudget(conversationId);
     public bool ClearGoal(string conversationId) => _execution.ClearGoal(conversationId);
-    public bool CompleteGoal(string conversationId) => _execution.CompleteGoal(conversationId);
     internal bool HasPendingPlanApproval(string conversationId) => _execution.HasPendingPlanApproval(conversationId);
 
     /// <summary>The exact pending document a draft refers to, independent of seen flags and task progress.</summary>
@@ -961,13 +938,10 @@ public sealed partial class ChatWorkspace : IDisposable
 
     public string DefaultSpeedTier => _execution.DefaultSpeedTier;
     public bool SetDefaultSpeedTier(string tier) => _execution.SetDefaultSpeedTier(tier);
-    public string? SelectedSpeedTier => _execution.SelectedSpeedTier;
     public string ActiveSpeedTier => _execution.ActiveSpeedTier;
     public IReadOnlyList<string> SupportedSpeedTiers => _execution.SupportedSpeedTiers;
     public bool IsSpeedTierSupported(string tier) => _execution.IsSpeedTierSupported(tier);
     public bool SelectSpeedTier(string? tier) => _execution.SelectSpeedTier(tier);
-    public string SpeedTierFor(string conversationId) => _execution.SpeedTierFor(conversationId);
-    public bool SetSpeedTier(string conversationId, string? tier) => _execution.SetSpeedTier(conversationId, tier);
     /// <summary>
     /// The tier a recorded call would be given right now, asked by the card that draws it. It runs through the same
     /// <see cref = "ChatTools.RiskOf"/> as the gate with this session's own scope, so a card cannot paint a reason
@@ -1012,16 +986,6 @@ public sealed partial class ChatWorkspace : IDisposable
     internal Task<GitFileComparison> ReadGitFileAsync(string conversationId, string repositoryRoot,
         GitStatusEntry entry, GitFileRange range, CancellationToken cancellationToken = default)
         => _sessions.ReadGitFileAsync(conversationId, repositoryRoot, entry, range, cancellationToken);
-    internal Task<DiffHunkActionResult> ApplyAiHunkAsync(string conversationId, string relativePath,
-        string revisionId, int hunkIndex, DiffHunkAction action, CancellationToken cancellationToken = default)
-        => _sessions.ApplyAiHunkAsync(conversationId, relativePath, revisionId, hunkIndex, action, cancellationToken);
-    internal Task<DiffHunkActionResult> ApplyGitHunkAsync(string conversationId, string repositoryRoot,
-        GitStatusEntry entry, GitFileComparison displayed, int hunkIndex, DiffHunkAction action,
-        CancellationToken cancellationToken = default)
-        => _sessions.ApplyGitHunkAsync(conversationId, repositoryRoot, entry, displayed, hunkIndex, action, cancellationToken);
-    internal Task<GitFileComparison> ReadGitCommitFileAsync(string conversationId, string repositoryRoot,
-        string relativePath, string commit, CancellationToken cancellationToken = default)
-        => _sessions.ReadGitCommitFileAsync(conversationId, repositoryRoot, relativePath, commit, cancellationToken);
 
     /// <summary>Where an approval decision is recorded. Set by the shell to Hub's activity log: a decision that
     /// outlives the window (a parked call answered after a restart) has to leave a trace behind, or the audit
@@ -1087,10 +1051,6 @@ public sealed partial class ChatWorkspace : IDisposable
     /// <summary>Drops the trailing assistant turn (if any) so the last user turn can be answered again.</summary>
     public bool Regenerate(string conversationId) => _execution.Regenerate(conversationId);
 
-    /// <summary>The tokens one mode's tool declarations take out of the window, as last measured while building a
-    /// real request. Zero before the first request of that mode in this run — the meter then reads a little low,
-    /// which is the honest direction for a number this app has not observed yet.</summary>
-    internal int SchemaTokensFor(string mode) => _execution.SchemaTokensFor(mode);
     internal (string Model, string Effort, string Reason)? LastRouteFor(string conversationId) => _execution.LastRouteFor(conversationId);
 
     /// <summary>

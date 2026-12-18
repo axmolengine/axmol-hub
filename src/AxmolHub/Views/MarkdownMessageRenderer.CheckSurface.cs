@@ -130,17 +130,4 @@ internal static partial class MarkdownMessageRenderer
         // rather than as a passing assertion that only ever looked at one of them.
         return heading is not null && body is not null && MatchesToken(heading.Foreground, "Hub.TextPrimary") && MatchesToken(body.Foreground, "Hub.TextBody") && Math.Abs(body.FontSize - 13.5) < 0.001 && heading.FontSize > body.FontSize && inline is not null && MatchesToken(inline.Foreground, "Hub.TextBody") && inline is ReadingCode && IsTransparent(inline.Background) && viewer.GetVisualDescendants().OfType<InlineCodeBackdrop>().Any() && codeBlock is not null && MatchesToken(codeBlock.Background, "Hub.SurfaceSunken") && MatchesToken(codeBlock.BorderBrush, "Hub.BorderSubtle") && link is not null && MatchesToken(link.Foreground, "Hub.Link");
     }
-
-
-    /// <summary>Whether every block in the document paints its selection band from the Hub token instead of the
-    /// library's own fallback. <see cref="Brushes.Cyan"/> is the specific thing being ruled out: it is what
-    /// <c>CTextBlock.Render</c> fills the band with when no brush is set, and it was the colour on screen before
-    /// <see cref="HubMarkdownStyles"/> named one.</summary>
-    internal static bool HasThemedSelection(MarkdownScrollViewer viewer)
-    {
-        var blocks = viewer.GetVisualDescendants().OfType<CTextBlock>().ToArray();
-        return MatchesToken(viewer.SelectionBrush, "Hub.Selection")
-               && blocks.Length > 0 && blocks.All(block => MatchesToken(block.SelectionBrush, "Hub.Selection"));
-    }
-
 }

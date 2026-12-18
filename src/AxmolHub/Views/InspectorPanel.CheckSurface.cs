@@ -89,10 +89,6 @@ internal sealed partial class InspectorPanel : UserControl
         && button.Bounds.Size == _viewSettings.Bounds.Size;
     internal bool ExplorerToggleVisibleForCheck => _explorerToggle?.IsVisible == true;
     internal bool ViewSettingsVisibleForCheck => _viewSettings.IsVisible;
-    /// <summary>Whether the plan tab's own document paints its selection from the Hub token. The pane is the
-    /// renderer's other audience, and the colour of a selection is exactly the kind of thing a rule written for
-    /// the chat half alone does not reach: asked of the plan's viewer, not of the chat's.</summary>
-    internal bool PlanHasThemedSelectionForCheck => _planHost.Content is MarkdownScrollViewer viewer && MarkdownMessageRenderer.HasThemedSelection(viewer);
     /// <summary>Whether the plan's own document carries the menu a selection earns — the pane is the renderer's
     /// other audience, and a menu attached inside ChatPanel alone would leave selecting the plan useless.</summary>
     internal bool PlanSelectionMenuForCheck => _planHost.Content is MarkdownScrollViewer viewer && SelectionMenu.HeadersForCheck(viewer).SequenceEqual([HubStrings.Get("CopyMessage"), HubStrings.Get("QuoteSelection")]);
@@ -122,11 +118,6 @@ internal sealed partial class InspectorPanel : UserControl
     internal string[] ViewMenuRowsForCheck =>
         _viewMenu.Items.OfType<MenuItem>().Select(row => row.IsChecked == true ? $"{row.Tag} ✓" : $"{row.Tag}").ToArray();
 
-    /// <summary>The ticked rows. Two, one per group, always: a menu that ticked both layouts or neither would
-    /// leave a reader guessing which one is up, and it would disagree with the layout actually on screen.</summary>
-    internal string[] ViewMenuTickedForCheck =>
-        _viewMenu.Items.OfType<MenuItem>().Where(row => row.IsChecked == true).Select(row => $"{row.Tag}").ToArray();
-
     internal bool SplitDiffForCheck => _splitDiff;
 
     /// <summary>Every diff's horizontal viewport has no vertical cap or scrollbar, while the Changes page owns the
@@ -153,9 +144,6 @@ internal sealed partial class InspectorPanel : UserControl
         .Any(button => button.Tag as string == "InspectorOpenFile"
             && button.Content is ShapePath icon && icon.Tag as string == "Hub.Icon.OpenFile") == true;
     internal string FirstChangePathForCheck => ChangeRows().FirstOrDefault()?.GetLogicalDescendants().OfType<TextBlock>().FirstOrDefault(block => block.Classes.Contains("inspector-path"))?.Text ?? "";
-    /// <summary>Which file rows the reader had opened, as the panel keeps them across repaints. A check drives
-    /// this by clicking a row rather than by setting the field, so what it asserts is the wiring.</summary>
-    internal int OpenChangeCountForCheck => _openedChanges.Count;
 
     internal bool DurableDiffControlsForCheck
     {
@@ -206,15 +194,6 @@ internal sealed partial class InspectorPanel : UserControl
         row.GetLogicalDescendants().OfType<Button>().FirstOrDefault(button => button.Classes.Contains("inspector-change-header"))?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
 
-    /// <summary>The empty-scope jump on the changes tab, as the reader sees it. Read apart from the notice line
-    /// on purpose: "the session has changed nothing" and "the repository holds three files, go look" are two
-    /// sentences, and a check that only saw the first would pass on a pane that cannot offer the second.</summary>
-    internal string ChangeJumpTextForCheck => JumpText(_changesList);
-    internal bool ChangeJumpPresentForCheck => ChangeJumpTextForCheck.Length > 0;
-
-    /// <summary>Presses the jump the reader would press. The click leaves the panel as an event, so a fixture pane
-    /// with no host can still prove *which* tab was asked for, and a live pane can prove the column opened.</summary>
-    internal void ClickChangeJumpForCheck() => ClickJump(_changesList);
     /// <summary>Presses one row's unfold button — the reader's "show me the file", reached the way a reader
     /// reaches it. The claim a check can then make is about the click, not about a field somebody set.</summary>
     internal void ClickUnfoldForCheck(int index)
@@ -237,9 +216,6 @@ internal sealed partial class InspectorPanel : UserControl
 
     private List<Control> ChangeRows() => _changesList.Children.OfType<StackPanel>().Where(panel => panel.Classes.Contains("inspector-change")).Cast<Control>().ToList();
     // ── the repository scope, as a check reads it ──
-    /// <summary>Every line in the body. The caveat and the head row are always there, so a list of N entries is
-    /// N+2 — plus one more when the read said it was cut, and one more again when it said why it could not read.</summary>
-    internal int RepoBodyCountForCheck => _repoBody.Children.Count;
     /// <summary>The head line's text: the branch, and the ahead/behind pair only when it is off its upstream.</summary>
     internal string RepoHeadlineForCheck => _gitBranch.Text ?? "";
     internal Flyout GitTitleFlyoutForCheck => _gitTitleFlyout;
@@ -247,12 +223,6 @@ internal sealed partial class InspectorPanel : UserControl
     /// the repository's; that job belongs to the picker now, which names the range instead of apologising for it.</summary>
     internal string ScopeNameForCheck => _scopeName.Text ?? "";
 
-    /// <summary>The pair the scope compares, as the header writes it ("master → origin/master"), and the ± summary
-    /// beside the pill as the two strings a reader sees.</summary>
-    internal string ScopeDetailForCheck => _scopeDetail.Text ?? "";
-
-    internal string ScopeTotalsTextForCheck => string.Join(" ", _scopeCounts.Children.OfType<TextBlock>()
-        .Where(block => block.IsVisible).Select(block => block.Text ?? "").Where(text => text.Length > 0));
     /// <summary>Whether the picker is the leading control of the page's toolbar. Asserted by column rather than by
     /// position on screen: the column is the promise — left end of the row, the page's own buttons still at the right
     /// end — and a pixel comparison would only restate it.</summary>
@@ -270,7 +240,6 @@ internal sealed partial class InspectorPanel : UserControl
         await LoadCommitChoicesAsync(item);
         return (item.ItemsSource as IEnumerable<MenuItem> ?? []).Select(choice => choice.Tag as string ?? "").ToList();
     }
-    internal int TurnRowCountForCheck => ChangeRows().Count;
     /// <summary>The sentences the tab ends on instead of a list, joined. Each outcome owns its own string, and
     /// this is how that is proven rather than inferred from a row count.</summary>
     internal string RepoNoticeForCheck => string.Join(" ~ ", _repoBody.GetLogicalDescendants().OfType<TextBlock>().Where(block => block.Classes.Contains("inspector-empty")).Select(block => block.Text ?? ""));
@@ -314,9 +283,6 @@ internal sealed partial class InspectorPanel : UserControl
         row.GetLogicalDescendants().OfType<Button>().FirstOrDefault(button => button.Classes.Contains("inspector-change-header"))?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
 
-    /// <summary>Compatibility helper; repository paths now toggle their complete comparison inline.</summary>
-    internal void ClickRepoUnfoldForCheck(int index) => ClickRepoRowForCheck(index);
-
     /// <summary>Presses the ⟳ through its own button, so a check drives the event the panel raises rather than
     /// calling the shell method the button happens to end up in.</summary>
     internal void ClickRepoRefreshForCheck()
@@ -329,10 +295,8 @@ internal sealed partial class InspectorPanel : UserControl
     internal string RepoJumpTextForCheck => JumpText(_repoBody);
     internal bool RepoJumpPresentForCheck => RepoJumpTextForCheck.Length > 0;
 
-    internal void ClickRepoJumpForCheck() => ClickJump(_repoBody);
     /// <summary>The jump line in this body, if one was drawn. Only the text carries the class, so the button and
     /// its label are read through one descendant lookup.</summary>
     private static string JumpText(StackPanel host) => host.GetLogicalDescendants().OfType<TextBlock>().FirstOrDefault(block => block.Classes.Contains("inspector-jump"))?.Text ?? "";
-    private static void ClickJump(StackPanel host) => host.GetLogicalDescendants().OfType<Button>().FirstOrDefault(button => button.Classes.Contains("inspector-jump"))?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private List<Control> RepositoryRows() => _repoBody.Children.OfType<StackPanel>().Where(panel => panel.Classes.Contains("inspector-change")).Cast<Control>().ToList();
 }
