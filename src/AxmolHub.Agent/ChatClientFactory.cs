@@ -248,6 +248,9 @@ public static class ChatClientFactory
             // Last, so the recorded body is the one that leaves: the replay policy above has already rewritten
             // the messages, and a recording taken before that would document an intention rather than a request.
             options.AddPolicy(new ModelSelectionPolicy(), PipelinePosition.BeforeTransport);
+            // Response policies unwind in reverse: record raw bytes, then normalize non-standard relay fields.
+            if (!provider.IsOpenAiPlan && !IsOpenAiEndpoint(provider))
+                options.AddPolicy(new ChatStreamCompatibilityPolicy(), PipelinePosition.BeforeTransport);
             options.AddPolicy(new RetryMetadataPolicy(), PipelinePosition.BeforeTransport);
             options.AddPolicy(new WireLogPolicy(), PipelinePosition.BeforeTransport);
             IChatClient responses = new ResponsesClient(credential, options).AsIChatClient(model);

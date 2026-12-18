@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 
 namespace AxmolHub.Agent;
 
-/// <summary>Normalizes Chat stream fields that otherwise prevent SDK deserialization, and harvests
+/// <summary>Normalizes Chat and Responses stream fields that otherwise prevent SDK deserialization, and harvests
 /// provider-extension metadata (such as Gemini's <c>extra_content.google.thought_signature</c>) before the
 /// OpenAI SDK drops unknown properties. SSE framing belongs to the existing parser/formatter, and raw wire
 /// logging runs before this policy.</summary>
@@ -40,9 +40,14 @@ internal sealed class ChatStreamCompatibilityPolicy(ReasoningTable? reasoning = 
         if (data == "[DONE]") return data;
         try
         {
-            if (JsonNode.Parse(data) is not JsonObject root || root["choices"] is not JsonArray choices)
+            if (JsonNode.Parse(data) is not JsonObject root)
                 return data;
-            var changed = false;
+            if (!root.ContainsKey("choices"))
+                return ReadNonEmptyString(root["type"])?.StartsWith("response.", StringComparison.Ordinal) == true
+                    && CoalesceResponseNullArrays(root) ? root.ToJsonString() : data;
+            var changed = CoalesceNullArray(root, "choices");
+            if (root["choices"] is not JsonArray choices)
+                return data;
             if (root.ContainsKey("created"))
             {
                 var seconds = fallback;
@@ -97,6 +102,35 @@ internal sealed class ChatStreamCompatibilityPolicy(ReasoningTable? reasoning = 
             return changed ? root.ToJsonString() : data;
         }
         catch (JsonException) { return data; } // Malformed payloads still fail in the SDK, not disappear here.
+    }
+
+    // Relays built in languages where nil slices serialize as JSON null break OpenAI SDK's strict array reads.
+    private static bool CoalesceNullArray(JsonObject obj, string key)
+    {
+        if (!obj.TryGetPropertyValue(key, out var value) || value is not null) return false;
+        obj[key] = new JsonArray();
+        return true;
+    }
+
+    private static bool CoalesceResponseNullArrays(JsonObject root)
+    {
+        static bool CoalesceItem(JsonObject item)
+        {
+            var changed = CoalesceNullArray(item, "summary") | CoalesceNullArray(item, "content");
+            if (item["content"] is JsonArray parts)
+                foreach (var part in parts) if (part is JsonObject partObj) changed |= CoalesceNullArray(partObj, "annotations");
+            return changed;
+        }
+        var changed = CoalesceNullArray(root, "logprobs");
+        if (root["part"] is JsonObject part) changed |= CoalesceNullArray(part, "annotations");
+        if (root["item"] is JsonObject item) changed |= CoalesceItem(item);
+        if (root["response"] is JsonObject response)
+        {
+            changed |= CoalesceNullArray(response, "output");
+            if (response["output"] is JsonArray output)
+                foreach (var entry in output) if (entry is JsonObject entryObj) changed |= CoalesceItem(entryObj);
+        }
+        return changed;
     }
 
     private static int? ReadInt(JsonNode? node)
