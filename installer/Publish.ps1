@@ -16,13 +16,16 @@ param(
     [string]$MacSignInstallIdentity,
     [string]$MacSignKeychain,
     [string]$MacNotaryProfile,
+    [string]$LinuxGpgKeyId,
+    [string]$LinuxGpgHomeDir,
+    [string]$LinuxGpgPassphrase,
     [switch]$PrereleaseBuild
 )
 $ErrorActionPreference = 'Stop'
 $taskSigning = @{}
 if ($SigningThumbprint -or $TimestampUrl) {
     if ($Stage -ne 'Build' -or -not $IsWindows -or $Runtime -notlike 'win-*' -or -not $SigningThumbprint -or -not $TimestampUrl) {
-        throw 'Pass both signing options with -Stage Build on Windows. Use Release-WindowsSigned.ps1 to publish.'
+        throw 'Pass both signing options with -Stage Build on Windows. Use Publish-All.ps1 -BuildRunId to publish.'
     }
     $taskSigning = @{ SigningThumbprint = $SigningThumbprint; TimestampUrl = $TimestampUrl }
     if (-not [string]::IsNullOrWhiteSpace($SignToolPath)) { $taskSigning['SignToolPath'] = $SignToolPath }
@@ -39,8 +42,17 @@ if ($MacSignIdentity -or $MacSignInstallIdentity -or $MacSignKeychain -or $MacNo
     if (-not [string]::IsNullOrWhiteSpace($MacSignKeychain)) { $taskSigning['MacSignKeychain'] = $MacSignKeychain }
     if (-not [string]::IsNullOrWhiteSpace($MacNotaryProfile)) { $taskSigning['MacNotaryProfile'] = $MacNotaryProfile }
 }
+if ($LinuxGpgKeyId -or $LinuxGpgHomeDir -or $LinuxGpgPassphrase) {
+    if ($Stage -ne 'Build' -or -not $IsLinux -or $Runtime -notlike 'linux-*') {
+        throw 'Pass Linux GPG signing options only with -Stage Build on Linux (linux-*).'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($LinuxGpgKeyId)) { $taskSigning['LinuxGpgKeyId'] = $LinuxGpgKeyId }
+    if (-not [string]::IsNullOrWhiteSpace($LinuxGpgHomeDir)) { $taskSigning['LinuxGpgHomeDir'] = $LinuxGpgHomeDir }
+    if (-not [string]::IsNullOrEmpty($LinuxGpgPassphrase)) { $taskSigning['LinuxGpgPassphrase'] = $LinuxGpgPassphrase }
+}
 . "$PSScriptRoot/GitHubRelease.ps1"
 . "$PSScriptRoot/AssetNames.ps1"
+. "$PSScriptRoot/LinuxGpgSigning.ps1"
 $taskRoot = (Resolve-Path "$PSScriptRoot/..").Path
 $taskManifest = Get-Content -Raw -LiteralPath "$PSScriptRoot/packaging-manifest.json" | ConvertFrom-Json
 $taskPackId = $taskManifest.packId
@@ -157,10 +169,18 @@ if ($Stage -in @('All', 'Upload')) {
     # The name rule is shared with Build.ps1 (AssetNames.ps1). The Upload stage faces release names: the Build stage packs
     # with -ReleaseAssetNames, so the Linux asset carries no version segment.
     $taskSetup = Get-HubAssetName -AssetPrefix $taskAssetPrefix -Version $Version -Runtime $Runtime -Extension $taskSuffix -ReleaseAssetNames
+    $taskSetupPath = Join-Path $taskOutput $taskSetup
     $taskUpload = @(
-        (Join-Path $taskOutput $taskSetup),
-        (Join-Path $taskOutput ($taskSetup + '.sha256'))
+        $taskSetupPath,
+        ($taskSetupPath + '.sha256')
     )
+    if ($Runtime -like 'linux-*') {
+        $taskSigPath = $taskSetupPath + '.asc'
+        if (Test-Path -LiteralPath $taskSigPath -PathType Leaf) {
+            Assert-GpgArmoredSignatureFile -Path $taskSigPath
+            $taskUpload += $taskSigPath
+        }
+    }
 
     # nupkg: vpk's native name = {packId}-{version}[-{channel}]-{full|delta}.nupkg; the channel segment is omitted **only when
     # os==Windows and channel=="win"** (Velopack DefaultName.GetSuggestedReleaseName). Here we use channel=RID, so all four

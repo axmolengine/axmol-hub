@@ -62,6 +62,7 @@ jobs:
           . ./installer/ReleaseMetadata.ps1
           & ./tests/ReleaseMetadata.Tests.ps1
           & ./tests/GitHubRelease.Tests.ps1
+          & ./tests/LinuxSigning.Tests.ps1
           [xml]$product = Get-Content -LiteralPath ./Directory.Build.props
           $productVersion = @($product.Project.PropertyGroup.Version) | Where-Object { $_ } | Select-Object -First 1
           $release = Get-ReleaseMetadata -CommitMessage $msg -FallbackVersion $productVersion
@@ -535,7 +536,7 @@ jobs:
       - name: Check out
         uses: actions/checkout@v7
       - name: Install Linux portal build dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc pkg-config libglib2.0-dev libpipewire-0.3-dev libspa-0.2-dev
+        run: sudo apt-get update && sudo apt-get install -y gcc pkg-config libglib2.0-dev libpipewire-0.3-dev libspa-0.2-dev gnupg
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v6
@@ -545,6 +546,17 @@ jobs:
       - name: Prepare pinned Velopack CLI
         run: dotnet run --project tests/AxmolHub.Checks -c Release -- cache/packaging-tools --prepare-packaging
 
+      - name: Import Linux GPG signing key
+        shell: pwsh
+        env:
+          LINUX_GPG_PRIVATE_KEY_BASE64: ${{ secrets.LINUX_GPG_PRIVATE_KEY_BASE64 }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+          LINUX_GPG_SIGNED_RELEASES: ${{ vars.LINUX_GPG_SIGNED_RELEASES }}
+        run: |
+          $requireKey = $env:LINUX_GPG_SIGNED_RELEASES -eq 'true'
+          ./installer/Import-LinuxSigningKey.ps1 -RequireKey:$requireKey
+
       - name: Build release packages
         shell: pwsh
         env:
@@ -552,9 +564,21 @@ jobs:
           PRERELEASE_BUILD: ${{ needs.meta.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
         run: |
           $prereleaseBuild = $env:PRERELEASE_BUILD -eq 'true'
-          ./installer/Publish.ps1 -Stage Build -Runtime linux-x64 -PrereleaseBuild:$prereleaseBuild
+          $signArgs = @{}
+          if (-not [string]::IsNullOrWhiteSpace($env:LINUX_GPG_KEY_ID)) {
+            $signArgs['LinuxGpgKeyId'] = $env:LINUX_GPG_KEY_ID
+            if (-not [string]::IsNullOrWhiteSpace($env:LINUX_GPG_HOMEDIR)) { $signArgs['LinuxGpgHomeDir'] = $env:LINUX_GPG_HOMEDIR }
+            if (-not [string]::IsNullOrEmpty($env:LINUX_GPG_PASSPHRASE)) { $signArgs['LinuxGpgPassphrase'] = $env:LINUX_GPG_PASSPHRASE }
+          }
+          ./installer/Publish.ps1 -Stage Build -Runtime linux-x64 -PrereleaseBuild:$prereleaseBuild @signArgs
+
+      - name: Clean up temporary GPG keyring
+        if: always()
+        shell: pwsh
+        run: ./installer/Import-LinuxSigningKey.ps1 -Cleanup
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v7
@@ -563,6 +587,7 @@ jobs:
           path: |
             artifacts/releases/linux-x64/axmol-hub-linux-x64.AppImage
             artifacts/releases/linux-x64/axmol-hub-linux-x64.AppImage.sha256
+            artifacts/releases/linux-x64/*.asc
             artifacts/releases/linux-x64/*.nupkg
             artifacts/releases/linux-x64/releases.*.json
           if-no-files-found: error
@@ -613,13 +638,23 @@ jobs:
       - name: Check out
         uses: actions/checkout@v7
       - name: Install Linux portal build dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc pkg-config libglib2.0-dev libpipewire-0.3-dev libspa-0.2-dev
+        run: sudo apt-get update && sudo apt-get install -y gcc pkg-config libglib2.0-dev libpipewire-0.3-dev libspa-0.2-dev gnupg
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
       - name: Prepare pinned Velopack CLI
         run: dotnet run --project tests/AxmolHub.Checks -c Release -- cache/packaging-tools --prepare-packaging
+      - name: Import Linux GPG signing key
+        shell: pwsh
+        env:
+          LINUX_GPG_PRIVATE_KEY_BASE64: ${{ secrets.LINUX_GPG_PRIVATE_KEY_BASE64 }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+          LINUX_GPG_SIGNED_RELEASES: ${{ vars.LINUX_GPG_SIGNED_RELEASES }}
+        run: |
+          $requireKey = $env:LINUX_GPG_SIGNED_RELEASES -eq 'true'
+          ./installer/Import-LinuxSigningKey.ps1 -RequireKey:$requireKey
       - name: Build release packages
         shell: pwsh
         env:
@@ -627,9 +662,20 @@ jobs:
           PRERELEASE_BUILD: ${{ needs.meta.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
         run: |
           $prereleaseBuild = $env:PRERELEASE_BUILD -eq 'true'
-          ./installer/Publish.ps1 -Stage Build -Runtime linux-arm64 -PrereleaseBuild:$prereleaseBuild
+          $signArgs = @{}
+          if (-not [string]::IsNullOrWhiteSpace($env:LINUX_GPG_KEY_ID)) {
+            $signArgs['LinuxGpgKeyId'] = $env:LINUX_GPG_KEY_ID
+            if (-not [string]::IsNullOrWhiteSpace($env:LINUX_GPG_HOMEDIR)) { $signArgs['LinuxGpgHomeDir'] = $env:LINUX_GPG_HOMEDIR }
+            if (-not [string]::IsNullOrEmpty($env:LINUX_GPG_PASSPHRASE)) { $signArgs['LinuxGpgPassphrase'] = $env:LINUX_GPG_PASSPHRASE }
+          }
+          ./installer/Publish.ps1 -Stage Build -Runtime linux-arm64 -PrereleaseBuild:$prereleaseBuild @signArgs
+      - name: Clean up temporary GPG keyring
+        if: always()
+        shell: pwsh
+        run: ./installer/Import-LinuxSigningKey.ps1 -Cleanup
       - name: Upload release artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -637,6 +683,7 @@ jobs:
           path: |
             artifacts/releases/linux-arm64/axmol-hub-linux-arm64.AppImage
             artifacts/releases/linux-arm64/axmol-hub-linux-arm64.AppImage.sha256
+            artifacts/releases/linux-arm64/*.asc
             artifacts/releases/linux-arm64/*.nupkg
             artifacts/releases/linux-arm64/releases.*.json
           if-no-files-found: error

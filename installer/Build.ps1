@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Runtime,
     [string]$Version,
     [string]$Channel,
@@ -30,6 +30,13 @@ param(
     [string]$MacSignKeychain,
     # Optional notarytool keychain profile name (e.g. 'axmol-notary') for macOS notarization.
     [string]$MacNotaryProfile,
+    # Optional Linux GPG signing key ID / fingerprint for creating a detached .asc signature on the .AppImage.
+    # When omitted on local non-CI builds, checks HUB_LINUX_GPG_KEY_ID; otherwise Linux builds remain unsigned.
+    [string]$LinuxGpgKeyId,
+    # Optional GNUPGHOME directory containing the Linux GPG signing key (used by CI temporary keyrings).
+    [string]$LinuxGpgHomeDir,
+    # Optional passphrase for the Linux GPG signing key (passed to gpg via stdin, never on the command line).
+    [string]$LinuxGpgPassphrase,
     # Delta packages presuppose the previous version's .nupkg already present in the output
     # directory at pack time. Publish.ps1 first fetches it with `vpk download github`, then
     # calls this script with -NoClean; the default still cleans, because releases.<channel>.json is a single index and leftover old versions would be pulled into the release content.
@@ -51,7 +58,14 @@ if ($SigningThumbprint -and (-not $IsWindows -or $Runtime -notlike 'win-*')) { t
 if ($SigningThumbprint -and -not (Test-Path -LiteralPath "Cert:\CurrentUser\My\$SigningThumbprint")) {
     throw "Signing certificate $SigningThumbprint is not in the current user's Personal certificate store."
 }
+if (($LinuxGpgKeyId -or $LinuxGpgHomeDir -or $LinuxGpgPassphrase) -and (-not $IsLinux -or $Runtime -notlike 'linux-*')) {
+    throw 'Linux GPG signing requires a Linux host and target (linux-*).'
+}
+if ($LinuxGpgHomeDir -and -not (Test-Path -LiteralPath $LinuxGpgHomeDir -PathType Container)) {
+    throw "Linux GPG home directory does not exist: $LinuxGpgHomeDir"
+}
 . "$PSScriptRoot/AssetNames.ps1"
+. "$PSScriptRoot/LinuxGpgSigning.ps1"
 $taskRoot = (Resolve-Path "$PSScriptRoot/..").Path
 $taskManifest = Get-Content -Raw -LiteralPath "$PSScriptRoot/packaging-manifest.json" | ConvertFrom-Json
 $taskPack = $taskManifest.packages[0]
@@ -546,7 +560,8 @@ $taskSetup = switch -Wildcard ($Runtime) {
 if ($taskSetup.Count -ne 1) { throw "Expected exactly one installer in $taskOutput for $Runtime, found $($taskSetup.Count)." }
 $taskSetupName = Get-HubAssetName -AssetPrefix $taskManifest.assetPrefix -Version $Version -Runtime $Runtime `
     -Extension $taskSetup[0].Extension -ReleaseAssetNames:$ReleaseAssetNames
-Move-Item -LiteralPath $taskSetup[0].FullName -Destination (Join-Path $taskOutput $taskSetupName) -Force
+$taskRenamedSetupPath = Join-Path $taskOutput $taskSetupName
+Move-Item -LiteralPath $taskSetup[0].FullName -Destination $taskRenamedSetupPath -Force
 
 # Write checksums only for the artifacts users download directly; .nupkg is the update payload, referenced by releases.<channel>.json.
 $taskAssets = @(Get-ChildItem -LiteralPath $taskOutput -File | Where-Object {
@@ -557,4 +572,19 @@ foreach ($taskAsset in $taskAssets) {
     $taskHash = Get-FileHash -Algorithm SHA256 -LiteralPath $taskAsset.FullName
     Set-Content -Encoding ASCII -LiteralPath ($taskAsset.FullName + '.sha256') -Value ($taskHash.Hash.ToLowerInvariant() + '  ' + $taskAsset.Name)
     $taskHash | Format-List Path, Hash
+}
+
+if ($Runtime -like 'linux-*') {
+    $taskIsCi = $env:CI -in @('true', '1') -or $env:GITHUB_ACTIONS -eq 'true'
+    $taskLinuxGpgKeyId = $LinuxGpgKeyId
+    if ([string]::IsNullOrWhiteSpace($taskLinuxGpgKeyId) -and -not $taskIsCi -and -not [string]::IsNullOrWhiteSpace($env:HUB_LINUX_GPG_KEY_ID)) {
+        $taskLinuxGpgKeyId = $env:HUB_LINUX_GPG_KEY_ID.Trim()
+    }
+    if (-not [string]::IsNullOrWhiteSpace($taskLinuxGpgKeyId)) {
+        $taskBatchSigning = $taskIsCi -or -not [string]::IsNullOrWhiteSpace($LinuxGpgHomeDir) -or -not [string]::IsNullOrEmpty($LinuxGpgPassphrase)
+        $taskLinuxSigPath = New-LinuxDetachedSignature -FilePath $taskRenamedSetupPath -KeyId $taskLinuxGpgKeyId `
+            -HomeDir $LinuxGpgHomeDir -Passphrase $LinuxGpgPassphrase -Batch:$taskBatchSigning
+        & "$PSScriptRoot/Test-LinuxPackageSignature.ps1" -PackagePath $taskRenamedSetupPath -SignaturePath $taskLinuxSigPath `
+            -GpgHomeDir $LinuxGpgHomeDir -ExpectedFingerprint $taskLinuxGpgKeyId
+    }
 }

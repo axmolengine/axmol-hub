@@ -159,15 +159,45 @@ macOS 验收：先确认新 release 有该 RID 的 full、delta，且 `releases.
 在 Windows 签名机检出该 Build run 的完整 SHA，保持工作区干净，准备 `ORCAROUTER_APP_ID` 和 `GH_OAUTH_CLIENT_ID`（与 CI 一致）和有发布权限的 `gh` 登录。选择这个 SHA 对应的成功 Build run ID 后执行：
 
 ```powershell
-./installer/Release-WindowsSigned.ps1 -BuildRunId $buildRunId -Commit $commitSha `
+./installer/Publish-All.ps1 -BuildRunId $buildRunId -Commit $commitSha `
     -SigningThumbprint $thumbprint -TimestampUrl $timestampUrl -SignToolPath $signTool
 ```
 
 脚本只从指定 run 下载四个非 Windows RID，直接在同一提交本机打包两个 Windows RID。Velopack（`--noInst`）在写入更新包时签内部二进制与 `Update.exe`、`Axmol Hub.exe` 启动器，NSIS 编译出安装器后由 `signtool` 签外层 `.exe`；脚本最后写 `.sha256`。两个 Windows RID 任一验签或时间戳失败、六个 RID 任一缺件、tag/SHA 不匹配，都会阻止公开。已公开的 release 不覆盖；上传失败保留 draft。不要在流程运行期间手动编辑或公开同一个 draft。
 
+## Linux GPG 签名发布
+
+Linux 发布产物（`axmol-hub-linux-x64.AppImage` / `axmol-hub-linux-arm64.AppImage`）支持生成分离式 ASCII-armored GPG 签名（`*.AppImage.asc`），在 `build.yml` 的 `package-linux-*` 中随包生成并立即验签，随 Release 一并上传；无论走 `dist.yml` 还是本机 `Publish-All.ps1 -BuildRunId` 都会自动带上。
+
+1. **生成专用发布密钥**（写入 `/tmp/axmol-hub-gpg`，不触碰本机 `~/.gnupg` 或仓库）：
+
+```powershell
+pwsh installer/New-LinuxSigningKey.ps1
+```
+
+默认生成 Ed25519 签名专用密钥（可选 `-KeyType rsa4096`），输出私钥 `.sec.asc`、Base64 私钥 `.sec.asc.b64`、公钥 `.pub.asc` 和吊销证书 `.rev.asc`。将私钥与吊销证书离线备份后删除 `/tmp/axmol-hub-gpg`。
+
+2. **配置 GitHub Repository Secrets**（未配置前 CI 自动跳过签名，不影响 PR 或本地开发构建）：
+   - `LINUX_GPG_PRIVATE_KEY_BASE64`：`axmol-hub-linux-signing.sec.asc.b64` 的内容
+   - `LINUX_GPG_PASSPHRASE`：私钥口令（通过 stdin 传入 `gpg --passphrase-fd 0`，不进入命令行或 `GITHUB_ENV`）
+   - `LINUX_GPG_KEY_ID`（可选）：40 位十六进制指纹
+
+3. **发布公钥并启用强校验**：
+   - 将生成的公钥提交到 `installer/axmol-hub-linux-signing.pub.asc` 后，`Publish-All.ps1`（存在 `gpg` 时）在上传前会使用干净临时密钥环二次校验 `linux-x64` / `linux-arm64` 的 `.AppImage.asc`。
+   - 验收通过后，可在 GitHub Actions 仓库变量中设置 `LINUX_GPG_SIGNED_RELEASES=true`，此后缺少私钥 Secret 或任一 Linux 架构缺少 `.AppImage.asc` 都会阻止打包或发布。
+
+4. **用户验签**：
+
+```sh
+gpg --import axmol-hub-linux-signing.pub.asc
+gpg --verify axmol-hub-linux-x64.AppImage.asc axmol-hub-linux-x64.AppImage
+```
+
+本地验证签名可使用 `pwsh installer/Test-LinuxPackageSignature.ps1 -PackagePath <AppImage> -PublicKeyPath <pub.asc> -ExpectedFingerprint <FPR>`。
+
 ## 其他平台代码签名
 - **macOS**：Gatekeeper 只认 Apple 签发的 Developer ID + 公证，`.app` / `.pkg` / `.dmg` 没有免费 OSS 签名通路。macOS 通道接入时只有两条路：Apple Developer Program，或在下载页给出 `xattr -r -d com.apple.quarantine` 的指引。
 - **macOS 本地开发**：`Sign-DevBuild.ps1` 用本机已有身份签开发产物，让钥串授权跨构建沿用（背景见 [building-from-source.md](../docs/building-from-source.md#macos-开发构建钥串提示与本地签名)）。
-- **Linux**：`.rpm` / `.deb` 走 GPG 签名；AppImage 场景没有等价的「未知发布者」拦截，自己生成 GPG 密钥即可。
+- **Linux**：见上节「Linux GPG 签名发布」；当前 AppImage 通过随包发布的 `.AppImage.asc` 提供来源与完整性校验。
 
 `Build-Hosts.ps1` 发布各宿主的自包含 CLI；`Build-Icon.ps1` 从源 PNG 一次生成 16–256 像素多尺寸 ICO **与 256 / 512 两档单尺寸 PNG**（Linux 用：512 交给 `vpk` 的 `--icon`，256 随载荷走、给窗口图标与图标主题）。修改图标后先重跑这个脚本再构建应用；脚本用 System.Drawing，**只能在 Windows 上跑**。
