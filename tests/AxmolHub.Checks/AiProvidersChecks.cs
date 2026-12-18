@@ -93,7 +93,14 @@ internal static class AiProvidersChecks
             // what derives whether the preset is usable without a key. The rule is the manifest's own
             // IsUsableFlow rather than "has a discovery document": a device-code preset has no document to point at,
             // and asserting one existed would reject exactly the flow that does not need it.
-            if (entry.AuthMethods.Contains(ProviderAuthMethods.OAuth) && entry.OAuth is not { IsUsableFlow: true })
+            // Packaging injects github-copilot's device-code clientId (installer/Set-ProviderAppIds.ps1), so the
+            // checked-in manifest omits it deliberately; verify its endpoints are still valid here.
+            var hasUsableOAuth = entry.OAuth is { IsUsableFlow: true }
+                || (entry.Id == "github-copilot"
+                    && entry.OAuth is { EffectiveFlow: ProviderOAuthFlows.DeviceCode } deviceOAuth
+                    && AiProviderOAuth.IsSafeEndpoint(deviceOAuth.DeviceAuthorizationUrl)
+                    && AiProviderOAuth.IsSafeEndpoint(deviceOAuth.TokenUrl));
+            if (entry.AuthMethods.Contains(ProviderAuthMethods.OAuth) && !hasUsableOAuth)
                 throw new Exception($"Preset '{entry.Id}' declares browser sign-in but carries no usable flow configuration.");
         }
 
