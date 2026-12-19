@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia.Platform;
+using static AxmolHub.MacObjcInterop;
 
 namespace AxmolHub;
 
@@ -13,7 +14,6 @@ internal sealed record MacWebViewNavigationError(string Domain, long Code, strin
 /// </summary>
 internal sealed class MacWebViewNavigationBridge : IDisposable
 {
-    private const string ObjC = "/usr/lib/libobjc.A.dylib";
     private const string ProxyClassName = "AxmolHubWKNavigationDelegateProxy";
     private static readonly Fn3 DecidePolicyCb = OnDecidePolicy, FailProvisionalCb = OnFailProvisional, FailNavCb = OnFailNav;
     private static readonly Fn2 DidFinishCb = OnDidFinish;
@@ -34,7 +34,7 @@ internal sealed class MacWebViewNavigationBridge : IDisposable
         if (_proxy == 0) throw new InvalidOperationException("Could not initialize WKNavigationDelegate proxy.");
         if (_originalDelegate != 0) Send(_originalDelegate, Sel("retain"));
         lock (Gate) Owners[_proxy] = this;
-        SetObject(_webView, Sel("setNavigationDelegate:"), _proxy);
+        SendVoid(_webView, Sel("setNavigationDelegate:"), _proxy);
     }
 
     internal static MacWebViewNavigationBridge? Install(
@@ -60,14 +60,14 @@ internal sealed class MacWebViewNavigationBridge : IDisposable
     private static void InjectDocumentStartScript(nint webView, string script, Action<string> log)
     {
         var controller = Send(Send(webView, Sel("configuration")), Sel("userContentController"));
-        var source = controller != 0 ? SendString(Class("NSString"), Sel("stringWithUTF8String:"), script) : 0;
+        var source = controller != 0 ? AutoreleasedNSString(script) : 0;
         if (source == 0) return;
         // WKUserScriptInjectionTimeAtDocumentStart = 0, forMainFrameOnly = YES (1).
         var userScript = InitUserScript(Send(Class("WKUserScript"), Sel("alloc")),
             Sel("initWithSource:injectionTime:forMainFrameOnly:"), source, 0, 1);
         if (userScript == 0) return;
-        try { SetObject(controller, Sel("addUserScript:"), userScript); log("native document-start console user script installed"); }
-        finally { Send(userScript, Sel("release")); }
+        try { SendVoid(controller, Sel("addUserScript:"), userScript); log("native document-start console user script installed"); }
+        finally { SendVoid(userScript, Sel("release")); }
     }
 
     private static nint EnsureProxyClass()
@@ -75,7 +75,7 @@ internal sealed class MacWebViewNavigationBridge : IDisposable
         lock (Gate)
         {
             if (Class(ProxyClassName) is not 0 and var existing) return existing;
-            var type = AllocateClass(Class("NSObject"), ProxyClassName, 0);
+            var type = AllocateClassPair(Class("NSObject"), ProxyClassName, 0);
             if (type == 0) throw new InvalidOperationException("Could not allocate WKNavigationDelegate proxy class.");
             (string Sel, nint Imp, string Sig)[] methods =
             [
@@ -88,21 +88,21 @@ internal sealed class MacWebViewNavigationBridge : IDisposable
             foreach (var (sel, imp, sig) in methods)
                 if (AddMethod(type, Sel(sel), imp, Encoding.ASCII.GetBytes(sig)) == 0)
                     throw new InvalidOperationException($"Could not register selector '{sel}'.");
-            RegisterClass(type);
+            RegisterClassPair(type);
             return type;
         }
     }
 
     private static MacWebViewNavigationBridge? OwnerOf(nint self) { lock (Gate) return Owners.GetValueOrDefault(self); }
     private static bool CanForward(MacWebViewNavigationBridge? owner, nint sel)
-        => owner is { _originalDelegate: not 0 } && RespondsTo(owner._originalDelegate, Sel("respondsToSelector:"), sel) != 0;
+        => owner is { _originalDelegate: not 0 } && SendByte(owner._originalDelegate, Sel("respondsToSelector:"), sel) != 0;
 
     private static void OnDecidePolicy(nint self, nint sel, nint webView, nint action, nint handler)
     {
         try
         {
             var owner = OwnerOf(self);
-            if (CanForward(owner, sel)) { SendVoid3(owner!._originalDelegate, sel, webView, action, handler); return; }
+            if (CanForward(owner, sel)) { SendVoid(owner!._originalDelegate, sel, webView, action, handler); return; }
         }
         catch (Exception) { }
         // Fallback: Apple 64-bit Block_layout invoke pointer sits at offset 16; WKNavigationActionPolicyAllow = 1.
@@ -113,7 +113,7 @@ internal sealed class MacWebViewNavigationBridge : IDisposable
 
     private static void OnDidFinish(nint self, nint sel, nint webView, nint nav)
     {
-        try { var owner = OwnerOf(self); if (CanForward(owner, sel)) SendVoid2(owner!._originalDelegate, sel, webView, nav); }
+        try { var owner = OwnerOf(self); if (CanForward(owner, sel)) SendVoid(owner!._originalDelegate, sel, webView, nav); }
         catch (Exception) { }
     }
 
@@ -126,10 +126,10 @@ internal sealed class MacWebViewNavigationBridge : IDisposable
         {
             var owner = OwnerOf(self);
             if (owner is null) return;
-            if (CanForward(owner, sel)) SendVoid3(owner._originalDelegate, sel, webView, nav, error);
-            var domain = ReadNsString(error != 0 ? Send(error, Sel("domain")) : 0) ?? "NSURLErrorDomain";
+            if (CanForward(owner, sel)) SendVoid(owner._originalDelegate, sel, webView, nav, error);
+            var domain = ReadNSStringOrNull(error != 0 ? Send(error, Sel("domain")) : 0) ?? "NSURLErrorDomain";
             var code = error != 0 ? (long)Send(error, Sel("code")) : -1;
-            var desc = ReadNsString(error != 0 ? Send(error, Sel("localizedDescription")) : 0) ?? "The page failed to load.";
+            var desc = ReadNSStringOrNull(error != 0 ? Send(error, Sel("localizedDescription")) : 0) ?? "The page failed to load.";
             var cancelled = (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && code == 102);
             owner._onFailed(new MacWebViewNavigationError(domain, code, desc, isProvisional, cancelled));
         }
@@ -142,22 +142,20 @@ internal sealed class MacWebViewNavigationBridge : IDisposable
         {
             var owner = OwnerOf(self);
             if (owner is null) return;
-            if (CanForward(owner, sel)) SendVoid1(owner._originalDelegate, sel, webView);
+            if (CanForward(owner, sel)) SendVoid(owner._originalDelegate, sel, webView);
             owner._onFailed(new MacWebViewNavigationError("WKErrorDomain", -1, "Web content process terminated.", false, false));
         }
         catch (Exception) { }
     }
 
-    private static string? ReadNsString(nint ns) => ns != 0 && Send(ns, Sel("UTF8String")) is not 0 and var utf8 ? Marshal.PtrToStringUTF8(utf8) : null;
-
     public void Dispose()
     {
         if (_proxy == 0) return;
-        try { if (Send(_webView, Sel("navigationDelegate")) == _proxy) SetObject(_webView, Sel("setNavigationDelegate:"), _originalDelegate); }
+        try { if (Send(_webView, Sel("navigationDelegate")) == _proxy) SendVoid(_webView, Sel("setNavigationDelegate:"), _originalDelegate); }
         catch (Exception) { }
         lock (Gate) Owners.Remove(_proxy);
-        if (_originalDelegate != 0) { try { Send(_originalDelegate, Sel("release")); } catch (Exception) { } _originalDelegate = 0; }
-        try { Send(_proxy, Sel("release")); } catch (Exception) { }
+        if (_originalDelegate != 0) { try { SendVoid(_originalDelegate, Sel("release")); } catch (Exception) { } _originalDelegate = 0; }
+        try { SendVoid(_proxy, Sel("release")); } catch (Exception) { }
         _proxy = 0;
     }
 
@@ -166,17 +164,6 @@ internal sealed class MacWebViewNavigationBridge : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void Fn3(nint self, nint sel, nint a1, nint a2, nint a3);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void PolicyBlock(nint block, nint policy);
 
-    [DllImport(ObjC, EntryPoint = "objc_getClass")] private static extern nint Class(string name);
-    [DllImport(ObjC, EntryPoint = "sel_registerName")] private static extern nint Sel(string name);
-    [DllImport(ObjC, EntryPoint = "objc_allocateClassPair")] private static extern nint AllocateClass(nint parent, string name, nuint extra);
-    [DllImport(ObjC, EntryPoint = "objc_registerClassPair")] private static extern void RegisterClass(nint type);
-    [DllImport(ObjC, EntryPoint = "class_addMethod")] private static extern byte AddMethod(nint type, nint selector, nint imp, byte[] sig);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern nint Send(nint receiver, nint selector);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern byte RespondsTo(nint receiver, nint selector, nint targetSel);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void SetObject(nint receiver, nint selector, nint value);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void SendVoid1(nint receiver, nint selector, nint a1);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void SendVoid2(nint receiver, nint selector, nint a1, nint a2);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void SendVoid3(nint receiver, nint selector, nint a1, nint a2, nint a3);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern nint SendString(nint receiver, nint selector, [MarshalAs(UnmanagedType.LPUTF8Str)] string value);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern nint InitUserScript(nint receiver, nint selector, nint source, nint injectionTime, byte mainFrameOnly);
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")]
+    private static extern nint InitUserScript(nint receiver, nint selector, nint source, nint injectionTime, byte mainFrameOnly);
 }

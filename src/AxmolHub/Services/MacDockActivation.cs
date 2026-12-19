@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
+using static AxmolHub.MacObjcInterop;
 
 namespace AxmolHub;
 
@@ -77,23 +78,23 @@ internal static partial class MacDockActivation
         // The class is created once per process; a second Install (the self-check installs and uninstalls its own)
         // only puts another observer on the centre, because class_addMethod on an existing class would fail for a
         // method that is already registered.
-        var type = objc_getClass(ObserverClassName);
-        var selector = Selector("hubApplicationActivated:");
+        var type = Class(ObserverClassName);
+        var selector = Sel("hubApplicationActivated:");
         if (type == IntPtr.Zero)
         {
-            type = objc_allocateClassPair(objc_getClass("NSObject"), ObserverClassName, 0);
+            type = AllocateClassPair(Class("NSObject"), ObserverClassName, 0);
             if (type == IntPtr.Zero)
                 throw new InvalidOperationException("Could not create the macOS activation observer.");
-            if (class_addMethod(type, selector, Marshal.GetFunctionPointerForDelegate(Activated),
+            if (AddMethod(type, selector, Marshal.GetFunctionPointerForDelegate(Activated),
                     ActivatedSignature) == 0)
                 throw new InvalidOperationException("Could not register the macOS activation callback.");
-            objc_registerClassPair(type);
+            RegisterClassPair(type);
         }
 
-        _observer = Send0(Send0(type, Selector("alloc")), Selector("init"));
-        var center = Send0(objc_getClass("NSNotificationCenter"), Selector("defaultCenter"));
-        SendAddObserver(center, Selector("addObserver:selector:name:object:"), _observer, selector,
-            ToNSString(BecameActiveNotification), IntPtr.Zero);
+        _observer = Send(Send(type, Sel("alloc")), Sel("init"));
+        var center = Send(Class("NSNotificationCenter"), Sel("defaultCenter"));
+        SendAddObserver(center, Sel("addObserver:selector:name:object:"), _observer, selector,
+            AutoreleasedNSString(BecameActiveNotification), IntPtr.Zero);
         _installed = true;
         return HookReopen();
     }
@@ -104,14 +105,14 @@ internal static partial class MacDockActivation
     /// to tell.</summary>
     private static bool HookReopen()
     {
-        var app = Send0(objc_getClass("NSApplication"), Selector("sharedApplication"));
+        var app = Send(Class("NSApplication"), Sel("sharedApplication"));
         if (app == IntPtr.Zero) return false;
-        var appDelegate = Send0(app, Selector("delegate"));
+        var appDelegate = Send(app, Sel("delegate"));
         if (appDelegate == IntPtr.Zero) return false;
         var original = object_getClass(appDelegate);
         if (original == IntPtr.Zero) return false;
 
-        var selector = Selector("applicationShouldHandleReopen:hasVisibleWindows:");
+        var selector = Sel("applicationShouldHandleReopen:hasVisibleWindows:");
 
         // Kept so the override adds to Avalonia's answer instead of discarding it: its class may well implement the
         // method already, and then what it does with a reopen stays its business. Looked up separately from the
@@ -127,7 +128,7 @@ internal static partial class MacDockActivation
             }
         }
 
-        var openUrlsSelector = Selector("application:openURLs:");
+        var openUrlsSelector = Sel("application:openURLs:");
         if (_originalOpenUrls is null)
         {
             var existing = class_getInstanceMethod(original, openUrlsSelector);
@@ -139,17 +140,17 @@ internal static partial class MacDockActivation
             }
         }
 
-        var subclass = objc_getClass(ReopenDelegateClassName);
+        var subclass = Class(ReopenDelegateClassName);
         if (subclass == IntPtr.Zero)
         {
-            subclass = objc_allocateClassPair(original, ReopenDelegateClassName, 0);
+            subclass = AllocateClassPair(original, ReopenDelegateClassName, 0);
             if (subclass == IntPtr.Zero) return false;
-            if (class_addMethod(subclass, selector, Marshal.GetFunctionPointerForDelegate(Reopen),
+            if (AddMethod(subclass, selector, Marshal.GetFunctionPointerForDelegate(Reopen),
                     ReopenSignature) == 0
-                || class_addMethod(subclass, openUrlsSelector, Marshal.GetFunctionPointerForDelegate(OpenUrls),
+                || AddMethod(subclass, openUrlsSelector, Marshal.GetFunctionPointerForDelegate(OpenUrls),
                     OpenUrlsSignature) == 0)
                 return false;
-            objc_registerClassPair(subclass);
+            RegisterClassPair(subclass);
         }
 
         object_setClass(appDelegate, subclass);
@@ -166,9 +167,9 @@ internal static partial class MacDockActivation
     {
         if (_installed && _observer != IntPtr.Zero)
         {
-            var center = Send0(objc_getClass("NSNotificationCenter"), Selector("defaultCenter"));
-            SendObject(center, Selector("removeObserver:"), _observer);
-            Send0(_observer, Selector("release"));
+            var center = Send(Class("NSNotificationCenter"), Sel("defaultCenter"));
+            SendVoid(center, Sel("removeObserver:"), _observer);
+            SendVoid(_observer, Sel("release"));
         }
 
         if (_reopenTarget != IntPtr.Zero && _reopenTargetClass != IntPtr.Zero)
@@ -213,33 +214,14 @@ internal static partial class MacDockActivation
     private static void OnOpenUrls(IntPtr self, IntPtr selector, IntPtr application, IntPtr urls)
     {
         if (_originalOpenUrls is { } original) original(self, selector, application, urls);
-        var count = SendCount(urls, Selector("count"));
+        var count = SendCount(urls, Sel("count"));
         for (nuint index = 0; index < count; index++)
         {
-            var url = SendObjectAtIndex(urls, Selector("objectAtIndex:"), index);
-            var absoluteString = Send0(url, Selector("absoluteString"));
-            var utf8 = Send0(absoluteString, Selector("UTF8String"));
-            var value = Marshal.PtrToStringUTF8(utf8);
+            var url = SendObjectAtIndex(urls, Sel("objectAtIndex:"), index);
+            var value = ReadNSStringOrNull(Send(url, Sel("absoluteString")));
             if (value is not null) _openUri?.Invoke(value);
         }
     }
-
-    private static IntPtr ToNSString(string value)
-    {
-        var bytes = Marshal.StringToCoTaskMemUTF8(value);
-        try { return SendString(objc_getClass("NSString"), Selector("stringWithUTF8String:"), bytes); }
-        finally { Marshal.FreeCoTaskMem(bytes); }
-    }
-
-    private static IntPtr Selector(string name) => sel_registerName(name);
-
-    private static IntPtr Send0(IntPtr receiver, IntPtr selector) => objc_msgSend(receiver, selector);
-
-    private static void SendObject(IntPtr receiver, IntPtr selector, IntPtr value)
-        => objc_msgSend(receiver, selector, value);
-
-    private static IntPtr SendString(IntPtr receiver, IntPtr selector, IntPtr value)
-        => objc_msgSendString(receiver, selector, value);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ActivatedHandler(IntPtr self, IntPtr selector, IntPtr notification);
@@ -250,40 +232,21 @@ internal static partial class MacDockActivation
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void OpenUrlsHandler(IntPtr self, IntPtr selector, IntPtr application, IntPtr urls);
 
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_getClass")]
-    private static extern IntPtr objc_getClass(string name);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "object_getClass")]
+    [DllImport(LibObjc, EntryPoint = "object_getClass")]
     private static extern IntPtr object_getClass(IntPtr instance);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "object_setClass")]
+    [DllImport(LibObjc, EntryPoint = "object_setClass")]
     private static extern IntPtr object_setClass(IntPtr instance, IntPtr type);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "class_getInstanceMethod")]
+    [DllImport(LibObjc, EntryPoint = "class_getInstanceMethod")]
     private static extern IntPtr class_getInstanceMethod(IntPtr type, IntPtr selector);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "method_getImplementation")]
+    [DllImport(LibObjc, EntryPoint = "method_getImplementation")]
     private static extern IntPtr method_getImplementation(IntPtr method);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "sel_registerName")]
-    private static extern IntPtr sel_registerName(string name);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_allocateClassPair")]
-    private static extern IntPtr objc_allocateClassPair(IntPtr superclass, string name, nuint extraBytes);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_registerClassPair")]
-    private static extern void objc_registerClassPair(IntPtr type);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "class_addMethod")]
-    private static extern byte class_addMethod(IntPtr type, IntPtr selector, IntPtr implementation, byte[] types);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern IntPtr objc_msgSend(IntPtr receiver, IntPtr selector);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern void objc_msgSend(IntPtr receiver, IntPtr selector, IntPtr argument);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern IntPtr objc_msgSendString(IntPtr receiver, IntPtr selector, IntPtr argument);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")]
     private static extern nuint SendCount(IntPtr receiver, IntPtr selector);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")]
     private static extern IntPtr SendObjectAtIndex(IntPtr receiver, IntPtr selector, nuint index);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")]
     private static extern void SendAddObserver(
         IntPtr receiver, IntPtr selector, IntPtr observer, IntPtr method, IntPtr name, IntPtr value);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern void SendPost(IntPtr receiver, IntPtr selector, IntPtr name, IntPtr value);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")]
     private static extern byte SendReopen(IntPtr receiver, IntPtr selector, IntPtr sender, byte hasVisibleWindows);
 }

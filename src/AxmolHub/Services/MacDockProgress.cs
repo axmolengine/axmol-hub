@@ -1,13 +1,13 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using static AxmolHub.MacObjcInterop;
 
 namespace AxmolHub;
 
 /// <summary>A Dock-owned AppKit view and NSTimer; independent of Avalonia window visibility/rendering.</summary>
 internal sealed class MacDockProgress : IDisposable
 {
-    private const string ObjC = "/usr/lib/libobjc.A.dylib";
     // The Dock scales whatever the content view draws, so the tile is described in fixed 128-point logic.
     private const double Tile = 128, RingInset = 3, Corner = 26, RingWidth = 5, RevolutionSeconds = 2.0;
     private static readonly (double Red, double Green, double Blue) TailColor = (.26, .52, 1.0);
@@ -45,15 +45,15 @@ internal sealed class MacDockProgress : IDisposable
                 throw new InvalidOperationException("AppKit did not create the Dock activity view.");
             Owners.Add(_view, this);
             _started = Stopwatch.GetTimestamp();
-            SendObject(_tile, Sel("setContentView:"), _view);
+            SendVoid(_tile, Sel("setContentView:"), _view);
             Display();
             // Common modes keep ticking while menus or native tracking loops are open. The native timer
             // retains its target; invalidate it before releasing the view to break that ownership chain.
             _timer = Send(CreateTimer(Class("NSTimer"), Sel("timerWithTimeInterval:target:selector:userInfo:repeats:"),
                 1.0 / 20, _view, Sel("hubProgressTick:"), IntPtr.Zero, 1), Sel("retain"));
             if (_timer == IntPtr.Zero) throw new InvalidOperationException("AppKit did not create the Dock activity timer.");
-            var mode = NewString(Class("NSString"), Sel("stringWithUTF8String:"), "kCFRunLoopCommonModes");
-            AddTimer(Send(Class("NSRunLoop"), Sel("mainRunLoop")), Sel("addTimer:forMode:"), _timer, mode);
+            var mode = AutoreleasedNSString("kCFRunLoopCommonModes");
+            SendVoid(Send(Class("NSRunLoop"), Sel("mainRunLoop")), Sel("addTimer:forMode:"), _timer, mode);
         }
         catch
         {
@@ -72,7 +72,7 @@ internal sealed class MacDockProgress : IDisposable
         }
         if (_tile != IntPtr.Zero)
         {
-            SendObject(_tile, Sel("setContentView:"), _previousView);
+            SendVoid(_tile, Sel("setContentView:"), _previousView);
             Send(_tile, Sel("display"));
             _tile = IntPtr.Zero;
         }
@@ -90,19 +90,19 @@ internal sealed class MacDockProgress : IDisposable
     private static void EnsureViewClass()
     {
         if (_viewClass != IntPtr.Zero) return;
-        var type = AllocateClass(Class("NSView"), "AxmolHubDockProgressView", 0);
+        var type = AllocateClassPair(Class("NSView"), "AxmolHubDockProgressView", 0);
         if (type == IntPtr.Zero) throw new InvalidOperationException("Cannot register the Dock activity view.");
         AddMethod(type, Sel("drawRect:"), Marshal.GetFunctionPointerForDelegate(DrawCallback),
             Encoding.ASCII.GetBytes("v@:{CGRect={CGPoint=dd}{CGSize=dd}}\0"));
         AddMethod(type, Sel("hubProgressTick:"), Marshal.GetFunctionPointerForDelegate(TickCallback),
             Encoding.ASCII.GetBytes("v@:@\0"));
-        RegisterClass(type);
+        RegisterClassPair(type);
         _viewClass = type;
     }
 
     private void Display()
     {
-        SendBool(_view, Sel("setNeedsDisplay:"), 1);
+        SendVoid(_view, Sel("setNeedsDisplay:"), (byte)1);
         Send(_tile, Sel("display"));
         FramesForCheck++;
     }
@@ -167,8 +167,8 @@ internal sealed class MacDockProgress : IDisposable
     private static void Stroke(IntPtr path, double red, double green, double blue, double alpha, double width)
     {
         Send(Color(Class("NSColor"), Sel("colorWithCalibratedRed:green:blue:alpha:"), red, green, blue, alpha), Sel("setStroke"));
-        SendDouble(path, Sel("setLineWidth:"), width);
-        SendInteger(path, Sel("setLineCapStyle:"), 1); // NSLineCapStyleRound
+        SendVoid(path, Sel("setLineWidth:"), width);
+        SendVoid(path, Sel("setLineCapStyle:"), (nint)1); // NSLineCapStyleRound
         Send(path, Sel("stroke"));
     }
 
@@ -212,24 +212,12 @@ internal sealed class MacDockProgress : IDisposable
     }
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void DrawHandler(IntPtr self, IntPtr command, NativeRect rect);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void TickHandler(IntPtr self, IntPtr command, IntPtr timer);
-    [DllImport(ObjC, EntryPoint = "objc_getClass")] private static extern IntPtr Class(string name);
-    [DllImport(ObjC, EntryPoint = "sel_registerName")] private static extern IntPtr Sel(string name);
-    [DllImport(ObjC, EntryPoint = "objc_allocateClassPair")] private static extern IntPtr AllocateClass(IntPtr parent, string name, nuint extra);
-    [DllImport(ObjC, EntryPoint = "objc_registerClassPair")] private static extern void RegisterClass(IntPtr type);
-    [DllImport(ObjC, EntryPoint = "class_addMethod")] private static extern byte AddMethod(IntPtr type, IntPtr selector, IntPtr implementation, byte[] types);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern IntPtr Send(IntPtr receiver, IntPtr selector);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void SendObject(IntPtr receiver, IntPtr selector, IntPtr value);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void SendBool(IntPtr receiver, IntPtr selector, byte value);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern IntPtr InitFrame(IntPtr receiver, IntPtr selector, NativeRect frame);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern IntPtr RoundedRect(IntPtr receiver, IntPtr selector, NativeRect frame, double xRadius, double yRadius);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern IntPtr Color(IntPtr receiver, IntPtr selector, double red, double green, double blue, double alpha);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void DrawImage(IntPtr receiver, IntPtr selector, NativeRect target, NativeRect source, nuint operation, double fraction);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern IntPtr CreateTimer(IntPtr receiver, IntPtr selector, double seconds, IntPtr target, IntPtr action, IntPtr info, byte repeats);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void AddTimer(IntPtr receiver, IntPtr selector, IntPtr timer, IntPtr mode);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void SendDouble(IntPtr receiver, IntPtr selector, double value);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void SendInteger(IntPtr receiver, IntPtr selector, nint value);
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")] private static extern IntPtr InitFrame(IntPtr receiver, IntPtr selector, NativeRect frame);
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")] private static extern IntPtr RoundedRect(IntPtr receiver, IntPtr selector, NativeRect frame, double xRadius, double yRadius);
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")] private static extern IntPtr Color(IntPtr receiver, IntPtr selector, double red, double green, double blue, double alpha);
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")] private static extern void DrawImage(IntPtr receiver, IntPtr selector, NativeRect target, NativeRect source, nuint operation, double fraction);
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")] private static extern IntPtr CreateTimer(IntPtr receiver, IntPtr selector, double seconds, IntPtr target, IntPtr action, IntPtr info, byte repeats);
     // moveToPoint:/lineToPoint: take NSPoint by value; two doubles is the same argument shape as the struct.
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void MoveTo(IntPtr receiver, IntPtr selector, double x, double y);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void LineTo(IntPtr receiver, IntPtr selector, double x, double y);
-    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern IntPtr NewString(IntPtr receiver, IntPtr selector, [MarshalAs(UnmanagedType.LPUTF8Str)] string value);
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")] private static extern void MoveTo(IntPtr receiver, IntPtr selector, double x, double y);
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")] private static extern void LineTo(IntPtr receiver, IntPtr selector, double x, double y);
 }

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using static AxmolHub.MacObjcInterop;
 
 namespace AxmolHub;
 
@@ -70,7 +71,6 @@ internal static class MacUserNotifications
     private const string FoundationPath = "/System/Library/Frameworks/Foundation.framework/Foundation";
     private const string UserNotificationsPath =
         "/System/Library/Frameworks/UserNotifications.framework/UserNotifications";
-    private const string LibSystemPath = "/usr/lib/libSystem.B.dylib";
 
     private enum Authorization
     {
@@ -93,7 +93,6 @@ internal static class MacUserNotifications
 
     private static IntPtr _foundation;
     private static IntPtr _userNotifications;
-    private static IntPtr _libSystem;
     private static IntPtr _globalBlockIsa;
     private static IntPtr _authorizationBlock;
     private static IntPtr _settingsBlock;
@@ -157,7 +156,7 @@ internal static class MacUserNotifications
                 return;
             }
 
-            ResolveGlobalBlock();
+            _globalBlockIsa = ResolveGlobalBlockIsa();
             if (_globalBlockIsa == IntPtr.Zero)
             {
                 MarkUnsupported("the Objective-C block runtime symbol could not be resolved.");
@@ -172,14 +171,14 @@ internal static class MacUserNotifications
                 return;
             }
 
-            var centerClass = objc_getClass("UNUserNotificationCenter");
+            var centerClass = Class("UNUserNotificationCenter");
             if (centerClass == IntPtr.Zero)
             {
                 MarkUnsupported("UNUserNotificationCenter is not present on this host.");
                 return;
             }
 
-            _center = Send0(centerClass, Selector("currentNotificationCenter"));
+            _center = Send(centerClass, Sel("currentNotificationCenter"));
             if (_center == IntPtr.Zero)
             {
                 MarkUnsupported("UNUserNotificationCenter.currentNotificationCenter returned nil.");
@@ -188,14 +187,14 @@ internal static class MacUserNotifications
 
             var delegateObject = EnsureDelegateObject();
             if (delegateObject == IntPtr.Zero
-                || SendBool(delegateObject, Selector("respondsToSelector:"), Selector(WillPresentSelector)) == 0
-                || SendBool(delegateObject, Selector("respondsToSelector:"), Selector(DidReceiveSelector)) == 0)
+                || SendByte(delegateObject, Sel("respondsToSelector:"), Sel(WillPresentSelector)) == 0
+                || SendByte(delegateObject, Sel("respondsToSelector:"), Sel(DidReceiveSelector)) == 0)
             {
                 MarkUnsupported("the macOS notification delegate could not be registered.");
                 return;
             }
 
-            SendVoid1(_center, Selector("setDelegate:"), delegateObject);
+            SendVoid(_center, Sel("setDelegate:"), delegateObject);
 
             _authorizationBlock =
                 CreateGlobalBlock(Marshal.GetFunctionPointerForDelegate(AuthorizationCallback));
@@ -242,7 +241,7 @@ internal static class MacUserNotifications
         }
 
         if (_center != IntPtr.Zero && _delegateObject != IntPtr.Zero)
-            SendVoid1(_center, Selector("setDelegate:"), _delegateObject);
+            SendVoid(_center, Sel("setDelegate:"), _delegateObject);
 
         ReportEnvironmentOnce();
         if (pending is not null) DeliverActivation(pending);
@@ -296,16 +295,16 @@ internal static class MacUserNotifications
         if (!OperatingSystem.IsMacOS()) return;
         try
         {
-            var app = Send0(objc_getClass("NSApplication"), Selector("sharedApplication"));
-            var tile = Send0(app, Selector("dockTile"));
+            var app = Send(Class("NSApplication"), Sel("sharedApplication"));
+            var tile = Send(app, Sel("dockTile"));
             if (tile == IntPtr.Zero) return;
             if (label is null)
             {
-                SendVoid1(tile, Selector("setBadgeLabel:"), IntPtr.Zero);
+                SendVoid(tile, Sel("setBadgeLabel:"), IntPtr.Zero);
                 return;
             }
-            using var text = new NativeString(label);
-            SendVoid1(tile, Selector("setBadgeLabel:"), text.Value);
+            using var text = new OwnedNSString(label);
+            SendVoid(tile, Sel("setBadgeLabel:"), text.Value);
         }
         catch (Exception ex)
         {
@@ -378,7 +377,7 @@ internal static class MacUserNotifications
         {
             try
             {
-                SendVoid1(_center, Selector("getNotificationSettingsWithCompletionHandler:"), _settingsBlock);
+                SendVoid(_center, Sel("getNotificationSettingsWithCompletionHandler:"), _settingsBlock);
             }
             catch (Exception ex)
             {
@@ -507,7 +506,7 @@ internal static class MacUserNotifications
             }
 
             step = "resolving UNUserNotificationCenter";
-            if (objc_getClass("UNUserNotificationCenter") == IntPtr.Zero)
+            if (Class("UNUserNotificationCenter") == IntPtr.Zero)
             {
                 failure = "UNUserNotificationCenter is missing.";
                 return false;
@@ -539,12 +538,12 @@ internal static class MacUserNotifications
             }
 
             step = "checking respondsToSelector:";
-            if (SendBool(delegateObject, Selector("respondsToSelector:"), Selector(WillPresentSelector)) == 0)
+            if (SendByte(delegateObject, Sel("respondsToSelector:"), Sel(WillPresentSelector)) == 0)
             {
                 failure = "willPresent is not registered.";
                 return false;
             }
-            if (SendBool(delegateObject, Selector("respondsToSelector:"), Selector(DidReceiveSelector)) == 0)
+            if (SendByte(delegateObject, Sel("respondsToSelector:"), Sel(DidReceiveSelector)) == 0)
             {
                 failure = "didReceive is not registered.";
                 return false;
@@ -554,7 +553,7 @@ internal static class MacUserNotifications
             // the notification, which is what makes this headless probe possible with two null objects.
             step = "calling willPresent";
             _probeOptions = 0;
-            SendVoid3(delegateObject, Selector(WillPresentSelector), IntPtr.Zero, IntPtr.Zero, probeBlock);
+            SendVoid(delegateObject, Sel(WillPresentSelector), IntPtr.Zero, IntPtr.Zero, probeBlock);
             if (_probeOptions != (nuint)PresentationBannerAndList)
             {
                 failure = "willPresent handed " + _probeOptions + " instead of " + PresentationBannerAndList + ".";
@@ -598,7 +597,7 @@ internal static class MacUserNotifications
                 return;
             }
 
-            SendOptionsBlock(_center, Selector("requestAuthorizationWithOptions:completionHandler:"),
+            SendOptionsBlock(_center, Sel("requestAuthorizationWithOptions:completionHandler:"),
                 (nuint)AuthorizationBadgeAndAlert, _authorizationBlock);
             if (!_requestReported)
             {
@@ -656,7 +655,7 @@ internal static class MacUserNotifications
             if (error != IntPtr.Zero)
             {
                 Report("macOS notification authorization returned an error: "
-                       + ReadNSString(Send0(error, Selector("localizedDescription"))));
+                       + ReadNSString(Send(error, Sel("localizedDescription"))));
             }
 
             if (denied)
@@ -688,8 +687,8 @@ internal static class MacUserNotifications
         {
             if (settings != IntPtr.Zero)
             {
-                status = MapAuthorizationStatus(SendNInt0(settings, Selector("authorizationStatus")));
-                Volatile.Write(ref _badgeSetting, SendNInt0(settings, Selector("badgeSetting")));
+                status = MapAuthorizationStatus(Send(settings, Sel("authorizationStatus")));
+                Volatile.Write(ref _badgeSetting, Send(settings, Sel("badgeSetting")));
             }
             else status = FallbackPermissionStatus();
         }
@@ -793,9 +792,9 @@ internal static class MacUserNotifications
             }
             else
             {
-                var notification = Send0(response, Selector("notification"));
-                var request = Send0(notification, Selector("request"));
-                var identifier = ReadNSString(Send0(request, Selector("identifier")));
+                var notification = Send(response, Sel("notification"));
+                var request = Send(notification, Sel("request"));
+                var identifier = ReadNSString(Send(request, Sel("identifier")));
                 if (TryGetRequestConversationId(identifier, out var conversationId))
                     DeliverActivation(conversationId);
                 else
@@ -823,7 +822,7 @@ internal static class MacUserNotifications
     private static bool IsDefaultAction(IntPtr response)
     {
         if (_defaultActionIdentifier == IntPtr.Zero) return false;
-        var action = ReadNSString(Send0(response, Selector("actionIdentifier")));
+        var action = ReadNSString(Send(response, Sel("actionIdentifier")));
         var expected = ReadNSString(_defaultActionIdentifier);
         return expected.Length > 0 && string.Equals(action, expected, StringComparison.Ordinal);
     }
@@ -863,27 +862,27 @@ internal static class MacUserNotifications
                 return;
             }
 
-            var contentClass = objc_getClass("UNMutableNotificationContent");
-            var requestClass = objc_getClass("UNNotificationRequest");
+            var contentClass = Class("UNMutableNotificationContent");
+            var requestClass = Class("UNNotificationRequest");
             if (contentClass == IntPtr.Zero || requestClass == IntPtr.Zero)
             {
                 Report("Could not build the macOS notification: the UserNotifications classes are missing.");
                 return;
             }
 
-            content = Send0(Send0(contentClass, Selector("alloc")), Selector("init"));
+            content = Send(Send(contentClass, Sel("alloc")), Sel("init"));
             if (content == IntPtr.Zero)
             {
                 Report("Could not build the macOS notification content.");
                 return;
             }
 
-            using var titleString = new NativeString(title);
-            using var bodyString = new NativeString(body);
-            using var idString = new NativeString(conversationId);
-            SendVoid1(content, Selector("setTitle:"), titleString.Value);
-            SendVoid1(content, Selector("setBody:"), bodyString.Value);
-            var request = Send3(requestClass, Selector("requestWithIdentifier:content:trigger:"),
+            using var titleString = new OwnedNSString(title);
+            using var bodyString = new OwnedNSString(body);
+            using var idString = new OwnedNSString(conversationId);
+            SendVoid(content, Sel("setTitle:"), titleString.Value);
+            SendVoid(content, Sel("setBody:"), bodyString.Value);
+            var request = Send(requestClass, Sel("requestWithIdentifier:content:trigger:"),
                 idString.Value, content, IntPtr.Zero);
             if (request == IntPtr.Zero)
             {
@@ -892,7 +891,7 @@ internal static class MacUserNotifications
                 return;
             }
 
-            SendVoid2(center, Selector("addNotificationRequest:withCompletionHandler:"),
+            SendVoid(center, Sel("addNotificationRequest:withCompletionHandler:"),
                 request, IntPtr.Zero);
             Report("Submitted a macOS notification for conversation " + conversationId + ".");
         }
@@ -904,7 +903,7 @@ internal static class MacUserNotifications
         {
             if (content != IntPtr.Zero)
             {
-                try { SendVoid0(content, Selector("release")); }
+                try { SendVoid(content, Sel("release")); }
                 catch (Exception ex) { Trace.TraceWarning("Could not release the notification content: " + ex); }
             }
         }
@@ -990,7 +989,6 @@ internal static class MacUserNotifications
     {
         _foundation = TryLoad(FoundationPath);
         _userNotifications = TryLoad(UserNotificationsPath);
-        _libSystem = TryLoad(LibSystemPath);
     }
 
     private static IntPtr TryLoad(string path)
@@ -1006,19 +1004,12 @@ internal static class MacUserNotifications
         }
     }
 
-    private static void ResolveGlobalBlock()
-    {
-        if (_libSystem == IntPtr.Zero) return;
-        if (NativeLibrary.TryGetExport(_libSystem, "_NSConcreteGlobalBlock", out var isa))
-            _globalBlockIsa = isa;
-    }
-
     private static void ReadBundleIdentity()
     {
-        var bundle = Send0(objc_getClass("NSBundle"), Selector("mainBundle"));
+        var bundle = Send(Class("NSBundle"), Sel("mainBundle"));
         if (bundle == IntPtr.Zero) return;
-        var path = ReadNSString(Send0(bundle, Selector("bundlePath")));
-        _bundleIdentifier = ReadNSString(Send0(bundle, Selector("bundleIdentifier")));
+        var path = ReadNSString(Send(bundle, Sel("bundlePath")));
+        _bundleIdentifier = ReadNSString(Send(bundle, Sel("bundleIdentifier")));
         _bundled = path.EndsWith(".app", StringComparison.Ordinal) && _bundleIdentifier.Length > 0;
     }
 
@@ -1034,27 +1025,27 @@ internal static class MacUserNotifications
     {
         if (_delegateObject != IntPtr.Zero) return _delegateObject;
 
-        var nsObject = objc_getClass("NSObject");
+        var nsObject = Class("NSObject");
         if (nsObject == IntPtr.Zero) return IntPtr.Zero;
 
-        var type = objc_getClass(DelegateClassName);
+        var type = Class(DelegateClassName);
         if (type == IntPtr.Zero)
         {
-            type = objc_allocateClassPair(nsObject, DelegateClassName, 0);
+            type = AllocateClassPair(nsObject, DelegateClassName, 0);
             if (type == IntPtr.Zero) return IntPtr.Zero;
 
             var willPresentTypes = Encoding.ASCII.GetBytes(WillPresentTypeEncoding + "\0");
             var didReceiveTypes = Encoding.ASCII.GetBytes(DidReceiveTypeEncoding + "\0");
-            if (class_addMethod(type, Selector(WillPresentSelector),
+            if (AddMethod(type, Sel(WillPresentSelector),
                     Marshal.GetFunctionPointerForDelegate(WillPresentCallback), willPresentTypes) == 0
-                || class_addMethod(type, Selector(DidReceiveSelector),
+                || AddMethod(type, Sel(DidReceiveSelector),
                     Marshal.GetFunctionPointerForDelegate(DidReceiveCallback), didReceiveTypes) == 0)
                 return IntPtr.Zero;
 
-            objc_registerClassPair(type);
+            RegisterClassPair(type);
         }
 
-        _delegateObject = Send0(Send0(type, Selector("alloc")), Selector("init"));
+        _delegateObject = Send(Send(type, Sel("alloc")), Sel("init"));
         return _delegateObject;
     }
 
@@ -1100,71 +1091,6 @@ internal static class MacUserNotifications
         _probeOptions = options;
     }
 
-    private static IntPtr Selector(string name) => sel_registerName(name);
-
-    private static IntPtr Send0(IntPtr receiver, IntPtr selector) => objc_msgSend_0(receiver, selector);
-
-    private static nint SendNInt0(IntPtr receiver, IntPtr selector) => objc_msgSend_nint(receiver, selector);
-
-    private static void SendVoid0(IntPtr receiver, IntPtr selector) => objc_msgSend_0v(receiver, selector);
-
-    private static IntPtr Send1(IntPtr receiver, IntPtr selector, IntPtr argument)
-        => objc_msgSend_1(receiver, selector, argument);
-
-    private static void SendVoid1(IntPtr receiver, IntPtr selector, IntPtr argument)
-        => objc_msgSend_1v(receiver, selector, argument);
-
-    private static void SendVoid2(IntPtr receiver, IntPtr selector, IntPtr first, IntPtr second)
-        => objc_msgSend_2v(receiver, selector, first, second);
-
-    private static IntPtr Send3(IntPtr receiver, IntPtr selector, IntPtr first, IntPtr second, IntPtr third)
-        => objc_msgSend_3(receiver, selector, first, second, third);
-
-    private static void SendVoid3(IntPtr receiver, IntPtr selector, IntPtr first, IntPtr second, IntPtr third)
-        => objc_msgSend_3v(receiver, selector, first, second, third);
-
-    private static void SendOptionsBlock(IntPtr receiver, IntPtr selector, nuint options, IntPtr block)
-        => objc_msgSend_options(receiver, selector, options, block);
-
-    private static byte SendBool(IntPtr receiver, IntPtr selector, IntPtr argument)
-        => objc_msgSend_bool(receiver, selector, argument);
-
-    private static string ReadNSString(IntPtr value)
-    {
-        if (value == IntPtr.Zero) return "";
-        var utf8 = Send0(value, Selector("UTF8String"));
-        return utf8 == IntPtr.Zero ? "" : Marshal.PtrToStringUTF8(utf8) ?? "";
-    }
-
-    /// <summary>Owns an <c>NSString</c> rather than leaning on an autorelease pool that a .NET thread may
-    /// never drain: <c>alloc/initWithUTF8String:</c> gives +1 and the wrapper releases it.</summary>
-    private sealed class NativeString : IDisposable
-    {
-        internal IntPtr Value { get; private set; }
-
-        internal NativeString(string value)
-        {
-            var allocated = Send0(objc_getClass("NSString"), Selector("alloc"));
-            if (allocated == IntPtr.Zero) return;
-            var bytes = Marshal.StringToCoTaskMemUTF8(value);
-            try
-            {
-                Value = Send1(allocated, Selector("initWithUTF8String:"), bytes);
-            }
-            finally
-            {
-                Marshal.FreeCoTaskMem(bytes);
-            }
-        }
-
-        public void Dispose()
-        {
-            if (Value == IntPtr.Zero) return;
-            SendVoid0(Value, Selector("release"));
-            Value = IntPtr.Zero;
-        }
-    }
-
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void AuthorizationCompletion(IntPtr block, byte granted, IntPtr error);
 
@@ -1185,52 +1111,6 @@ internal static class MacUserNotifications
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void BlockVoidInvoker(IntPtr block);
 
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_getClass")]
-    private static extern IntPtr objc_getClass(string name);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "sel_registerName")]
-    private static extern IntPtr sel_registerName(string name);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_allocateClassPair")]
-    private static extern IntPtr objc_allocateClassPair(IntPtr superclass, string name, nuint extraBytes);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_registerClassPair")]
-    private static extern void objc_registerClassPair(IntPtr type);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "class_addMethod")]
-    private static extern byte class_addMethod(IntPtr type, IntPtr selector, IntPtr implementation,
-        byte[] types);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern IntPtr objc_msgSend_0(IntPtr receiver, IntPtr selector);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern nint objc_msgSend_nint(IntPtr receiver, IntPtr selector);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern void objc_msgSend_0v(IntPtr receiver, IntPtr selector);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern IntPtr objc_msgSend_1(IntPtr receiver, IntPtr selector, IntPtr argument);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern void objc_msgSend_1v(IntPtr receiver, IntPtr selector, IntPtr argument);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern void objc_msgSend_2v(IntPtr receiver, IntPtr selector, IntPtr first, IntPtr second);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern IntPtr objc_msgSend_3(IntPtr receiver, IntPtr selector, IntPtr first, IntPtr second,
-        IntPtr third);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern void objc_msgSend_3v(IntPtr receiver, IntPtr selector, IntPtr first, IntPtr second,
-        IntPtr third);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern void objc_msgSend_options(IntPtr receiver, IntPtr selector, nuint options,
-        IntPtr block);
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern byte objc_msgSend_bool(IntPtr receiver, IntPtr selector, IntPtr argument);
+    [DllImport(LibObjc, EntryPoint = "objc_msgSend")]
+    private static extern void SendOptionsBlock(IntPtr receiver, IntPtr selector, nuint options, IntPtr block);
 }

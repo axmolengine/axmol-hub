@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AxmolHub.Core;
-using Rect = AxmolHub.WindowsAutomation.Rect;
+using static AxmolHub.WindowsNativeInterop;
 
 namespace AxmolHub;
 
@@ -528,10 +528,6 @@ internal static partial class WindowsComputerUse
     { public ushort VirtualKey, ScanCode; public uint Flags, Time; public nuint ExtraInfo; }
 
     [DllImport("user32.dll")] private static extern bool IsWindow(nint window);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
-    [DllImport("user32.dll")] private static extern bool IsIconic(nint window);
-    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Rect rect);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int pid);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);

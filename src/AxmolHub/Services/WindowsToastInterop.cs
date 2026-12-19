@@ -50,6 +50,20 @@ internal static class WindowsToastInterop
     /// appeared" and "a notification was never asked for" have to stay distinguishable in the log, which is
     /// the distinction the whole 0.8.x notification investigation turned on.</summary>
     internal static bool TryShow(string appUserModelId, string toastXml, out string step, out int hr)
+        => TryExecute(appUserModelId, toastXml, show: true, out step, out hr);
+
+    /// <summary>The silent half of the pair: builds the same objects and every notifier up to the point where
+    /// <see cref="ShowSlot"/> would paint something, so <c>--verify-shell</c> can prove on the machine it runs
+    /// on that these literals activate real objects. The Show slot is only read, never called.</summary>
+    internal static bool TryProbe(out string step, out int hr)
+        => TryExecute(
+            SystemAttentionService.WindowsAppUserModelId,
+            "<toast><visual><binding template=\"ToastGeneric\"><text>probe</text></binding></visual></toast>",
+            show: false,
+            out step,
+            out hr);
+
+    private static bool TryExecute(string appUserModelId, string toastXml, bool show, out string step, out int hr)
     {
         using var apartment = RoApartment.Enter();
         HString? xmlClass = null, toastClass = null, managerClass = null, xml = null, appId = null;
@@ -106,88 +120,15 @@ internal static class WindowsToastInterop
             hr = InvokeCreateToastNotifier(managerStatics, appId.Value, out notifier);
             if (hr != 0) return false;
 
+            if (!show)
+            {
+                step = "IToastNotifier::Show slot is readable";
+                return Slot(notifier, ShowSlot) != IntPtr.Zero;
+            }
+
             step = "IToastNotifier::Show";
             hr = InvokeShow(notifier, notification);
             return hr == 0;
-        }
-        finally
-        {
-            Release(notifier);
-            Release(managerStatics);
-            Release(notification);
-            Release(toastFactory);
-            Release(xmlDocument);
-            Release(xmlIo);
-            Release(xmlInspectable);
-            appId?.Dispose();
-            xml?.Dispose();
-            managerClass?.Dispose();
-            toastClass?.Dispose();
-            xmlClass?.Dispose();
-        }
-    }
-
-    /// <summary>The silent half of the pair: builds the same objects and every notifier up to the point where
-    /// <see cref="ShowSlot"/> would paint something, so <c>--verify-shell</c> can prove on the machine it runs
-    /// on that these literals activate real objects. The Show slot is only read, never called.</summary>
-    internal static bool TryProbe(out string step, out int hr)
-    {
-        using var apartment = RoApartment.Enter();
-        HString? xmlClass = null, toastClass = null, managerClass = null, xml = null, appId = null;
-        var xmlInspectable = IntPtr.Zero;
-        var xmlIo = IntPtr.Zero;
-        var xmlDocument = IntPtr.Zero;
-        var toastFactory = IntPtr.Zero;
-        var notification = IntPtr.Zero;
-        var managerStatics = IntPtr.Zero;
-        var notifier = IntPtr.Zero;
-        try
-        {
-            step = "allocating the WinRT class names";
-            xmlClass = HString.Create(XmlDocumentClass);
-            toastClass = HString.Create(ToastNotificationClass);
-            managerClass = HString.Create(ToastNotificationManagerClass);
-
-            step = "RoActivateInstance(XmlDocument)";
-            hr = RoActivateInstance(xmlClass.Value, out xmlInspectable);
-            if (hr != 0) return false;
-
-            step = "QueryInterface(IXmlDocumentIO)";
-            hr = QueryInterface(xmlInspectable, XmlDocumentIoInterface, out xmlIo);
-            if (hr != 0) return false;
-
-            step = "IXmlDocumentIO::LoadXml";
-            xml = HString.Create("<toast><visual><binding template=\"ToastGeneric\"><text>probe</text>"
-                                 + "</binding></visual></toast>");
-            hr = InvokeLoadXml(xmlIo, xml.Value);
-            if (hr != 0) return false;
-
-            step = "QueryInterface(IXmlDocument)";
-            hr = QueryInterface(xmlInspectable, XmlDocumentInterface, out xmlDocument);
-            if (hr != 0) return false;
-
-            step = "RoGetActivationFactory(ToastNotification)";
-            var factoryId = ToastNotificationFactoryInterface;
-            hr = RoGetActivationFactory(toastClass.Value, ref factoryId, out toastFactory);
-            if (hr != 0) return false;
-
-            step = "IToastNotificationFactory::CreateToastNotification";
-            hr = InvokeCreateToastNotification(toastFactory, xmlDocument, out notification);
-            if (hr != 0) return false;
-
-            step = "RoGetActivationFactory(ToastNotificationManager)";
-            var staticsId = ToastNotificationManagerStaticsInterface;
-            hr = RoGetActivationFactory(managerClass.Value, ref staticsId, out managerStatics);
-            if (hr != 0) return false;
-
-            step = "IToastNotificationManagerStatics::CreateToastNotifier";
-            appId = HString.Create(SystemAttentionService.WindowsAppUserModelId);
-            hr = InvokeCreateToastNotifier(managerStatics, appId.Value, out notifier);
-            if (hr != 0) return false;
-
-            step = "IToastNotifier::Show slot is readable";
-            if (Slot(notifier, ShowSlot) == IntPtr.Zero) return false;
-            return true;
         }
         finally
         {

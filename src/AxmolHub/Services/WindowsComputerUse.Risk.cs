@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using AxmolHub.Core;
 using static AxmolHub.WindowsAutomation;
+using static AxmolHub.WindowsNativeInterop;
 
 namespace AxmolHub;
 

@@ -1,9 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using Avalonia;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using Avalonia.Threading;
 using AxmolHub.Core;
 
@@ -63,50 +60,9 @@ internal static partial class MacOsComputerUse
         if (window is null) return null;
         MacOsComputerPermissions.RequireScreenRecording();
         if (ComputerUseTarget.FromWindow(window) is not { } target || !target.Find(ListWindows()).Ok) return null;
-        var path = Path.Combine(Path.GetTempPath(), $"axmolhub-computer-use-{Guid.NewGuid():N}.png");
-        try
-        {
-            var start = new ProcessStartInfo("/usr/sbin/screencapture")
-            {
-                UseShellExecute = false,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-            };
-            start.ArgumentList.Add("-x");
-            start.ArgumentList.Add("-o"); // Exclude the shadow so the image maps to window bounds.
-            start.ArgumentList.Add("-l");
-            start.ArgumentList.Add(((long)window.Handle).ToString(System.Globalization.CultureInfo.InvariantCulture));
-            start.ArgumentList.Add(path);
-            using var process = Process.Start(start);
-            if (process is null) return null;
-            if (!process.WaitForExit(5000))
-            {
-                try { process.Kill(entireProcessTree: true); }
-                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-                return null;
-            }
-            if (process.ExitCode != 0 || !File.Exists(path)) return null;
-            var png = File.ReadAllBytes(path);
-            using var stream = new MemoryStream(png);
-            using var bitmap = new Bitmap(stream);
-            using var pixels = new WriteableBitmap(bitmap.PixelSize, bitmap.Dpi, PixelFormat.Bgra8888, AlphaFormat.Premul);
-            using var locked = pixels.Lock();
-            bitmap.CopyPixels(locked);
-            var bytes = new byte[locked.RowBytes * locked.Size.Height];
-            Marshal.Copy(locked.Address, bytes, 0, bytes.Length);
-            return new CapturedFrame(png, locked.Size.Width, locked.Size.Height,
-                FrameAnalysis.Analyze(bytes, locked.Size.Width, locked.Size.Height, locked.RowBytes))
-                { ContentFingerprint = FrameAnalysis.Fingerprint(bytes) };
-        }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or ExternalException
-                                      or System.ComponentModel.Win32Exception)
-        {
-            return null;
-        }
-        finally
-        {
-            try { File.Delete(path); } catch (IOException) { }
-        }
+        var png = WebViewSnapshot.CaptureMacWindowPngAsync(
+            (long)window.Handle, "axmolhub-computer-use", TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+        return png is null ? null : WebViewSnapshot.DecodePng(png);
     }
 
     private static string? Operate(CapturableWindow window, ComputerActionRequest request)
@@ -168,16 +124,11 @@ internal static partial class MacOsComputerUse
 
     private static int FrontmostPid()
     {
-        var workspace = ObjectMessage(objc_getClass("NSWorkspace"), sel_registerName("sharedWorkspace"));
+        var workspace = MacObjcInterop.Send(MacObjcInterop.Class("NSWorkspace"), MacObjcInterop.Sel("sharedWorkspace"));
         if (workspace == 0) return 0;
-        var app = ObjectMessage(workspace, sel_registerName("frontmostApplication"));
-        return app == 0 ? 0 : IntMessage(app, sel_registerName("processIdentifier"));
+        var app = MacObjcInterop.Send(workspace, MacObjcInterop.Sel("frontmostApplication"));
+        return app == 0 ? 0 : MacObjcInterop.SendInt(app, MacObjcInterop.Sel("processIdentifier"));
     }
-
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern nint ObjectMessage(nint receiver, nint selector);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern int IntMessage(nint receiver, nint selector);
 
     [DllImport(CoreGraphics)] private static extern nint CGEventCreate(nint source);
     [DllImport(CoreGraphics)] private static extern CGPoint CGEventGetLocation(nint value);
@@ -188,31 +139,27 @@ internal static partial class MacOsComputerUse
         bool RequestActivation()
         {
             if (!permitted() || FrontmostPid() != fromPid) return false;
-            var cls = objc_getClass("NSRunningApplication");
-            var app = RunningApplication(cls, sel_registerName("runningApplicationWithProcessIdentifier:"), pid);
+            var cls = MacObjcInterop.Class("NSRunningApplication");
+            var app = RunningApplication(cls, MacObjcInterop.Sel("runningApplicationWithProcessIdentifier:"), pid);
             if (app == 0) return false;
             if (fromPid == Environment.ProcessId && pid != fromPid && OperatingSystem.IsMacOSVersionAtLeast(14))
             {
                 // Yield to this process instance, not its bundle ID: installed and --drive Hubs may coexist.
-                var self = ObjectMessage(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
+                var self = MacObjcInterop.Send(MacObjcInterop.Class("NSApplication"), MacObjcInterop.Sel("sharedApplication"));
                 if (self == 0) return false;
-                YieldActivation(self, sel_registerName("yieldActivationToApplication:"), app);
+                MacObjcInterop.SendVoid(self, MacObjcInterop.Sel("yieldActivationToApplication:"), app);
             }
-            return ActivateApplication(app, sel_registerName("activateWithOptions:"), 0);
+            return ActivateApplication(app, MacObjcInterop.Sel("activateWithOptions:"), 0);
         }
         return Dispatcher.UIThread.CheckAccess() ? RequestActivation()
             : Dispatcher.UIThread.InvokeAsync(RequestActivation).GetAwaiter().GetResult();
     }
 
-    [DllImport("/usr/lib/libobjc.A.dylib")] private static extern nint objc_getClass(string name);
-    [DllImport("/usr/lib/libobjc.A.dylib")] private static extern nint sel_registerName(string name);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    [DllImport(MacObjcInterop.LibObjc, EntryPoint = "objc_msgSend")]
     private static extern nint RunningApplication(nint receiver, nint selector, int pid);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    [DllImport(MacObjcInterop.LibObjc, EntryPoint = "objc_msgSend")]
     [return: MarshalAs(UnmanagedType.I1)]
     private static extern bool ActivateApplication(nint receiver, nint selector, ulong options);
-    [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-    private static extern void YieldActivation(nint receiver, nint selector, nint application);
 
     private static bool IsFrontmost(CapturableWindow window)
     {

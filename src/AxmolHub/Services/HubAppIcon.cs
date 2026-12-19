@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.InteropServices;
 using Avalonia.Controls;
+using static AxmolHub.MacObjcInterop;
 
 namespace AxmolHub;
 
@@ -92,41 +92,21 @@ internal static class HubAppIcon
         internal static void Apply(string path)
         {
             if (!File.Exists(path)) throw new FileNotFoundException("The Hub Dock icon is missing.", path);
-            var nativePath = IntPtr.Zero;
-            var image = IntPtr.Zero;
+            using var nativePath = new OwnedNSString(path);
+            if (nativePath.Value == 0) throw new InvalidOperationException("Could not create the Dock icon path.");
+            nint image = 0;
             try
             {
-                nativePath = InitUtf8(Send(objc_getClass("NSString"), Sel("alloc")),
-                    Sel("initWithUTF8String:"), path);
-                if (nativePath == IntPtr.Zero) throw new InvalidOperationException("Could not create the Dock icon path.");
-                image = Send(Send(objc_getClass("NSImage"), Sel("alloc")), Sel("initWithContentsOfFile:"), nativePath);
-                if (image == IntPtr.Zero) throw new InvalidOperationException("Could not load the Hub Dock icon.");
-                var app = Send(objc_getClass("NSApplication"), Sel("sharedApplication"));
-                if (app == IntPtr.Zero) throw new InvalidOperationException("AppKit is not initialized.");
+                image = Send(Send(Class("NSImage"), Sel("alloc")), Sel("initWithContentsOfFile:"), nativePath.Value);
+                if (image == 0) throw new InvalidOperationException("Could not load the Hub Dock icon.");
+                var app = Send(Class("NSApplication"), Sel("sharedApplication"));
+                if (app == 0) throw new InvalidOperationException("AppKit is not initialized.");
                 SendVoid(app, Sel("setApplicationIconImage:"), image);
             }
             finally
             {
-                if (image != IntPtr.Zero) SendVoid(image, Sel("release"));
-                if (nativePath != IntPtr.Zero) SendVoid(nativePath, Sel("release"));
+                if (image != 0) SendVoid(image, Sel("release"));
             }
         }
-
-        private static IntPtr Sel(string name) => sel_registerName(name);
-
-        [DllImport("/usr/lib/libobjc.A.dylib")]
-        private static extern IntPtr objc_getClass(string name);
-        [DllImport("/usr/lib/libobjc.A.dylib")]
-        private static extern IntPtr sel_registerName(string name);
-        [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-        private static extern IntPtr Send(IntPtr receiver, IntPtr selector);
-        [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-        private static extern IntPtr Send(IntPtr receiver, IntPtr selector, IntPtr argument);
-        [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-        private static extern void SendVoid(IntPtr receiver, IntPtr selector);
-        [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-        private static extern void SendVoid(IntPtr receiver, IntPtr selector, IntPtr argument);
-        [DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
-        private static extern IntPtr InitUtf8(IntPtr receiver, IntPtr selector, [MarshalAs(UnmanagedType.LPUTF8Str)] string value);
     }
 }

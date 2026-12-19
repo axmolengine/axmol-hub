@@ -6,6 +6,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using AxmolHub.Core;
+using static AxmolHub.WindowsNativeInterop;
 
 namespace AxmolHub;
 
@@ -185,44 +186,16 @@ public static class WindowsScreenCapture
         return stream.ToArray();
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct BitmapInfoHeader
-    {
-        public uint Size;
-        public int Width;
-        public int Height;
-        public ushort Planes;
-        public ushort BitCount;
-        public uint Compression;
-        public uint ImageSize;
-        public int XPelsPerMeter;
-        public int YPelsPerMeter;
-        public uint ClrUsed;
-        public uint ClrImportant;
-    }
-
     private delegate bool EnumWindowsProc(nint handle, nint parameter);
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc callback, nint parameter);
-
-    [DllImport("user32.dll")]
-    private static extern bool IsWindowVisible(nint handle);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowTextLength(nint handle);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(nint handle, StringBuilder buffer, int length);
-
-    [DllImport("user32.dll")]
-    private static extern bool GetWindowRect(nint handle, out Rectangle rect);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(nint handle, out int processId);
-
-    [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int index);
 
     [DllImport("user32.dll")]
     private static extern bool PrintWindow(nint handle, nint deviceContext, uint flags);
@@ -237,34 +210,13 @@ public static class WindowsScreenCapture
     private static extern int ReleaseDC(nint handle, nint deviceContext);
 
     [DllImport("gdi32.dll")]
-    private static extern nint CreateCompatibleDC(nint deviceContext);
-
-    [DllImport("gdi32.dll")]
     private static extern nint CreateCompatibleBitmap(nint deviceContext, int width, int height);
-
-    [DllImport("gdi32.dll")]
-    private static extern nint SelectObject(nint deviceContext, nint gdiObject);
 
     [DllImport("gdi32.dll")]
     private static extern bool BitBlt(nint destination, int x, int y, int width, int height, nint source,
         int sourceX, int sourceY, uint rasterOperation);
 
     [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(nint gdiObject);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteDC(nint deviceContext);
-
-    [DllImport("gdi32.dll")]
     private static extern int GetDIBits(nint deviceContext, nint bitmap, uint startScan, uint scanLines,
         [In, Out] byte[] bits, ref BitmapInfoHeader information, uint usage);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Rectangle
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
 }

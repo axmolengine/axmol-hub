@@ -1,6 +1,5 @@
 using System;
-using System.Runtime.InteropServices;
-using System.Text;
+using static AxmolHub.MacObjcInterop;
 
 namespace AxmolHub;
 /// <summary>
@@ -15,8 +14,8 @@ internal static partial class MacDockActivation
     /// is on the centre under the real name and that the registered callback really runs.</summary>
     internal static void PostActivationForCheck()
     {
-        var center = Send0(objc_getClass("NSNotificationCenter"), Selector("defaultCenter"));
-        SendPost(center, Selector("postNotificationName:object:"), ToNSString(BecameActiveNotification), IntPtr.Zero);
+        var center = Send(Class("NSNotificationCenter"), Sel("defaultCenter"));
+        SendVoid(center, Sel("postNotificationName:object:"), AutoreleasedNSString(BecameActiveNotification), IntPtr.Zero);
     }
 
     /// <summary>Sends the reopen event to the application delegate, which is what a Dock click does. The self-check
@@ -27,7 +26,7 @@ internal static partial class MacDockActivation
     {
         if (_reopenTarget == IntPtr.Zero)
             return 0;
-        var app = Send0(objc_getClass("NSApplication"), Selector("sharedApplication"));
-        return SendReopen(_reopenTarget, Selector("applicationShouldHandleReopen:hasVisibleWindows:"), app, 0);
+        var app = Send(Class("NSApplication"), Sel("sharedApplication"));
+        return SendReopen(_reopenTarget, Sel("applicationShouldHandleReopen:hasVisibleWindows:"), app, 0);
     }
 }

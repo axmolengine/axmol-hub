@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Avalonia;
 using Avalonia.Controls;
@@ -7,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using AxmolHub.Core;
+using static AxmolHub.WindowsNativeInterop;
 
 namespace AxmolHub;
 
@@ -182,7 +182,4 @@ internal static class WindowsScreenshotPicker
         }
         private static readonly IBrush Dim = new SolidColorBrush(Color.FromArgb(100, 0, 0, 0));
     }
-
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
 }

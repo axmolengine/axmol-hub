@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using static AxmolHub.WindowsNativeInterop;
 
 namespace AxmolHub;
 
@@ -171,5 +172,4 @@ internal static class WindowsAutomation
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int Scroll(nint self, int horizontal, int vertical);
     [DllImport("ole32.dll")] private static extern int CoInitializeEx(nint reserved, uint mode);
     [DllImport("ole32.dll")] private static extern void CoUninitialize();
-    [DllImport("ole32.dll")] private static extern int CoCreateInstance(ref Guid clsid, nint outer, uint context, ref Guid iid, out nint result);
 }

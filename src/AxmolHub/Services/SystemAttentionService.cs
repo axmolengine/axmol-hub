@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Xml;
 using Avalonia.Controls;
 using Avalonia.Platform;
+using static AxmolHub.WindowsNativeInterop;
 
 namespace AxmolHub;
 
@@ -406,17 +407,7 @@ internal sealed class SystemAttentionService : IDisposable
         /// and reporting only the mapped exception left a log full of "Specified cast is not valid" with no way
         /// to tell which one the host was refusing.</summary>
         internal static bool TrySet(IntPtr window, int pendingConversationCount, out int hr, out string? failure)
-        {
-            hr = 0;
-            failure = null;
-            if (window == IntPtr.Zero)
-            {
-                failure = "the window has no platform handle.";
-                return false;
-            }
-
-            if (!TryCreate(out var taskbar, out hr, out failure)) return false;
-            try
+            => WithTaskbar(window, "ITaskbarList3::SetOverlayIcon", taskbar =>
             {
                 var setOverlay = Marshal.GetDelegateForFunctionPointer<SetOverlayIconDelegate>(
                     Marshal.ReadIntPtr(Marshal.ReadIntPtr(taskbar), SetOverlayIconSlot * IntPtr.Size));
@@ -425,27 +416,9 @@ internal sealed class SystemAttentionService : IDisposable
                     ? string.Format(CultureInfo.CurrentCulture,
                         HubStrings.Get("PendingApprovalSessionsFormat"), pendingConversationCount)
                     : "";
-                try
-                {
-                    hr = setOverlay(taskbar, window, icon, description);
-                    if (hr != 0)
-                    {
-                        failure = $"ITaskbarList3::SetOverlayIcon returned {Code(hr)}.";
-                        return false;
-                    }
-                }
-                finally
-                {
-                    if (icon != IntPtr.Zero) DestroyIcon(icon);
-                }
-
-                return true;
-            }
-            finally
-            {
-                Marshal.Release(taskbar);
-            }
-        }
+                try { return setOverlay(taskbar, window, icon, description); }
+                finally { if (icon != IntPtr.Zero) DestroyIcon(icon); }
+            }, out hr, out failure);
 
         /// <summary>Creates the shell's taskbar object and runs <c>HrInit</c>, handing back an owned pointer the
         /// caller must release. Split out of <see cref="TrySet"/> so the self-check probes the production path:
@@ -490,6 +463,16 @@ internal sealed class SystemAttentionService : IDisposable
         }
 
         internal static bool TrySetProgress(IntPtr window, bool active, out int hr, out string? failure)
+            => WithTaskbar(window, "ITaskbarList3::SetProgressState", taskbar =>
+            {
+                var set = Marshal.GetDelegateForFunctionPointer<SetProgressStateDelegate>(
+                    Marshal.ReadIntPtr(Marshal.ReadIntPtr(taskbar), SetProgressStateSlot * IntPtr.Size));
+                // TBPF_INDETERMINATE / TBPF_NOPROGRESS; independent of the approval overlay icon.
+                return set(taskbar, window, active ? 1u : 0u);
+            }, out hr, out failure);
+
+        private static bool WithTaskbar(
+            IntPtr window, string operation, Func<IntPtr, int> call, out int hr, out string? failure)
         {
             hr = 0;
             failure = null;
@@ -501,11 +484,8 @@ internal sealed class SystemAttentionService : IDisposable
             if (!TryCreate(out var taskbar, out hr, out failure)) return false;
             try
             {
-                var set = Marshal.GetDelegateForFunctionPointer<SetProgressStateDelegate>(
-                    Marshal.ReadIntPtr(Marshal.ReadIntPtr(taskbar), SetProgressStateSlot * IntPtr.Size));
-                // TBPF_INDETERMINATE / TBPF_NOPROGRESS; independent of the approval overlay icon.
-                hr = set(taskbar, window, active ? 1u : 0u);
-                if (hr != 0) failure = $"ITaskbarList3::SetProgressState returned {Code(hr)}.";
+                hr = call(taskbar);
+                if (hr != 0) failure = $"{operation} returned {Code(hr)}.";
                 return hr == 0;
             }
             finally { Marshal.Release(taskbar); }
@@ -641,22 +621,6 @@ internal sealed class SystemAttentionService : IDisposable
         private delegate int SetOverlayIconDelegate(IntPtr self, IntPtr window, IntPtr icon, [MarshalAs(UnmanagedType.LPWStr)] string description);
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct BitmapInfoHeader
-        {
-            public uint Size;
-            public int Width;
-            public int Height;
-            public ushort Planes;
-            public ushort BitCount;
-            public uint Compression;
-            public int ImageSize;
-            public int XPelsPerMeter;
-            public int YPelsPerMeter;
-            public uint ColorsUsed;
-            public uint ColorsImportant;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
         private struct BitmapInfo
         {
             public BitmapInfoHeader Header;
@@ -673,34 +637,16 @@ internal sealed class SystemAttentionService : IDisposable
             public IntPtr ColorBitmap;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct NativeRect(int left, int top, int right, int bottom)
-        {
-            public int Left = left;
-            public int Top = top;
-            public int Right = right;
-            public int Bottom = bottom;
-        }
-
-        [DllImport("ole32.dll")]
-        private static extern int CoCreateInstance(
-            ref Guid classId, IntPtr outer, uint context, ref Guid interfaceId, out IntPtr instance);
         [DllImport("gdi32.dll", SetLastError = true)]
         private static extern IntPtr CreateDIBSection(
             IntPtr deviceContext, ref BitmapInfo info, uint usage, out IntPtr bits, IntPtr section, uint offset);
         [DllImport("gdi32.dll", SetLastError = true)]
         private static extern IntPtr CreateBitmap(int width, int height, uint planes, uint bitsPerPixel, IntPtr bits);
-        [DllImport("gdi32.dll")]
-        private static extern IntPtr CreateCompatibleDC(IntPtr deviceContext);
-        [DllImport("gdi32.dll")]
-        private static extern bool DeleteDC(IntPtr deviceContext);
         [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFontW")]
         private static extern IntPtr CreateFontW(
             int height, int width, int escapement, int orientation, int weight,
             uint italic, uint underline, uint strikeOut, uint charSet, uint outputPrecision,
             uint clipPrecision, uint quality, uint pitchAndFamily, string faceName);
-        [DllImport("gdi32.dll")]
-        private static extern IntPtr SelectObject(IntPtr deviceContext, IntPtr graphicsObject);
         [DllImport("gdi32.dll")]
         private static extern int SetBkMode(IntPtr deviceContext, int mode);
         [DllImport("gdi32.dll")]
@@ -710,8 +656,6 @@ internal sealed class SystemAttentionService : IDisposable
             IntPtr deviceContext, string text, int characterCount, ref NativeRect bounds, uint format);
         [DllImport("user32.dll", SetLastError = true)]
         private static extern IntPtr CreateIconIndirect(ref IconInfo info);
-        [DllImport("gdi32.dll")]
-        private static extern bool DeleteObject(IntPtr handle);
         [DllImport("user32.dll")]
         private static extern bool DestroyIcon(IntPtr icon);
     }

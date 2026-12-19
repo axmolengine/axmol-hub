@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using AxmolHub.Core;
+using static AxmolHub.MacObjcInterop;
 
 namespace AxmolHub;
 
@@ -84,7 +85,7 @@ internal static class WebViewSnapshot
         return (frame, null);
     }
 
-    private static CapturedFrame? DecodePng(byte[] png)
+    internal static CapturedFrame? DecodePng(byte[] png)
     {
         try
         {
@@ -128,7 +129,6 @@ internal static class WebViewSnapshot
     // ── macOS: WKWebView.takeSnapshotWithConfiguration:completionHandler: ──────────────
     private static class MacSnapshot
     {
-        private const string ObjC = "/usr/lib/libobjc.A.dylib";
         private const int BlockIsGlobal = 1 << 28;
         private const nuint NsBitmapImageFileTypePng = 4;
 
@@ -167,20 +167,6 @@ internal static class WebViewSnapshot
             new BlockDescriptor { Reserved = 0, Size = (ulong)Marshal.SizeOf<BlockLiteral>() },
             GCHandleType.Pinned);
 
-        private static nint ResolveGlobalBlockIsa()
-        {
-            if (!OperatingSystem.IsMacOS()) return 0;
-            try
-            {
-                var lib = NativeLibrary.Load("/usr/lib/libSystem.B.dylib");
-                return NativeLibrary.GetExport(lib, "_NSConcreteGlobalBlock");
-            }
-            catch (Exception)
-            {
-                return 0;
-            }
-        }
-
         internal static Task<(byte[]? Png, string? Error)> CaptureAsync(nint wkWebView, TimeSpan timeout, CancellationToken ct)
         {
             if (wkWebView == 0 || GlobalBlockIsa == 0)
@@ -202,7 +188,7 @@ internal static class WebViewSnapshot
             state.BlockPin = GCHandle.Alloc(block, GCHandleType.Pinned);
             try
             {
-                SendSnapshot(wkWebView, Sel("takeSnapshotWithConfiguration:completionHandler:"), 0, state.BlockPin.AddrOfPinnedObject());
+                SendVoid(wkWebView, Sel("takeSnapshotWithConfiguration:completionHandler:"), 0, state.BlockPin.AddrOfPinnedObject());
             }
             catch (Exception ex)
             {
@@ -224,15 +210,15 @@ internal static class WebViewSnapshot
             long windowNumber;
             try
             {
-                if (SendBool(wkWebView, Sel("isHiddenOrHasHiddenAncestor")) != 0)
+                if (SendByte(wkWebView, Sel("isHiddenOrHasHiddenAncestor")) != 0)
                 {
                     log?.Invoke("screenshot: composited skipped (WKWebView hidden)");
                     return null;
                 }
                 var nsWindow = Send(wkWebView, Sel("window"));
                 if (nsWindow == 0
-                    || SendBool(nsWindow, Sel("isVisible")) == 0
-                    || SendBool(nsWindow, Sel("isMiniaturized")) != 0)
+                    || SendByte(nsWindow, Sel("isVisible")) == 0
+                    || SendByte(nsWindow, Sel("isMiniaturized")) != 0)
                 {
                     log?.Invoke("screenshot: composited skipped (window not visible)");
                     return null;
@@ -246,58 +232,8 @@ internal static class WebViewSnapshot
                 return null;
             }
 
-            var path = Path.Combine(Path.GetTempPath(), $"axmolhub-wv-{Guid.NewGuid():N}.png");
-            try
-            {
-                var start = new ProcessStartInfo("/usr/sbin/screencapture")
-                {
-                    UseShellExecute = false,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true,
-                };
-                start.ArgumentList.Add("-x");
-                start.ArgumentList.Add("-o");
-                start.ArgumentList.Add("-l");
-                start.ArgumentList.Add(windowNumber.ToString(CultureInfo.InvariantCulture));
-                start.ArgumentList.Add(path);
-
-                using var process = Process.Start(start);
-                if (process is null) return null;
-                using var waitCancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                waitCancel.CancelAfter(timeout);
-                try
-                {
-                    await process.WaitForExitAsync(waitCancel.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    try { process.Kill(entireProcessTree: true); } catch (Exception) { }
-                    if (ct.IsCancellationRequested) throw;
-                    log?.Invoke("screenshot: composited timed out");
-                    return null;
-                }
-                if (process.ExitCode != 0 || !File.Exists(path))
-                {
-                    log?.Invoke($"screenshot: screencapture exited with code {process.ExitCode}");
-                    return null;
-                }
-
-                var fullPng = await File.ReadAllBytesAsync(path, ct);
-                return CropWindowPng(fullPng, bounds, log);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                log?.Invoke("screenshot: composited capture failed: " + ex.Message);
-                return null;
-            }
-            finally
-            {
-                try { File.Delete(path); } catch (IOException) { }
-            }
+            var fullPng = await CaptureMacWindowPngAsync(windowNumber, "axmolhub-wv", timeout, ct, log);
+            return fullPng is null ? null : CropWindowPng(fullPng, bounds, log);
         }
 
         private static CapturedFrame? CropWindowPng(byte[] fullPng, WebViewWindowBounds bounds, Action<string>? log)
@@ -357,9 +293,7 @@ internal static class WebViewSnapshot
                 state = stateHandle.Target as State;
                 if (nsError != 0)
                 {
-                    var desc = Send(nsError, Sel("localizedDescription"));
-                    var utf8 = desc != 0 ? Send(desc, Sel("UTF8String")) : 0;
-                    error = Marshal.PtrToStringUTF8(utf8) ?? "WKWebView snapshot failed.";
+                    error = ReadNSStringOrNull(Send(nsError, Sel("localizedDescription"))) ?? "WKWebView snapshot failed.";
                 }
                 else if (nsImage == 0)
                 {
@@ -386,9 +320,9 @@ internal static class WebViewSnapshot
 
         private static byte[]? ConvertNsImageToPng(nint nsImage)
         {
-            var cgImage = SendCgImage(nsImage, Sel("CGImageForProposedRect:context:hints:"), 0, 0, 0);
+            var cgImage = Send(nsImage, Sel("CGImageForProposedRect:context:hints:"), 0, 0, 0);
             if (cgImage == 0) return null;
-            var rep = SendPtr(Send(Class("NSBitmapImageRep"), Sel("alloc")), Sel("initWithCGImage:"), cgImage);
+            var rep = Send(Send(Class("NSBitmapImageRep"), Sel("alloc")), Sel("initWithCGImage:"), cgImage);
             if (rep == 0) return null;
             try
             {
@@ -403,26 +337,72 @@ internal static class WebViewSnapshot
             }
             finally
             {
-                Send(rep, Sel("release"));
+                SendVoid(rep, Sel("release"));
             }
         }
 
-        [DllImport(ObjC, EntryPoint = "objc_getClass")]
-        private static extern nint Class(string name);
-        [DllImport(ObjC, EntryPoint = "sel_registerName")]
-        private static extern nint Sel(string name);
-        [DllImport(ObjC, EntryPoint = "objc_msgSend")]
-        private static extern nint Send(nint receiver, nint selector);
-        [DllImport(ObjC, EntryPoint = "objc_msgSend")]
-        private static extern byte SendBool(nint receiver, nint selector);
-        [DllImport(ObjC, EntryPoint = "objc_msgSend")]
-        private static extern nint SendPtr(nint receiver, nint selector, nint arg);
-        [DllImport(ObjC, EntryPoint = "objc_msgSend")]
-        private static extern void SendSnapshot(nint receiver, nint selector, nint config, nint block);
-        [DllImport(ObjC, EntryPoint = "objc_msgSend")]
-        private static extern nint SendCgImage(nint receiver, nint selector, nint rect, nint context, nint hints);
-        [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+        [DllImport(LibObjc, EntryPoint = "objc_msgSend")]
         private static extern nint SendRep(nint receiver, nint selector, nuint fileType, nint properties);
+    }
+
+    internal static async Task<byte[]?> CaptureMacWindowPngAsync(
+        long windowNumber,
+        string filePrefix,
+        TimeSpan timeout,
+        CancellationToken ct = default,
+        Action<string>? log = null)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{filePrefix}-{Guid.NewGuid():N}.png");
+        try
+        {
+            var start = new ProcessStartInfo("/usr/sbin/screencapture")
+            {
+                UseShellExecute = false,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            start.ArgumentList.Add("-x");
+            start.ArgumentList.Add("-o"); // Exclude the shadow so the image maps to window bounds.
+            start.ArgumentList.Add("-l");
+            start.ArgumentList.Add(windowNumber.ToString(CultureInfo.InvariantCulture));
+            start.ArgumentList.Add(path);
+
+            using var process = Process.Start(start);
+            if (process is null) return null;
+            using var waitCancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            waitCancel.CancelAfter(timeout);
+            try
+            {
+                await process.WaitForExitAsync(waitCancel.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (Exception) { }
+                if (ct.IsCancellationRequested) throw;
+                log?.Invoke("screenshot: composited timed out");
+                return null;
+            }
+            if (process.ExitCode != 0 || !File.Exists(path))
+            {
+                log?.Invoke($"screenshot: screencapture exited with code {process.ExitCode}");
+                return null;
+            }
+
+            return await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke("screenshot: composited capture failed: " + ex.Message);
+            return null;
+        }
+        finally
+        {
+            try { File.Delete(path); } catch (IOException) { }
+        }
     }
 
     // ── Windows: ICoreWebView2::CapturePreview (vtable slot 30) ────────────────────────
