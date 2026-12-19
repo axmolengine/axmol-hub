@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace AxmolHub.Core;
 
 /// <summary>
@@ -84,21 +82,7 @@ public static class BuildCommandGrades
     /// <see cref="GitCommandGrades.CommandOf"/> follows, and for the same reason: an empty argument is not evidence
     /// of anything, and the tool body refuses it before it can run.</summary>
     public static BuildGrade CommandOf(string? argumentsJson)
-    {
-        if (string.IsNullOrWhiteSpace(argumentsJson)) return BuildGrade.Nothing;
-        try
-        {
-            using var document = JsonDocument.Parse(argumentsJson);
-            return document.RootElement.TryGetProperty("command", out var value)
-                   && value.ValueKind == JsonValueKind.String
-                ? Grade(value.GetString())
-                : BuildGrade.Nothing;
-        }
-        catch (JsonException)
-        {
-            return BuildGrade.Nothing;
-        }
-    }
+        => Grade(ShellCommandLine.CommandTextOf(argumentsJson));
 
     /// <summary>Grade a whole command line: the most destructive segment wins, because
     /// <c>cmake --build build &amp;&amp; rm -rf build</c> is a cache break whatever its first half looks like, and a

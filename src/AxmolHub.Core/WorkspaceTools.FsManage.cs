@@ -235,19 +235,11 @@ public sealed partial class WorkspaceTools
                 {
                     if (!WorkspacePaths.ResolveManage(context.Sandbox, entry.Path, context.Guards).IsAllowed)
                         throw new IOException("The restore path is no longer permitted.");
-                    if (!OperatingSystem.IsWindows() && entry.Mode is { } mode) File.SetUnixFileMode(entry.Path, mode);
-                    File.SetAttributes(entry.Path, entry.Attributes);
+                    RestoreEntryMetadata(entry.Path, entry.Attributes, entry.Mode);
                 }
                 catch (Exception undo) when (undo is IOException or UnauthorizedAccessException) { failures.Add(entry.Path); }
             }
-            foreach (var parent in created.AsEnumerable().Reverse())
-                try
-                {
-                    if (WorkspacePaths.ResolveManage(context.Sandbox, parent, context.Guards).IsAllowed)
-                        Directory.Delete(parent, false);
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+            TryDeleteCreatedParents(created);
             if (batch is not null)
             {
                 try
@@ -290,10 +282,25 @@ public sealed partial class WorkspaceTools
             output.Flush(true);
         }
         if (restoreMetadata)
-        {
-            if (!OperatingSystem.IsWindows() && entry.Mode is { } mode) File.SetUnixFileMode(entry.Path, mode);
-            File.SetAttributes(entry.Path, entry.Attributes);
-        }
+            RestoreEntryMetadata(entry.Path, entry.Attributes, entry.Mode);
+    }
+
+    private static void RestoreEntryMetadata(string path, FileAttributes attributes, UnixFileMode? mode)
+    {
+        if (!OperatingSystem.IsWindows() && mode is { } unixMode) File.SetUnixFileMode(path, unixMode);
+        File.SetAttributes(path, attributes);
+    }
+
+    private void TryDeleteCreatedParents(IEnumerable<string> parents)
+    {
+        foreach (var parent in parents.Reverse())
+            try
+            {
+                if (WorkspacePaths.ResolveManage(context.Sandbox, parent, context.Guards).IsAllowed)
+                    Directory.Delete(parent, false);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>Undo one completed management operation without overwriting a later file.</summary>
@@ -336,14 +343,7 @@ public sealed partial class WorkspaceTools
                 batch = ChatChangeStore.RecordBatchUndo(context.DataRoot, batch, context.ConversationId, "move-pending");
                 FileOperation.RenameWithCaseSupport(currentPath, operation.Source, operation.Entries[0].Directory);
                 batch = ChatChangeStore.RecordBatchUndo(context.DataRoot, batch, context.ConversationId, ".");
-                foreach (var parent in operation.CreatedParents.Reverse())
-                    try
-                    {
-                        if (WorkspacePaths.ResolveManage(context.Sandbox, parent, context.Guards).IsAllowed)
-                            Directory.Delete(parent, false);
-                    }
-                    catch (IOException) { }
-                    catch (UnauthorizedAccessException) { }
+                TryDeleteCreatedParents(operation.CreatedParents);
                 return UndoVerdict.Reverted;
             }
             if (operation.Operation != "delete") return UndoVerdict.CopyMissing;
@@ -382,8 +382,8 @@ public sealed partial class WorkspaceTools
             foreach (var entry in entries.Where(entry => entry.Directory).OrderByDescending(entry => entry.RelativePath.Length))
             {
                 var full = entry.RelativePath == "." ? operation.Source : Path.Combine(operation.Source, entry.RelativePath);
-                if (!OperatingSystem.IsWindows() && entry.UnixMode is { } mode) File.SetUnixFileMode(full, (UnixFileMode)mode);
-                File.SetAttributes(full, (FileAttributes)entry.Attributes);
+                RestoreEntryMetadata(full, (FileAttributes)entry.Attributes,
+                    entry.UnixMode is { } mode ? (UnixFileMode)mode : null);
             }
             return UndoVerdict.Reverted;
         }

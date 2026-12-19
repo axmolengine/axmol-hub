@@ -21,34 +21,13 @@ internal static class SmokeRunner
 {
     public static void Attach(Window window, IClassicDesktopStyleApplicationLifetime lifetime, string imagePath)
     {
-        var finished = false;
-
-        void Finish(int exitCode, string line)
-        {
-            if (finished)
-            {
-                return;
-            }
-
-            finished = true;
-            Console.WriteLine(line);
-
-            // The app is a WinExe with no console to write to; leave the conclusion next to the PNG so there's something to inspect on failure.
-            try
-            {
-                System.IO.File.WriteAllText(imagePath + ".evidence.txt", line);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(ex.Message);
-            }
-
-            lifetime.Shutdown(exitCode);
-        }
-
-        window.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
-        {
-            try
+        SmokeCapture.RunOnOpened(
+            window,
+            lifetime,
+            imagePath + ".evidence.txt",
+            TimeSpan.FromSeconds(15),
+            "FAIL  窗口在 15 秒内没有触发 Opened",
+            () =>
             {
                 window.UpdateLayout();
                 Dispatcher.UIThread.RunJobs();
@@ -61,18 +40,11 @@ internal static class SmokeRunner
                 {
                     Console.WriteLine("SNAPHOOK installed=" + shell.SnapHookInstalledForCheck);
                 }
-                Finish(
+
+                return (
                     stats.IsBlank() ? 1 : 0,
                     (stats.IsBlank() ? "FAIL  " : "OK    ")
                     + $"smoke {stats.Width}x{stats.Height} distinct={stats.DistinctColors} variance={stats.LuminanceVariance:F2} -> {imagePath}");
-            }
-            catch (Exception ex)
-            {
-                Finish(1, "FAIL  " + ex.GetType().Name + ": " + ex.Message);
-            }
-        }, DispatcherPriority.Loaded);
-
-        // Fallback: don't let the process hang forever if the window never shows (in automation, hanging is harder to diagnose than failing).
-        DispatcherTimer.RunOnce(() => Finish(1, "FAIL  窗口在 15 秒内没有触发 Opened"), TimeSpan.FromSeconds(15));
+            });
     }
 }

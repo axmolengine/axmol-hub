@@ -46,34 +46,11 @@ internal sealed class AnthropicChatClient(IChatClient inner) : DelegatingChatCli
 
     private static IEnumerable<ChatMessage> Replay(IEnumerable<ChatMessage> messages)
     {
-        var result = new List<ChatMessage>();
-        foreach (var message in messages)
-        {
-            var contents = message.Contents.Where(part => part is not TextReasoningContent
-                || part is TextReasoningContent { ProtectedData: { Length: > 0 } }).ToList();
-            if (contents.Count == 0) continue;
-            var copy = message.Clone();
-            copy.Contents = contents;
-            // Hub stores a batch as call/result pairs for approvals. Messages requires all calls in the
-            // assistant response before its user-role results. Rejoin only adjacent pairs from that batch.
-            var previousAssistant = result.LastOrDefault()?.Role == ChatRole.Tool
-                ? result.ElementAtOrDefault(result.Count - 2) : result.LastOrDefault();
-            if (copy.Role == ChatRole.Assistant && contents.Any(part => part is FunctionCallContent)
-                && previousAssistant?.Role == ChatRole.Assistant
-                && previousAssistant.Contents.Any(part => part is FunctionCallContent)
-                && copy.AdditionalProperties?.TryGetValue("hub:tool-batch", out var batch) == true
-                && previousAssistant.AdditionalProperties?.TryGetValue("hub:tool-batch", out var previousBatch) == true
-                && Equals(batch, previousBatch))
-            {
-                foreach (var part in contents.Where(part => part is not TextReasoningContent))
-                    previousAssistant.Contents.Add(part);
-            }
-            else if (copy.Role == ChatRole.Tool && result.LastOrDefault()?.Role == ChatRole.Tool)
-            {
-                foreach (var part in contents) result[^1].Contents.Add(part);
-            }
-            else result.Add(copy);
-        }
+        var result = ReasoningReplay.RejoinToolBatches(
+            messages,
+            part => part is not TextReasoningContent
+                || part is TextReasoningContent { ProtectedData: { Length: > 0 } },
+            dropReasoningOnMergedAssistant: true);
         foreach (var message in result.Where(message => message.Role == ChatRole.Assistant))
         {
             var blocks = message.Contents.OfType<ClaudeResponseContent>().LastOrDefault()?.Blocks;

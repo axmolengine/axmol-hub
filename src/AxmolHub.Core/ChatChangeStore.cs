@@ -171,8 +171,7 @@ public static class ChatChangeStore
     public static int RecoverBatchCalls(string? dataRoot, Conversation conversation, IReadOnlyList<ChatChangeBatch> batches,
         WorkspaceSandbox sandbox, WorkspaceGuards guards)
     {
-        var answered = conversation.Messages.Where(turn => turn.Role == ChatRoles.Tool && turn.ToolCallId is { Length: > 0 })
-            .Select(turn => turn.ToolCallId!).ToHashSet(StringComparer.Ordinal);
+        var answered = conversation.AnsweredToolCallIds();
         var recovered = 0;
         foreach (var group in batches.Where(batch => batch.ConversationId == conversation.Id && batch.ToolCallId is { Length: > 0 }
                                                     && !BatchIsActive(dataRoot, batch.Id))
@@ -254,21 +253,7 @@ public static class ChatChangeStore
     private static void WriteBatch(string? dataRoot, ChatChangeBatch batch)
     {
         var root = DirectoryFor(dataRoot) ?? throw new IOException("Hub data directory is unavailable.");
-        var path = BatchPath(root, batch.Id);
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                       4096, FileOptions.WriteThrough))
-            {
-                var bytes = Encoding.UTF8.GetBytes(TextEol.ToLf(JsonSerializer.Serialize(batch, Json)) + "\n");
-                stream.Write(bytes);
-                stream.Flush(true);
-            }
-            File.Move(temporary, path, true);
-        }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        WriteDurableJson(BatchPath(root, batch.Id), batch);
     }
 
     private static string BatchPath(string root, string id) => System.IO.Path.Combine(root, "batches", id + ".json");
@@ -628,25 +613,19 @@ public static class ChatChangeStore
             throw new IOException("A stored change snapshot did not match its content hash.");
         }
 
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                       4096, FileOptions.WriteThrough))
-            {
-                stream.Write(bytes);
-                stream.Flush(true);
-            }
-            try { File.Move(temporary, path); }
-            catch (IOException) when (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) { }
-        }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        WriteDurable(path, bytes, overwrite: false,
+            ignoreRace: () => File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes));
         return hash;
     }
 
     private static void WriteRecord(string root, ChatFileRevision record)
+        => WriteDurableJson(RecordPath(root, record.Id), record);
+
+    private static void WriteDurableJson<T>(string path, T value)
+        => WriteDurable(path, Encoding.UTF8.GetBytes(TextEol.ToLf(JsonSerializer.Serialize(value, Json)) + "\n"));
+
+    private static void WriteDurable(string path, byte[] bytes, bool overwrite = true, Func<bool>? ignoreRace = null)
     {
-        var path = RecordPath(root, record.Id);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -654,11 +633,15 @@ public static class ChatChangeStore
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                        4096, FileOptions.WriteThrough))
             {
-                var bytes = Encoding.UTF8.GetBytes(TextEol.ToLf(JsonSerializer.Serialize(record, Json)) + "\n");
                 stream.Write(bytes);
                 stream.Flush(true);
             }
-            File.Move(temporary, path, true);
+            if (overwrite) File.Move(temporary, path, true);
+            else
+            {
+                try { File.Move(temporary, path); }
+                catch (IOException) when (ignoreRace?.Invoke() == true) { }
+            }
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

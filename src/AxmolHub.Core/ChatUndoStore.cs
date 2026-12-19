@@ -242,20 +242,15 @@ public static class ChatUndoStore
         {
             using var document = JsonDocument.Parse(argumentsJson);
             if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
-            return (Text(document, "path"), Text(document, "old_string"), Text(document, "new_string"),
-                document.RootElement.TryGetProperty("replace_all", out var all)
-                && all.ValueKind == JsonValueKind.True);
+            var root = document.RootElement;
+            return (JsonRead.StringOrEmpty(root, "path"), JsonRead.StringOrEmpty(root, "old_string"),
+                JsonRead.StringOrEmpty(root, "new_string"), JsonRead.IsTrue(root, "replace_all"));
         }
         catch (JsonException)
         {
             return null;
         }
     }
-
-    private static string Text(JsonDocument document, string name)
-        => document.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString() ?? ""
-            : "";
 
     public static ChatUndoEntry Store(string? dataRoot, string conversationId, string relativePath, string originalText)
     {

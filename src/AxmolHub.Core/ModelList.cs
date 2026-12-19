@@ -140,24 +140,8 @@ public static class ModelList
     /// <c>Content-Length</c>: a chunked response declares no length at all, and the cap is the only thing
     /// standing between a misbehaving endpoint and an unbounded buffer.
     /// </summary>
-    public static async Task<byte[]> ReadBoundedAsync(Stream stream, CancellationToken cancellationToken)
-    {
-        using var buffer = new MemoryStream();
-        var chunk = new byte[81920];
-        while (true)
-        {
-            var read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
-            if (read == 0) break;
-            if (buffer.Length + read > MaxBytes)
-            {
-                throw new InvalidDataException($"The model list exceeds {MaxBytes} bytes.");
-            }
-
-            buffer.Write(chunk, 0, read);
-        }
-
-        return buffer.ToArray();
-    }
+    public static Task<byte[]> ReadBoundedAsync(Stream stream, CancellationToken cancellationToken)
+        => WebFetch.ReadBoundedAsync(stream, MaxBytes, "model list", cancellationToken);
 
     /// <summary>
     /// Pulls <c>data[].id</c> and optional <c>data[].effort</c> metadata out of the response.

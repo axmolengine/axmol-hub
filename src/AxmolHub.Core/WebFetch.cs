@@ -380,8 +380,12 @@ public static class WebFetch
     /// <summary>Reads at most <paramref name="maxBytes"/> and refuses anything larger rather than believing
     /// <c>Content-Length</c>: a chunked body declares no length, and the cap is the only thing between a
     /// misbehaving endpoint and an unbounded buffer.</summary>
-    public static async Task<byte[]> ReadBoundedAsync(
+    public static Task<byte[]> ReadBoundedAsync(
         Stream stream, int maxBytes, CancellationToken cancellationToken)
+        => ReadBoundedAsync(stream, maxBytes, "response", cancellationToken);
+
+    internal static async Task<byte[]> ReadBoundedAsync(
+        Stream stream, int maxBytes, string subject, CancellationToken cancellationToken)
     {
         using var buffer = new MemoryStream();
         var chunk = new byte[81920];
@@ -390,7 +394,7 @@ public static class WebFetch
             var read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
             if (read == 0) break;
             if (buffer.Length + read > maxBytes)
-                throw new InvalidDataException($"The response exceeds {maxBytes} bytes.");
+                throw new InvalidDataException($"The {subject} exceeds {maxBytes} bytes.");
             buffer.Write(chunk, 0, read);
         }
 

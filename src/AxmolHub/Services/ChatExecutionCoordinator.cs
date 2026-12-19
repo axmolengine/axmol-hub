@@ -1847,87 +1847,55 @@ internal sealed partial class ChatExecutionCoordinator
     internal IReadOnlyList<ComputerApplication> TrustedComputerApps => PreferencesProvider?.Invoke()?.TrustedComputerApps ?? [];
 
     internal bool TrustComputerApp(ComputerApplication app)
-    {
-        var preferences = PreferencesProvider?.Invoke();
-        if (preferences is null || !ComputerUseGrants.Add(preferences.TrustedComputerApps, app)) return false;
-        PersistPreferences(preferences);
-        NotifyAppSettingsChanged();
-        return true;
-    }
+        => UpdatePreferences(preferences => ComputerUseGrants.Add(preferences.TrustedComputerApps, app));
 
     internal bool RevokeTrustedComputerApp(ComputerApplication app)
-    {
-        var preferences = PreferencesProvider?.Invoke();
-        if (preferences is null || !ComputerUseGrants.Remove(preferences.TrustedComputerApps, app)) return false;
-        PersistPreferences(preferences);
-        NotifyAppSettingsChanged();
-        return true;
-    }
+        => UpdatePreferences(preferences => ComputerUseGrants.Remove(preferences.TrustedComputerApps, app));
 
     internal bool RevokeAllTrustedComputerApps()
-    {
-        var preferences = PreferencesProvider?.Invoke();
-        if (preferences is null || preferences.TrustedComputerApps.Count == 0) return false;
-        preferences.TrustedComputerApps.Clear();
-        PersistPreferences(preferences);
-        NotifyAppSettingsChanged();
-        return true;
-    }
+        => UpdatePreferences(preferences =>
+        {
+            if (preferences.TrustedComputerApps.Count == 0) return false;
+            preferences.TrustedComputerApps.Clear();
+            return true;
+        });
 
     internal bool TrustTool(string tool)
-    {
-        var preferences = PreferencesProvider?.Invoke();
-        if (preferences is null || !ToolTrust.Add(preferences.TrustedTools, tool)) return false;
-        PersistPreferences(preferences);
-        NotifyAppSettingsChanged();
-        return true;
-    }
+        => UpdatePreferences(preferences => ToolTrust.Add(preferences.TrustedTools, tool));
 
     internal bool RevokeTrustedTool(string tool)
-    {
-        var preferences = PreferencesProvider?.Invoke();
-        if (preferences is null || !ToolTrust.Remove(preferences.TrustedTools, tool)) return false;
-        PersistPreferences(preferences);
-        NotifyAppSettingsChanged();
-        return true;
-    }
+        => UpdatePreferences(preferences => ToolTrust.Remove(preferences.TrustedTools, tool));
 
     internal bool RevokeAllTrustedTools()
-    {
-        var preferences = PreferencesProvider?.Invoke();
-        if (preferences is null || preferences.TrustedTools.Count == 0) return false;
-        preferences.TrustedTools.Clear();
-        PersistPreferences(preferences);
-        NotifyAppSettingsChanged();
-        return true;
-    }
+        => UpdatePreferences(preferences =>
+        {
+            if (preferences.TrustedTools.Count == 0) return false;
+            preferences.TrustedTools.Clear();
+            return true;
+        });
 
     internal IReadOnlyList<string> TrustedCommands => PreferencesProvider?.Invoke()?.TrustedCommands ?? [];
 
     internal bool TrustCommand(string key)
-    {
-        var preferences = PreferencesProvider?.Invoke();
-        if (preferences is null || !CommandTrust.Add(preferences.TrustedCommands, key)) return false;
-        PersistPreferences(preferences);
-        NotifyAppSettingsChanged();
-        return true;
-    }
+        => UpdatePreferences(preferences => CommandTrust.Add(preferences.TrustedCommands, key));
 
     internal bool RevokeTrustedCommand(string key)
-    {
-        var preferences = PreferencesProvider?.Invoke();
-        if (preferences is null || !CommandTrust.Remove(preferences.TrustedCommands, key)) return false;
-        PersistPreferences(preferences);
-        NotifyAppSettingsChanged();
-        return true;
-    }
+        => UpdatePreferences(preferences => CommandTrust.Remove(preferences.TrustedCommands, key));
 
     internal bool RevokeAllTrustedCommands()
+        => UpdatePreferences(preferences =>
+        {
+            if (preferences.TrustedCommands.Count == 0) return false;
+            preferences.TrustedCommands.Clear();
+            return true;
+        });
+
+    private bool UpdatePreferences(Func<HubPreferences, bool> edit, string? auditLine = null)
     {
         var preferences = PreferencesProvider?.Invoke();
-        if (preferences is null || preferences.TrustedCommands.Count == 0) return false;
-        preferences.TrustedCommands.Clear();
+        if (preferences is null || !edit(preferences)) return false;
         PersistPreferences(preferences);
+        if (auditLine is not null) AuditWrite?.Invoke(auditLine);
         NotifyAppSettingsChanged();
         return true;
     }
@@ -1944,15 +1912,14 @@ internal sealed partial class ChatExecutionCoordinator
 
     internal bool SetDefaultApprovalMode(string mode)
     {
-        var preferences = PreferencesProvider?.Invoke();
         var normalized = ToolApprovalModes.Normalize(mode);
-        if (preferences is null || preferences.ToolApprovalMode == normalized) return false;
-        preferences.ToolApprovalMode = normalized;
-        PersistPreferences(preferences);
         // The app-wide answer to "how strict is the assistant", written down where the per-session one already is.
-        AuditWrite?.Invoke($"Approval default: {normalized}");
-        NotifyAppSettingsChanged();
-        return true;
+        return UpdatePreferences(preferences =>
+        {
+            if (preferences.ToolApprovalMode == normalized) return false;
+            preferences.ToolApprovalMode = normalized;
+            return true;
+        }, $"Approval default: {normalized}");
     }
 
     internal string DefaultApprovalMode
@@ -2000,14 +1967,13 @@ internal sealed partial class ChatExecutionCoordinator
 
     internal bool SetDefaultSpeedTier(string tier)
     {
-        var preferences = PreferencesProvider?.Invoke();
         var normalized = ChatSpeedTiers.Normalize(tier);
-        if (preferences is null || preferences.DefaultSpeedTier == normalized) return false;
-        preferences.DefaultSpeedTier = normalized;
-        PersistPreferences(preferences);
-        AuditWrite?.Invoke($"Speed tier default: {normalized}");
-        NotifyAppSettingsChanged();
-        return true;
+        return UpdatePreferences(preferences =>
+        {
+            if (preferences.DefaultSpeedTier == normalized) return false;
+            preferences.DefaultSpeedTier = normalized;
+            return true;
+        }, $"Speed tier default: {normalized}");
     }
 
     internal bool SetSpeedTier(string conversationId, string? tier)
@@ -3657,9 +3623,7 @@ internal sealed partial class ChatExecutionCoordinator
                 Changed?.Invoke();
             }).ConfigureAwait(false);
             RaiseSpeedTierFallback(previousTier, request.Value.ModelName, isModelSwitch: false);
-            var retry = await StreamSegmentAsync(run, mayRecover: false).ConfigureAwait(false);
-            replyRecorded = true;
-            return retry;
+            return await RetryWithoutRecoveryAsync().ConfigureAwait(false);
         }
         catch (Exception ex) when (ChatPipeline.UsageExhausted(ex.Message)
             || ex is ProviderResponseException streamError && ProviderFailure.QuotaExhausted(streamError.ErrorCode))
@@ -3704,10 +3668,7 @@ internal sealed partial class ChatExecutionCoordinator
                 ? $"Context overflow: provider named a {limit} token window; compacting and retrying once"
                 : "Context overflow: the request did not fit and no window was named; compacting and retrying once");
             await CompactForOverflowAsync(run).ConfigureAwait(false);
-            var retry = await StreamSegmentAsync(run, mayRecover: false).ConfigureAwait(false);
-            // The call above put its own reply on the record; this segment's finally must not write it twice.
-            replyRecorded = true;
-            return retry;
+            return await RetryWithoutRecoveryAsync().ConfigureAwait(false);
         }
         catch (ModelSelectionChangedException)
         {
@@ -3728,9 +3689,7 @@ internal sealed partial class ChatExecutionCoordinator
             if (mayRecover && ChatPipeline.DeclinedStreamUsage(ex.Message)
                 && await Providers.ForgoStreamUsageAsync(run.ConversationId, request.Value.Provider).ConfigureAwait(false))
             {
-                var recovered = await StreamSegmentAsync(run, mayRecover: false).ConfigureAwait(false);
-                replyRecorded = true;
-                return recovered;
+                return await RetryWithoutRecoveryAsync().ConfigureAwait(false);
             }
             // A refusal naming the reasoning field or rejecting thinking is information about the model, not
             // only a failed turn: record it and retry once on the downgraded ladder when no manual override pins it.
@@ -3748,9 +3707,7 @@ internal sealed partial class ChatExecutionCoordinator
                 if (canAutoFallback)
                 {
                     Audit(run.ConversationId, $"Thinking unsupported on {choice.ModelName}; disabling reasoning and retrying once");
-                    var recovered = await StreamSegmentAsync(run, mayRecover: false).ConfigureAwait(false);
-                    replyRecorded = true;
-                    return recovered;
+                    return await RetryWithoutRecoveryAsync().ConfigureAwait(false);
                 }
             }
             else if (parameterRejection && ModelCatalog.RejectedEffortOf(ex.Message, [effortAsked]) is { } refused)
@@ -3759,9 +3716,7 @@ internal sealed partial class ChatExecutionCoordinator
                 if (canAutoFallback)
                 {
                     Audit(run.ConversationId, $"Reasoning tier {refused} declined on {choice.ModelName}; retrying with fallback");
-                    var recovered = await StreamSegmentAsync(run, mayRecover: false).ConfigureAwait(false);
-                    replyRecorded = true;
-                    return recovered;
+                    return await RetryWithoutRecoveryAsync().ConfigureAwait(false);
                 }
             }
             // The catch-all is where a log earns its keep: everything the narrower branches did not name arrives
@@ -3803,6 +3758,14 @@ internal sealed partial class ChatExecutionCoordinator
                     await Providers.NoteReasoningEvidenceAsync(run.ConversationId,
                         new ChatModelOption(request.Value.Provider, request.Value.ModelName), effortAsked, rejected: false);
             }
+        }
+
+        async Task<(RunResult Result, string? NoticeKey, bool Danger, string? Detail)> RetryWithoutRecoveryAsync()
+        {
+            var retry = await StreamSegmentAsync(run, mayRecover: false).ConfigureAwait(false);
+            // The call above put its own reply on the record; this segment's finally must not write it twice.
+            replyRecorded = true;
+            return retry;
         }
     }
 

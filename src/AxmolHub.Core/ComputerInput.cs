@@ -64,4 +64,17 @@ internal static class ComputerInput
             || r.Scroll == 0 && r.HorizontalScroll == 0)) return "Refused: scroll needs nonzero vertical or horizontal steps, each from -10 to 10.";
         return null;
     }
+
+    internal static bool IsValidUnicode(string text, bool rejectNull = false)
+    {
+        var remaining = text.AsSpan();
+        while (!remaining.IsEmpty)
+        {
+            if (System.Text.Rune.DecodeFromUtf16(remaining, out var rune, out var consumed) != System.Buffers.OperationStatus.Done
+                || (rejectNull && rune.Value == 0))
+                return false;
+            remaining = remaining[consumed..];
+        }
+        return true;
+    }
 }

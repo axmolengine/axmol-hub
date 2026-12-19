@@ -13,17 +13,12 @@ public sealed class OpenAiHostIdStore(string root)
         using var gate = AcquireLock(path + ".lock");
         if (!File.Exists(path))
         {
-            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                File.WriteAllText(temporary, "urn:uuid:" + Guid.NewGuid().ToString("D") + "\n");
-                try { File.Move(temporary, path); }
-                catch (IOException) when (File.Exists(path)) { }
+                StateStore.WriteAtomic(path, temporary => File.WriteAllText(temporary, "urn:uuid:" + Guid.NewGuid().ToString("D") + "\n"),
+                    overwrite: false);
             }
-            finally
-            {
-                if (File.Exists(temporary)) File.Delete(temporary);
-            }
+            catch (IOException) when (File.Exists(path)) { }
         }
 
         var id = File.ReadAllText(path).TrimEnd('\n');

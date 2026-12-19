@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 
 namespace AxmolHub.Core;
 
@@ -53,6 +54,22 @@ public static class ShellCommandLine
 
     /// <summary>Whether this program only arranges somebody else's execution.</summary>
     public static bool IsPassThrough(string executableName) => PassThroughNames.Contains(executableName);
+
+    /// <summary>Reads the <c>command</c> string from a tool call's JSON arguments, or <c>null</c> when absent,
+    /// blank, or unparseable.</summary>
+    internal static string? CommandTextOf(string? argumentsJson)
+    {
+        if (string.IsNullOrWhiteSpace(argumentsJson)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            return JsonRead.String(document.RootElement, "command");
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Split on the shell's sequence separators — <c>&amp;&amp;</c>, <c>||</c>, <c>|</c>, <c>;</c>,
     /// <c>&amp;</c>, newline — with quoting respected, so a separator inside a commit message invents no segment.

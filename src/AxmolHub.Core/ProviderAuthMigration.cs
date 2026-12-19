@@ -64,16 +64,7 @@ public static class ProviderAuthMigration
                 targetStore.Save(existing, writeSecrets: false);
             }
             if (host is not null && !File.Exists(targetHost))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(targetHost)!);
-                var temporary = targetHost + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    File.WriteAllText(temporary, TextEol.ToLf(host));
-                    File.Move(temporary, targetHost);
-                }
-                finally { if (File.Exists(temporary)) File.Delete(temporary); }
-            }
+                StateStore.WriteAtomic(targetHost, temporary => File.WriteAllText(temporary, TextEol.ToLf(host)), overwrite: false);
             completed.Add(sourceId);
             StateStore.WriteJson(journalPath, completed);
         }

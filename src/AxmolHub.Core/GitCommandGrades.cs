@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Token = AxmolHub.Core.ShellCommandLine.Token;
 
 namespace AxmolHub.Core;
@@ -117,7 +116,7 @@ public static class GitCommandGrades
     /// refuses an empty command before it can run anything (<see cref="WorkspaceTools.RunCommand"/>), and a card
     /// about "the command Hub could not read" would be a card with nothing in it to approve.
     /// </summary>
-    public static GitGrade CommandOf(string? argumentsJson) => Grade(CommandTextOf(argumentsJson));
+    public static GitGrade CommandOf(string? argumentsJson) => Grade(ShellCommandLine.CommandTextOf(argumentsJson));
 
     /// <summary>
     /// The write verbs a command line spells out for itself, lowercased and in order — what a card may offer to stop
@@ -173,27 +172,10 @@ public static class GitCommandGrades
     public static bool LocalWritesOnly(string? argumentsJson)
         => WriteVerbsOf(argumentsJson).Count > 0 && AllWritesAllowed(argumentsJson, LocalWriteVerbs);
 
-    private static string? CommandTextOf(string? argumentsJson)
-    {
-        if (string.IsNullOrWhiteSpace(argumentsJson)) return null;
-        try
-        {
-            using var document = JsonDocument.Parse(argumentsJson);
-            return document.RootElement.TryGetProperty("command", out var value)
-                   && value.ValueKind == JsonValueKind.String
-                ? value.GetString()
-                : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
     private static List<GitCall> CallsOf(string? argumentsJson)
     {
         var calls = new List<GitCall>();
-        Collect(CommandTextOf(argumentsJson), 0, direct: true, calls);
+        Collect(ShellCommandLine.CommandTextOf(argumentsJson), 0, direct: true, calls);
         return calls;
     }
 

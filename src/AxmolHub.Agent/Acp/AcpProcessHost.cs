@@ -139,6 +139,75 @@ public sealed class AcpProcessHost : IAsyncDisposable
         HostEnvironment.ApplyWorkspaceEngine(startInfo.Environment, engineRoot);
     }
 
+    private static ProcessStartInfo CreateProcessStartInfo(
+        string resolvedExecutable,
+        IReadOnlyList<string> args,
+        string workingDirectory,
+        bool redirectStandardInput,
+        string? engineRoot = null)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardInput = redirectStandardInput,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            CreateNoWindow = true,
+        };
+        if (redirectStandardInput)
+            startInfo.StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        ApplyChildEnvironment(startInfo, resolvedExecutable, engineRoot);
+
+        if (OperatingSystem.IsWindows()
+            && (resolvedExecutable.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+                || resolvedExecutable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
+        {
+            startInfo.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";
+            startInfo.ArgumentList.Add("/d");
+            startInfo.ArgumentList.Add("/c");
+            startInfo.ArgumentList.Add(resolvedExecutable);
+        }
+        else
+        {
+            startInfo.FileName = resolvedExecutable;
+        }
+
+        foreach (var arg in args) startInfo.ArgumentList.Add(arg);
+        return startInfo;
+    }
+
+    private static async Task<(AiProviderAcp? Acp, string Command, string? Error)> TryPrepareAcpAsync(
+        ModelProvider provider,
+        bool includeInstallHint,
+        CancellationToken cancellationToken)
+    {
+        if (!provider.IsAcp || provider.Acp is not { IsUsable: true } acp)
+            return (null, string.Empty, "This provider is not configured as an ACP CLI agent.");
+
+        await HostEnvironment.EnsureAsync(cancellationToken).ConfigureAwait(false);
+        var command = provider.EffectiveAcpCommand;
+        if (ResolveExecutable(command) is null)
+        {
+            var hint = includeInstallHint
+                ? (acp.SetupUrl is { Length: > 0 } url
+                    ? $"ACP CLI '{command}' was not found. Install it ({url}) or set its executable path in provider settings."
+                    : $"ACP CLI '{command}' was not found on PATH. Install it or set its executable path in provider settings.")
+                : $"ACP CLI '{command}' was not found.";
+            if (!includeInstallHint
+                || (!cancellationToken.IsCancellationRequested
+                    && string.Equals(provider.EffectiveAcpCommand, command, StringComparison.Ordinal)))
+            {
+                provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.MissingCli, hint);
+            }
+            return (null, command, hint);
+        }
+
+        return (acp, command, null);
+    }
+
     public static async Task<AcpProcessHost> StartAsync(
         string command,
         IReadOnlyList<string> args,
@@ -158,35 +227,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
             ? workingDirectory
             : Environment.CurrentDirectory;
 
-        var startInfo = new ProcessStartInfo
-        {
-            WorkingDirectory = cwd,
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            CreateNoWindow = true,
-        };
-        ApplyChildEnvironment(startInfo, resolved, engineRoot);
-
-        if (OperatingSystem.IsWindows()
-            && (resolved.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
-                || resolved.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
-        {
-            startInfo.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";
-            startInfo.ArgumentList.Add("/d");
-            startInfo.ArgumentList.Add("/c");
-            startInfo.ArgumentList.Add(resolved);
-            foreach (var arg in args) startInfo.ArgumentList.Add(arg);
-        }
-        else
-        {
-            startInfo.FileName = resolved;
-            foreach (var arg in args) startInfo.ArgumentList.Add(arg);
-        }
+        var startInfo = CreateProcessStartInfo(resolved, args, cwd, redirectStandardInput: true, engineRoot);
 
         var process = new Process { StartInfo = startInfo };
         if (!process.Start())
@@ -259,11 +300,11 @@ public sealed class AcpProcessHost : IAsyncDisposable
         ModelProvider provider,
         CancellationToken cancellationToken = default)
     {
-        if (!provider.IsAcp || provider.Acp is not { IsUsable: true } acp)
-            return ModelCapabilityBatch.Unreachable("This provider is not configured as an ACP CLI agent.");
+        var (acp, command, prepError) = await TryPrepareAcpAsync(
+            provider, includeInstallHint: true, cancellationToken).ConfigureAwait(false);
+        if (acp is null)
+            return ModelCapabilityBatch.Unreachable(prepError!);
 
-        await HostEnvironment.EnsureAsync(cancellationToken).ConfigureAwait(false);
-        var command = provider.EffectiveAcpCommand;
         void RecordStatus(AcpProbeStatus status)
         {
             if (!cancellationToken.IsCancellationRequested
@@ -271,15 +312,6 @@ public sealed class AcpProcessHost : IAsyncDisposable
             {
                 provider.AcpStatus = status;
             }
-        }
-
-        if (ResolveExecutable(command) is null)
-        {
-            var hint = acp.SetupUrl is { Length: > 0 } url
-                ? $"ACP CLI '{command}' was not found. Install it ({url}) or set its executable path in provider settings."
-                : $"ACP CLI '{command}' was not found on PATH. Install it or set its executable path in provider settings.";
-            RecordStatus(new AcpProbeStatus(AcpProbeStates.MissingCli, hint));
-            return ModelCapabilityBatch.Unreachable(hint);
         }
 
         try
@@ -381,17 +413,10 @@ public sealed class AcpProcessHost : IAsyncDisposable
         ModelProvider provider,
         CancellationToken cancellationToken = default)
     {
-        if (!provider.IsAcp || provider.Acp is not { IsUsable: true } acp)
-            return (false, "This provider is not configured as an ACP CLI agent.");
-
-        await HostEnvironment.EnsureAsync(cancellationToken).ConfigureAwait(false);
-        var command = provider.EffectiveAcpCommand;
-        if (ResolveExecutable(command) is null)
-        {
-            var hint = $"ACP CLI '{command}' was not found.";
-            provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.MissingCli, hint);
-            return (false, hint);
-        }
+        var (acp, command, prepError) = await TryPrepareAcpAsync(
+            provider, includeInstallHint: false, cancellationToken).ConfigureAwait(false);
+        if (acp is null)
+            return (false, prepError);
 
         try
         {
@@ -449,33 +474,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
         var resolved = ResolveExecutable(command);
         if (resolved is null) return (false, $"ACP CLI '{command}' was not found.");
 
-        var startInfo = new ProcessStartInfo
-        {
-            WorkingDirectory = Environment.CurrentDirectory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            CreateNoWindow = true,
-        };
-        ApplyChildEnvironment(startInfo, resolved, engineRoot: null);
-
-        if (OperatingSystem.IsWindows()
-            && (resolved.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
-                || resolved.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
-        {
-            startInfo.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";
-            startInfo.ArgumentList.Add("/d");
-            startInfo.ArgumentList.Add("/c");
-            startInfo.ArgumentList.Add(resolved);
-            foreach (var arg in loginArgs) startInfo.ArgumentList.Add(arg);
-        }
-        else
-        {
-            startInfo.FileName = resolved;
-            foreach (var arg in loginArgs) startInfo.ArgumentList.Add(arg);
-        }
+        var startInfo = CreateProcessStartInfo(resolved, loginArgs, Environment.CurrentDirectory, redirectStandardInput: false);
 
         using var process = new Process { StartInfo = startInfo };
         try
@@ -525,17 +524,10 @@ public sealed class AcpProcessHost : IAsyncDisposable
         ModelProvider provider,
         CancellationToken cancellationToken = default)
     {
-        if (!provider.IsAcp || provider.Acp is not { IsUsable: true } acp)
-            return (false, "This provider is not configured as an ACP CLI agent.");
-
-        await HostEnvironment.EnsureAsync(cancellationToken).ConfigureAwait(false);
-        var command = provider.EffectiveAcpCommand;
-        if (ResolveExecutable(command) is null)
-        {
-            var hint = $"ACP CLI '{command}' was not found.";
-            provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.MissingCli, hint);
-            return (false, hint);
-        }
+        var (acp, command, prepError) = await TryPrepareAcpAsync(
+            provider, includeInstallHint: false, cancellationToken).ConfigureAwait(false);
+        if (acp is null)
+            return (false, prepError);
 
         try
         {

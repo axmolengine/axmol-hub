@@ -75,7 +75,7 @@ internal sealed class LinuxWaylandRemoteDesktop : IDisposable
             CapturedFrame? beforeInput = null;
             if (r.StillApproved?.Invoke() != true) return new(null, "Refused: portal permission changed before execution.");
             if (r.Action == "press_key" && !TryKeysym(r.Key, out _)) return new(null, "Refused [unsupported]: unknown Linux key.");
-            if (r.Action == "type" && !ValidUnicode(r.Text!)) return new(null, "Refused [unsupported]: invalid Unicode text.");
+            if (r.Action == "type" && !ComputerInput.IsValidUnicode(r.Text!, rejectNull: true)) return new(null, "Refused [unsupported]: invalid Unicode text.");
             if (r.Action != "screenshot")
             {
                 if (_process is null || _process.HasExited || _conversation != conversation || _application != r.Application
@@ -195,18 +195,6 @@ internal sealed class LinuxWaylandRemoteDesktop : IDisposable
                 _gate.Release();
             }
         }
-    }
-
-    private static bool ValidUnicode(string text)
-    {
-        var remaining = text.AsSpan();
-        while (!remaining.IsEmpty)
-        {
-            if (System.Text.Rune.DecodeFromUtf16(remaining, out var rune, out var count) != System.Buffers.OperationStatus.Done
-                || rune.Value == 0) return false;
-            remaining = remaining[count..];
-        }
-        return true;
     }
 
     private async Task DeliverAsync(PortalComputerRequest r, CancellationToken ct)

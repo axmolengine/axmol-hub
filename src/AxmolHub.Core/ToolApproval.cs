@@ -350,38 +350,15 @@ public static class CommandTrust
         return verb.Length == 0 || verb.Contains(' ') ? "" : verb;
     }
 
-    public static List<string> Normalize(IEnumerable<string>? keys)
-    {
-        var trusted = new List<string>();
-        foreach (var key in keys ?? [])
-        {
-            var trimmed = (key ?? "").Trim();
-            if (trimmed.Length == 0) continue;
-            if (trusted.Any(existing => string.Equals(existing, trimmed, StringComparison.OrdinalIgnoreCase))) continue;
-            trusted.Add(trimmed);
-            if (trusted.Count >= Limit) break;
-        }
-        return trusted;
-    }
+    public static List<string> Normalize(IEnumerable<string>? keys) => ToolTrust.Normalize(keys);
 
-    public static bool Contains(IEnumerable<string>? keys, string key)
-        => keys?.Any(entry => string.Equals(entry, key, StringComparison.Ordinal)) == true;
+    public static bool Contains(IEnumerable<string>? keys, string key) => ToolTrust.Contains(keys, key);
 
     /// <summary>Records a grant, or says it was already there. Returns whether the list changed, because the caller
     /// only writes the settings file when something actually moved.</summary>
-    public static bool Add(List<string> keys, string key)
-    {
-        var trimmed = (key ?? "").Trim();
-        if (trimmed.Length == 0 || Contains(keys, trimmed) || keys.Count >= Limit) return false;
-        keys.Add(trimmed);
-        return true;
-    }
+    public static bool Add(List<string> keys, string key) => ToolTrust.Add(keys, key);
 
-    public static bool Remove(List<string> keys, string key)
-    {
-        var found = keys.FirstOrDefault(entry => string.Equals(entry, key, StringComparison.Ordinal));
-        return found is not null && keys.Remove(found);
-    }
+    public static bool Remove(List<string> keys, string key) => ToolTrust.Remove(keys, key);
 
     /// <summary>The verbs the stored list actually names — the granted half of what <see cref="GitCommandGrades"/>
     /// is asked to cover. Entries this build cannot read contribute nothing.</summary>

@@ -176,49 +176,7 @@ public static class TextFile
 
         /// <summary>Restore a pre-image without changing its original encoding or line endings.</summary>
         public TextReplaceResult ReplaceRaw(Func<WorkspacePath> resolveWrite, byte[]? expectedBytes, byte[] bytes)
-        {
-            ObjectDisposedException.ThrowIf(_release is null, this);
-            string? temporary = null;
-            TextReplaceResult? Validate()
-            {
-                var path = resolveWrite();
-                if (!path.IsAllowed || path.Full != _full)
-                    return new(TextReplaceVerdict.RefusedPath, "The permitted path changed. Reopen the file.");
-                if (!Matches(_full, expectedBytes))
-                    return new(TextReplaceVerdict.ChangedSince, "The file changed on disk. The buffer was kept.");
-                return null;
-            }
-            try
-            {
-                if (Validate() is { } refused) return refused;
-                Directory.CreateDirectory(Path.GetDirectoryName(_full)!);
-                temporary = _full + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                           4096, FileOptions.WriteThrough))
-                {
-                    stream.Write(bytes);
-                    stream.Flush(true);
-                }
-                if (expectedBytes is not null && !OperatingSystem.IsWindows())
-                    File.SetUnixFileMode(temporary, File.GetUnixFileMode(_full));
-                if (Validate() is { } finalRefusal) return finalRefusal;
-                if (expectedBytes is null) File.Move(temporary, _full);
-                else File.Replace(temporary, _full, null);
-                temporary = null;
-                return new(TextReplaceVerdict.Written);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
-            { return new(TextReplaceVerdict.Failed, ex.Message); }
-            finally
-            {
-                if (temporary is not null)
-                {
-                    try { File.Delete(temporary); }
-                    catch (IOException) { }
-                    catch (UnauthorizedAccessException) { }
-                }
-            }
-        }
+            => ReplaceBytes(resolveWrite, expectedBytes, unchanged: false, stream => stream.Write(bytes));
 
         /// <summary>A manual save does not enter the AI journal. An unchanged buffer must not touch any bytes,
         /// metadata or BOM, even if the source was CRLF. Fresh authorization and raw identity are still checked.</summary>
@@ -234,6 +192,16 @@ public static class TextFile
         /// LF; callers choose encoding explicitly, so editor formatting never changes the agent's UTF-8 contract.</summary>
         public TextReplaceResult Replace(Func<WorkspacePath> resolveWrite, byte[]? expectedBytes, string? text,
             Encoding? encoding = null, bool unchanged = false)
+            => ReplaceBytes(resolveWrite, expectedBytes, unchanged || text is null && expectedBytes is null,
+                text is null ? null : stream =>
+                {
+                    var effective = encoding ?? new UTF8Encoding(false, true);
+                    stream.Write(effective.GetPreamble());
+                    stream.Write(effective.GetBytes(TextEol.ToLf(text)));
+                });
+
+        private TextReplaceResult ReplaceBytes(Func<WorkspacePath> resolveWrite, byte[]? expectedBytes,
+            bool unchanged, Action<FileStream>? writeContent)
         {
             ObjectDisposedException.ThrowIf(_release is null, this);
             string? temporary = null;
@@ -249,17 +217,15 @@ public static class TextFile
             try
             {
                 if (Validate() is { } refused) return refused;
-                if (unchanged || text is null && expectedBytes is null) return new(TextReplaceVerdict.Unchanged);
-                if (text is not null)
+                if (unchanged) return new(TextReplaceVerdict.Unchanged);
+                if (writeContent is not null)
                 {
-                    encoding ??= new UTF8Encoding(false, true);
                     Directory.CreateDirectory(Path.GetDirectoryName(_full)!);
                     temporary = _full + "." + Guid.NewGuid().ToString("N") + ".tmp";
                     using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                                4096, FileOptions.WriteThrough))
                     {
-                        stream.Write(encoding.GetPreamble());
-                        stream.Write(encoding.GetBytes(TextEol.ToLf(text)));
+                        writeContent(stream);
                         stream.Flush(true);
                     }
                     if (expectedBytes is not null && !OperatingSystem.IsWindows())
@@ -267,7 +233,7 @@ public static class TextFile
                 }
                 // Resolve permissions and all path components again after staging. No direct-overwrite fallback.
                 if (Validate() is { } finalRefusal) return finalRefusal;
-                if (text is null) File.Delete(_full);
+                if (writeContent is null) File.Delete(_full);
                 else if (expectedBytes is null) File.Move(temporary!, _full);
                 else File.Replace(temporary!, _full, null);
                 temporary = null;

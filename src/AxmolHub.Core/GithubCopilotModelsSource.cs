@@ -22,35 +22,9 @@ public sealed class GithubCopilotModelsSource : IModelCapabilitySource
 {
     public string Id => "github-copilot-models";
 
-    public async Task<ModelCapabilityBatch> FetchAsync(
+    public Task<ModelCapabilityBatch> FetchAsync(
         HttpClient client, ModelProvider provider, CancellationToken cancellationToken)
-    {
-        if (!AiProviderEntry.IsUsableBaseUrl(provider.BaseUrl))
-            return ModelCapabilityBatch.Unreachable("The provider's base URL is not usable.");
-
-        using var request = new HttpRequestMessage(HttpMethod.Get, provider.BaseUrl.TrimEnd('/') + "/models");
-        if (provider.Credential?.Secret is { Length: > 0 } secret)
-            request.Headers.Authorization =
-                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", secret);
-        // The same headers inference needs. Copilot's catalog is served by the same API and answers without them
-        // the way it answers an unversioned inference call, which is not an answer worth parsing.
-        ProviderStaticHeaders.ApplyTo(request, provider.Headers);
-
-        using var response = await client
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-            return ModelCapabilityBatch.Unreachable($"The provider returned HTTP {(int)response.StatusCode}.") with
-            {
-                Diagnostic = await ModelCatalogFailure.DescribeAsync(request, response, cancellationToken).ConfigureAwait(false),
-            };
-
-        var declared = response.Content.Headers.ContentLength;
-        if (declared > ModelList.MaxBytes)
-            return ModelCapabilityBatch.Unreachable($"The model list is too large ({declared} bytes).");
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        return Parse(await ModelList.ReadBoundedAsync(stream, cancellationToken).ConfigureAwait(false));
-    }
+        => ModelCapabilityHttp.FetchModelsEndpointAsync(client, provider, Parse, cancellationToken);
 
     /// <summary>Parses the catalog. Separate from the fetch for the standing reason: these rules are the protocol
     /// contract, and the shapes that break them (a policy block, an entry with no capabilities, a websocket-only
@@ -128,7 +102,7 @@ public sealed class GithubCopilotModelsSource : IModelCapabilitySource
             return false;
 
         if (entry.TryGetProperty("model_picker_enabled", out var picker) && picker.ValueKind == JsonValueKind.False)
-            return IsTrue(entry, "is_chat_default") || IsTrue(entry, "is_chat_fallback");
+            return JsonRead.IsTrue(entry, "is_chat_default") || JsonRead.IsTrue(entry, "is_chat_fallback");
 
         return true;
     }
@@ -137,15 +111,15 @@ public sealed class GithubCopilotModelsSource : IModelCapabilitySource
     /// row it lists, and an entry with no window and no modalities is still a real answer about that model.</summary>
     private static ModelCapabilities ReadCapabilities(JsonElement entry)
     {
-        var capabilities = Object(entry, "capabilities");
-        var limits = Object(capabilities, "limits");
-        var supports = Object(capabilities, "supports");
+        var capabilities = JsonRead.Object(entry, "capabilities");
+        var limits = JsonRead.Object(capabilities, "limits");
+        var supports = JsonRead.Object(capabilities, "supports");
 
         var context = TokenField.Of(limits, "max_context_window_tokens");
         var maxOutput = TokenField.Of(limits, "max_output_tokens");
         var endpoints = EndpointNames(entry);
         var efforts = EffortNames(supports);
-        var vision = IsTrue(supports, "vision") || MediaTypes(limits).Count > 0;
+        var vision = JsonRead.IsTrue(supports, "vision") || MediaTypes(limits).Count > 0;
 
         return new ModelCapabilities
         {
@@ -226,7 +200,7 @@ public sealed class GithubCopilotModelsSource : IModelCapabilitySource
         // makes Object() hand back a *default* JsonElement, and asking an Undefined element for a property throws
         // InvalidOperationException rather than returning false. That throw is what the settings page reported as
         // "Operation is not valid" for an endpoint that had answered 200 with a real catalog.
-        var vision = Object(limits, "vision");
+        var vision = JsonRead.Object(limits, "vision");
         if (vision.ValueKind != JsonValueKind.Object
             || !vision.TryGetProperty("supported_media_types", out var array)
             || array.ValueKind != JsonValueKind.Array)
@@ -241,16 +215,4 @@ public sealed class GithubCopilotModelsSource : IModelCapabilitySource
 
         return values;
     }
-
-    private static JsonElement Object(JsonElement parent, string name)
-        => parent.ValueKind == JsonValueKind.Object
-           && parent.TryGetProperty(name, out var child)
-           && child.ValueKind == JsonValueKind.Object
-            ? child
-            : default;
-
-    private static bool IsTrue(JsonElement entry, string name)
-        => entry.ValueKind == JsonValueKind.Object
-           && entry.TryGetProperty(name, out var value)
-           && value.ValueKind == JsonValueKind.True;
 }

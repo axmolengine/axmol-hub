@@ -27,6 +27,26 @@ internal static class McpSearchTransport
             @params = new { name = toolName, arguments },
         }, Json);
 
+    public static async Task<(SearchProviderOutcome? Failure, string? Text)> CallToolAsync(
+        WebBridge web, string providerName, Uri endpoint, string toolName, object arguments,
+        IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
+    {
+        var post = new PostRequest(endpoint, BuildToolCallBody(toolName, arguments), "application/json",
+            LocalWebSearch.MaxResponseBytes, Accept: AcceptHeader, Headers: headers);
+        var (failure, body, contentType) = await LocalWebSearch.SendPostAsync(web, providerName, post, cancellationToken)
+            .ConfigureAwait(false);
+        if (failure is not null) return (failure, null);
+
+        var mcp = ExtractToolText(contentType, body!);
+        if (!mcp.Ok) return (new(false, [], mcp.FailureKind, $"{providerName} MCP failed ({mcp.Error})"), null);
+        return (null, mcp.Text);
+    }
+
+    public static Dictionary<string, string>? ApiKeyHeaders(string? apiKey)
+        => string.IsNullOrWhiteSpace(apiKey)
+            ? null
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["x-api-key"] = apiKey.Trim() };
+
     public static (bool Ok, string Text, SearchFailureKind FailureKind, string? Error) ExtractToolText(
         string? contentType, string body)
     {
@@ -152,15 +172,15 @@ public sealed class TavilySearchProvider : ISearchProvider
 
         return TinyFishSearchProvider.ParseJsonResults(body!, maxResults, DisplayName, item =>
         {
-            var url = TinyFishSearchProvider.ReadJsonStr(item, "url");
+            var url = JsonRead.TrimmedString(item, "url");
             if (url is null || !LocalWebSearch.IsResultUrl(url)) return null;
             double? score = item.TryGetProperty("score", out var s) && s.TryGetDouble(out var v) ? v : null;
             return new LocalSearchHit(
-                LocalWebSearch.NormalizeTitle(TinyFishSearchProvider.ReadJsonStr(item, "title"), url),
+                LocalWebSearch.NormalizeTitle(JsonRead.TrimmedString(item, "title"), url),
                 url,
-                LocalWebSearch.NormalizeSnippet(TinyFishSearchProvider.ReadJsonStr(item, "content")),
+                LocalWebSearch.NormalizeSnippet(JsonRead.TrimmedString(item, "content")),
                 Site: LocalWebSearch.SiteFromUrl(url),
-                Date: LocalWebSearch.NormalizeDate(TinyFishSearchProvider.ReadJsonStr(item, "published_date")),
+                Date: LocalWebSearch.NormalizeDate(JsonRead.TrimmedString(item, "published_date")),
                 Relevance: score);
         });
     }
@@ -179,23 +199,12 @@ public sealed class ExaSearchProvider : ISearchProvider
         WebBridge web, string query, string? originalQuestion, int maxResults, string? apiKey,
         CancellationToken cancellationToken)
     {
-        var headers = string.IsNullOrWhiteSpace(apiKey)
-            ? null
-            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["x-api-key"] = apiKey.Trim() };
-        var bodyJson = McpSearchTransport.BuildToolCallBody("web_search_exa", new
+        var (failure, text) = await McpSearchTransport.CallToolAsync(web, DisplayName, Endpoint, "web_search_exa", new
         {
             query,
             numResults = Math.Clamp(maxResults, 1, LocalWebSearch.MaxResults),
-        });
-        var post = new PostRequest(Endpoint, bodyJson, "application/json", LocalWebSearch.MaxResponseBytes,
-            Accept: McpSearchTransport.AcceptHeader, Headers: headers);
-        var (failure, body, contentType) = await LocalWebSearch.SendPostAsync(web, DisplayName, post, cancellationToken)
-            .ConfigureAwait(false);
-        if (failure is not null) return failure;
-
-        var mcp = McpSearchTransport.ExtractToolText(contentType, body!);
-        if (!mcp.Ok) return new(false, [], mcp.FailureKind, $"Exa MCP failed ({mcp.Error})");
-        return ParseText(mcp.Text, maxResults);
+        }, McpSearchTransport.ApiKeyHeaders(apiKey), cancellationToken).ConfigureAwait(false);
+        return failure ?? ParseText(text!, maxResults);
     }
 
     internal static SearchProviderOutcome ParseText(string text, int maxResults)
@@ -299,29 +308,23 @@ public sealed class TinyFishSearchProvider : ISearchProvider
         if (!string.IsNullOrWhiteSpace(apiKey)) headers["X-API-Key"] = apiKey.Trim();
         else headers["X-TinyFish-Access-Mode"] = "keyless";
 
-        var bodyJson = McpSearchTransport.BuildToolCallBody("search", new
+        var (failure, text) = await McpSearchTransport.CallToolAsync(web, DisplayName, Endpoint, "search", new
         {
             query,
             purpose = string.IsNullOrWhiteSpace(originalQuestion) ? null : originalQuestion.Trim(),
-        });
-        var post = new PostRequest(Endpoint, bodyJson, "application/json", LocalWebSearch.MaxResponseBytes,
-            Accept: McpSearchTransport.AcceptHeader, Headers: headers);
-        var (failure, body, contentType) = await LocalWebSearch.SendPostAsync(web, DisplayName, post, cancellationToken)
-            .ConfigureAwait(false);
+        }, headers, cancellationToken).ConfigureAwait(false);
         if (failure is not null) return failure;
 
-        var mcp = McpSearchTransport.ExtractToolText(contentType, body!);
-        if (!mcp.Ok) return new(false, [], mcp.FailureKind, $"TinyFish MCP failed ({mcp.Error})");
-        return ParseJsonResults(mcp.Text, maxResults, DisplayName, item =>
+        return ParseJsonResults(text!, maxResults, DisplayName, item =>
         {
-            var url = ReadJsonStr(item, "url");
+            var url = JsonRead.TrimmedString(item, "url");
             if (url is null || !LocalWebSearch.IsResultUrl(url)) return null;
             return new LocalSearchHit(
-                LocalWebSearch.NormalizeTitle(ReadJsonStr(item, "title"), url),
+                LocalWebSearch.NormalizeTitle(JsonRead.TrimmedString(item, "title"), url),
                 url,
-                LocalWebSearch.NormalizeSnippet(ReadJsonStr(item, "snippet") ?? ReadJsonStr(item, "content")),
-                Site: ReadJsonStr(item, "site_name") ?? LocalWebSearch.SiteFromUrl(url),
-                Date: LocalWebSearch.NormalizeDate(ReadJsonStr(item, "date") ?? ReadJsonStr(item, "published_date")));
+                LocalWebSearch.NormalizeSnippet(JsonRead.TrimmedString(item, "snippet") ?? JsonRead.TrimmedString(item, "content")),
+                Site: JsonRead.TrimmedString(item, "site_name") ?? LocalWebSearch.SiteFromUrl(url),
+                Date: LocalWebSearch.NormalizeDate(JsonRead.TrimmedString(item, "date") ?? JsonRead.TrimmedString(item, "published_date")));
         });
     }
 
@@ -338,7 +341,7 @@ public sealed class TinyFishSearchProvider : ISearchProvider
                 || results.ValueKind != JsonValueKind.Array)
             {
                 var detail = root.ValueKind == JsonValueKind.Object
-                    ? ReadJsonStr(root, "detail") ?? ReadJsonStr(root, "error")
+                    ? JsonRead.TrimmedString(root, "detail") ?? JsonRead.TrimmedString(root, "error")
                     : null;
                 return detail is { Length: > 0 }
                     ? new(false, [], McpSearchTransport.ClassifyMessage(detail), detail)
@@ -359,9 +362,6 @@ public sealed class TinyFishSearchProvider : ISearchProvider
             return new(false, [], SearchFailureKind.TransientError, $"{providerName} returned invalid JSON ({ex.Message})");
         }
     }
-
-    internal static string? ReadJsonStr(JsonElement obj, string name)
-        => obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()?.Trim() : null;
 }
 
 /// <summary>Parallel MCP over HTTP search provider (<c>web_search</c>, keyless or BYOK <c>x-api-key</c>).</summary>
@@ -375,39 +375,29 @@ public sealed class ParallelSearchProvider : ISearchProvider
         WebBridge web, string query, string? originalQuestion, int maxResults, string? apiKey,
         CancellationToken cancellationToken)
     {
-        var headers = string.IsNullOrWhiteSpace(apiKey)
-            ? null
-            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["x-api-key"] = apiKey.Trim() };
-
-        var bodyJson = McpSearchTransport.BuildToolCallBody("web_search", new
+        var (failure, text) = await McpSearchTransport.CallToolAsync(web, DisplayName, Endpoint, "web_search", new
         {
             objective = string.IsNullOrWhiteSpace(originalQuestion) ? query : originalQuestion.Trim(),
             search_queries = new[] { query },
-        });
-        var post = new PostRequest(Endpoint, bodyJson, "application/json", LocalWebSearch.MaxResponseBytes,
-            Accept: McpSearchTransport.AcceptHeader, Headers: headers);
-        var (failure, body, contentType) = await LocalWebSearch.SendPostAsync(web, DisplayName, post, cancellationToken)
-            .ConfigureAwait(false);
+        }, McpSearchTransport.ApiKeyHeaders(apiKey), cancellationToken).ConfigureAwait(false);
         if (failure is not null) return failure;
 
-        var mcp = McpSearchTransport.ExtractToolText(contentType, body!);
-        if (!mcp.Ok) return new(false, [], mcp.FailureKind, $"Parallel MCP failed ({mcp.Error})");
-        return TinyFishSearchProvider.ParseJsonResults(mcp.Text, maxResults, DisplayName, item =>
+        return TinyFishSearchProvider.ParseJsonResults(text!, maxResults, DisplayName, item =>
         {
-            var url = TinyFishSearchProvider.ReadJsonStr(item, "url");
+            var url = JsonRead.TrimmedString(item, "url");
             if (url is null || !LocalWebSearch.IsResultUrl(url)) return null;
             var excerpt = item.TryGetProperty("excerpts", out var ex) && ex.ValueKind == JsonValueKind.Array
                 ? string.Join("\n\n", ex.EnumerateArray()
                     .Where(e => e.ValueKind == JsonValueKind.String)
                     .Select(e => e.GetString())
                     .Where(s => !string.IsNullOrWhiteSpace(s)))
-                : TinyFishSearchProvider.ReadJsonStr(item, "snippet") ?? "";
+                : JsonRead.TrimmedString(item, "snippet") ?? "";
             return new LocalSearchHit(
-                LocalWebSearch.NormalizeTitle(TinyFishSearchProvider.ReadJsonStr(item, "title"), url),
+                LocalWebSearch.NormalizeTitle(JsonRead.TrimmedString(item, "title"), url),
                 url,
                 LocalWebSearch.NormalizeSnippet(excerpt),
                 Site: LocalWebSearch.SiteFromUrl(url),
-                Date: LocalWebSearch.NormalizeDate(TinyFishSearchProvider.ReadJsonStr(item, "publish_date")));
+                Date: LocalWebSearch.NormalizeDate(JsonRead.TrimmedString(item, "publish_date")));
         });
     }
 }

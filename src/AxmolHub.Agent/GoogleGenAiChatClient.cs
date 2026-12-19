@@ -190,46 +190,12 @@ internal sealed class GoogleGenAiChatClient(
 
     private List<ChatMessage> Replay(IEnumerable<ChatMessage> messages)
     {
-        var result = new List<ChatMessage>();
-        foreach (var message in messages)
-        {
-            // Keep genuine live Gemini Part reasoning blocks intact; strip unsigned display reasoning or
-            // foreign-provider signatures (such as Claude ProtectedData after a mid-session model switch)
-            // so GoogleGenAIChatClient never sends invalid unsigned thought parts or fails base64 decoding.
-            var contents = message.Contents
-                .Where(part => part is not TextReasoningContent || part.RawRepresentation is Part)
-                .ToList();
-            if (contents.Count == 0) continue;
-
-            var copy = message.Clone();
-            copy.Contents = contents;
-
-            // Hub persists parallel calls as separate call/result turns for approvals. Gemini requires all
-            // parallel functionCall parts in one model turn followed by all matching functionResponse parts
-            // in one user turn.
-            var previousAssistant = result.LastOrDefault()?.Role == ChatRole.Tool
-                ? result.ElementAtOrDefault(result.Count - 2)
-                : result.LastOrDefault();
-            if (copy.Role == ChatRole.Assistant && contents.Any(part => part is FunctionCallContent)
-                && previousAssistant?.Role == ChatRole.Assistant
-                && previousAssistant.Contents.Any(part => part is FunctionCallContent)
-                && copy.AdditionalProperties?.TryGetValue("hub:tool-batch", out var batch) == true
-                && previousAssistant.AdditionalProperties?.TryGetValue("hub:tool-batch", out var previousBatch) == true
-                && Equals(batch, previousBatch))
-            {
-                foreach (var part in contents)
-                    previousAssistant.Contents.Add(part);
-            }
-            else if (copy.Role == ChatRole.Tool && result.LastOrDefault()?.Role == ChatRole.Tool)
-            {
-                foreach (var part in contents)
-                    result[^1].Contents.Add(part);
-            }
-            else
-            {
-                result.Add(copy);
-            }
-        }
+        // Keep genuine live Gemini Part reasoning blocks intact; strip unsigned display reasoning or
+        // foreign-provider signatures (such as Claude ProtectedData after a mid-session model switch)
+        // so GoogleGenAIChatClient never sends invalid unsigned thought parts or fails base64 decoding.
+        var result = ReasoningReplay.RejoinToolBatches(
+            messages,
+            part => part is not TextReasoningContent || part.RawRepresentation is Part);
 
         // Rebuild Part.RawRepresentation for persisted FunctionCallContent items so exact thoughtSignatures
         // survive round-trips and only the first call of an unsigned legacy turn receives Gemini's sentinel.

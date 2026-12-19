@@ -4,38 +4,28 @@ using System.Text.Json;
 namespace AxmolHub.Agent;
 
 /// <summary>Requires a terminal Responses event before a plan stream can finish successfully.</summary>
-internal sealed class OpenAiPlanEventStream(Stream inner, HttpContent owner, Action? onUsageLimit = null) : Stream
+internal sealed class OpenAiPlanEventStream(Stream inner, HttpContent owner, Action? onUsageLimit = null)
+    : ReadOnlyStreamBase(inner)
 {
     private readonly MemoryStream _line = new();
     private bool _completed;
     private bool _ended;
 
-    public override bool CanRead => inner.CanRead;
-    public override bool CanSeek => false;
-    public override bool CanWrite => false;
-    public override long Length => throw new NotSupportedException();
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
     public override void Flush() => throw new NotSupportedException();
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-    public override void SetLength(long value) => throw new NotSupportedException();
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     public override int Read(byte[] buffer, int offset, int count)
     {
-        var read = inner.Read(buffer, offset, count);
+        var read = Inner.Read(buffer, offset, count);
         if (count != 0) Inspect(buffer.AsSpan(offset, read));
         return read;
     }
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
-        var read = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+        var read = await Inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
         if (!buffer.IsEmpty) Inspect(buffer.Span[..read]);
         return read;
     }
-
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     private void Inspect(ReadOnlySpan<byte> bytes)
     {

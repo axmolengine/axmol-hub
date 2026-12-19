@@ -569,13 +569,13 @@ public static class AiProviderManifest
 
     public static string ManifestPath => Path.Combine(AppContext.BaseDirectory, "manifests/ai-providers.json");
 
+    private static AiProviderManifestDocument? LoadDocument()
+        => File.Exists(ManifestPath)
+            ? JsonSerializer.Deserialize<AiProviderManifestDocument>(File.ReadAllText(ManifestPath), Json)
+            : null;
+
     /// <summary>All built-in provider entries. Missing manifest is an empty list, not an error — no provider is required to exist.</summary>
-    public static IReadOnlyList<AiProviderEntry> Load()
-    {
-        if (!File.Exists(ManifestPath)) return [];
-        var document = JsonSerializer.Deserialize<AiProviderManifestDocument>(File.ReadAllText(ManifestPath), Json);
-        return document?.Providers ?? [];
-    }
+    public static IReadOnlyList<AiProviderEntry> Load() => LoadDocument()?.Providers ?? [];
 
     /// <summary>
     /// The id of the preset a fresh install seeds. This is what makes the catalog a catalog: a saved
@@ -587,12 +587,11 @@ public static class AiProviderManifest
     /// </summary>
     public static string? DefaultProviderId()
     {
-        if (!File.Exists(ManifestPath)) return null;
-        var entries = Load();
-        if (entries.Count == 0) return null;
+        var document = LoadDocument();
+        var entries = document?.Providers;
+        if (entries is null || entries.Count == 0) return null;
 
-        var document = JsonSerializer.Deserialize<AiProviderManifestDocument>(File.ReadAllText(ManifestPath), Json);
-        var declared = document?.DefaultProvider;
+        var declared = document!.DefaultProvider;
         return entries.Any(entry => entry.Id == declared) ? declared : entries[0].Id;
     }
 
@@ -617,16 +616,7 @@ public static class AiProviderManifest
                 EnableAllModelsByDefault = entry.EnableAllModelsByDefault,
                 ReasoningModels = entry.ReasoningModels.ToDictionary(
                     pair => pair.Key,
-                    pair => new AiModelReasoning
-                    {
-                        Efforts = [.. pair.Value.Efforts],
-                        DefaultEffort = pair.Value.DefaultEffort,
-                        RequestOptions = pair.Value.RequestOptions.ToDictionary(
-                            option => option.Key,
-                            option => option.Value.Clone(),
-                            StringComparer.Ordinal),
-                        ThinkingSupported = pair.Value.ThinkingSupported,
-                    },
+                    pair => pair.Value.Clone(),
                     StringComparer.OrdinalIgnoreCase),
                 // The manifest only recommends defaults. Create no model rows until the provider's own
                 // catalog confirms those IDs, so a stale recommendation cannot offer an uncallable model.

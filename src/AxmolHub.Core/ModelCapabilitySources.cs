@@ -55,12 +55,47 @@ public static class ModelCapabilitySources
 /// <c>effort</c> was on none of them, which is why the reasoning metadata this source also reads has never
 /// fired there and why effort levels are left empty rather than inferred from a model's name.</para>
 /// </summary>
-public sealed class OpenAiCompatibleModelsSource : IModelCapabilitySource
+internal static class ModelCapabilityHttp
 {
-    public string Id => "openai-models";
+    /// <summary>Sends one authenticated GET to a model catalog endpoint, enforces the declared and streamed
+    /// byte limits, and produces a redacted diagnostic when the provider returns a non-success HTTP status.</summary>
+    public static async Task<(byte[]? Payload, ModelCapabilityBatch? Failure)> GetPayloadAsync(
+        HttpClient client, string url, string? bearerToken, IReadOnlyDictionary<string, string>? headers,
+        CancellationToken cancellationToken, int maxContentLength = ModelList.MaxBytes, bool includeDeclaredLength = true)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        // Ollama answers with no credential at all, so a header built from a null secret would send the literal
+        // string "Bearer" and read as a rejected key on a provider that never wanted one.
+        if (bearerToken is { Length: > 0 })
+            request.Headers.Authorization =
+                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearerToken);
+        // A provider whose endpoint filters clients answers this request the way it answers a stranger while
+        // accepting every inference call, and a catalog read as "unreachable" is how a provider ends up with no
+        // models and no explanation for it.
+        ProviderStaticHeaders.ApplyTo(request, headers);
 
-    public async Task<ModelCapabilityBatch> FetchAsync(
-        HttpClient client, ModelProvider provider, CancellationToken cancellationToken)
+        using var response = await client
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            return (null, ModelCapabilityBatch.Unreachable($"The provider returned HTTP {(int)response.StatusCode}.") with
+            {
+                Diagnostic = await ModelCatalogFailure.DescribeAsync(request, response, cancellationToken).ConfigureAwait(false),
+            });
+
+        var declared = response.Content.Headers.ContentLength;
+        if (declared > maxContentLength)
+            return (null, ModelCapabilityBatch.Unreachable(includeDeclaredLength
+                ? $"The model list is too large ({declared} bytes)."
+                : "The model list is too large."));
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        return (await ModelList.ReadBoundedAsync(stream, cancellationToken).ConfigureAwait(false), null);
+    }
+
+    public static async Task<ModelCapabilityBatch> FetchModelsEndpointAsync(
+        HttpClient client, ModelProvider provider, Func<byte[], ModelCapabilityBatch> parse,
+        CancellationToken cancellationToken)
     {
         if (!AiProviderEntry.IsUsableBaseUrl(provider.BaseUrl))
             return ModelCapabilityBatch.Unreachable("The provider's base URL is not usable.");
@@ -68,33 +103,19 @@ public sealed class OpenAiCompatibleModelsSource : IModelCapabilitySource
         // Built by appending to the provider's own base URL rather than from the manifest: a preset pointed at a
         // self-hosted deployment must ask that deployment. The trailing slash matters — "https://host/v1/" plus
         // "/models" would otherwise produce "//models".
-        using var request = new HttpRequestMessage(HttpMethod.Get, provider.BaseUrl.TrimEnd('/') + "/models");
-        // Ollama answers with no credential at all, so a header built from a null secret would send the literal
-        // string "Bearer" and read as a rejected key on a provider that never wanted one.
-        if (provider.Credential?.Secret is { Length: > 0 } secret)
-            request.Headers.Authorization =
-                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", secret);
-        // A provider whose endpoint filters clients answers this request the way it answers a stranger while
-        // accepting every inference call, and a catalog read as "unreachable" is how a provider ends up with no
-        // models and no explanation for it.
-        ProviderStaticHeaders.ApplyTo(request, provider.Headers);
-
-        using var response = await client
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-            .ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-            return ModelCapabilityBatch.Unreachable($"The provider returned HTTP {(int)response.StatusCode}.") with
-            {
-                Diagnostic = await ModelCatalogFailure.DescribeAsync(request, response, cancellationToken).ConfigureAwait(false),
-            };
-
-        var declared = response.Content.Headers.ContentLength;
-        if (declared > ModelList.MaxBytes)
-            return ModelCapabilityBatch.Unreachable($"The model list is too large ({declared} bytes).");
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        return Parse(await ModelList.ReadBoundedAsync(stream, cancellationToken).ConfigureAwait(false));
+        var (payload, failure) = await GetPayloadAsync(client, provider.BaseUrl.TrimEnd('/') + "/models",
+            provider.Credential?.Secret, provider.Headers, cancellationToken).ConfigureAwait(false);
+        return failure ?? parse(payload!);
     }
+}
+
+public sealed class OpenAiCompatibleModelsSource : IModelCapabilitySource
+{
+    public string Id => "openai-models";
+
+    public Task<ModelCapabilityBatch> FetchAsync(
+        HttpClient client, ModelProvider provider, CancellationToken cancellationToken)
+        => ModelCapabilityHttp.FetchModelsEndpointAsync(client, provider, Parse, cancellationToken);
 
     /// <summary>Parses the catalog into ids, effort metadata and per-model capabilities. Public for the same
     /// reason <see cref="ModelList.ParseMetadata"/> is: the rules are the protocol contract, and the malformed

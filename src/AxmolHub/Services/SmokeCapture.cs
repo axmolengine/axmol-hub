@@ -1,8 +1,10 @@
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using AxmolHub.Core;
 
 namespace AxmolHub;
@@ -90,5 +92,51 @@ public static class SmokeCapture
         var pixels = new byte[stride * height];
         Marshal.Copy(framebuffer.Address, pixels, 0, pixels.Length);
         return pixels;
+    }
+
+    internal static void RunOnOpened(
+        Window window,
+        IClassicDesktopStyleApplicationLifetime lifetime,
+        string evidencePath,
+        TimeSpan timeout,
+        string timeoutMessage,
+        Func<(int ExitCode, string Line)> work)
+    {
+        var finished = false;
+
+        void Finish(int exitCode, string line)
+        {
+            if (finished) return;
+            finished = true;
+            Console.WriteLine(line);
+
+            // The app is a WinExe with no console to write to; leave the conclusion on disk so there's something to inspect on failure.
+            try
+            {
+                File.WriteAllText(evidencePath, line);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+            }
+
+            lifetime.Shutdown(exitCode);
+        }
+
+        window.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            try
+            {
+                var (exitCode, line) = work();
+                Finish(exitCode, line);
+            }
+            catch (Exception ex)
+            {
+                Finish(1, "FAIL  " + ex.GetType().Name + ": " + ex.Message);
+            }
+        }, DispatcherPriority.Loaded);
+
+        // Fallback: don't let the process hang forever if the window never shows (in automation, hanging is harder to diagnose than failing).
+        DispatcherTimer.RunOnce(() => Finish(1, timeoutMessage), timeout);
     }
 }

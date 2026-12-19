@@ -121,15 +121,9 @@ public static class AxmolOfficialApiIndexStore
                 $"Official API index for Axmol {cleanVersion} failed integrity check: {ex.Message}");
         }
 
-        var temp = archivePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllBytes(temp, bytes);
-            File.Move(temp, archivePath, overwrite: true);
-        }
+        try { StateStore.WriteBytes(archivePath, bytes); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
 
         return new(AxmolOfficialIndexStatus.LoadedDownloaded, doc,
             $"Downloaded and SHA-256 verified official API index for Axmol {cleanVersion}.");

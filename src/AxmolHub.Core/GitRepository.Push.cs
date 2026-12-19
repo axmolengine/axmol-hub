@@ -26,11 +26,10 @@ public static partial class GitRepository
         var text = TextEol.ToLf(Encoding.UTF8.GetString(bytes));
         if (!text.EndsWith('\n')) return null;
         var lines = text[..^1].Split('\n');
-        var match = lines.Length == 1 ? GitHubPushUrl.Match(lines[0]) : Match.Empty;
-        var path = match.Success ? match.Groups["repo"].Value : null;
-        var name = path is null ? null : path[(path.IndexOf('/') + 1)..];
-        if (name?.EndsWith(".git", StringComparison.OrdinalIgnoreCase) == true) name = name[..^4];
-        var githubUrl = name is null or "" or "." or ".." ? null : GitHubOrigin + "/" + path;
+        var githubUrl = lines.Length == 1 && !string.IsNullOrEmpty(lines[0])
+            && !char.IsWhiteSpace(lines[0][0]) && !char.IsWhiteSpace(lines[0][^1])
+            ? GitHubCloneUrl(lines[0])
+            : null;
         return new(Convert.ToHexString(SHA256.HashData(bytes)), githubUrl,
             lines.Any(url => url.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase) || ScpPushUrl.IsMatch(url)));
     }
@@ -84,9 +83,7 @@ public static partial class GitRepository
             return "push-workflow-scope";
         if (Has("GH006:", "GH013:", "protected branch", "repository rule violations")) return "push-protected";
         if (target.Destination?.HasSsh == true && Has("permission denied", "host key verification failed")) return "push-ssh-auth";
-        if (Has("could not resolve host", "could not resolve hostname", "could not resolve proxy", "failed to connect",
-            "connection refused", "connection timed out", "operation timed out", "network is unreachable", "connection reset",
-            "SSL certificate problem", "certificate verification failed", "TLS connection")) return "push-network";
+        if (Has(NetworkFailureMarkers)) return "push-network";
         if (Has("write access to repository not granted", "requested URL returned error: 403", "SAML SSO", "denied to "))
             return "push-access";
         if (Has("non-fast-forward", "(fetch first)")) return "push-non-fast-forward";

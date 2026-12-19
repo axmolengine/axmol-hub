@@ -236,74 +236,52 @@ public static partial class GitRepository
     /// the first parent for a merge, the empty tree for a root commit. A row opened from this list therefore shows
     /// exactly the change the list said the commit made.
     /// </summary>
-    public static async Task<GitChangedPaths> ReadCommitPathsAsync(string repositoryRoot, string commit,
+    public static Task<GitChangedPaths> ReadCommitPathsAsync(string repositoryRoot, string commit,
         ProcessRunner runner, IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default)
-    {
-        if (CommandShells.Resolve("git") is not { } git)
-            return GitChangedPaths.Stopped(GitCommitListOutcome.GitMissing);
-        try
+        => ReadDiffPathsAsync(repositoryRoot, commit, runner, resolved =>
         {
-            var root = Path.GetFullPath(repositoryRoot);
-            var resolved = await ResolveCommitAsync(git, runner, root, commit, sensitiveValues, cancellation).ConfigureAwait(false);
-            if (resolved.Error is { } error) return GitChangedPaths.Stopped(GitCommitListOutcome.Failed, error);
-            var (oid, parent, _) = resolved;
-            var arguments = new List<string> { "-c", "core.quotepath=false", "diff-tree", "-r", "-z", "--find-renames", "--no-commit-id", "--name-status" };
-            if (parent is null) arguments.Add("--root");
-            else arguments.Add(parent);
-            arguments.Add(oid);
-            arguments.Add("--");
-            var names = new RawStdoutCapture(8 * 1024 * 1024);
-            var result = await runner.RunAsync(git, arguments, root, timeout: ReadIdleTimeout,
-                sensitiveValues: sensitiveValues, cancellation: cancellation, rawStdout: names).ConfigureAwait(false);
-            if (names.Truncated) return GitChangedPaths.Stopped(GitCommitListOutcome.Failed, "The file list exceeded the read limit.");
-            if (result.ExitCode != 0)
-                return GitChangedPaths.Stopped(GitCommitListOutcome.Failed, FirstText(result.Error, result.Output));
-            var totals = await ReadNumstatAsync(git, runner, root, ["diff-tree", "-r", "-z", "--find-renames", "--no-commit-id",
-                    "--numstat", parent is null ? "--root" : parent, oid, "--"], sensitiveValues, cancellation)
-                .ConfigureAwait(false);
-            return new GitChangedPaths(GitCommitListOutcome.Ok, null,
-                WithCounts(ParseNameStatus(System.Text.Encoding.UTF8.GetString(names.Bytes())), totals),
-                null, totals.Added, totals.Removed);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return GitChangedPaths.Stopped(GitCommitListOutcome.Failed,
-                ex is IdleTimeoutException stalled ? Stalled(stalled) : ex.Message);
-        }
-    }
+            var parentArg = resolved.Parent ?? "--root";
+            return (
+                ["-c", "core.quotepath=false", "diff-tree", "-r", "-z", "--find-renames", "--no-commit-id", "--name-status", parentArg, resolved.Oid, "--"],
+                ["diff-tree", "-r", "-z", "--find-renames", "--no-commit-id", "--numstat", parentArg, resolved.Oid, "--"],
+                null);
+        }, sensitiveValues, cancellation);
 
     /// <summary>
     /// The tracked working tree compared with the selected branch, including staged and unstaged edits. The
     /// resolved base is retained so that opening a row uses the same commit as the list.
     /// </summary>
-    public static async Task<GitChangedPaths> ReadBranchRangePathsAsync(string repositoryRoot, string baseRef,
+    public static Task<GitChangedPaths> ReadBranchRangePathsAsync(string repositoryRoot, string baseRef,
         ProcessRunner runner, IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default)
+        => ReadDiffPathsAsync(repositoryRoot, baseRef, runner, baseCommit => (
+            ["-c", "core.quotepath=false", "diff", "-z", "--name-status", "--no-renames", baseCommit.Oid, "--"],
+            ["diff", "-z", "--numstat", "--no-renames", baseCommit.Oid, "--"],
+            baseCommit.Oid), sensitiveValues, cancellation);
+
+    private static async Task<GitChangedPaths> ReadDiffPathsAsync(string repositoryRoot, string revSpec,
+        ProcessRunner runner,
+        Func<(string Oid, string? Parent, string? Error), (string[] NameStatusArgs, string[] NumstatArgs, string? BaseCommit)> buildArgs,
+        IReadOnlyList<string>? sensitiveValues, CancellationToken cancellation)
     {
         if (CommandShells.Resolve("git") is not { } git)
             return GitChangedPaths.Stopped(GitCommitListOutcome.GitMissing);
         try
         {
             var root = Path.GetFullPath(repositoryRoot);
-            var baseCommit = await ResolveCommitAsync(git, runner, root, baseRef, sensitiveValues, cancellation).ConfigureAwait(false);
-            if (baseCommit.Error is { } error) return GitChangedPaths.Stopped(GitCommitListOutcome.Failed, error);
+            var resolved = await ResolveCommitAsync(git, runner, root, revSpec, sensitiveValues, cancellation).ConfigureAwait(false);
+            if (resolved.Error is { } error) return GitChangedPaths.Stopped(GitCommitListOutcome.Failed, error);
+            var (nameStatusArgs, numstatArgs, baseCommit) = buildArgs(resolved);
             var names = new RawStdoutCapture(8 * 1024 * 1024);
-            var result = await runner.RunAsync(git,
-                ["-c", "core.quotepath=false", "diff", "-z", "--name-status", "--no-renames", baseCommit.Oid, "--"],
-                root, timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation,
-                rawStdout: names).ConfigureAwait(false);
+            var result = await runner.RunAsync(git, nameStatusArgs, root, timeout: ReadIdleTimeout,
+                sensitiveValues: sensitiveValues, cancellation: cancellation, rawStdout: names).ConfigureAwait(false);
             if (names.Truncated) return GitChangedPaths.Stopped(GitCommitListOutcome.Failed, "The file list exceeded the read limit.");
             if (result.ExitCode != 0)
                 return GitChangedPaths.Stopped(GitCommitListOutcome.Failed, FirstText(result.Error, result.Output));
-            var totals = await ReadNumstatAsync(git, runner, root,
-                    ["diff", "-z", "--numstat", "--no-renames", baseCommit.Oid, "--"], sensitiveValues, cancellation)
+            var totals = await ReadNumstatAsync(git, runner, root, numstatArgs, sensitiveValues, cancellation)
                 .ConfigureAwait(false);
             return new GitChangedPaths(GitCommitListOutcome.Ok, null,
-                WithCounts(ParseNameStatus(System.Text.Encoding.UTF8.GetString(names.Bytes())), totals), baseCommit.Oid,
-                totals.Added, totals.Removed);
+                WithCounts(ParseNameStatus(System.Text.Encoding.UTF8.GetString(names.Bytes())), totals),
+                baseCommit, totals.Added, totals.Removed);
         }
         catch (OperationCanceledException)
         {

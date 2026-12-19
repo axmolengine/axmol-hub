@@ -299,22 +299,14 @@ public sealed class WireLogPolicy : PipelinePolicy
 /// Forwards every byte read from an inner stream and appends them to a file, closing the file when the reader
 /// finishes. Deliberately not a seekable or writable stream: the pipeline only ever reads a response.
 /// </summary>
-internal sealed class TeeStream(Stream inner, string fileName) : Stream
+internal sealed class TeeStream(Stream inner, string fileName) : ReadOnlyStreamBase(inner)
 {
     private readonly MemoryStream captured = new();
     private bool flushed;
 
-    public override bool CanRead => inner.CanRead;
-    public override bool CanSeek => false;
-    public override bool CanWrite => false;
-    public override long Length => throw new NotSupportedException();
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-
-    public override void Flush() { }
-
     public override int Read(byte[] buffer, int offset, int count)
     {
-        var read = inner.Read(buffer, offset, count);
+        var read = Inner.Read(buffer, offset, count);
         if (read > 0) captured.Write(buffer, offset, read);
         if (read == 0) FlushToFile();
         return read;
@@ -322,25 +314,18 @@ internal sealed class TeeStream(Stream inner, string fileName) : Stream
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
-        var read = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+        var read = await Inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
         if (read > 0) captured.Write(buffer.Span[..read]);
         else FlushToFile();
         return read;
     }
-
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-    public override void SetLength(long value) => throw new NotSupportedException();
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
             FlushToFile();
-            inner.Dispose();
+            Inner.Dispose();
         }
         base.Dispose(disposing);
     }

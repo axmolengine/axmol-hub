@@ -1,4 +1,3 @@
-using System.Net.Http.Headers;
 using System.Text.Json;
 
 namespace AxmolHub.Core;
@@ -27,24 +26,10 @@ public sealed class AnthropicModelsSource : IModelCapabilitySource
         {
             var url = provider.BaseUrl.TrimEnd('/') + "/models?limit=" + ModelList.MaxModels;
             if (cursor is not null) url += "&after_id=" + Uri.EscapeDataString(cursor);
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            if (provider.ApiKey is { Length: > 0 } secret)
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
-            ProviderStaticHeaders.ApplyTo(request, provider.Headers);
-
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                return ModelCapabilityBatch.Unreachable($"The provider returned HTTP {(int)response.StatusCode}.") with
-                {
-                    Diagnostic = await ModelCatalogFailure.DescribeAsync(request, response, cancellationToken).ConfigureAwait(false),
-                };
-            if (response.Content.Headers.ContentLength > ModelList.MaxBytes - bytes)
-                return ModelCapabilityBatch.Unreachable("The model list is too large.");
-
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            var payload = await ModelList.ReadBoundedAsync(stream, cancellationToken).ConfigureAwait(false);
-            bytes += payload.Length;
+            var (payload, failure) = await ModelCapabilityHttp.GetPayloadAsync(client, url, provider.ApiKey,
+                provider.Headers, cancellationToken, ModelList.MaxBytes - bytes, includeDeclaredLength: false).ConfigureAwait(false);
+            if (failure is not null) return failure;
+            bytes += payload!.Length;
             if (bytes > ModelList.MaxBytes) return ModelCapabilityBatch.Unreachable("The model list is too large.");
             var page = ReadPage(payload);
             if (!page.Batch.Reachable) return page.Batch;
@@ -80,8 +65,8 @@ public sealed class AnthropicModelsSource : IModelCapabilitySource
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("data", out var data)
                 || data.ValueKind != JsonValueKind.Array)
                 return (ModelCapabilityBatch.Unreachable("The model list has no data array."), null);
-            var next = IsTrue(root, "has_more") ? Text(root, "last_id") : null;
-            if (IsTrue(root, "has_more") && string.IsNullOrWhiteSpace(next))
+            var next = JsonRead.IsTrue(root, "has_more") ? JsonRead.String(root, "last_id") : null;
+            if (JsonRead.IsTrue(root, "has_more") && string.IsNullOrWhiteSpace(next))
                 return (ModelCapabilityBatch.Unreachable("The model list has no next-page cursor."), null);
 
             var models = new List<string>();
@@ -90,10 +75,10 @@ public sealed class AnthropicModelsSource : IModelCapabilitySource
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in data.EnumerateArray())
             {
-                var name = Text(entry, "id")?.Trim();
-                if (string.IsNullOrEmpty(name) || Text(entry, "lifecycle") == "retired" || !seen.Add(name)) continue;
+                var name = JsonRead.String(entry, "id")?.Trim();
+                if (string.IsNullOrEmpty(name) || JsonRead.String(entry, "lifecycle") == "retired" || !seen.Add(name)) continue;
                 models.Add(name);
-                var caps = Object(entry, "capabilities");
+                var caps = JsonRead.Object(entry, "capabilities");
                 var inputs = new List<string>();
                 if (caps.ValueKind == JsonValueKind.Object)
                 {
@@ -101,7 +86,7 @@ public sealed class AnthropicModelsSource : IModelCapabilitySource
                     if (Supported(caps, "image_input")) inputs.Add("image");
                     if (Supported(caps, "pdf_input")) inputs.Add("file");
                 }
-                var efforts = SupportedNames(Object(caps, "effort")).Where(ChatReasoningEfforts.IsTier)
+                var efforts = SupportedNames(JsonRead.Object(caps, "effort")).Where(ChatReasoningEfforts.IsTier)
                     .OrderBy(ModelRouting.Rank).ToList();
                 capabilities[name] = new ModelCapabilities
                 {
@@ -111,7 +96,7 @@ public sealed class AnthropicModelsSource : IModelCapabilitySource
                     OutputModalities = ["text"],
                     EndpointTypes = [ModelProtocols.Messages],
                     EffortLevels = efforts,
-                    ContextStrategies = SupportedNames(Object(caps, "context_management")),
+                    ContextStrategies = SupportedNames(JsonRead.Object(caps, "context_management")),
                     Source = CapabilitySource.EndpointReported,
                     ObservedAt = DateTimeOffset.Now,
                 };
@@ -123,22 +108,10 @@ public sealed class AnthropicModelsSource : IModelCapabilitySource
         }
     }
 
-    private static JsonElement Object(JsonElement parent, string name)
-        => parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var child)
-           && child.ValueKind == JsonValueKind.Object ? child : default;
-
-    private static string? Text(JsonElement parent, string name)
-        => parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var value)
-           && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-
-    private static bool IsTrue(JsonElement parent, string name)
-        => parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var value)
-           && value.ValueKind == JsonValueKind.True;
-
-    private static bool Supported(JsonElement parent, string name) => IsTrue(Object(parent, name), "supported");
+    private static bool Supported(JsonElement parent, string name) => JsonRead.IsTrue(JsonRead.Object(parent, name), "supported");
 
     private static List<string> SupportedNames(JsonElement parent)
         => parent.ValueKind == JsonValueKind.Object
-            ? parent.EnumerateObject().Where(property => IsTrue(property.Value, "supported"))
+            ? parent.EnumerateObject().Where(property => JsonRead.IsTrue(property.Value, "supported"))
                 .Select(property => property.Name).ToList() : [];
 }

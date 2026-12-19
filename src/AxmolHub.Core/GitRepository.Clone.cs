@@ -9,6 +9,12 @@ public static partial class GitRepository
         RegexOptions.CultureInvariant);
     private static readonly Regex CloneFinalizingStage = new(@"\b(?:Resolving deltas|Updating files|Checking out files):",
         RegexOptions.CultureInvariant);
+    private static readonly string[] NetworkFailureMarkers =
+    [
+        "could not resolve host", "could not resolve hostname", "could not resolve proxy", "failed to connect",
+        "connection refused", "connection timed out", "operation timed out", "network is unreachable", "connection reset",
+        "SSL certificate problem", "certificate verification failed", "TLS connection",
+    ];
 
     /// <summary>Validates a remote Git clone URL and extracts a safe default directory name from it.
     /// Accepts only <c>https://</c>, <c>http://</c>, <c>ssh://</c>, <c>git://</c> and SCP-like SSH URLs so
@@ -192,10 +198,7 @@ public static partial class GitRepository
     {
         bool Has(params string[] markers) => markers.Any(marker => output.Contains(marker, StringComparison.OrdinalIgnoreCase));
         if (isSsh && Has("permission denied", "host key verification failed")) return "push-ssh-auth";
-        if (Has("could not resolve host", "could not resolve hostname", "could not resolve proxy", "failed to connect",
-            "connection refused", "connection timed out", "operation timed out", "network is unreachable", "connection reset",
-            "SSL certificate problem", "certificate verification failed", "TLS connection"))
-            return "push-network";
+        if (Has(NetworkFailureMarkers)) return "push-network";
         if (Has("Authentication failed", "could not read Username", "could not read Password",
             "requested URL returned error: 401", "requested URL returned error: 403"))
             return "push-auth";

@@ -362,3 +362,49 @@ public sealed class ReasoningReplayPolicy(
             : calls.OfType<JsonObject>().Select(call => call["id"]?.GetValue<string>())
                 .FirstOrDefault(id => !string.IsNullOrEmpty(id));
 }
+
+/// <summary>Shared message-replay helpers for providers that require parallel tool calls in one assistant turn
+/// followed by their tool results in one tool turn.</summary>
+internal static class ReasoningReplay
+{
+    public static List<ChatMessage> RejoinToolBatches(
+        IEnumerable<ChatMessage> messages,
+        Func<AIContent, bool> keepContent,
+        bool dropReasoningOnMergedAssistant = false)
+    {
+        var result = new List<ChatMessage>();
+        foreach (var message in messages)
+        {
+            var contents = message.Contents.Where(keepContent).ToList();
+            if (contents.Count == 0) continue;
+            var copy = message.Clone();
+            copy.Contents = contents;
+
+            // Hub stores a batch as call/result pairs for approvals. Providers like Anthropic Messages and
+            // Gemini require all parallel calls in one assistant turn followed by all results in one tool turn.
+            var previousAssistant = result.LastOrDefault()?.Role == ChatRole.Tool
+                ? result.ElementAtOrDefault(result.Count - 2)
+                : result.LastOrDefault();
+            if (copy.Role == ChatRole.Assistant && contents.Any(part => part is FunctionCallContent)
+                && previousAssistant?.Role == ChatRole.Assistant
+                && previousAssistant.Contents.Any(part => part is FunctionCallContent)
+                && copy.AdditionalProperties?.TryGetValue("hub:tool-batch", out var batch) == true
+                && previousAssistant.AdditionalProperties?.TryGetValue("hub:tool-batch", out var previousBatch) == true
+                && Equals(batch, previousBatch))
+            {
+                foreach (var part in contents)
+                    if (!dropReasoningOnMergedAssistant || part is not TextReasoningContent)
+                        previousAssistant.Contents.Add(part);
+            }
+            else if (copy.Role == ChatRole.Tool && result.LastOrDefault()?.Role == ChatRole.Tool)
+            {
+                foreach (var part in contents) result[^1].Contents.Add(part);
+            }
+            else
+            {
+                result.Add(copy);
+            }
+        }
+        return result;
+    }
+}

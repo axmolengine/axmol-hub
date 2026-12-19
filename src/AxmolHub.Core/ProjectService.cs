@@ -185,26 +185,11 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
             return;
         }
 
-        WriteAtomic(path, bytes);
+        StateStore.WriteBytes(path, bytes);
     }
 
     private static void WriteAtomic(string path, string text)
-        => WriteAtomic(path, System.Text.Encoding.UTF8.GetBytes(text));
-
-    private static void WriteAtomic(string path, byte[] bytes)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllBytes(temporary, bytes);
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
-    }
+        => StateStore.WriteBytes(path, System.Text.Encoding.UTF8.GetBytes(text));
 
     public async Task BuildAsync(ProjectEntry project, EngineEntry engine, bool configureOnly = false, CancellationToken cancellation = default,
         AndroidSigningPasswords? androidPasswords = null, Action<string>? onLine = null, Action<string, string>? onCommand = null,
@@ -452,11 +437,7 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
             var destination = Path.Combine(output, Path.GetFileName(source));
             var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(source)));
             if (!File.Exists(destination) || Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(destination))) != hash)
-            {
-                var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try { File.Copy(source, temporary); File.Move(temporary, destination, overwrite: true); }
-                finally { if (File.Exists(temporary)) File.Delete(temporary); }
-            }
+                StateStore.WriteAtomic(destination, temporary => File.Copy(source, temporary));
 
             receipt.Add(new { file = Path.GetFileName(source), source, sha256 = hash });
         }

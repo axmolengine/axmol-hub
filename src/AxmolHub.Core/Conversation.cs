@@ -858,10 +858,7 @@ public sealed class Conversation
     /// <returns>How many calls were closed.</returns>
     public int CloseUnansweredToolCalls(Func<ChatTurn, string> reasonFor)
     {
-        var answered = Messages
-            .Where(turn => turn.Role == ChatRoles.Tool && turn.ToolCallId is { Length: > 0 })
-            .Select(turn => turn.ToolCallId!)
-            .ToHashSet(StringComparer.Ordinal);
+        var answered = AnsweredToolCallIds();
 
         var closed = 0;
         for (var i = 0; i < Messages.Count; i++)
@@ -884,8 +881,7 @@ public sealed class Conversation
     public int MigrateRetiredFsTools()
     {
         AutoApprovedTools ??= [];
-        var answered = Messages.Where(turn => turn.Role == ChatRoles.Tool && turn.ToolCallId is { Length: > 0 })
-            .Select(turn => turn.ToolCallId!).ToHashSet(StringComparer.Ordinal);
+        var answered = AnsweredToolCallIds();
         var changed = AutoApprovedTools.RemoveAll(LegacyFileToolNames.Contains);
         for (var i = 0; i < Messages.Count; i++)
         {
@@ -1018,10 +1014,7 @@ public sealed class Conversation
     /// not decided yet, and the rejection would read like a provider bug.</summary>
     public bool HasUnansweredToolCall()
     {
-        var answered = Messages
-            .Where(turn => turn.Role == ChatRoles.Tool && turn.ToolCallId is { Length: > 0 })
-            .Select(turn => turn.ToolCallId!)
-            .ToHashSet(StringComparer.Ordinal);
+        var answered = AnsweredToolCallIds();
         return Messages.Any(turn => turn.Role == ChatRoles.Assistant && turn.ToolCallId is { Length: > 0 } callId
             && !answered.Contains(callId));
     }
@@ -1033,15 +1026,18 @@ public sealed class Conversation
     /// whose siblings already ran still be found by the group it belonged to.</summary>
     public List<ChatTurn> UnansweredCallsOfBatch(string batchId)
     {
-        var answered = Messages
-            .Where(turn => turn.Role == ChatRoles.Tool && turn.ToolCallId is { Length: > 0 })
-            .Select(turn => turn.ToolCallId!)
-            .ToHashSet(StringComparer.Ordinal);
+        var answered = AnsweredToolCallIds();
         return Messages
             .Where(turn => turn.Role == ChatRoles.Assistant && turn.ToolCallId is { Length: > 0 } callId
                            && !answered.Contains(callId) && turn.ApprovalBatchId == batchId)
             .ToList();
     }
+
+    internal HashSet<string> AnsweredToolCallIds()
+        => Messages
+            .Where(turn => turn.Role == ChatRoles.Tool && turn.ToolCallId is { Length: > 0 })
+            .Select(turn => turn.ToolCallId!)
+            .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>The turn carrying a given tool call, or -1. The call turn is the approval record, so resolving
     /// a decision starts by finding it rather than by looking one up somewhere else.</summary>

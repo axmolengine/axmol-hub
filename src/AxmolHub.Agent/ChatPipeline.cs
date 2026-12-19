@@ -736,16 +736,33 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
            && (message.Contains("stream_options", StringComparison.OrdinalIgnoreCase)
                || message.Contains("include_usage", StringComparison.OrdinalIgnoreCase));
 
+    private static readonly string[] DeclinedSpeedTierNeedles =
+        ["service_tier", "serviceTier", "speed_tier", "ultrafast", "fast mode", "priority tier", "flex tier"];
+
+    private static readonly string[] SpeedTierFallbackHttpNeedles =
+    [
+        "permission", "forbidden", "not entitled", "not available", "not supported", "unsupported",
+        "invalid parameter", "unknown parameter", "unrecognized", "upgrade", "plan", "tier",
+        "quota", "usage_limit", "limit reached", "capacity", "rate limit", "rate_limit",
+    ];
+
+    private static readonly string[] SpeedTierFallbackGeneralNeedles =
+        ["permission", "not entitled", "not supported", "unsupported"];
+
+    private static readonly string[] RateLimitedNeedles =
+        ["HTTP 429", "429 Too Many Requests", "too many requests", "rate limit", "rate_limit", "ratelimit"];
+
+    private static bool ContainsAny(string text, string[] needles, StringComparison comparison)
+    {
+        foreach (var needle in needles)
+            if (text.Contains(needle, comparison)) return true;
+        return false;
+    }
+
     /// <summary>Whether a provider error explicitly rejects a speed-tier / service_tier field or value.</summary>
     public static bool DeclinedSpeedTier(string? message)
         => message is { Length: > 0 }
-           && (message.Contains("service_tier", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("serviceTier", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("speed_tier", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("ultrafast", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("fast mode", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("priority tier", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("flex tier", StringComparison.OrdinalIgnoreCase));
+           && ContainsAny(message, DeclinedSpeedTierNeedles, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether a request sent with a non-default speed tier should automatically fall back to
     /// <see cref="ChatSpeedTiers.Default"/> and retry once (e.g. plan entitlement, unsupported tier parameter,
@@ -761,29 +778,9 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
         var status = ProviderFailure.StatusOf(exception);
         if (status == 401) return false;
         if (status is 400 or 403 or 429)
-            return message.Contains("permission", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("forbidden", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("not entitled", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("not available", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("not supported", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("unsupported", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("invalid parameter", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("unknown parameter", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("unrecognized", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("upgrade", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("plan", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("tier", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("quota", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("usage_limit", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("limit reached", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("capacity", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
-                   || message.Contains("rate_limit", StringComparison.OrdinalIgnoreCase);
+            return ContainsAny(message, SpeedTierFallbackHttpNeedles, StringComparison.OrdinalIgnoreCase);
         return ProviderFailure.QuotaExhausted(message)
-               || message.Contains("permission", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("not entitled", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("not supported", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("unsupported", StringComparison.OrdinalIgnoreCase);
+               || ContainsAny(message, SpeedTierFallbackGeneralNeedles, StringComparison.OrdinalIgnoreCase);
     }
 
     private static IReadOnlyList<AITool>? CombineWireTools(
@@ -811,12 +808,7 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
     /// fix.</para></summary>
     public static bool RateLimited(string? message)
         => message is { Length: > 0 }
-           && (message.Contains("HTTP 429", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("429 Too Many Requests", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("too many requests", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("rate_limit", StringComparison.OrdinalIgnoreCase)
-               || message.Contains("ratelimit", StringComparison.OrdinalIgnoreCase));
+           && ContainsAny(message, RateLimitedNeedles, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether a refusal is the account's own allowance running out rather than a rate limit.

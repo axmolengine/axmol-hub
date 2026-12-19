@@ -234,26 +234,31 @@ public sealed class StateStore(string root, string? indexRoot = null)
         latest.Projects.Add(project);
     });
     public static void WriteJson<T>(string path, T data)
-    {
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
+        => WriteAtomic(path, temporary =>
             // Indented JSON writes the host's newline (net8 has no NewLineString option), so every state,
             // settings and conversation file this funnel writes would be CRLF on Windows and LF elsewhere.
             // Folded here because a data root copied between hosts should not differ by a byte per line. Only
             // the formatter's own newlines are folded: a CR inside a stored string reaches disk as an escape.
-            File.WriteAllText(temporary, TextEol.ToLf(JsonSerializer.Serialize(data, Json)));
+            File.WriteAllText(temporary, TextEol.ToLf(JsonSerializer.Serialize(data, Json))));
+
+    internal static void WriteAtomic(string path, Action<string> writeTemp, bool overwrite = true)
+    {
+        if (System.IO.Path.GetDirectoryName(path) is { Length: > 0 } directory)
+            Directory.CreateDirectory(directory);
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            writeTemp(temporary);
             // A Windows reader without delete sharing can briefly block an atomic replacement.
             // Retry only the rename, never truncate the old file or swallow a persistent failure.
             for (var attempt = 0; ; attempt++)
             {
                 try
                 {
-                    File.Move(temporary, path, overwrite: true);
+                    File.Move(temporary, path, overwrite);
                     break;
                 }
-                catch (Exception ex) when (OperatingSystem.IsWindows() && attempt < 3
+                catch (Exception ex) when (overwrite && OperatingSystem.IsWindows() && attempt < 3
                     && ex is UnauthorizedAccessException or IOException
                     && (ex.HResult & 0xffff) is 5 or 32 && File.Exists(path))
                 {
@@ -263,6 +268,9 @@ public sealed class StateStore(string root, string? indexRoot = null)
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
+
+    internal static void WriteBytes(string path, byte[] bytes, bool overwrite = true)
+        => WriteAtomic(path, temporary => File.WriteAllBytes(temporary, bytes), overwrite);
     // The engine core directory has been renamed across versions: core/ in v2, axmol/ in v3. Both layouts
     // are accepted — the directory name is derived from the engine directory itself rather than hard-coded
     // to either one, so a future rename only needs to change this one place.

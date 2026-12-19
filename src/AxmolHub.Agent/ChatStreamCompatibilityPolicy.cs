@@ -207,7 +207,7 @@ internal sealed class ChatStreamCompatibilityPolicy(ReasoningTable? reasoning = 
         }
     }
 
-    private sealed class CompatibleChatStream(Stream inner, ReasoningTable? reasoning) : Stream
+    private sealed class CompatibleChatStream(Stream inner, ReasoningTable? reasoning) : ReadOnlyStreamBase(inner)
     {
         private readonly long fallback = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         private readonly MemoryStream pending = new();
@@ -218,7 +218,7 @@ internal sealed class ChatStreamCompatibilityPolicy(ReasoningTable? reasoning = 
         {
             token.ThrowIfCancellationRequested();
             if (buffer.Length == 0) return 0;
-            events ??= SseParser.Create(inner).EnumerateAsync(token).GetAsyncEnumerator();
+            events ??= SseParser.Create(Inner).EnumerateAsync(token).GetAsyncEnumerator();
             if (pending.Position == pending.Length)
             {
                 if (!await events.MoveNextAsync().ConfigureAwait(false)) return 0;
@@ -242,23 +242,12 @@ internal sealed class ChatStreamCompatibilityPolicy(ReasoningTable? reasoning = 
 
         public override int Read(byte[] buffer, int offset, int count)
             => ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token)
-            => ReadAsync(buffer.AsMemory(offset, count), token).AsTask();
-        public override bool CanRead => inner.CanRead;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { }
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
                 try { events?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
-                finally { pending.Dispose(); inner.Dispose(); }
+                finally { pending.Dispose(); Inner.Dispose(); }
             }
             base.Dispose(disposing);
         }

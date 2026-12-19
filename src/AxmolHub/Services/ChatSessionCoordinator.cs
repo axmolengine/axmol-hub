@@ -1080,31 +1080,33 @@ internal sealed partial class ChatSessionCoordinator
             && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
-    internal async Task<GitFileComparison> ReadGitFileAsync(string conversationId, string repositoryRoot,
+    internal Task<GitFileComparison> ReadGitFileAsync(string conversationId, string repositoryRoot,
         GitStatusEntry entry, GitFileRange range, CancellationToken cancellationToken = default)
     {
         var scope = Execution.ScopeFor(conversationId).Workspace;
-        var expected = WorkspacePaths.CanonicalRoot(scope.WorkspaceRoot);
-        var actual = WorkspacePaths.CanonicalRoot(repositoryRoot);
-        if (expected is null || actual is null || !IsRepositoryForWorkspace(expected, actual))
-            return new GitFileComparison(entry.RelativePath, entry.OriginalPath, range,
-                GitFileVersion.Absent(), GitFileVersion.Absent(), "Repository root is outside the current session workspace.");
-        var runner = new ProcessRunner(line => scope.Log?.Write(line));
-        return await GitRepository.ReadFileAsync(actual, entry.RelativePath, range, runner,
-            entry.OriginalPath, scope.SensitiveValues, cancellationToken).ConfigureAwait(false);
+        return ReadGitFileCoreAsync(scope.WorkspaceRoot, repositoryRoot, entry, range,
+            line => scope.Log?.Write(line), () => scope.SensitiveValues,
+            "Repository root is outside the current session workspace.", cancellationToken);
     }
 
-    internal async Task<GitFileComparison> ReadActiveWorkspaceGitFileAsync(string repositoryRoot,
+    internal Task<GitFileComparison> ReadActiveWorkspaceGitFileAsync(string repositoryRoot,
         GitStatusEntry entry, GitFileRange range, CancellationToken cancellationToken = default)
+        => ReadGitFileCoreAsync(ActiveWorkspaceRoot, repositoryRoot, entry, range,
+            line => Execution.LogProvider?.Invoke()?.Write(line), () => Providers.SensitiveValues(),
+            "Repository root is outside the current workspace.", cancellationToken);
+
+    private static Task<GitFileComparison> ReadGitFileCoreAsync(string? workspaceRoot, string repositoryRoot,
+        GitStatusEntry entry, GitFileRange range, Action<string> logLine,
+        Func<IReadOnlyList<string>> sensitiveValues, string outsideError, CancellationToken cancellationToken)
     {
-        var workspace = WorkspacePaths.CanonicalRoot(ActiveWorkspaceRoot);
-        var root = WorkspacePaths.CanonicalRoot(repositoryRoot);
-        if (workspace is null || root is null || !IsRepositoryForWorkspace(workspace, root))
-            return new GitFileComparison(entry.RelativePath, entry.OriginalPath, range,
-                GitFileVersion.Absent(), GitFileVersion.Absent(), "Repository root is outside the current workspace.");
-        var runner = new ProcessRunner(line => Execution.LogProvider?.Invoke()?.Write(line));
-        return await GitRepository.ReadFileAsync(root, entry.RelativePath, range, runner,
-            entry.OriginalPath, Providers.SensitiveValues(), cancellationToken).ConfigureAwait(false);
+        var expected = WorkspacePaths.CanonicalRoot(workspaceRoot);
+        var actual = WorkspacePaths.CanonicalRoot(repositoryRoot);
+        if (expected is null || actual is null || !IsRepositoryForWorkspace(expected, actual))
+            return Task.FromResult(new GitFileComparison(entry.RelativePath, entry.OriginalPath, range,
+                GitFileVersion.Absent(), GitFileVersion.Absent(), outsideError));
+        var runner = new ProcessRunner(logLine);
+        return GitRepository.ReadFileAsync(actual, entry.RelativePath, range, runner,
+            entry.OriginalPath, sensitiveValues(), cancellationToken);
     }
 
     internal RepositorySnapshot? RepositoryFor(string? workspaceRoot)

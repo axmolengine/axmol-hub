@@ -76,7 +76,7 @@ internal static class LinuxComputerUse
         if (request.Modifiers.Contains("command")) return "Refused [unsupported]: Command is not an X11 modifier.";
         if (request.Action == "press_key" && LinuxX11Input.KeyName(request.Key!).Length == 0)
             return "Refused [unsupported]: unknown X11 key.";
-        if (request.Action == "type" && !ValidUnicode(request.Text!)) return "Refused [unsupported]: invalid Unicode text.";
+        if (request.Action == "type" && !ComputerInput.IsValidUnicode(request.Text!, rejectNull: true)) return "Refused [unsupported]: invalid Unicode text.";
         if (ComputerUseTarget.FromWindow(window) is not { } target || !Matches(window, target, request.Cancellation))
             return "Refused [target-changed]: the X11 window closed, moved, resized or changed owner. Observe again.";
         try
@@ -87,17 +87,6 @@ internal static class LinuxComputerUse
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or InvalidOperationException)
         { return "Refused [unsupported]: X11 input requires a usable libxdo.so.3 connection (provided with xdotool)."; }
-    }
-    private static bool ValidUnicode(string value)
-    {
-        var remaining = value.AsSpan();
-        while (!remaining.IsEmpty)
-        {
-            if (System.Text.Rune.DecodeFromUtf16(remaining, out var rune, out var consumed) != System.Buffers.OperationStatus.Done
-                || rune.Value == 0) return false;
-            remaining = remaining[consumed..];
-        }
-        return true;
     }
     private static bool Matches(CapturableWindow window, ComputerUseTarget target, CancellationToken ct)
         => target.Find(ListWindows(ct)).Window is { } current && current.Left == window.Left && current.Top == window.Top

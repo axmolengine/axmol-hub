@@ -68,8 +68,8 @@ public sealed class GeminiModelsSource : IModelCapabilitySource
             var count = await stream.ReadAtLeastAsync(bytes, bytes.Length, false, deadline.Token).ConfigureAwait(false);
             if (count == bytes.Length) return false;
             using var document = JsonDocument.Parse(bytes.AsMemory(0, count));
-            return Field(Field(document.RootElement, "error"), "details") is { ValueKind: JsonValueKind.Array } details
-                && details.EnumerateArray().Any(detail => Text(detail, "reason") is "API_KEY_INVALID" or "API_KEY_EXPIRED");
+            return JsonRead.Property(JsonRead.Property(document.RootElement, "error"), "details") is { ValueKind: JsonValueKind.Array } details
+                && details.EnumerateArray().Any(detail => JsonRead.String(detail, "reason") is "API_KEY_INVALID" or "API_KEY_EXPIRED");
         }
         catch (Exception ex) when (ex is JsonException or IOException or HttpRequestException
                                    || ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
@@ -116,14 +116,14 @@ public sealed class GeminiModelsSource : IModelCapabilitySource
                 remaining -= payload.Length;
                 if (remaining < 0) return ModelCapabilityBatch.Unreachable("The Gemini model list is too large.");
                 using var document = JsonDocument.Parse(payload);
-                if (Field(document.RootElement, "models") is not { ValueKind: JsonValueKind.Array } entries)
+                if (JsonRead.Property(document.RootElement, "models") is not { ValueKind: JsonValueKind.Array } entries)
                     return ModelCapabilityBatch.Unreachable("The Gemini model catalog did not return a model list.");
 
                 foreach (var entry in entries.EnumerateArray())
                 {
-                    if (Text(entry, "name") is not { } name || !name.StartsWith(ModelPrefix, StringComparison.Ordinal)
+                    if (JsonRead.String(entry, "name") is not { } name || !name.StartsWith(ModelPrefix, StringComparison.Ordinal)
                         || name.Length == ModelPrefix.Length
-                        || Field(entry, "supportedGenerationMethods") is not { ValueKind: JsonValueKind.Array } methods
+                        || JsonRead.Property(entry, "supportedGenerationMethods") is not { ValueKind: JsonValueKind.Array } methods
                         || !methods.EnumerateArray().Any(method => method.ValueKind == JsonValueKind.String
                             && method.GetString() == "generateContent")) continue;
                     var id = name[ModelPrefix.Length..];
@@ -138,7 +138,7 @@ public sealed class GeminiModelsSource : IModelCapabilitySource
                     if (models.Count >= ModelList.MaxModels) break;
                 }
 
-                pageToken = Text(document.RootElement, "nextPageToken");
+                pageToken = JsonRead.String(document.RootElement, "nextPageToken");
                 if (string.IsNullOrEmpty(pageToken) || models.Count >= ModelList.MaxModels)
                     return new(models, new Dictionary<string, AiModelReasoning>(), capabilities, null);
                 if (!cursors.Add(pageToken)) break;
@@ -161,10 +161,4 @@ public sealed class GeminiModelsSource : IModelCapabilitySource
                 : "The Gemini model catalog is unavailable.");
         }
     }
-
-    private static JsonElement Field(JsonElement parent, string name)
-        => parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var value) ? value : default;
-
-    private static string? Text(JsonElement parent, string name)
-        => Field(parent, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
 }

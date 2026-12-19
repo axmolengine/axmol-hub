@@ -53,25 +53,15 @@ public sealed partial class WorkspaceTools
             }
         }
 
-        BrowserOpenResult result;
-        try
-        {
-            result = await bridge.Open(
+        var (result, openError) = await RunBrowserBridgeAsync(
+            () => bridge.Open(
                 context.WorkspaceRoot,
-                new BrowserOpenRequest(target, string.IsNullOrWhiteSpace(tab_id) ? null : tab_id.Trim(),
-                    new_tab, WorkspaceBrowserPolicy.DefaultNavigationTimeout),
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return SecretRedaction.Redact($"Tool failed: could not open embedded browser: {ex.Message}", context.SensitiveValues);
-        }
+                new BrowserOpenRequest(target, TrimOrNull(tab_id), new_tab, WorkspaceBrowserPolicy.DefaultNavigationTimeout),
+                cancellationToken),
+            "could not open embedded browser", cancellationToken).ConfigureAwait(false);
+        if (openError is not null) return openError;
 
-        if (!result.Ok || result.TimedOut)
+        if (!result!.Ok || result.TimedOut)
         {
             var err = new StringBuilder();
             var requested = result.RequestedUrl ?? target.AbsoluteUri;
@@ -87,19 +77,19 @@ public sealed partial class WorkspaceTools
             }
             err.Append(" · requested: ").Append(requested);
             err.Append(" · actual_url: ").Append(string.IsNullOrWhiteSpace(actual) ? "(none)" : actual);
-            if (!string.IsNullOrWhiteSpace(result.ReadyState)) err.Append(" · ready_state: ").Append(result.ReadyState);
+            AppendBrowserField(err, "ready_state", result.ReadyState);
             if (result.Loading) err.Append(" · [loading]");
-            if (!string.IsNullOrWhiteSpace(result.TabId)) err.Append(" · tab_id: ").Append(result.TabId);
+            AppendBrowserField(err, "tab_id", result.TabId);
             if (result.TimedOut)
                 err.Append(Lf).Append("The page did not finish navigating. Verify the target server is listening or inspect the tab with browser_read.");
-            return SecretRedaction.Redact(TextEol.ToLf(err.ToString()), context.SensitiveValues);
+            return RedactBrowserOutput(err);
         }
 
         var sb = new StringBuilder();
         var shownUrl = result.Url ?? target.AbsoluteUri;
         sb.Append("Opened ").Append(shownUrl);
-        if (!string.IsNullOrWhiteSpace(result.Title)) sb.Append(" · title: ").Append(result.Title);
-        if (!string.IsNullOrWhiteSpace(result.TabId)) sb.Append(" · tab_id: ").Append(result.TabId);
+        AppendBrowserField(sb, "title", result.Title);
+        AppendBrowserField(sb, "tab_id", result.TabId);
         if (servedLocally) sb.Append(" · served via Hub local HTTP preview");
         if (!string.IsNullOrWhiteSpace(result.ConsoleOutput))
         {
@@ -107,7 +97,7 @@ public sealed partial class WorkspaceTools
               .Append("Console output:").Append(Lf)
               .Append(result.ConsoleOutput);
         }
-        return SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues);
+        return RedactBrowserOutput(sb);
     }
 
     [Description("Inspect open embedded browser tabs in the current workspace, or read a tab's live URL, title, "
@@ -129,21 +119,12 @@ public sealed partial class WorkspaceTools
 
         if (list_tabs)
         {
-            IReadOnlyList<BrowserTabSummary> tabs;
-            try
-            {
-                tabs = await bridge.ListTabs(context.WorkspaceRoot, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                return SecretRedaction.Redact($"Tool failed: could not list embedded browser tabs: {ex.Message}", context.SensitiveValues);
-            }
+            var (tabs, listError) = await RunBrowserBridgeAsync(
+                () => bridge.ListTabs(context.WorkspaceRoot, cancellationToken),
+                "could not list embedded browser tabs", cancellationToken).ConfigureAwait(false);
+            if (listError is not null) return listError;
 
-            if (tabs.Count == 0)
+            if (tabs!.Count == 0)
                 return "No embedded browser tabs are open in this workspace. Call browser_open to open a URL or local HTML file.";
 
             var list = new StringBuilder();
@@ -158,41 +139,30 @@ public sealed partial class WorkspaceTools
                 if (!string.IsNullOrWhiteSpace(tab.RequestedUrl)
                     && !string.Equals(tab.RequestedUrl, tab.Url, StringComparison.Ordinal))
                     list.Append(" · requested: ").Append(tab.RequestedUrl);
-                if (!string.IsNullOrWhiteSpace(tab.Error))
-                    list.Append(" · error: ").Append(tab.Error);
+                AppendBrowserField(list, "error", tab.Error);
             }
-            return SecretRedaction.Redact(TextEol.ToLf(list.ToString()), context.SensitiveValues);
+            return RedactBrowserOutput(list);
         }
 
         var limit = Math.Clamp(max_characters, 200, WorkspaceBrowserPolicy.MaxReadCharacters);
-        BrowserReadResult result;
-        try
-        {
-            result = await bridge.Read(
+        var (result, readError) = await RunBrowserBridgeAsync(
+            () => bridge.Read(
                 context.WorkspaceRoot,
-                new BrowserReadRequest(string.IsNullOrWhiteSpace(tab_id) ? null : tab_id.Trim(),
-                    include_text, include_elements, include_console, clear_console, limit,
-                    string.IsNullOrWhiteSpace(selector) ? null : selector.Trim()),
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return SecretRedaction.Redact($"Tool failed: could not read embedded browser tab: {ex.Message}", context.SensitiveValues);
-        }
+                new BrowserReadRequest(TrimOrNull(tab_id), include_text, include_elements, include_console,
+                    clear_console, limit, TrimOrNull(selector)),
+                cancellationToken),
+            "could not read embedded browser tab", cancellationToken).ConfigureAwait(false);
+        if (readError is not null) return readError;
 
-        if (!result.Ok)
+        if (!result!.Ok)
             return SecretRedaction.Redact($"Refused: {result.Error ?? "no embedded browser tab is available to read."}", context.SensitiveValues);
 
         var sb = new StringBuilder();
         sb.Append("tab_id: ").Append(result.TabId ?? "");
-        if (!string.IsNullOrWhiteSpace(result.Url)) sb.Append(" · url: ").Append(result.Url);
-        if (!string.IsNullOrWhiteSpace(result.Title)) sb.Append(" · title: ").Append(result.Title);
+        AppendBrowserField(sb, "url", result.Url);
+        AppendBrowserField(sb, "title", result.Title);
         if (result.Loading) sb.Append(" · [loading]");
-        if (!string.IsNullOrWhiteSpace(result.Viewport)) sb.Append(" · viewport: ").Append(result.Viewport);
+        AppendBrowserField(sb, "viewport", result.Viewport);
         sb.Append(Lf).Append(WorkspaceBrowserPolicy.UntrustedPageHeader);
 
         if (include_text)
@@ -220,7 +190,7 @@ public sealed partial class WorkspaceTools
             sb.Append(string.IsNullOrWhiteSpace(result.ConsoleOutput) ? "(no console messages captured)" : result.ConsoleOutput);
         }
 
-        return SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues);
+        return RedactBrowserOutput(sb);
     }
 
     [Description("Capture a visual PNG screenshot of an embedded workspace browser tab and attach it to this "
@@ -233,25 +203,15 @@ public sealed partial class WorkspaceTools
         if (context.Browser?.Capture is not { } capture)
             return "Refused: embedded browser screenshot capture is not available in this host. Use browser_read instead; do not retry browser_screenshot.";
 
-        BrowserScreenshotResult result;
-        try
-        {
-            result = await capture(
+        var (result, captureError) = await RunBrowserBridgeAsync(
+            () => capture(
                 context.WorkspaceRoot,
-                new BrowserScreenshotRequest(string.IsNullOrWhiteSpace(tab_id) ? null : tab_id.Trim(),
-                    WorkspaceBrowserPolicy.DefaultActionTimeout),
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return SecretRedaction.Redact($"Tool failed: could not capture embedded browser screenshot: {ex.Message}", context.SensitiveValues);
-        }
+                new BrowserScreenshotRequest(TrimOrNull(tab_id), WorkspaceBrowserPolicy.DefaultActionTimeout),
+                cancellationToken),
+            "could not capture embedded browser screenshot", cancellationToken).ConfigureAwait(false);
+        if (captureError is not null) return captureError;
 
-        if (!result.Ok || result.Frame is not { } frame)
+        if (!result!.Ok || result.Frame is not { } frame)
             return SecretRedaction.Redact($"Refused: {result.Error ?? "embedded browser screenshot returned no frame."}", context.SensitiveValues);
 
         if (frame.Stats.IsBlank())
@@ -276,12 +236,12 @@ public sealed partial class WorkspaceTools
         var sb = new StringBuilder();
         sb.Append("Captured embedded browser tab");
         if (!string.IsNullOrWhiteSpace(result.TabId)) sb.Append(' ').Append(result.TabId);
-        if (!string.IsNullOrWhiteSpace(result.Url)) sb.Append(" · url: ").Append(result.Url);
-        if (!string.IsNullOrWhiteSpace(result.Title)) sb.Append(" · title: ").Append(result.Title);
+        AppendBrowserField(sb, "url", result.Url);
+        AppendBrowserField(sb, "title", result.Title);
         sb.Append($" — {frame.Width}×{frame.Height}, {image.Bytes} bytes, stored as {image.File}. ")
           .Append("The picture is attached to this result as an image: inspect what is actually rendered on it.")
           .Append(Lf).Append(WorkspaceBrowserPolicy.UntrustedPageHeader);
-        return SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues);
+        return RedactBrowserOutput(sb);
     }
 
     [Description("Interact with an embedded workspace browser tab: click, double_click, right_click, drag, wheel, "
@@ -354,16 +314,14 @@ public sealed partial class WorkspaceTools
             .Distinct(StringComparer.Ordinal)
             .ToArray();
 
-        BrowserActResult result;
-        try
-        {
-            result = await bridge.Act(
+        var (result, actError) = await RunBrowserBridgeAsync(
+            () => bridge.Act(
                 context.WorkspaceRoot,
                 new BrowserActRequest(
-                    string.IsNullOrWhiteSpace(tab_id) ? null : tab_id.Trim(),
+                    TrimOrNull(tab_id),
                     verb,
                     element_ref,
-                    string.IsNullOrWhiteSpace(selector) ? null : selector.Trim(),
+                    TrimOrNull(selector),
                     text,
                     submit,
                     delta_x,
@@ -371,32 +329,25 @@ public sealed partial class WorkspaceTools
                     clampedWait,
                     script,
                     WorkspaceBrowserPolicy.DefaultActionTimeout,
-                    string.IsNullOrWhiteSpace(key) ? null : key.Trim(),
+                    TrimOrNull(key),
                     cleanModifiers is { Length: > 0 } ? cleanModifiers : null,
                     x,
                     y,
                     to_x,
                     to_y,
                     verb == "drag" ? clampedSteps : null),
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return SecretRedaction.Redact($"Tool failed: browser_act '{verb}' failed: {ex.Message}", context.SensitiveValues);
-        }
+                cancellationToken),
+            $"browser_act '{verb}' failed", cancellationToken).ConfigureAwait(false);
+        if (actError is not null) return actError;
 
-        if (!result.Ok)
+        if (!result!.Ok)
             return SecretRedaction.Redact($"Tool failed: {result.Error ?? $"browser_act '{verb}' did not succeed."}", context.SensitiveValues);
 
         var sb = new StringBuilder();
         sb.Append("Browser ").Append(verb).Append(" succeeded");
-        if (!string.IsNullOrWhiteSpace(result.TabId)) sb.Append(" · tab_id: ").Append(result.TabId);
-        if (!string.IsNullOrWhiteSpace(result.Url)) sb.Append(" · url: ").Append(result.Url);
-        if (!string.IsNullOrWhiteSpace(result.Title)) sb.Append(" · title: ").Append(result.Title);
+        AppendBrowserField(sb, "tab_id", result.TabId);
+        AppendBrowserField(sb, "url", result.Url);
+        AppendBrowserField(sb, "title", result.Title);
         if (!string.IsNullOrWhiteSpace(result.Output))
         {
             var output = result.Output;
@@ -405,6 +356,27 @@ public sealed partial class WorkspaceTools
                     + $"\n… ({output.Length - WorkspaceBrowserPolicy.MaxEvalOutputCharacters} more characters truncated)";
             sb.Append(Lf).Append(WorkspaceBrowserPolicy.UntrustedPageHeader).Append(Lf).Append(output);
         }
-        return SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues);
+        return RedactBrowserOutput(sb);
     }
+
+    private async Task<(T? Result, string? Error)> RunBrowserBridgeAsync<T>(
+        Func<Task<T>> call, string failurePrefix, CancellationToken cancellationToken)
+    {
+        try { return (await call().ConfigureAwait(false), null); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            return (default, SecretRedaction.Redact($"Tool failed: {failurePrefix}: {ex.Message}", context.SensitiveValues));
+        }
+    }
+
+    private static string? TrimOrNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static void AppendBrowserField(StringBuilder sb, string label, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) sb.Append(" · ").Append(label).Append(": ").Append(value);
+    }
+
+    private string RedactBrowserOutput(StringBuilder sb)
+        => SecretRedaction.Redact(TextEol.ToLf(sb.ToString()), context.SensitiveValues);
 }

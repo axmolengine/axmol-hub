@@ -34,7 +34,7 @@ internal sealed class RetryMetadataPolicy : PipelinePolicy
             response.ContentStream = new ErrorMetadataStream(stream, scope);
     }
 
-    internal sealed class ErrorMetadataStream(Stream inner, RequestRetryScope scope) : Stream
+    internal sealed class ErrorMetadataStream(Stream inner, RequestRetryScope scope) : ReadOnlyStreamBase(inner)
     {
         private readonly List<byte> line = [];
         private bool overflow;
@@ -84,27 +84,16 @@ internal sealed class RetryMetadataPolicy : PipelinePolicy
 
         public override int Read(byte[] buffer, int offset, int count)
         {
-            var size = inner.Read(buffer, offset, count);
+            var size = Inner.Read(buffer, offset, count);
             Observe(buffer.AsSpan(offset, size));
             return size;
         }
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
         {
-            var size = await inner.ReadAsync(buffer, token).ConfigureAwait(false);
+            var size = await Inner.ReadAsync(buffer, token).ConfigureAwait(false);
             Observe(buffer.Span[..size]);
             return size;
         }
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token)
-            => ReadAsync(buffer.AsMemory(offset, count), token).AsTask();
-        public override bool CanRead => inner.CanRead;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { }
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if (disposing) Inner.Dispose(); base.Dispose(disposing); }
     }
 }

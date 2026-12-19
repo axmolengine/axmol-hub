@@ -282,25 +282,58 @@ internal sealed partial class ChatProviderCoordinator
         if (_providerList.FirstOrDefault(candidate => candidate.Id == providerId) is not { } provider) return null;
         if (!string.IsNullOrEmpty(secret) && !CanStoreSecrets) return null;
         if (provider.RequiresCredential && string.IsNullOrEmpty(secret)) return null;
-        using var metadata = _credentials.LockMetadata();
-        if (!_providers.IsConfigured(providerId)) return null;
-
         // One credential per provider, so a key replaces whatever it already held — including a ChatGPT plan
         // registration, whose fields are cleared here rather than left behind on a record that now speaks apiKey.
-        var existing = CredentialFor(providerId);
+        return UpsertCredential(provider, secret, source, authKind: "apiKey", accountId: null, scope: null,
+            explicitLabel: label.Trim(), clearPlanState: true);
+    }
+
+    internal ProviderCredential? AddOAuthCredential(string providerId, string? accountId, string? scope, string secret, string authKind = "apiKey")
+    {
+        if (!CanStoreSecrets) return null;
+        // A sign-in that came back without a key did not authenticate anything. Storing the record anyway would
+        // overwrite a working secret on re-auth and mark the provider as ready while the client factory still
+        // refuses it — the state this guard exists to keep out.
+        if (string.IsNullOrEmpty(secret)) return null;
+        if (_providerList.FirstOrDefault(candidate => candidate.Id == providerId) is not { } provider) return null;
+        var label = accountId is { Length: > 0 } ? AccountLabel(providerId, accountId) : "";
+        return UpsertCredential(provider, secret, CredentialSources.OAuth, authKind, accountId, scope,
+            explicitLabel: label, clearPlanState: false);
+    }
+
+    private ProviderCredential? UpsertCredential(
+        ModelProvider provider,
+        string? secret,
+        string source,
+        string authKind,
+        string? accountId,
+        string? scope,
+        string explicitLabel,
+        bool clearPlanState)
+    {
+        using var metadata = _credentials.LockMetadata();
+        if (!_providers.IsConfigured(provider.Id)) return null;
+
+        var existing = CredentialFor(provider.Id);
         if (existing is not null)
         {
             lock (existing)
             {
-                if (!string.IsNullOrEmpty(secret)) _secrets!.Write(existing.Id, secret);
-                if (!string.IsNullOrEmpty(secret)) existing.Secret = secret;
-                existing.AuthKind = "apiKey";
-                existing.AccountId = null;
-                existing.Scope = null;
-                existing.OpenAiRegistration = null;
-                existing.PlanUsagePaused = false;
+                if (!string.IsNullOrEmpty(secret))
+                {
+                    _secrets!.Write(existing.Id, secret);
+                    existing.Secret = secret;
+                }
+                existing.AuthKind = authKind;
+                existing.AccountId = accountId;
+                existing.Scope = scope;
+                if (clearPlanState)
+                {
+                    existing.OpenAiRegistration = null;
+                    existing.PlanUsagePaused = false;
+                }
                 existing.Source = source;
-                if (label.Trim().Length > 0) existing.Label = label.Trim();
+                if (explicitLabel.Length > 0) existing.Label = explicitLabel;
                 BindOpenAiTokens(provider);
                 SaveCredentials(writeSecrets: false);
             }
@@ -311,62 +344,16 @@ internal sealed partial class ChatProviderCoordinator
         var credential = new ProviderCredential
         {
             Id = "cred-" + Guid.NewGuid().ToString("N")[..12],
-            ProviderId = providerId,
-            Label = label.Trim(),
+            ProviderId = provider.Id,
+            Label = explicitLabel.Length > 0 ? explicitLabel : DefaultCredentialLabel(provider.Id),
             Source = source,
+            AuthKind = authKind,
+            AccountId = accountId,
+            Scope = scope,
             Secret = string.IsNullOrEmpty(secret) ? null : secret,
         };
 
-        if (credential.Label.Length == 0) credential.Label = DefaultCredentialLabel(providerId);
-
         if (credential.Secret is { Length: > 0 }) _secrets!.Write(credential.Id, credential.Secret);
-        _credentialList.Add(credential);
-        SaveCredentials(writeSecrets: false);
-        provider.Credential = credential;
-        provider.SelectedCredentialId = credential.Id;
-        BindOpenAiTokens(provider);
-        _providers.Save(_providerList);
-        Execution.Changed?.Invoke();
-        return credential;
-    }
-
-    internal ProviderCredential? AddOAuthCredential(string providerId, string? accountId, string? scope, string secret, string authKind = "apiKey")
-    {
-        if (!CanStoreSecrets) return null;
-        // A sign-in that came back without a key did not authenticate anything. Storing the record anyway would
-        // overwrite a working secret on re-auth and mark the provider as ready while the client factory still
-        // refuses it — the state this guard exists to keep out.
-        if (string.IsNullOrEmpty(secret)) return null;
-        var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
-        if (provider is null) return null;
-        using var metadata = _credentials.LockMetadata();
-        if (!_providers.IsConfigured(providerId)) return null;
-
-        var existing = CredentialFor(providerId);
-        if (existing is not null)
-        {
-            lock (existing)
-            {
-                _secrets!.Write(existing.Id, secret);
-                existing.Secret = secret;
-                existing.AuthKind = authKind;
-                existing.Scope = scope;
-                existing.Source = CredentialSources.OAuth;
-                existing.AccountId = accountId;
-                if (accountId is { Length: > 0 }) existing.Label = AccountLabel(providerId, accountId);
-                BindOpenAiTokens(provider);
-                SaveCredentials(writeSecrets: false);
-            }
-            Execution.Changed?.Invoke();
-            return existing;
-        }
-        var credential = new ProviderCredential
-        {
-            Id = "cred-" + Guid.NewGuid().ToString("N")[..12], ProviderId = providerId,
-            Label = accountId is { Length: > 0 } ? AccountLabel(providerId, accountId) : DefaultCredentialLabel(providerId),
-            Source = CredentialSources.OAuth, AuthKind = authKind, AccountId = accountId, Scope = scope, Secret = secret,
-        };
-        _secrets!.Write(credential.Id, secret);
         _credentialList.Add(credential);
         SaveCredentials(writeSecrets: false);
         provider.Credential = credential;
@@ -454,17 +441,30 @@ internal sealed partial class ChatProviderCoordinator
         return true;
     }
 
+    private (ModelProvider? Provider, ProviderModel? Model) FindProviderModel(
+        string providerId,
+        string name,
+        bool enabledOnly = false)
+    {
+        var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
+        if (provider is null) return (null, null);
+        var trimmed = name.Trim();
+        var model = provider.Models.FirstOrDefault(candidate =>
+            (!enabledOnly || candidate.Enabled)
+            && string.Equals(candidate.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+        return (provider, model);
+    }
+
     internal ProviderModel? AddModel(string providerId, string name)
         => AddModel(providerId, name, acceptEnabled: false);
 
     private ProviderModel? AddModel(string providerId, string name, bool acceptEnabled)
     {
-        var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
         var trimmed = name.Trim();
-        if (provider is null || trimmed.Length == 0) return null;
+        if (trimmed.Length == 0) return null;
+        var (provider, model) = FindProviderModel(providerId, trimmed);
+        if (provider is null) return null;
 
-        var model = provider.Models.FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, trimmed, StringComparison.OrdinalIgnoreCase));
         if (model is not null)
         {
             if (model.Enabled) return acceptEnabled ? model : null;
@@ -480,12 +480,8 @@ internal sealed partial class ChatProviderCoordinator
 
     internal bool RemoveModel(string providerId, string name)
     {
-        var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
-        if (provider is null) return false;
-
-        var model = provider.Models.FirstOrDefault(candidate => candidate.Enabled
-            && string.Equals(candidate.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (model is null) return false;
+        var (provider, model) = FindProviderModel(providerId, name, enabledOnly: true);
+        if (provider is null || model is null) return false;
 
         RemoveModels(provider, [model]);
         return true;
@@ -517,12 +513,8 @@ internal sealed partial class ChatProviderCoordinator
 
     internal bool SetModelEnabled(string providerId, string name, bool enabled)
     {
-        var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
-        if (provider is null) return false;
-
-        var model = provider.Models.FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (model is null) return false;
+        var (provider, model) = FindProviderModel(providerId, name);
+        if (provider is null || model is null) return false;
 
         if (model.Enabled == enabled) return true;
 
@@ -569,11 +561,7 @@ internal sealed partial class ChatProviderCoordinator
 
     internal bool SetModelContextTokens(string providerId, string name, int? tokens)
     {
-        var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
-        if (provider is null) return false;
-
-        var model = provider.Models.FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+        var (_, model) = FindProviderModel(providerId, name);
         if (model is null) return false;
 
         var corrected = tokens is > 0 ? tokens : null;
@@ -587,9 +575,7 @@ internal sealed partial class ChatProviderCoordinator
 
     internal bool SetModelReasoningEfforts(string providerId, string name, IReadOnlyList<string>? efforts)
     {
-        var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
-        var model = provider?.Models.FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+        var (_, model) = FindProviderModel(providerId, name);
         if (model is null) return false;
         if (efforts is not null && (efforts.Count == 0 || efforts.Any(level => !ChatReasoningEfforts.IsTier(level))))
             return false;

@@ -258,36 +258,10 @@ internal static class GlobalSearchCatalog
                 if (NavigationViews.ShowsAssistant(context.Preferences.NavigationView))
                 {
                     var navView = NavigationViews.Normalize(context.Preferences.NavigationView);
-                    var folderActions = new List<GlobalSearchItem>
-                    {
-                        new(
-                            Id: "action:open-folder",
-                            Group: GlobalSearchGroupKind.Suggestions,
-                            Visual: GlobalSearchVisualKind.Icon,
-                            IconKey: "Hub.Icon.Folder",
-                            Title: HubStrings.Get("GroupNewWorkspaceTip"),
-                            SecondaryText: null,
-                            ShortcutHint: PrimaryShortcut("O"),
-                            Keywords: ["open folder", "workspace", "folder", "打开文件夹", "工作区"],
-                            ShowWhenEmpty: true,
-                            BasePriority: 0,
-                            Execute: context.PickWorkspaceFolder),
-                    };
-                    if (navView == NavigationViews.WorkbenchPlus)
-                    {
-                        folderActions.Add(new GlobalSearchItem(
-                            Id: "action:add-from-projects",
-                            Group: GlobalSearchGroupKind.Suggestions,
-                            Visual: GlobalSearchVisualKind.Icon,
-                            IconKey: "Hub.Icon.Projects",
-                            Title: HubStrings.Get("GlobalSearchAddFromProjects"),
-                            SecondaryText: null,
-                            ShortcutHint: null,
-                            Keywords: ["add workspace", "project", "从项目添加", "工作区"],
-                            ShowWhenEmpty: true,
-                            BasePriority: 1,
-                            Execute: context.OpenNewWorkspaceFromProjects));
-                    }
+                    var folderActions = new List<GlobalSearchItem>(2);
+                    var folderPriority = 0;
+                    AppendWorkspaceFolderActions(folderActions, context, navView, ref folderPriority,
+                        ["open folder", "workspace", "folder", "打开文件夹", "工作区"]);
 
                     var matchedActions = FilterAndRank(folderActions, tokens, 4);
                     if (matchedActions.Count > 0)
@@ -622,20 +596,16 @@ internal static class GlobalSearchCatalog
                 GlobalSearchGroupKind.Files,
                 "",
                 [
-                    new GlobalSearchItem(
-                        Id: "action:files-show-more",
-                        Group: GlobalSearchGroupKind.Files,
-                        Visual: GlobalSearchVisualKind.Icon,
-                        IconKey: "Hub.Icon.Folder",
-                        Title: string.Format(CultureInfo.CurrentCulture,
+                    ActionItem(
+                        "action:files-show-more",
+                        "Hub.Icon.Folder",
+                        string.Format(CultureInfo.CurrentCulture,
                             HubStrings.Get("GlobalSearchShowMoreFilesFormat"), plan.TotalRemainingCount),
-                        SecondaryText: null,
-                        ShortcutHint: null,
-                        Keywords: [],
-                        ShowWhenEmpty: true,
-                        BasePriority: 0,
-                        Execute: expandMoreAction,
-                        KeepOpenOnExecute: true),
+                        [],
+                        0,
+                        expandMoreAction,
+                        group: GlobalSearchGroupKind.Files,
+                        keepOpenOnExecute: true),
                 ]));
             return (groups, null);
         }
@@ -655,37 +625,31 @@ internal static class GlobalSearchCatalog
         {
             if (scope == GlobalSearchScope.All)
             {
-                items.Add(new GlobalSearchItem(
-                    Id: "action:switch-to-files",
-                    Group: GlobalSearchGroupKind.Files,
-                    Visual: GlobalSearchVisualKind.Icon,
-                    IconKey: "Hub.Icon.Folder",
-                    Title: string.Format(CultureInfo.CurrentCulture,
+                items.Add(ActionItem(
+                    "action:switch-to-files",
+                    "Hub.Icon.Folder",
+                    string.Format(CultureInfo.CurrentCulture,
                         HubStrings.Get("GlobalSearchShowMoreFilesFormat"), overflow),
-                    SecondaryText: null,
-                    ShortcutHint: PrimaryShortcut("P"),
-                    Keywords: [],
-                    ShowWhenEmpty: false,
-                    BasePriority: items.Count,
-                    Execute: switchToFilesScopeAction,
-                    KeepOpenOnExecute: true));
+                    [],
+                    items.Count,
+                    switchToFilesScopeAction,
+                    group: GlobalSearchGroupKind.Files,
+                    shortcutHint: PrimaryShortcut("P"),
+                    showWhenEmpty: false,
+                    keepOpenOnExecute: true));
             }
             else if (!plan.HitHardCap)
             {
-                items.Add(new GlobalSearchItem(
-                    Id: "action:files-show-more",
-                    Group: GlobalSearchGroupKind.Files,
-                    Visual: GlobalSearchVisualKind.Icon,
-                    IconKey: "Hub.Icon.Folder",
-                    Title: string.Format(CultureInfo.CurrentCulture,
+                items.Add(ActionItem(
+                    "action:files-show-more",
+                    "Hub.Icon.Folder",
+                    string.Format(CultureInfo.CurrentCulture,
                         HubStrings.Get("GlobalSearchShowMoreFilesFormat"), overflow),
-                    SecondaryText: null,
-                    ShortcutHint: null,
-                    Keywords: [],
-                    ShowWhenEmpty: true,
-                    BasePriority: items.Count,
-                    Execute: expandMoreAction,
-                    KeepOpenOnExecute: true));
+                    [],
+                    items.Count,
+                    expandMoreAction,
+                    group: GlobalSearchGroupKind.Files,
+                    keepOpenOnExecute: true));
             }
             else
             {
@@ -991,6 +955,58 @@ internal static class GlobalSearchCatalog
         return items;
     }
 
+    private static GlobalSearchItem ActionItem(
+        string id,
+        string iconKey,
+        string title,
+        string[] keywords,
+        int priority,
+        Action execute,
+        GlobalSearchGroupKind group = GlobalSearchGroupKind.Suggestions,
+        string? shortcutHint = null,
+        bool showWhenEmpty = true,
+        bool keepOpenOnExecute = false) => new(
+        Id: id,
+        Group: group,
+        Visual: GlobalSearchVisualKind.Icon,
+        IconKey: iconKey,
+        Title: title,
+        SecondaryText: null,
+        ShortcutHint: shortcutHint,
+        Keywords: keywords,
+        ShowWhenEmpty: showWhenEmpty,
+        BasePriority: priority,
+        Execute: execute,
+        KeepOpenOnExecute: keepOpenOnExecute);
+
+    private static void AppendWorkspaceFolderActions(
+        List<GlobalSearchItem> items,
+        Context context,
+        string navView,
+        ref int priority,
+        string[] openFolderKeywords)
+    {
+        items.Add(ActionItem(
+            "action:open-folder",
+            "Hub.Icon.Folder",
+            HubStrings.Get("GroupNewWorkspaceTip"),
+            openFolderKeywords,
+            priority++,
+            context.PickWorkspaceFolder,
+            shortcutHint: PrimaryShortcut("O")));
+
+        if (navView == NavigationViews.WorkbenchPlus)
+        {
+            items.Add(ActionItem(
+                "action:add-from-projects",
+                "Hub.Icon.Projects",
+                HubStrings.Get("GlobalSearchAddFromProjects"),
+                ["add workspace", "project", "从项目添加", "工作区"],
+                priority++,
+                context.OpenNewWorkspaceFromProjects));
+        }
+    }
+
     private static List<GlobalSearchItem> BuildSuggestionItems(Context context)
     {
         var navView = NavigationViews.Normalize(context.Preferences.NavigationView);
@@ -1001,134 +1017,75 @@ internal static class GlobalSearchCatalog
 
         if (showsAssistant)
         {
-            items.Add(new GlobalSearchItem(
-                Id: "action:new-chat",
-                Group: GlobalSearchGroupKind.Suggestions,
-                Visual: GlobalSearchVisualKind.Icon,
-                IconKey: "Hub.Icon.NewChat",
-                Title: HubStrings.Get("GroupNewSessionTip"),
-                SecondaryText: null,
-                ShortcutHint: PrimaryShortcut("N"),
-                Keywords: ["new chat", "new session", "new conversation", "chat", "新建会话", "新建对话", "新聊天"],
-                ShowWhenEmpty: true,
-                BasePriority: priority++,
-                Execute: context.StartNewConversation));
+            items.Add(ActionItem(
+                "action:new-chat",
+                "Hub.Icon.NewChat",
+                HubStrings.Get("GroupNewSessionTip"),
+                ["new chat", "new session", "new conversation", "chat", "新建会话", "新建对话", "新聊天"],
+                priority++,
+                context.StartNewConversation,
+                shortcutHint: PrimaryShortcut("N")));
 
-            items.Add(new GlobalSearchItem(
-                Id: "action:open-folder",
-                Group: GlobalSearchGroupKind.Suggestions,
-                Visual: GlobalSearchVisualKind.Icon,
-                IconKey: "Hub.Icon.Folder",
-                Title: HubStrings.Get("GroupNewWorkspaceTip"),
-                SecondaryText: null,
-                ShortcutHint: PrimaryShortcut("O"),
-                Keywords: ["open folder", "workspace", "directory", "打开文件夹", "添加工作区"],
-                ShowWhenEmpty: true,
-                BasePriority: priority++,
-                Execute: context.PickWorkspaceFolder));
+            AppendWorkspaceFolderActions(items, context, navView, ref priority,
+                ["open folder", "workspace", "directory", "打开文件夹", "添加工作区"]);
+
+            items.Add(ActionItem(
+                "action:clone-repo",
+                "Hub.Icon.Branch",
+                HubStrings.Get("GlobalSearchCloneRepo"),
+                ["clone", "git", "repository", "repo", "克隆", "仓库"],
+                priority++,
+                context.OpenCloneRepository,
+                showWhenEmpty: false));
         }
 
-        if (navView == NavigationViews.WorkbenchPlus)
-        {
-            items.Add(new GlobalSearchItem(
-                Id: "action:add-from-projects",
-                Group: GlobalSearchGroupKind.Suggestions,
-                Visual: GlobalSearchVisualKind.Icon,
-                IconKey: "Hub.Icon.Projects",
-                Title: HubStrings.Get("GlobalSearchAddFromProjects"),
-                SecondaryText: null,
-                ShortcutHint: null,
-                Keywords: ["add workspace", "project", "从项目添加", "工作区"],
-                ShowWhenEmpty: true,
-                BasePriority: priority++,
-                Execute: context.OpenNewWorkspaceFromProjects));
-        }
+        items.Add(ActionItem(
+            "action:open-settings",
+            "Hub.Icon.Settings",
+            HubStrings.Get("GlobalSearchOpenSettings"),
+            ["settings", "preferences", "config", "设置", "偏好"],
+            priority++,
+            () => context.OpenSettings(null, null),
+            shortcutHint: PrimaryShortcut(",")));
 
-        if (showsAssistant)
-        {
-            items.Add(new GlobalSearchItem(
-                Id: "action:clone-repo",
-                Group: GlobalSearchGroupKind.Suggestions,
-                Visual: GlobalSearchVisualKind.Icon,
-                IconKey: "Hub.Icon.Branch",
-                Title: HubStrings.Get("GlobalSearchCloneRepo"),
-                SecondaryText: null,
-                ShortcutHint: null,
-                Keywords: ["clone", "git", "repository", "repo", "克隆", "仓库"],
-                ShowWhenEmpty: false,
-                BasePriority: priority++,
-                Execute: context.OpenCloneRepository));
-        }
-
-        items.Add(new GlobalSearchItem(
-            Id: "action:open-settings",
-            Group: GlobalSearchGroupKind.Suggestions,
-            Visual: GlobalSearchVisualKind.Icon,
-            IconKey: "Hub.Icon.Settings",
-            Title: HubStrings.Get("GlobalSearchOpenSettings"),
-            SecondaryText: null,
-            ShortcutHint: PrimaryShortcut(","),
-            Keywords: ["settings", "preferences", "config", "设置", "偏好"],
-            ShowWhenEmpty: true,
-            BasePriority: priority++,
-            Execute: () => context.OpenSettings(null, null)));
-
-        items.Add(new GlobalSearchItem(
-            Id: "action:toggle-theme",
-            Group: GlobalSearchGroupKind.Suggestions,
-            Visual: GlobalSearchVisualKind.Icon,
-            IconKey: "Hub.Icon.Sun",
-            Title: HubStrings.Get(context.IsDarkTheme
+        items.Add(ActionItem(
+            "action:toggle-theme",
+            "Hub.Icon.Sun",
+            HubStrings.Get(context.IsDarkTheme
                 ? "GlobalSearchSwitchLightTheme"
                 : "GlobalSearchSwitchDarkTheme"),
-            SecondaryText: null,
-            ShortcutHint: null,
-            Keywords: ["theme", "dark", "light", "appearance", "toggle theme", "主题", "浅色", "深色", "外观"],
-            ShowWhenEmpty: true,
-            BasePriority: priority++,
-            Execute: context.ToggleTheme));
+            ["theme", "dark", "light", "appearance", "toggle theme", "主题", "浅色", "深色", "外观"],
+            priority++,
+            context.ToggleTheme));
 
-        items.Add(new GlobalSearchItem(
-            Id: "action:toggle-sidebar",
-            Group: GlobalSearchGroupKind.Suggestions,
-            Visual: GlobalSearchVisualKind.Icon,
-            IconKey: "Hub.Icon.Panel",
-            Title: HubStrings.Get("GlobalSearchToggleSidebar"),
-            SecondaryText: null,
-            ShortcutHint: null,
-            Keywords: ["sidebar", "panel", "drawer", "侧栏", "收起", "展开"],
-            ShowWhenEmpty: false,
-            BasePriority: priority++,
-            Execute: context.ToggleSidebar));
+        items.Add(ActionItem(
+            "action:toggle-sidebar",
+            "Hub.Icon.Panel",
+            HubStrings.Get("GlobalSearchToggleSidebar"),
+            ["sidebar", "panel", "drawer", "侧栏", "收起", "展开"],
+            priority++,
+            context.ToggleSidebar,
+            showWhenEmpty: false));
 
         if (context.CanToggleInspector)
         {
-            items.Add(new GlobalSearchItem(
-                Id: "action:toggle-inspector",
-                Group: GlobalSearchGroupKind.Suggestions,
-                Visual: GlobalSearchVisualKind.Icon,
-                IconKey: "Hub.Icon.PanelRight",
-                Title: HubStrings.Get("GlobalSearchToggleInspector"),
-                SecondaryText: null,
-                ShortcutHint: null,
-                Keywords: ["inspector", "changes", "plan", "diff", "files", "检查器", "文件", "变更", "计划"],
-                ShowWhenEmpty: true,
-                BasePriority: priority++,
-                Execute: context.ToggleInspector));
+            items.Add(ActionItem(
+                "action:toggle-inspector",
+                "Hub.Icon.PanelRight",
+                HubStrings.Get("GlobalSearchToggleInspector"),
+                ["inspector", "changes", "plan", "diff", "files", "检查器", "文件", "变更", "计划"],
+                priority++,
+                context.ToggleInspector));
         }
 
-        items.Add(new GlobalSearchItem(
-            Id: "action:check-updates",
-            Group: GlobalSearchGroupKind.Suggestions,
-            Visual: GlobalSearchVisualKind.Icon,
-            IconKey: "Hub.Icon.Refresh",
-            Title: HubStrings.Get("CheckForUpdates"),
-            SecondaryText: null,
-            ShortcutHint: null,
-            Keywords: ["update", "check for updates", "version", "更新", "检查更新"],
-            ShowWhenEmpty: false,
-            BasePriority: priority++,
-            Execute: context.CheckForUpdates));
+        items.Add(ActionItem(
+            "action:check-updates",
+            "Hub.Icon.Refresh",
+            HubStrings.Get("CheckForUpdates"),
+            ["update", "check for updates", "version", "更新", "检查更新"],
+            priority++,
+            context.CheckForUpdates,
+            showWhenEmpty: false));
 
         if (showsWorkbench)
         {
@@ -1148,18 +1105,14 @@ internal static class GlobalSearchCatalog
         {
             if (string.Equals(context.CurrentPageKey, pageKey, StringComparison.Ordinal)) return;
             var pageName = HubStrings.Get(titleKey);
-            items.Add(new GlobalSearchItem(
-                Id: "action:page:" + pageKey,
-                Group: GlobalSearchGroupKind.Suggestions,
-                Visual: GlobalSearchVisualKind.Icon,
-                IconKey: iconKey,
-                Title: string.Format(CultureInfo.CurrentCulture, HubStrings.Get("GlobalSearchOpenPageFormat"), pageName),
-                SecondaryText: null,
-                ShortcutHint: null,
-                Keywords: [pageName, HubTexts.Get(titleKey, "en-US"), HubTexts.Get(titleKey, "zh-CN"), .. aliases],
-                ShowWhenEmpty: false,
-                BasePriority: priority++,
-                Execute: () => context.NavigateToPage(pageKey)));
+            items.Add(ActionItem(
+                "action:page:" + pageKey,
+                iconKey,
+                string.Format(CultureInfo.CurrentCulture, HubStrings.Get("GlobalSearchOpenPageFormat"), pageName),
+                [pageName, HubTexts.Get(titleKey, "en-US"), HubTexts.Get(titleKey, "zh-CN"), .. aliases],
+                priority++,
+                () => context.NavigateToPage(pageKey),
+                showWhenEmpty: false));
         }
     }
 

@@ -44,20 +44,7 @@ public sealed class SecretBlobFiles(string dataRoot)
     /// the same rule that cleans the temporary up after a failure already handles.
     /// </summary>
     public void Write(string providerId, byte[] blob)
-    {
-        System.IO.Directory.CreateDirectory(Directory);
-        var path = PathFor(providerId);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllBytes(temporary, blob);
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
-    }
+        => StateStore.WriteBytes(PathFor(providerId), blob);
 
     public void Delete(string providerId)
     {

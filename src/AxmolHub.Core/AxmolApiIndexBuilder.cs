@@ -163,16 +163,7 @@ public static partial class AxmolApiIndexStore
     }
 
     private static void WriteCompactJson<T>(string path, T data)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(temporary, TextEol.ToLf(JsonSerializer.Serialize(data, CompactJson)));
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
-    }
+        => StateStore.WriteAtomic(path, temporary => File.WriteAllText(temporary, TextEol.ToLf(JsonSerializer.Serialize(data, CompactJson))));
 
     private sealed record IndexedSourceFile(string FullPath, string RelativePath, long Length, long LastWriteTicks, string Tag);
 
@@ -810,9 +801,9 @@ public static partial class AxmolApiIndexStore
             {
                 foreach (var cls in classes.EnumerateArray())
                 {
-                    var luaName = GetStr(cls, "luaName");
-                    var luaClassName = GetStr(cls, "luaClassName");
-                    var qualifiedName = GetStr(cls, "qualifiedName");
+                    var luaName = JsonRead.StringOrEmpty(cls, "luaName");
+                    var luaClassName = JsonRead.StringOrEmpty(cls, "luaClassName");
+                    var qualifiedName = JsonRead.StringOrEmpty(cls, "qualifiedName");
                     if (luaName.Length == 0) continue;
                     var clsLine = classLines.GetValueOrDefault(luaName, 1);
 
@@ -828,9 +819,9 @@ public static partial class AxmolApiIndexStore
                     {
                         foreach (var method in methods.EnumerateArray())
                         {
-                            var mName = GetStr(method, "luaName");
+                            var mName = JsonRead.StringOrEmpty(method, "luaName");
                             if (mName.Length == 0) continue;
-                            var ret = GetStr(method, "returnType");
+                            var ret = JsonRead.StringOrEmpty(method, "returnType");
                             var isStatic = method.TryGetProperty("isStatic", out var st) && st.ValueKind == JsonValueKind.True;
                             var paramList = method.TryGetProperty("parameterTypes", out var pt) && pt.ValueKind == JsonValueKind.Array
                                 ? string.Join(", ", pt.EnumerateArray().Select(static p => p.GetString() ?? ""))
@@ -845,9 +836,9 @@ public static partial class AxmolApiIndexStore
                     {
                         foreach (var field in fields.EnumerateArray())
                         {
-                            var fName = GetStr(field, "luaName");
+                            var fName = JsonRead.StringOrEmpty(field, "luaName");
                             if (fName.Length == 0) continue;
-                            var fType = GetStr(field, "fieldType");
+                            var fType = JsonRead.StringOrEmpty(field, "fieldType");
                             var line = memberLines.GetValueOrDefault($"{luaName}.{fName}", clsLine);
                             output.Add(new("lua", "field", fName, $"{luaName}.{fName}", luaName, null,
                                 $"{fType} {fName}".Trim(), relativePath, line, "manifest"));
@@ -858,11 +849,11 @@ public static partial class AxmolApiIndexStore
 
             if (root.TryGetProperty("enums", out var enums) && enums.ValueKind == JsonValueKind.Array)
             {
-                var luaNs = GetStr(root, "luaNamespace");
+                var luaNs = JsonRead.StringOrEmpty(root, "luaNamespace");
                 foreach (var en in enums.EnumerateArray())
                 {
-                    var nativeName = GetStr(en, "nativeName");
-                    var qualifiedName = GetStr(en, "qualifiedName");
+                    var nativeName = JsonRead.StringOrEmpty(en, "nativeName");
+                    var qualifiedName = JsonRead.StringOrEmpty(en, "qualifiedName");
                     if (nativeName.Length == 0) continue;
                     var luaEnumQual = luaNs.Length > 0 ? $"{luaNs}.{nativeName}" : nativeName;
                     var enLine = enumLines.GetValueOrDefault(qualifiedName, enumLines.GetValueOrDefault(nativeName, 1));
@@ -873,7 +864,7 @@ public static partial class AxmolApiIndexStore
                     {
                         foreach (var val in values.EnumerateArray())
                         {
-                            var vName = GetStr(val, "name");
+                            var vName = JsonRead.StringOrEmpty(val, "name");
                             if (vName.Length == 0) continue;
                             var vLine = memberLines.GetValueOrDefault($"{qualifiedName}.{vName}", enLine);
                             output.Add(new("lua", "constant", vName, $"{luaEnumQual}.{vName}", luaEnumQual, null,
@@ -885,9 +876,6 @@ public static partial class AxmolApiIndexStore
         }
         catch (JsonException) { }
     }
-
-    private static string GetStr(JsonElement el, string prop)
-        => el.TryGetProperty(prop, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
 
     // ─────────────────────────────────────────────────────────────────────────────
     // v3 Lua Manual Adapter Indexer (adapters/**/*.cpp)

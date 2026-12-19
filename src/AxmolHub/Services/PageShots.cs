@@ -33,34 +33,14 @@ internal static class PageShots
 
     public static void Attach(MainWindow window, IClassicDesktopStyleApplicationLifetime lifetime, string directory)
     {
-        var finished = false;
-
-        void Finish(int exitCode, string line)
-        {
-            if (finished)
-            {
-                return;
-            }
-
-            finished = true;
-            Console.WriteLine(line);
-
-            // The app is a WinExe with no console to write to; leave the conclusion in the directory so there's something to inspect on failure.
-            try
-            {
-                File.WriteAllText(Path.Combine(directory, "smoke-pages.evidence.txt"), line);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(ex.Message);
-            }
-
-            lifetime.Shutdown(exitCode);
-        }
-
-        window.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
-        {
-            try
+        // Fallback: eight renders are slower than one, so allow 30 seconds. In automation, hanging is harder to diagnose than failing.
+        SmokeCapture.RunOnOpened(
+            window,
+            lifetime,
+            Path.Combine(directory, "smoke-pages.evidence.txt"),
+            TimeSpan.FromSeconds(30),
+            "FAIL  窗口在 30 秒内没有触发 Opened",
+            () =>
             {
                 Directory.CreateDirectory(directory);
 
@@ -105,20 +85,12 @@ internal static class PageShots
                 // images must be tallied separately.
                 var duplicated = digests.Count < count;
 
-                Finish(
+                return (
                     blanks.Count == 0 && !duplicated ? 0 : 1,
                     (blanks.Count == 0 && !duplicated ? "OK    " : "FAIL  ")
                     + $"smoke-pages {count} 张（不同内容 {digests.Count} 张）-> {directory}"
                     + (blanks.Count == 0 ? "" : "；空白：" + string.Join(", ", blanks))
                     + (duplicated ? "；有重复画面：导航或切语言没生效" : ""));
-            }
-            catch (Exception ex)
-            {
-                Finish(1, "FAIL  " + ex.GetType().Name + ": " + ex.Message);
-            }
-        }, DispatcherPriority.Loaded);
-
-        // Fallback: eight renders are slower than one, so allow 30 seconds. In automation, hanging is harder to diagnose than failing.
-        DispatcherTimer.RunOnce(() => Finish(1, "FAIL  窗口在 30 秒内没有触发 Opened"), TimeSpan.FromSeconds(30));
+            });
     }
 }

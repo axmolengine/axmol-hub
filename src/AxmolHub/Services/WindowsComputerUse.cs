@@ -18,7 +18,7 @@ internal static partial class WindowsComputerUse
         if (ComputerInput.Validate(request) is { } invalid) return invalid;
         if (request.Modifiers.Contains("command")) return "Refused [unsupported]: Command is not a Windows modifier.";
         if (request.Action == "press_key" && !TryVirtualKey(request.Key, out _)) return "Refused [unsupported]: unknown Windows key.";
-        if (request.Action == "type" && !ValidUnicode(request.Text!)) return "Refused [unsupported]: unpaired UTF-16 surrogate.";
+        if (request.Action == "type" && !ComputerInput.IsValidUnicode(request.Text!)) return "Refused [unsupported]: unpaired UTF-16 surrogate.";
         if (ComputerUseTarget.FromWindow(window) is not { } target || !WindowMatches(window, target))
             return "Refused [target-changed]: window closed, moved, resized or changed owner. Observe again.";
         if (request.Action == "repeat_click") return CheckRepeatPoint(window, request, GetForegroundWindow());
@@ -170,18 +170,6 @@ internal static partial class WindowsComputerUse
             }
         }
         return Check();
-    }
-
-    private static bool ValidUnicode(string text)
-    {
-        var remaining = text.AsSpan();
-        while (!remaining.IsEmpty)
-        {
-            if (System.Text.Rune.DecodeFromUtf16(remaining, out _, out var consumed) != System.Buffers.OperationStatus.Done)
-                return false;
-            remaining = remaining[consumed..];
-        }
-        return true;
     }
 
     private static bool WindowMatches(CapturableWindow window, ComputerUseTarget target)
