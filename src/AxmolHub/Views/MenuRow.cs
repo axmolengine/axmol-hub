@@ -28,19 +28,8 @@ internal static class MenuRow
         var hasGlyph = iconKey is { Length: > 0 };
         if (hasGlyph)
         {
-            var icon = new Avalonia.Controls.Shapes.Path
-            {
-                Width = iconSize,
-                Height = iconSize,
-                Stretch = Stretch.Uniform,
-                Fill = Brushes.Transparent,
-                StrokeThickness = iconSize <= 12 ? 1.35 : 1.5,
-                StrokeLineCap = PenLineCap.Round,
-                StrokeJoin = PenLineJoin.Round,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            icon.Bind(Avalonia.Controls.Shapes.Path.DataProperty, new DynamicResourceExtension(iconKey!));
-            icon.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+            var icon = HubActionIcon.Create(iconKey!, iconSize, iconSize <= 12 ? 1.35 : 1.5);
+            icon.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(icon, 0);
             header.Children.Add(icon);
         }
@@ -80,23 +69,10 @@ internal static class MenuRow
 
         if (chevron)
         {
-            var arrow = new Avalonia.Controls.Shapes.Path
-            {
-                Name = "MenuRowChevron",
-                Width = 12,
-                Height = 12,
-                Stretch = Stretch.Uniform,
-                Fill = Brushes.Transparent,
-                StrokeThickness = 1.7,
-                StrokeLineCap = PenLineCap.Round,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(12, 0, 0, 0),
-                IsVisible = true,
-            };
-            arrow.Bind(Avalonia.Controls.Shapes.Path.DataProperty,
-                new DynamicResourceExtension("Hub.Icon.ChevronRight"));
-            arrow.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty,
-                new DynamicResourceExtension("Hub.TextSecondary"));
+            var arrow = HubActionIcon.Create("Hub.Icon.ChevronRight", 12, 1.7);
+            arrow.Name = "MenuRowChevron";
+            arrow.VerticalAlignment = VerticalAlignment.Center;
+            arrow.Margin = new Thickness(12, 0, 0, 0);
             Grid.SetColumn(arrow, 2);
             header.Children.Add(arrow);
         }
@@ -111,26 +87,12 @@ internal static class MenuRow
 
     internal static Avalonia.Controls.Shapes.Path Tick(bool current)
     {
-        var tick = new Avalonia.Controls.Shapes.Path
-        {
-            Name = "MenuRowTick",
-            Width = 11,
-            // Match Hub.Icon.MenuTick's 16:11 aspect ratio (~7.6 DIP tall) so Stretch.Uniform leaves no bottom slack
-            // that would push the checkmark above vertical center.
-            Height = 8,
-            Stretch = Stretch.Uniform,
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.5,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsVisible = current,
-            // The key, not only the binding: a menu a check built has no resource host to resolve against, so
-            // Data reads null there. The key says which glyph the mark asked for without the dictionaries.
-            Tag = "Hub.Icon.MenuTick",
-        };
-        tick.Bind(Avalonia.Controls.Shapes.Path.DataProperty, new DynamicResourceExtension("Hub.Icon.MenuTick"));
-        tick.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+        // Match Hub.Icon.MenuTick's 16:11 aspect ratio (~7.6 DIP tall) so Stretch.Uniform leaves no bottom slack
+        // that would push the checkmark above vertical center.
+        var tick = HubActionIcon.Create("Hub.Icon.MenuTick", size: 11, strokeThickness: 1.5, height: 8);
+        tick.Name = "MenuRowTick";
+        tick.VerticalAlignment = VerticalAlignment.Center;
+        tick.IsVisible = current;
         return tick;
     }
 }

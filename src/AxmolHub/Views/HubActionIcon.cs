@@ -61,25 +61,94 @@ internal static class HubActionIcon
         return square;
     }
 
-    internal static Path Create(string geometryKey)
+    internal static Path Create(
+        string? geometryKey,
+        double size = 13,
+        double strokeThickness = 1.1,
+        string? strokeKey = "Hub.TextSecondary",
+        double? height = null,
+        bool hitTestVisible = false)
     {
         var icon = new Path
         {
-            Width = 13,
-            Height = 13,
+            Width = size,
+            Height = height ?? size,
             Stretch = Stretch.Uniform,
             Fill = Brushes.Transparent,
-            StrokeThickness = 1.1,
+            StrokeThickness = strokeThickness,
             StrokeLineCap = PenLineCap.Round,
             StrokeJoin = PenLineJoin.Round,
-            IsHitTestVisible = false,
+            IsHitTestVisible = hitTestVisible,
             // The key is on the icon, not only in the binding: a DynamicResource resolves once the icon has a
             // resource host, and a pane a check built without a tree reads Data as null. Carrying the key here
             // lets an assertion say which glyph a button asked for without standing up the app's dictionaries.
             Tag = geometryKey,
         };
-        icon.Bind(Path.DataProperty, new DynamicResourceExtension(geometryKey));
-        icon.Bind(Path.StrokeProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+        if (geometryKey is not null)
+        {
+            if (Avalonia.Application.Current?.TryGetResource(geometryKey, null, out var resource) == true
+                && resource is Geometry geometry)
+                icon.Data = geometry;
+            else
+                icon.Bind(Path.DataProperty, new DynamicResourceExtension(geometryKey));
+        }
+        if (strokeKey is not null)
+            icon.Bind(Path.StrokeProperty, new DynamicResourceExtension(strokeKey));
         return icon;
+    }
+
+    internal static Avalonia.Controls.Viewbox FromPathData(
+        string pathData,
+        double size = 12,
+        double strokeThickness = 1.2,
+        string strokeKey = "Hub.TextSecondary")
+    {
+        var path = new Path
+        {
+            Data = Geometry.Parse(pathData),
+            StrokeThickness = strokeThickness,
+            StrokeLineCap = PenLineCap.Round,
+            StrokeJoin = PenLineJoin.Round,
+        };
+        path.Bind(Avalonia.Controls.Shapes.Shape.StrokeProperty, new DynamicResourceExtension(strokeKey));
+        return new Avalonia.Controls.Viewbox { Width = size, Height = size, Child = path };
+    }
+
+    internal static void AttachCopyFeedback(
+        Avalonia.Controls.Button button,
+        Path? icon,
+        Func<Task<bool>> copyAsync,
+        string copyKey = "Hub.Icon.Copy",
+        string successKey = "Hub.Icon.CopySuccess")
+    {
+        var version = 0;
+        Geometry? originalGeometry = null;
+        button.Click += async (_, _) =>
+        {
+            if (!await copyAsync()) return;
+            var target = icon ?? Avalonia.VisualTree.VisualExtensions
+                .GetVisualDescendants(button)
+                .OfType<Path>()
+                .FirstOrDefault();
+            if (target is null) return;
+            originalGeometry ??= target.Data;
+            var current = ++version;
+            if (Avalonia.Application.Current?.TryGetResource(successKey, null, out var success) == true
+                && success is Geometry successGeometry)
+                target.Data = successGeometry;
+            Avalonia.Threading.DispatcherTimer.RunOnce(() =>
+            {
+                if (version != current) return;
+                if (icon is null)
+                {
+                    if (originalGeometry is not null) target.Data = originalGeometry;
+                }
+                else if (Avalonia.Application.Current?.TryGetResource(copyKey, null, out var original) == true
+                         && original is Geometry fallback)
+                {
+                    target.Data = fallback;
+                }
+            }, TimeSpan.FromSeconds(1.2));
+        };
     }
 }

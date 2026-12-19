@@ -367,4 +367,66 @@ internal sealed class HubDialogChrome
         row.Children.Add(confirmButton);
         return (row, confirmButton, cancelButton);
     }
+
+    internal static void FinishVerification(
+        Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime lifetime,
+        AxmolHub.Core.CheckReport report,
+        string reportPath,
+        string resultLine)
+    {
+        report.Line(resultLine);
+        try { report.WriteReport(reportPath); }
+        catch (Exception ex) { Console.Error.WriteLine(ex.Message); }
+        foreach (var line in report.Lines) Console.WriteLine(line);
+        lifetime.Shutdown(report.Succeeded ? 0 : 1);
+    }
+
+    internal static void RunVerification(
+        Window window,
+        Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime lifetime,
+        AxmolHub.Core.CheckReport report,
+        string reportPath,
+        Func<Task> runAsync,
+        Func<string>? resultLine = null,
+        string exceptionPrefix = "验证过程抛出异常: ",
+        string timeoutMessage = "窗口在 10 秒内没有触发 Opened，断言未执行",
+        TimeSpan? timeout = null,
+        bool flushLayoutBeforeRun = true)
+    {
+        var finished = false;
+        void Finish()
+        {
+            if (finished) return;
+            finished = true;
+            var line = resultLine?.Invoke() ?? string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "RESULT: {0}/{1} passed", report.Passed, report.Passed + report.Failures);
+            FinishVerification(lifetime, report, reportPath, line);
+        }
+
+        window.Opened += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                if (flushLayoutBeforeRun)
+                {
+                    window.UpdateLayout();
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                }
+                await runAsync();
+            }
+            catch (Exception ex)
+            {
+                report.Check(false, exceptionPrefix + ex.GetType().Name + ": " + ex.Message);
+            }
+            Finish();
+        }, Avalonia.Threading.DispatcherPriority.Background);
+
+        Avalonia.Threading.DispatcherTimer.RunOnce(() =>
+        {
+            if (finished) return;
+            report.Check(false, timeoutMessage);
+            Finish();
+        }, timeout ?? TimeSpan.FromSeconds(10));
+    }
 }

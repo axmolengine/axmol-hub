@@ -1762,22 +1762,10 @@ public partial class ChatPanel : UserControl
     private static Control BuildPermissionHeader(string mode, bool checkedItem)
     {
         var danger = mode == ToolApprovalModes.Full;
-        var icon = new Avalonia.Controls.Shapes.Path
-        {
-            Width = 15,
-            Height = 15,
-            Stretch = Stretch.Uniform,
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.5,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 0),
-            Data = ThemeGeometry(ToolApprovalIconKey(mode)),
-        };
-        // Bound rather than read once: a brush taken by value here does not follow a theme switch.
-        icon.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty,
-            new DynamicResourceExtension(danger ? "Hub.WarningText" : "Hub.TextSecondary"));
+        var icon = HubActionIcon.Create(ToolApprovalIconKey(mode), size: 15, strokeThickness: 1.5,
+            strokeKey: danger ? "Hub.WarningText" : "Hub.TextSecondary");
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        icon.Margin = new Thickness(0, 0, 10, 0);
 
         var title = new TextBlock
         {
@@ -2110,21 +2098,8 @@ public partial class ChatPanel : UserControl
 
     private static Avalonia.Controls.Shapes.Path BuildModeIcon(string mode, double size)
     {
-        var icon = new Avalonia.Controls.Shapes.Path
-        {
-            Width = size,
-            Height = size,
-            Stretch = Stretch.Uniform,
-            Data = ThemeGeometry(ComposerModeIconKey(mode)),
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.7,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        icon.Bind(
-            Avalonia.Controls.Shapes.Path.StrokeProperty,
-            new DynamicResourceExtension("Hub.TextSecondary"));
+        var icon = HubActionIcon.Create(ComposerModeIconKey(mode), size, strokeThickness: 1.7);
+        icon.VerticalAlignment = VerticalAlignment.Center;
         return icon;
     }
 
@@ -4658,19 +4633,8 @@ public partial class ChatPanel : UserControl
             && (turn.ChangeId is { Length: > 0 } || turn.UndoName is { Length: > 0 }
                 || turn.ManagementBatchId is { Length: > 0 }))
         {
-            var completed = new Avalonia.Controls.Shapes.Path
-            {
-                Data = ThemeGeometry("Hub.Icon.CopySuccess"),
-                Width = 10,
-                Height = 10,
-                Stretch = Stretch.Uniform,
-                Fill = Brushes.Transparent,
-                StrokeThickness = 1.5,
-                StrokeLineCap = PenLineCap.Round,
-                StrokeJoin = PenLineJoin.Round,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            completed.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty, new DynamicResourceExtension("Hub.Success"));
+            var completed = HubActionIcon.Create("Hub.Icon.CopySuccess", size: 10, strokeThickness: 1.5, strokeKey: "Hub.Success");
+            completed.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(completed);
         }
         row.Children.Add(new TextBlock
@@ -4906,20 +4870,9 @@ public partial class ChatPanel : UserControl
             icon = HubActionIcon.Create(geometryKey);
         else
         {
-            var path = new Avalonia.Controls.Shapes.Path
-            {
-                Width = size,
-                Height = size,
-                Stretch = Stretch.Uniform,
-                Fill = Brushes.Transparent,
-                StrokeThickness = thickness,
-                StrokeLineCap = PenLineCap.Round,
-                StrokeJoin = PenLineJoin.Round,
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            path.Bind(Avalonia.Controls.Shapes.Path.DataProperty, new DynamicResourceExtension(geometryKey));
-            path.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+            var path = HubActionIcon.Create(geometryKey, size, thickness);
+            path.VerticalAlignment = VerticalAlignment.Center;
+            path.HorizontalAlignment = HorizontalAlignment.Center;
             icon = path;
         }
 
@@ -4935,23 +4888,7 @@ public partial class ChatPanel : UserControl
     private Button CopyMessageActionButton(Func<Task<bool>> copy)
     {
         var button = IconActionButton("CopyMessage", "Hub.Icon.Copy", null);
-        var icon = (Avalonia.Controls.Shapes.Path)button.Content!;
-        var feedbackVersion = 0;
-        button.Click += async (_, _) =>
-        {
-            if (!await copy()) return;
-            var version = ++feedbackVersion;
-            if (Application.Current?.TryGetResource("Hub.Icon.CopySuccess", null, out var success) == true
-                && success is Geometry successGeometry)
-                icon.Data = successGeometry;
-            DispatcherTimer.RunOnce(() =>
-            {
-                if (feedbackVersion == version
-                    && Application.Current?.TryGetResource("Hub.Icon.Copy", null, out var original) == true
-                    && original is Geometry originalGeometry)
-                    icon.Data = originalGeometry;
-            }, TimeSpan.FromSeconds(1.2));
-        };
+        HubActionIcon.AttachCopyFeedback(button, (Avalonia.Controls.Shapes.Path)button.Content!, copy);
         return button;
     }
 

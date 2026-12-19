@@ -25,62 +25,8 @@ public partial class FoundationCheckWindow : Window
     private readonly CheckReport _report = CheckReport.Collected();
 
     public void Run(IClassicDesktopStyleApplicationLifetime lifetime, string reportPath)
-    {
-        var finished = false;
-
-        void Finish()
-        {
-            if (finished)
-            {
-                return;
-            }
-
-            finished = true;
-            _report.Line(string.Format(CultureInfo.InvariantCulture, "RESULT: {0}/{1} passed", _report.Passed, _report.Passed + _report.Failures));
-
-            try
-            {
-                _report.WriteReport(reportPath);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(ex.Message);
-            }
-
-            foreach (var line in _report.Lines)
-            {
-                Console.WriteLine(line);
-            }
-
-            lifetime.Shutdown(_report.Succeeded ? 0 : 1);
-        }
-
-        Opened += (_, _) => Dispatcher.UIThread.Post(async () =>
-        {
-            try
-            {
-                UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
-                await RunChecksAsync(lifetime, (ok, name) => _report.Check(ok, name));
-            }
-            catch (Exception ex)
-            {
-                _report.Check(false, "验证过程抛出异常: " + ex.GetType().Name + ": " + ex.Message);
-            }
-
-            Finish();
-        }, DispatcherPriority.Background);
-
-        // Fallback: don't let the process hang forever if the window never shows (in automation, hanging is harder to diagnose than failing).
-        DispatcherTimer.RunOnce(() =>
-        {
-            if (!finished)
-            {
-                _report.Check(false, "窗口在 10 秒内没有触发 Opened，断言未执行");
-                Finish();
-            }
-        }, TimeSpan.FromSeconds(10));
-    }
+        => HubDialogChrome.RunVerification(this, lifetime, _report, reportPath,
+            () => RunChecksAsync(lifetime, (ok, name) => _report.Check(ok, name)));
 
     private async Task RunChecksAsync(IClassicDesktopStyleApplicationLifetime lifetime, Action<bool, string> check)
     {

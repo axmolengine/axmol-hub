@@ -542,20 +542,9 @@ public sealed class EngineVersionDialog : Window
 
     private static Control BuildEngineEmblem()
     {
-        var glyph = new Avalonia.Controls.Shapes.Path
-        {
-            Width = 18,
-            Height = 18,
-            Stretch = Stretch.Uniform,
-            StrokeThickness = 1.6,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        if (Application.Current?.TryFindResource("Hub.Icon.Installs", null, out var iconRes) == true && iconRes is Geometry iconGeo)
-            glyph.Data = iconGeo;
-        glyph.Bind(Shape.StrokeProperty, new DynamicResourceExtension("Hub.Link"));
+        var glyph = HubActionIcon.Create("Hub.Icon.Installs", size: 18, strokeThickness: 1.6, strokeKey: "Hub.Link");
+        glyph.HorizontalAlignment = HorizontalAlignment.Center;
+        glyph.VerticalAlignment = VerticalAlignment.Center;
 
         var badge = new Border
         {
@@ -622,18 +611,8 @@ public sealed class EngineVersionDialog : Window
 
     private static Control BuildReleaseNotesLink(EngineRelease release)
     {
-        var icon = new Avalonia.Controls.Shapes.Path
-        {
-            Width = 12,
-            Height = 12,
-            Stretch = Stretch.Uniform,
-            StrokeThickness = 1.6,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        if (Application.Current?.TryFindResource("Hub.Icon.OpenFile", null, out var geoRes) == true && geoRes is Geometry geo)
-            icon.Data = geo;
+        var icon = HubActionIcon.Create("Hub.Icon.OpenFile", size: 12, strokeThickness: 1.6, strokeKey: null);
+        icon.VerticalAlignment = VerticalAlignment.Center;
 
         var content = new StackPanel
         {

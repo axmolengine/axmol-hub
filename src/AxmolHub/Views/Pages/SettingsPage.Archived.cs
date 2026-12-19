@@ -335,70 +335,18 @@ public partial class SettingsPage
     private MenuFlyout BuildArchivedSessionMenu(ConversationSummary summary)
     {
         var menu = new MenuFlyout();
-
-        var copyId = new MenuItem { Header = HubStrings.Get("CopyConversationId") };
-        copyId.Click += (_, _) => _ = CopyArchivedTextAsync(summary.Id, "ConversationIdCopied");
-        menu.Items.Add(copyId);
-
-        var copyDeepLink = new MenuItem { Header = HubStrings.Get("CopyConversationDeepLink") };
-        copyDeepLink.Click += (_, _) => _ = CopyArchivedTextAsync(
-            $"axmolhub://sessions/{Uri.EscapeDataString(summary.Id)}", "ConversationDeepLinkCopied");
-        menu.Items.Add(copyDeepLink);
-
-        var copyPath = new MenuItem { Header = HubStrings.Get("CopyConversationFilePath") };
-        copyPath.Click += (_, _) => _ = CopyArchivedTextAsync(
-            _chat.SessionFilePath(summary.Id), "ConversationFilePathCopied");
-        menu.Items.Add(copyPath);
-
-        var delete = new MenuItem { Header = HubStrings.Get("DeleteConversation") };
-        delete.Click += async (_, _) => await ConfirmDeleteArchivedAsync(summary);
-        menu.Items.Add(delete);
-
+        ConversationRowActions.AddCopyAndDeleteItems(menu, summary, _chat, CopyArchivedTextAsync, ConfirmDeleteArchivedAsync);
         return menu;
     }
 
-    private async Task CopyArchivedTextAsync(string text, string copiedMessageKey)
-    {
-        try
-        {
-            if (TestArchivedClipboardWriter is { } writer)
-            {
-                await writer(text);
-            }
-            else if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-            {
-                var item = new DataTransferItem();
-                item.Set(DataFormat.Text, text);
-                var data = new DataTransfer();
-                data.Add(item);
-                await clipboard.SetDataAsync(data);
-            }
-            else return;
+    private Task CopyArchivedTextAsync(string text, string copiedMessageKey)
+        => ConversationRowActions.CopyTextAsync(
+            this,
+            TestArchivedClipboardWriter,
+            text,
+            copiedMessageKey,
+            feedback => (TopLevel.GetTopLevel(this) as MainWindow)?.ShowFeedback(feedback));
 
-            if (TopLevel.GetTopLevel(this) is MainWindow window)
-            {
-                window.ShowFeedback(UserFeedback.Success(HubStrings.Get(copiedMessageKey), copiedMessageKey));
-            }
-        }
-        catch (Exception)
-        {
-            // Clipboard failures in locked or headless environments should not interrupt the settings surface.
-        }
-    }
-
-    private async Task ConfirmDeleteArchivedAsync(ConversationSummary summary)
-    {
-        if (_chat is null) return;
-        var owner = TopLevel.GetTopLevel(this) as Window;
-        var title = summary.Title.Length > 0 ? summary.Title : HubStrings.Get("NewConversation");
-        var useRecycleBin = await DeleteConfirmation.ShowAsync(owner, HubStrings.Get("DeleteConversation"),
-            title, null, HubStrings.Get("DeleteConversationPrompt"));
-        if (useRecycleBin is null) return;
-        try { await _chat.DeleteConversationAsync(summary.Id, useRecycleBin.Value); }
-        catch (Exception ex)
-        {
-            await HubDialog.ShowAsync(owner, HubStrings.Get("DeleteConversation"),
-                string.Format(HubStrings.Get("DeleteFailed"), ex.Message));
-        }
-    }
+    private Task ConfirmDeleteArchivedAsync(ConversationSummary summary)
+        => ConversationRowActions.ConfirmDeleteAsync(this, _chat, summary, fallbackTitle: true);
 }

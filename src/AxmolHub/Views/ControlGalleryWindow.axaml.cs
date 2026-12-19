@@ -67,63 +67,11 @@ public partial class ControlGalleryWindow : Window
     /// Results are written to a file rather than stdout: the app is a WinExe with no console.
     /// </summary>
     public void RunThemeVerification(IClassicDesktopStyleApplicationLifetime lifetime, string reportPath)
-    {
-        var finished = false;
-
-        void Finish()
+        => HubDialogChrome.RunVerification(this, lifetime, _report, reportPath, () =>
         {
-            if (finished)
-            {
-                return;
-            }
-
-            finished = true;
-            _report.Line(string.Format(CultureInfo.InvariantCulture, "RESULT: {0}/{1} passed", _report.Passed, _report.Passed + _report.Failures));
-
-            try
-            {
-                _report.WriteReport(reportPath);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(ex.Message);
-            }
-
-            foreach (var line in _report.Lines)
-            {
-                Console.WriteLine(line);
-            }
-
-            lifetime.Shutdown(_report.Succeeded ? 0 : 1);
-        }
-
-        // Hook Opened rather than posting directly: the visual tree only exists after the window is shown; running assertions before that yields a pile of false failures.
-        Opened += (_, _) => Dispatcher.UIThread.Post(() =>
-        {
-            try
-            {
-                UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
-                RunChecks((ok, name) => _report.Check(ok, name));
-            }
-            catch (Exception ex)
-            {
-                _report.Check(false, "验证过程抛出异常: " + ex.GetType().Name + ": " + ex.Message);
-            }
-
-            Finish();
-        }, DispatcherPriority.Background);
-
-        // Fallback: don't let the process hang forever if the window never shows (in automation, hanging is harder to diagnose than failing).
-        DispatcherTimer.RunOnce(() =>
-        {
-            if (!finished)
-            {
-                _report.Check(false, "窗口在 10 秒内没有触发 Opened，断言未执行");
-                Finish();
-            }
-        }, TimeSpan.FromSeconds(10));
-    }
+            RunChecks((ok, name) => _report.Check(ok, name));
+            return Task.CompletedTask;
+        });
 
     private void RunChecks(Action<bool, string> check)
     {

@@ -138,11 +138,7 @@ public sealed partial class DeviceAuthWindow : Window
         if (clipboard is null || text.Length == 0) return;
         try
         {
-            var item = new DataTransferItem();
-            item.Set(DataFormat.Text, text);
-            var data = new DataTransfer();
-            data.Add(item);
-            await clipboard.SetDataAsync(data);
+            await ChatMessageClipboard.SetTextAsync(clipboard, text);
             Report(HubStrings.Get("AuthDeviceCopied"));
         }
         catch (Exception)

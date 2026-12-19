@@ -662,17 +662,7 @@ public partial class ChatPanel
     private (Grid Toolbar, ComposerChoiceStrip Strip) BuildInlineComposerToolbar(
         ComposerTarget target, Button cancelButton, Button confirmButton)
     {
-        var plusIcon = new Avalonia.Controls.Shapes.Path
-        {
-            Width = 14,
-            Height = 14,
-            Stretch = Stretch.Uniform,
-            Data = ThemeGeometry("Hub.Icon.Plus"),
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.8,
-            StrokeLineCap = PenLineCap.Round,
-        };
-        plusIcon.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+        var plusIcon = HubActionIcon.Create("Hub.Icon.Plus", size: 14, strokeThickness: 1.8);
         var plusButton = new Button
         {
             Classes = { "composer-plus" },
@@ -685,17 +675,8 @@ public partial class ChatPanel
         ToolTip.SetTip(plusButton, HubStrings.Get("ChatAddContext"));
         plusButton.Click += (_, _) => ShowMenu(BuildComposerMenu(target), plusButton);
 
-        var permissionIcon = new Avalonia.Controls.Shapes.Path
-        {
-            Width = 13,
-            Height = 13,
-            Stretch = Stretch.Uniform,
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.7,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+        var permissionIcon = HubActionIcon.Create(null, size: 13, strokeThickness: 1.7, strokeKey: null);
+        permissionIcon.VerticalAlignment = VerticalAlignment.Center;
         var permissionLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
         var permissionChip = new Button
         {
@@ -711,20 +692,10 @@ public partial class ChatPanel
         };
         permissionChip.Click += (_, _) => ShowMenu(BuildPermissionMenu(), permissionChip);
 
-        var modeIcon = new Avalonia.Controls.Shapes.Path
-        {
-            Classes = { "mode-indicator-icon" },
-            Width = 13,
-            Height = 13,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Stretch = Stretch.Uniform,
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.7,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-        };
-        modeIcon.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+        var modeIcon = HubActionIcon.Create(null, size: 13, strokeThickness: 1.7);
+        modeIcon.Classes.Add("mode-indicator-icon");
+        modeIcon.HorizontalAlignment = HorizontalAlignment.Center;
+        modeIcon.VerticalAlignment = VerticalAlignment.Center;
         var modeClose = new TextBlock
         {
             Classes = { "mode-indicator-close" },
@@ -776,18 +747,8 @@ public partial class ChatPanel
             VerticalAlignment = VerticalAlignment.Center,
         };
         reasoningLabel.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextTertiary"));
-        var speedIcon = new Avalonia.Controls.Shapes.Path
-        {
-            Width = 11,
-            Height = 11,
-            Stretch = Stretch.Uniform,
-            Data = ThemeGeometry("Hub.Icon.Speed"),
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.2,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+        var speedIcon = HubActionIcon.Create("Hub.Icon.Speed", size: 11, strokeThickness: 1.2, strokeKey: null);
+        speedIcon.VerticalAlignment = VerticalAlignment.Center;
         var speedLabel = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         var speedBadge = new StackPanel
         {
@@ -862,19 +823,9 @@ public partial class ChatPanel
 
     private static Button BuildInlineCancelButton(Action onClick)
     {
-        var glyph = new Avalonia.Controls.Shapes.Path
-        {
-            Width = 10,
-            Height = 10,
-            Stretch = Stretch.Uniform,
-            Data = ThemeGeometry("Hub.Icon.Close"),
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.7,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+        var glyph = HubActionIcon.Create("Hub.Icon.Close", size: 10, strokeThickness: 1.7, strokeKey: null);
+        glyph.HorizontalAlignment = HorizontalAlignment.Center;
+        glyph.VerticalAlignment = VerticalAlignment.Center;
         var button = new Button
         {
             Content = glyph,
@@ -891,20 +842,10 @@ public partial class ChatPanel
     {
         // Hub.Icon.MenuTick spans 16x11 (not square); matching its aspect ratio keeps Stretch="Uniform"
         // from leaving vertical slack at the bottom of the box.
-        var glyph = new Avalonia.Controls.Shapes.Path
-        {
-            Width = 12,
-            Height = 8.25,
-            Stretch = Stretch.Uniform,
-            Data = ThemeGeometry("Hub.Icon.MenuTick"),
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.9,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Classes = { "send-arrow" },
-        };
+        var glyph = HubActionIcon.Create("Hub.Icon.MenuTick", size: 12, strokeThickness: 1.9, strokeKey: null, height: 8.25);
+        glyph.HorizontalAlignment = HorizontalAlignment.Center;
+        glyph.VerticalAlignment = VerticalAlignment.Center;
+        glyph.Classes.Add("send-arrow");
         var button = new Button
         {
             Content = glyph,

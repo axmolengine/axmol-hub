@@ -48,32 +48,13 @@ public partial class ShellCheckWindow : Window
 
         void Finish()
         {
-            if (finished)
-            {
-                return;
-            }
-
+            if (finished) return;
             finished = true;
             watchdog?.Stop();
-            _report.Line(string.Format(CultureInfo.InvariantCulture,
+            HubDialogChrome.FinishVerification(lifetime, _report, reportPath, string.Format(
+                CultureInfo.InvariantCulture,
                 "RESULT: {0}/{1} passed in {2:0.0} s (progress timeout {3:0} s)",
                 _report.Passed, _report.Passed + _report.Failures, runClock.Elapsed.TotalSeconds, ProgressTimeout.TotalSeconds));
-
-            try
-            {
-                _report.WriteReport(reportPath);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(ex.Message);
-            }
-
-            foreach (var line in _report.Lines)
-            {
-                Console.WriteLine(line);
-            }
-
-            lifetime.Shutdown(_report.Succeeded ? 0 : 1);
         }
 
         var checksStarted = false;

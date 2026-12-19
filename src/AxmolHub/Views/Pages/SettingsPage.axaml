@@ -582,7 +582,8 @@
                   Width="184" Margin="0" Padding="11,0"
                   Background="{DynamicResource Hub.SurfaceSunken}"
                   BorderBrush="{DynamicResource Hub.BorderStrong}" BorderThickness="1"
-                  CornerRadius="7" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
+                  CornerRadius="7" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                  Template="{StaticResource HubPlainButtonTemplate}">
             <Button.Styles>
               <Style Selector="Button#ArchivedScopeButton:focus /template/ Border#Frame">
                 <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
@@ -592,23 +593,7 @@
                 <Setter Property="Opacity" Value="1" />
               </Style>
             </Button.Styles>
-            <Button.Template>
-              <ControlTemplate>
-                <Border Name="Frame"
-                        Background="{TemplateBinding Background}"
-                        BorderBrush="{TemplateBinding BorderBrush}"
-                        BorderThickness="{TemplateBinding BorderThickness}"
-                        CornerRadius="{TemplateBinding CornerRadius}"
-                        Padding="{TemplateBinding Padding}">
-                  <ContentPresenter Name="PART_ContentPresenter"
-                                    Content="{TemplateBinding Content}"
-                                    ContentTemplate="{TemplateBinding ContentTemplate}"
-                                    Foreground="{TemplateBinding Foreground}"
-                                    HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
-                </Border>
-              </ControlTemplate>
-            </Button.Template>
+
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
               <Path x:Name="ArchivedScopeIcon" Grid.Column="0"
                     Data="{StaticResource Hub.Icon.Folder}" Width="13" Height="13" Stretch="Uniform"

@@ -2026,15 +2026,8 @@ public partial class ChatPanel
 
     private Control GoalIdleGlyph()
     {
-        var icon = new Avalonia.Controls.Shapes.Path
-        {
-            Width = 16, Height = 16, Stretch = Stretch.Uniform,
-            Data = ThemeGeometry(ComposerModeIconKey(ChatModes.Agent)),
-            Fill = Brushes.Transparent, StrokeThickness = 1.7,
-            StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        icon.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+        var icon = HubActionIcon.Create(ComposerModeIconKey(ChatModes.Agent), size: 16, strokeThickness: 1.7);
+        icon.VerticalAlignment = VerticalAlignment.Center;
         return icon;
     }
 

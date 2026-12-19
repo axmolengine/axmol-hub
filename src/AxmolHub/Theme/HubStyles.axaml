@@ -623,6 +623,19 @@
   <Style Selector="DataGrid:focus DataGridCell:current /template/ Grid#FocusVisual">
     <Setter Property="IsVisible" Value="False" />
   </Style>
+  <Style Selector="DataGridRow Button.engine-row-action, DataGridRow Button.project-row-action">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="DataGridRow:pointerover Button.engine-row-action, DataGridRow:selected Button.engine-row-action, DataGridRow:focus-within Button.engine-row-action, DataGridRow:pointerover Button.project-row-action, DataGridRow:selected Button.project-row-action, DataGridRow:focus-within Button.project-row-action, DataGridRow Button.project-row-action.building">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="Border.engine-search:focus-within, Border.project-search:focus-within">
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.Accent}" />
+    <Setter Property="BorderThickness" Value="2" />
+  </Style>
+  <Style Selector="MenuItem.danger">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.DangerText}" />
+  </Style>
 
   <!-- Seamless 1px hairline splitter for Explorer View: 4 DIP drag target whose surface matches
        the adjacent pane, replacing Fluent's solid dark GridSplitter bar. -->

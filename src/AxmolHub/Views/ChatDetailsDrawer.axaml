@@ -45,13 +45,9 @@
       <Setter Property="Padding" Value="4,4,4,2" />
       <Setter Property="Width" Value="68" />
       <Setter Property="CornerRadius" Value="8" />
-      <Setter Property="Template">
-        <ControlTemplate>
-          <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
-            <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Top" />
-          </Border>
-        </ControlTemplate>
-      </Setter>
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Top" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
     </Style>
     <Style Selector="TextBlock.member-tile-name">
       <Setter Property="FontSize" Value="11" />
@@ -106,13 +102,8 @@
       <Setter Property="Padding" Value="8,5" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-      <Setter Property="Template">
-        <ControlTemplate>
-          <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
-            <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
-          </Border>
-        </ControlTemplate>
-      </Setter>
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
     </Style>
     <Style Selector="Button.details-preset">
       <Setter Property="Background" Value="{DynamicResource Hub.Surface}" />

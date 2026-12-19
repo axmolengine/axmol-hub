@@ -639,18 +639,10 @@
     </Style>
     <!-- These buttons contain bounded, ellipsized content rather than the generic button's inline label. -->
     <Style Selector="Button.workspace-tab-select, Button.workspace-file-row">
-      <Setter Property="Template">
-        <ControlTemplate>
-          <Border Name="Frame" Background="{TemplateBinding Background}"
-                  CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}"
-                  ClipToBounds="True">
-            <ContentPresenter Name="PART_ContentPresenter"
-                              Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
-                              Foreground="{TemplateBinding Foreground}"
-                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" />
-          </Border>
-        </ControlTemplate>
-      </Setter>
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
     </Style>
     <Style Selector="Button.workspace-tab-select:pointerover /template/ Border#Frame">
       <Setter Property="Opacity" Value="1" />
@@ -859,15 +851,8 @@
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="HorizontalAlignment" Value="Left" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
-      <Setter Property="Template">
-        <ControlTemplate>
-          <Border Background="Transparent" Padding="0" ClipToBounds="True">
-            <ContentPresenter Content="{TemplateBinding Content}"
-                              HorizontalAlignment="Left"
-                              VerticalAlignment="Center" />
-          </Border>
-        </ControlTemplate>
-      </Setter>
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
     </Style>
     <Style Selector="TextBlock.inspector-jump">
       <Setter Property="FontSize" Value="12" />

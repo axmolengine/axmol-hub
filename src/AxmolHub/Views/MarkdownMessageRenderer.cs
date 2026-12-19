@@ -414,37 +414,13 @@ internal static partial class MarkdownMessageRenderer
         copyButton.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
         copyButton.Margin = new Avalonia.Thickness(8, 4, 6, 0);
         copyButton.Bind(ToolTip.TipProperty, new DynamicResourceExtension("CopyCode"));
-        copyButton.Click += async (_, _) =>
+        HubActionIcon.AttachCopyFeedback(copyButton, null, async () =>
         {
             var clipboard = TopLevel.GetTopLevel(editor)?.Clipboard;
-            if (clipboard is null) return;
-
+            if (clipboard is null) return false;
             await ChatMessageClipboard.SetTextAsync(clipboard, editor.Text);
-
-            var icon = copyButton.GetVisualDescendants()
-                .OfType<Avalonia.Controls.Shapes.Path>()
-                .FirstOrDefault();
-            if (icon?.Data is null) return;
-
-            var feedbackState = copyButton.Tag as CopyFeedbackState
-                                ?? new CopyFeedbackState(icon.Data);
-            var resetVersion = ++feedbackState.Version;
-            copyButton.Tag = feedbackState;
-            if (Application.Current?.TryGetResource("Hub.Icon.CopySuccess", null, out var successGeometry) == true
-                && successGeometry is Geometry checkGeometry)
-            {
-                icon.Data = checkGeometry;
-            }
-
-            DispatcherTimer.RunOnce(() =>
-            {
-                if (ReferenceEquals(copyButton.Tag, feedbackState)
-                    && feedbackState.Version == resetVersion)
-                {
-                    icon.Data = feedbackState.OriginalIcon;
-                }
-            }, TimeSpan.FromSeconds(1.2));
-        };
+            return true;
+        });
 
         if (editor.Parent is Panel oldParent)
         {
@@ -480,11 +456,6 @@ internal static partial class MarkdownMessageRenderer
         }, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
-    private sealed class CopyFeedbackState(Geometry originalIcon)
-    {
-        internal Geometry OriginalIcon { get; } = originalIcon;
-        internal int Version { get; set; }
-    }
 
     /// <summary>Compares resolved colors, not brush instances: a style setter and a resource token are
     /// never the same object. The theme variant has to be named explicitly, because the Hub color

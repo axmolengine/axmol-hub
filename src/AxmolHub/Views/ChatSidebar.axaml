@@ -23,24 +23,8 @@
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <!-- Bounded template so inner TextBlock receives the column width and elides cleanly instead of clipping mid-glyph. -->
-      <Setter Property="Template">
-        <ControlTemplate>
-          <Border Name="Frame"
-                  Background="{TemplateBinding Background}"
-                  BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="{TemplateBinding BorderThickness}"
-                  CornerRadius="{TemplateBinding CornerRadius}"
-                  Padding="{TemplateBinding Padding}"
-                  ClipToBounds="True">
-            <ContentPresenter Name="PART_ContentPresenter"
-                              Content="{TemplateBinding Content}"
-                              ContentTemplate="{TemplateBinding ContentTemplate}"
-                              Foreground="{TemplateBinding Foreground}"
-                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                              VerticalContentAlignment="Center" />
-          </Border>
-        </ControlTemplate>
-      </Setter>
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
     </Style>
     <!-- Target inner TextBlocks explicitly because the app-wide TextBlock style sets Hub.TextPrimary and would
          otherwise override Foreground inherited from Button / ToggleButton. -->

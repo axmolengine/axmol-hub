@@ -42,61 +42,14 @@ public sealed class OpsCheckWindow : Window
         // Real operations write state, logs, and settings — so the data root must be isolated,
         // never the user's own %LocalAppData%\AxmolHub\data.
         var scratchRoot = ScratchDirectory.Resolve("ops-check", Guid.NewGuid().ToString("N"));
-
-        var finished = false;
-
-        void Finish()
-        {
-            if (finished)
-            {
-                return;
-            }
-
-            finished = true;
-            _report.Line(string.Format(CultureInfo.InvariantCulture,
-                "RESULT: {0}/{1} passed, {2} skipped", _report.Passed, _report.Passed + _report.Failures, _report.Skipped));
-
-            try
-            {
-                _report.WriteReport(reportPath);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(ex.Message);
-            }
-
-            foreach (var line in _report.Lines)
-            {
-                Console.WriteLine(line);
-            }
-
-            lifetime.Shutdown(_report.Succeeded ? 0 : 1);
-        }
-
-        Opened += (_, _) => Dispatcher.UIThread.Post(async () =>
-        {
-            try
-            {
-                await RunChecksAsync(scratchRoot, engines);
-            }
-            catch (Exception ex)
-            {
-                Check(false, "验收过程抛出异常: " + ex.GetType().Name + ": " + ex.Message);
-            }
-
-            Finish();
-        }, DispatcherPriority.Background);
-
-        DispatcherTimer.RunOnce(() =>
-        {
-            if (!finished)
-            {
-                // The wording must cover two causes: the window didn't open, **or** some await never returned
-                // (e.g. a failure dialog waiting for a confirmation no one will click). Writing only "window didn't open" would misreport the latter as the former.
-                Check(false, "验收在 10 秒内没有结束（窗口未打开，或某个异步调用没有返回）");
-                Finish();
-            }
-        }, TimeSpan.FromSeconds(10));
+        HubDialogChrome.RunVerification(
+            this, lifetime, _report, reportPath,
+            () => RunChecksAsync(scratchRoot, engines),
+            resultLine: () => string.Format(CultureInfo.InvariantCulture,
+                "RESULT: {0}/{1} passed, {2} skipped", _report.Passed, _report.Passed + _report.Failures, _report.Skipped),
+            exceptionPrefix: "验收过程抛出异常: ",
+            timeoutMessage: "验收在 10 秒内没有结束（窗口未打开，或某个异步调用没有返回）",
+            flushLayoutBeforeRun: false);
     }
 
     private void Check(bool ok, string message) => _report.Check(ok, message);

@@ -20,6 +20,25 @@
     are layered on in HubStyles.axaml.
   -->
 
+  <!-- Plain button template (Border#Frame + ContentPresenter#PART_ContentPresenter) shared by
+       custom button styles that replace the default Button template's StackPanel/ellipsis affordance. -->
+  <ControlTemplate x:Key="HubPlainButtonTemplate" TargetType="ContentControl">
+    <Border Name="Frame"
+            Background="{TemplateBinding Background}"
+            BorderBrush="{TemplateBinding BorderBrush}"
+            BorderThickness="{TemplateBinding BorderThickness}"
+            CornerRadius="{TemplateBinding CornerRadius}"
+            Padding="{TemplateBinding Padding}"
+            ClipToBounds="True">
+      <ContentPresenter Name="PART_ContentPresenter"
+                        Content="{TemplateBinding Content}"
+                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                        Foreground="{TemplateBinding Foreground}"
+                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+    </Border>
+  </ControlTemplate>
+
   <!-- ==================== Button ==================== -->
   <ControlTheme x:Key="{x:Type Button}" TargetType="Button">
     <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />

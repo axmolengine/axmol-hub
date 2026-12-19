@@ -81,7 +81,7 @@ public partial class InstallsPage : UserControl
 
     private async void OnImportEngine(object? sender, RoutedEventArgs e)
     {
-        var picked = await PickFolderAsync(HubStrings.Get("Select Axmol engine root"));
+        var picked = await Pickers.PickLocalFolderAsync(this, HubStrings.Get("Select Axmol engine root"));
         if (picked is null) return;
         var imported = await _workspace.ImportEngineAsync(picked);
         if (imported is not null) FocusEngine(imported);
@@ -91,14 +91,6 @@ public partial class InstallsPage : UserControl
     {
         var installed = await _workspace.ChooseAndInstallEngineAsync();
         if (installed is not null) FocusEngine(installed);
-    }
-
-    private async Task<string?> PickFolderAsync(string title)
-    {
-        var topLevel = TopLevel.GetTopLevel(this);
-        if (topLevel is null) return null;
-        var result = await Pickers.PickFolderAsync(topLevel, title);
-        return result.Outcome == PickOutcome.Picked ? result.Path : null;
     }
 
     public void Reload()

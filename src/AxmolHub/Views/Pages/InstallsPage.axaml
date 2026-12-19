@@ -5,25 +5,6 @@
              x:DataType="local:InstallsPage">
 
   <UserControl.Styles>
-    <Style Selector="DataGridRow Button.engine-row-action">
-      <Setter Property="IsVisible" Value="False" />
-    </Style>
-    <Style Selector="DataGridRow:pointerover Button.engine-row-action">
-      <Setter Property="IsVisible" Value="True" />
-    </Style>
-    <Style Selector="DataGridRow:selected Button.engine-row-action">
-      <Setter Property="IsVisible" Value="True" />
-    </Style>
-    <Style Selector="DataGridRow:focus-within Button.engine-row-action">
-      <Setter Property="IsVisible" Value="True" />
-    </Style>
-    <Style Selector="Border.engine-search:focus-within">
-      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Accent}" />
-      <Setter Property="BorderThickness" Value="2" />
-    </Style>
-    <Style Selector="MenuItem.danger">
-      <Setter Property="Foreground" Value="{DynamicResource Hub.DangerText}" />
-    </Style>
     <Style Selector="Border.engine-status.warning">
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.DangerBorder}" />
     </Style>

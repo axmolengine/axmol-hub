@@ -912,72 +912,16 @@ public partial class ChatSidebar : UserControl
             menu.Items.Add(findItem);
         }
 
-        var copyIdItem = new MenuItem { Header = HubStrings.Get("CopyConversationId") };
-        copyIdItem.Click += (_, _) => _ = CopySidebarTextAsync(summary.Id, "ConversationIdCopied");
-        menu.Items.Add(copyIdItem);
-
-        var copyDeepLinkItem = new MenuItem { Header = HubStrings.Get("CopyConversationDeepLink") };
-        copyDeepLinkItem.Click += (_, _) => _ = CopySidebarTextAsync(
-            $"axmolhub://sessions/{Uri.EscapeDataString(summary.Id)}", "ConversationDeepLinkCopied");
-        menu.Items.Add(copyDeepLinkItem);
-
-        var copyFilePathItem = new MenuItem { Header = HubStrings.Get("CopyConversationFilePath") };
-        copyFilePathItem.Click += (_, _) => _ = CopySidebarTextAsync(
-            _chat.SessionFilePath(summary.Id), "ConversationFilePathCopied");
-        menu.Items.Add(copyFilePathItem);
-
-        var deleteItem = new MenuItem
-        {
-            Header = HubStrings.Get("DeleteConversation"),
-        };
-        deleteItem.Click += async (_, _) => await ConfirmDeleteConversationAsync(summary);
-        menu.Items.Add(deleteItem);
-
+        ConversationRowActions.AddCopyAndDeleteItems(menu, summary, _chat, CopySidebarTextAsync, ConfirmDeleteConversationAsync);
         return menu;
     }
 
-    private async System.Threading.Tasks.Task ConfirmDeleteConversationAsync(ConversationSummary summary)
-    {
-        if (_chat is null) return;
-        var owner = TopLevel.GetTopLevel(this) as Window;
-        var useRecycleBin = await DeleteConfirmation.ShowAsync(owner, HubStrings.Get("DeleteConversation"),
-            summary.Title, null, HubStrings.Get("DeleteConversationPrompt"));
-        if (useRecycleBin is null) return;
-        try { await _chat.DeleteConversationAsync(summary.Id, useRecycleBin.Value); }
-        catch (Exception ex)
-        {
-            await HubDialog.ShowAsync(owner, HubStrings.Get("DeleteConversation"),
-                string.Format(HubStrings.Get("DeleteFailed"), ex.Message));
-        }
-    }
+    private Task ConfirmDeleteConversationAsync(ConversationSummary summary)
+        => ConversationRowActions.ConfirmDeleteAsync(this, _chat, summary);
 
     /// <summary>Copies one row-specific value and reports success without interrupting the person who copied it.</summary>
-    private async System.Threading.Tasks.Task CopySidebarTextAsync(string text, string copiedMessageKey)
-    {
-        try
-        {
-            if (TestClipboardWriter is { } writer)
-            {
-                await writer(text);
-            }
-            else if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-            {
-                var item = new DataTransferItem();
-                item.Set(DataFormat.Text, text);
-                var data = new DataTransfer();
-                data.Add(item);
-                await clipboard.SetDataAsync(data);
-            }
-            else return;
-
-            StatusReporter?.Invoke(UserFeedback.Success(HubStrings.Get(copiedMessageKey), copiedMessageKey));
-        }
-        catch (Exception)
-        {
-            // A clipboard that refuses — locked by another process or unavailable in a headless session — is not
-            // worth an error dialog. The clicked row remains unchanged.
-        }
-    }
+    private Task CopySidebarTextAsync(string text, string copiedMessageKey)
+        => ConversationRowActions.CopyTextAsync(this, TestClipboardWriter, text, copiedMessageKey, StatusReporter);
 
     /// <summary>A pin before the title marks a session held at the front of its group.</summary>
     private static Control BuildPinBadge()

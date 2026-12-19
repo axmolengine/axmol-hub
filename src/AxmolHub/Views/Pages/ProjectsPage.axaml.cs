@@ -122,7 +122,7 @@ public partial class ProjectsPage : UserControl
 
     private async void OnOpenExisting(object? sender, RoutedEventArgs e)
     {
-        var picked = await PickFolderAsync(HubStrings.Get("Select Axmol project folder"));
+        var picked = await Pickers.PickLocalFolderAsync(this, HubStrings.Get("Select Axmol project folder"), notifyNotLocal: true);
         if (picked is null) return;
         var project = await _workspace.OpenProjectAsync(picked);
         if (project is null) return;
@@ -323,15 +323,6 @@ public partial class ProjectsPage : UserControl
         if (PlatformFilter.ItemCount > 0) PlatformFilter.SelectedIndex = 0;
     }
 
-    private async Task<string?> PickFolderAsync(string title)
-    {
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null) return null;
-        var result = await Pickers.PickFolderAsync(top, title);
-        if (result.Outcome == PickOutcome.NotLocal)
-            await HubDialog.ShowAsync(top as Window, HubStrings.Get("OperationFailed"), HubStrings.Get("LocalPathRequired"));
-        return result.Outcome == PickOutcome.Picked ? result.Path : null;
-    }
 
     public void Reload()
     {

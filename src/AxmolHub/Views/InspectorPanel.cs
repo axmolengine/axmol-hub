@@ -69,7 +69,6 @@ internal sealed partial class InspectorPanel : UserControl
     private readonly ScrollViewer _planScroll;
     private readonly Button _planCopyButton;
     private readonly Path _planCopyIcon;
-    private int _planCopyFeedbackVersion;
     private readonly ScrollViewer _changesScroll;
     private readonly StackPanel _changesList;
     private readonly ScrollViewer _repoScroll;
@@ -257,18 +256,7 @@ internal sealed partial class InspectorPanel : UserControl
         // The plan is the one tab whose text runs edge to edge, so it scrolls in the pane's own scroller like the
         // two tabs below it: the viewer's own bar is drawn over the document's right edge and eats the tail of
         // every line (Hub's ScrollBar is opaque, always visible, 10px). The host's margin is what clears it.
-        _planCopyIcon = new Path
-        {
-            Width = 13,
-            Height = 13,
-            Stretch = Stretch.Uniform,
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.4,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-        };
-        _planCopyIcon.Bind(Path.DataProperty, new DynamicResourceExtension("Hub.Icon.Copy"));
-        _planCopyIcon.Bind(Path.StrokeProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+        _planCopyIcon = HubActionIcon.Create("Hub.Icon.Copy", size: 13, strokeThickness: 1.4);
         _planCopyButton = new Button
         {
             Content = _planCopyIcon,
@@ -286,7 +274,7 @@ internal sealed partial class InspectorPanel : UserControl
         };
         _planCopyButton.Classes.Add("inspector-plan-copy");
         _planCopyButton.Bind(ToolTip.TipProperty, new DynamicResourceExtension("CopyMarkdown"));
-        _planCopyButton.Click += async (_, _) => await CopyPlanMarkdownAsync();
+        HubActionIcon.AttachCopyFeedback(_planCopyButton, _planCopyIcon, CopyPlanMarkdownAsync);
         Grid.SetColumn(_planCopyButton, 1);
         header.Children.Add(_planCopyButton);
 
@@ -366,15 +354,7 @@ internal sealed partial class InspectorPanel : UserControl
     /// cannot aim at. The glyph and the tip flip together, so the button says which way the next click goes.</summary>
     private Button UnfoldButton(string path, Action<bool> toggled)
     {
-        var icon = new Path
-        {
-            Width = 13,
-            Height = 13,
-            Stretch = Stretch.Uniform,
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.4,
-            StrokeLineCap = PenLineCap.Round,
-        };
+        var icon = HubActionIcon.Create(null, size: 13, strokeThickness: 1.4, strokeKey: null);
         var button = new Button
         {
             Content = icon,
@@ -423,39 +403,21 @@ internal sealed partial class InspectorPanel : UserControl
         _planHost.HorizontalAlignment = expanded ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
     }
 
-    /// <summary>Copies the displayed plan as Markdown and shows a brief success glyph only after the clipboard
-    /// write completes. Clipboard failures leave the copy icon unchanged.</summary>
-    private async System.Threading.Tasks.Task CopyPlanMarkdownAsync()
+    /// <summary>Copies the displayed plan as Markdown. Clipboard failures return false so the copy icon stays unchanged.</summary>
+    private async System.Threading.Tasks.Task<bool> CopyPlanMarkdownAsync()
     {
-        if (_planHost.Content is not MarkdownScrollViewer { Tag: string markdown }) return;
+        if (_planHost.Content is not MarkdownScrollViewer { Tag: string markdown }) return false;
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-        if (clipboard is null) return;
-
+        if (clipboard is null) return false;
         try
         {
-            var item = new DataTransferItem();
-            item.Set(DataFormat.Text, markdown);
-            var data = new DataTransfer();
-            data.Add(item);
-            await clipboard.SetDataAsync(data);
+            await ChatMessageClipboard.SetTextAsync(clipboard, markdown);
+            return true;
         }
         catch (Exception)
         {
-            return;
+            return false;
         }
-
-        var version = ++_planCopyFeedbackVersion;
-        if (Application.Current?.TryGetResource("Hub.Icon.CopySuccess", null, out var success) == true
-            && success is Geometry successGeometry)
-            _planCopyIcon.Data = successGeometry;
-
-        DispatcherTimer.RunOnce(() =>
-        {
-            if (_planCopyFeedbackVersion == version)
-                _planCopyIcon.Data = Application.Current?.TryGetResource("Hub.Icon.Copy", null, out var original) == true
-                    ? original as Geometry
-                    : null;
-        }, TimeSpan.FromSeconds(1.2));
     }
 
     /// <summary>Fills the header gear's menu: two groups over one page — how a diff is laid out, and which of the
@@ -1357,19 +1319,8 @@ internal sealed partial class InspectorPanel : UserControl
     /// <summary>The same line caret used by the composer chips.</summary>
     private static Path Caret()
     {
-        var chevron = new Path
-        {
-            Width = 10,
-            Height = 5,
-            Stretch = Stretch.Uniform,
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.6,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        chevron.Bind(Path.DataProperty, new DynamicResourceExtension("Hub.Icon.Caret"));
-        chevron.Bind(Path.StrokeProperty, new DynamicResourceExtension("Hub.TextTertiary"));
+        var chevron = HubActionIcon.Create("Hub.Icon.Caret", size: 10, strokeThickness: 1.6, strokeKey: "Hub.TextTertiary", height: 5);
+        chevron.VerticalAlignment = VerticalAlignment.Center;
         return chevron;
     }
 
@@ -2295,38 +2246,8 @@ internal sealed partial class InspectorPanel : UserControl
             if (compact && !inHunk && lineClass == "diff-header") continue;
             var sourceLine = lineClass == "diff-del" ? oldLine : newLine;
             var numbers = numbered ? DiffLineNumbers(line, lineClass, ref oldLine, ref newLine) : "";
-            var block = new Border();
-            block.Classes.Add("inspector-diff-line");
-            if (lineClass.Length > 0) block.Classes.Add(lineClass);
-
             if (lineClass == "diff-hunk")
                 (oldLine, newLine) = ParseHunkLineNumbers(line);
-
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*") };
-            if (numbered)
-            {
-                var gutter = Themed(new TextBlock
-                {
-                    Text = numbers,
-                    FontFamily = ThemedFont("Hub.Font.Mono"),
-                    FontSize = 10,
-                    TextAlignment = TextAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Classes = { "inspector-diff-gutter" },
-                }, "Hub.TextTertiary");
-                row.Children.Add(gutter);
-            }
-
-            var marker = Themed(new TextBlock
-            {
-                Text = lineClass == "diff-add" ? "+" : lineClass == "diff-del" ? "−" : " ",
-                FontFamily = ThemedFont("Hub.Font.Mono"),
-                FontSize = 11.5,
-                VerticalAlignment = VerticalAlignment.Center,
-                Classes = { "inspector-diff-marker" },
-            }, lineClass == "diff-add" ? "Hub.Success" : lineClass == "diff-del" ? "Hub.Danger" : "Hub.TextTertiary");
-            Grid.SetColumn(marker, 1);
-            row.Children.Add(marker);
 
             var displayLine = lineClass is "diff-add" or "diff-del"
                 ? line[1..]
@@ -2338,10 +2259,7 @@ internal sealed partial class InspectorPanel : UserControl
             var text = DiffCodeText(viewer, displayLine, codeText,
                 numbers.Length > 0 ? syntax.Line(lineClass == "diff-del", sourceLine) : null);
             text.Bind(SelectableTextBlock.SelectionBrushProperty, new DynamicResourceExtension("Hub.CodeSelection"));
-            Grid.SetColumn(text, 2);
-            row.Children.Add(text);
-            block.Child = row;
-            lines.Children.Add(block);
+            lines.Children.Add(BuildDiffLineCell(lineClass, numbered ? numbers : null, gutterMinWidth: null, text));
         }
 
         viewer.Content = new Border { Classes = { "inspector-diff" }, Child = lines };
@@ -2446,42 +2364,49 @@ internal sealed partial class InspectorPanel : UserControl
         return viewer;
     }
 
-    private static Border DiffHalfCell(ScrollViewer viewer, DiffHalf half, ChangesDiffSyntax? syntax = null, bool old = false)
+    private static Border BuildDiffLineCell(string lineClass, string? gutterText, double? gutterMinWidth, Control text)
     {
         var block = new Border();
         block.Classes.Add("inspector-diff-line");
-        if (half.Kind.Length > 0) block.Classes.Add(half.Kind);
+        if (lineClass.Length > 0) block.Classes.Add(lineClass);
 
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*") };
-        var gutter = Themed(new TextBlock
+        if (gutterText is not null)
         {
-            Text = half.Number,
-            MinWidth = 30,
-            FontFamily = ThemedFont("Hub.Font.Mono"),
-            FontSize = 10,
-            TextAlignment = TextAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-            Classes = { "inspector-diff-gutter" },
-        }, "Hub.TextTertiary");
-        row.Children.Add(gutter);
+            var gutter = Themed(new TextBlock
+            {
+                Text = gutterText,
+                FontFamily = ThemedFont("Hub.Font.Mono"),
+                FontSize = 10,
+                TextAlignment = TextAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Classes = { "inspector-diff-gutter" },
+            }, "Hub.TextTertiary");
+            if (gutterMinWidth is { } minWidth) gutter.MinWidth = minWidth;
+            row.Children.Add(gutter);
+        }
 
         var marker = Themed(new TextBlock
         {
-            Text = half.Kind == "diff-add" ? "+" : half.Kind == "diff-del" ? "−" : " ",
+            Text = lineClass == "diff-add" ? "+" : lineClass == "diff-del" ? "−" : " ",
             FontFamily = ThemedFont("Hub.Font.Mono"),
             FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,
             Classes = { "inspector-diff-marker" },
-        }, half.Kind == "diff-add" ? "Hub.Success" : half.Kind == "diff-del" ? "Hub.Danger" : "Hub.TextTertiary");
+        }, lineClass == "diff-add" ? "Hub.Success" : lineClass == "diff-del" ? "Hub.Danger" : "Hub.TextTertiary");
         Grid.SetColumn(marker, 1);
         row.Children.Add(marker);
-
-        var text = DiffCodeText(viewer, half.Text, half.Text,
-            int.TryParse(half.Number, out var number) ? syntax?.Line(old || half.Kind == "diff-del", number) : null);
         Grid.SetColumn(text, 2);
         row.Children.Add(text);
         block.Child = row;
         return block;
+    }
+
+    private static Border DiffHalfCell(ScrollViewer viewer, DiffHalf half, ChangesDiffSyntax? syntax = null, bool old = false)
+    {
+        var text = DiffCodeText(viewer, half.Text, half.Text,
+            int.TryParse(half.Number, out var number) ? syntax?.Line(old || half.Kind == "diff-del", number) : null);
+        return BuildDiffLineCell(half.Kind, half.Number, gutterMinWidth: 30, text);
     }
 
     /// <summary>The half of a row whose side has no line: the removal nothing replaced, or the insertion that

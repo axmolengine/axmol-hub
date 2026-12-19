@@ -511,17 +511,8 @@ public partial class MainWindow
 
     private static Button ViewerActionButton(string textKey, string geometryKey, Action? onClick)
     {
-        var path = new Avalonia.Controls.Shapes.Path
-        {
-            Width = geometryKey == "Hub.Icon.Close" ? 11 : 13,
-            Height = geometryKey == "Hub.Icon.Close" ? 11 : 13,
-            Stretch = Stretch.Uniform,
-            Fill = Brushes.Transparent,
-            StrokeThickness = 1.5,
-            StrokeLineCap = PenLineCap.Round,
-            StrokeJoin = PenLineJoin.Round,
-        };
-        path.Bind(Avalonia.Controls.Shapes.Path.DataProperty, new DynamicResourceExtension(geometryKey));
+        var size = geometryKey == "Hub.Icon.Close" ? 11 : 13;
+        var path = HubActionIcon.Create(geometryKey, size, strokeThickness: 1.5, strokeKey: null);
 
         var button = new Button { Content = path, Tag = textKey, Width = 26, Height = 26 };
         button.Classes.Add("picture-toolbar-btn");
@@ -534,23 +525,7 @@ public partial class MainWindow
     private Button ViewerCopyActionButton()
     {
         var button = ViewerActionButton("PictureViewerCopy", "Hub.Icon.Copy", null);
-        var icon = (Avalonia.Controls.Shapes.Path)button.Content!;
-        var feedbackVersion = 0;
-        button.Click += async (_, _) =>
-        {
-            if (!await CopyViewerPictureAsync()) return;
-            var version = ++feedbackVersion;
-            if (Application.Current?.TryGetResource("Hub.Icon.CopySuccess", null, out var success) == true
-                && success is Geometry successGeometry)
-                icon.Data = successGeometry;
-            DispatcherTimer.RunOnce(() =>
-            {
-                if (feedbackVersion == version
-                    && Application.Current?.TryGetResource("Hub.Icon.Copy", null, out var original) == true
-                    && original is Geometry originalGeometry)
-                    icon.Data = originalGeometry;
-            }, TimeSpan.FromSeconds(1.2));
-        };
+        HubActionIcon.AttachCopyFeedback(button, (Avalonia.Controls.Shapes.Path)button.Content!, CopyViewerPictureAsync);
         return button;
     }
 

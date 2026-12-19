@@ -70,6 +70,16 @@ public static class Pickers
         return Translate(folders.Count > 0 ? folders[0] : null);
     }
 
+    public static async Task<string?> PickLocalFolderAsync(Avalonia.Visual host, string title, bool notifyNotLocal = false)
+    {
+        var top = TopLevel.GetTopLevel(host);
+        if (top is null) return null;
+        var result = await PickFolderAsync(top, title);
+        if (notifyNotLocal && result.Outcome == PickOutcome.NotLocal)
+            await HubDialog.ShowAsync(top as Window, HubStrings.Get("OperationFailed"), HubStrings.Get("LocalPathRequired"));
+        return result.Outcome == PickOutcome.Picked ? result.Path : null;
+    }
+
     public static async Task<PickResult> PickFileAsync(
         TopLevel owner,
         string title,

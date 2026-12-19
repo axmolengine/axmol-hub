@@ -499,38 +499,57 @@ public partial class SettingsPage : UserControl
     /// Verification code calls it directly — same idea as navigation using <c>NavSettings.IsChecked = true</c>:
     /// go through the real event path rather than bypassing the event to mutate internal state.
     /// </summary>
-    internal void SelectLanguage(string language)
+    private static void SelectByTag(ComboBox picker, string normalizedTag)
     {
         var index = 0;
-        foreach (var item in LanguagePicker.Items)
+        foreach (var item in picker.Items)
         {
-            if (item is ComboBoxItem { Tag: string tag } && tag == HubTexts.Normalize(language))
+            if (item is ComboBoxItem { Tag: string tag } && tag == normalizedTag)
             {
-                LanguagePicker.SelectedIndex = index;
+                picker.SelectedIndex = index;
                 return;
             }
-
             index++;
         }
-
-        LanguagePicker.SelectedIndex = 0;
+        picker.SelectedIndex = 0;
     }
+
+    private static void LocalizeItems(ComboBox picker, Action<ComboBoxItem, string> apply)
+    {
+        foreach (var item in picker.Items)
+            if (item is ComboBoxItem { Tag: string tag } comboItem)
+                apply(comboItem, tag);
+    }
+
+    private static void SetStatusLine(TextBlock target, bool error, string text)
+    {
+        target.Text = text;
+        target.Classes.Set("muted", !error);
+        target.Classes.Set("danger", error);
+        target.IsVisible = text.Length > 0;
+    }
+
+    private void ApplyBoolPreference(CheckBox check, Func<bool> get, Action<bool> set, Action<bool>? afterSave = null)
+    {
+        if (!_ready) return;
+        var value = check.IsChecked == true;
+        if (value == get()) return;
+        set(value);
+        _preferencesStore.Save(_preferences);
+        afterSave?.Invoke(value);
+    }
+
+    internal void SelectLanguage(string language) => SelectByTag(LanguagePicker, HubTexts.Normalize(language));
 
     /// <summary>
     /// Writes the three download-source labels from the text table. Imperative for the same reason as
     /// <see cref="LocalizeThemeItems"/>: <c>DynamicResource</c> on a ComboBoxItem inside <c>Items</c>
     /// resolves empty, and <see cref="Reload"/> runs on every language switch.
     /// </summary>
-    private void LocalizeDownloadSourceItems()
+    private void LocalizeDownloadSourceItems() => LocalizeItems(DownloadSourcePicker, (source, tag) =>
     {
-        foreach (var item in DownloadSourcePicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } source && DownloadSources.IsKnown(tag))
-            {
-                source.Content = HubStrings.Get(DownloadSources.TextKey(tag));
-            }
-        }
-    }
+        if (DownloadSources.IsKnown(tag)) source.Content = HubStrings.Get(DownloadSources.TextKey(tag));
+    });
 
     /// <summary>The selected download source; unknown tags fall back to the official host (same rule as <see cref="DownloadSources.Normalize"/>).</summary>
     internal string SelectedDownloadSource
@@ -539,22 +558,7 @@ public partial class SettingsPage : UserControl
             : DownloadSources.GitHubId;
 
     /// <summary>Selects a source by the tag the item declares; not found → the first (GitHub).</summary>
-    internal void SelectDownloadSource(string source)
-    {
-        var index = 0;
-        foreach (var item in DownloadSourcePicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } && tag == DownloadSources.Normalize(source))
-            {
-                DownloadSourcePicker.SelectedIndex = index;
-                return;
-            }
-
-            index++;
-        }
-
-        DownloadSourcePicker.SelectedIndex = 0;
-    }
+    internal void SelectDownloadSource(string source) => SelectByTag(DownloadSourcePicker, DownloadSources.Normalize(source));
 
     /// <summary>
     /// Handles download-source selection changes. Built-in sources persist immediately and hide the custom
@@ -679,13 +683,7 @@ public partial class SettingsPage : UserControl
         ApplyCustomDownloadSourceButton.Classes.Set("primary", pending);
     }
 
-    private void SetCustomDownloadSourceStatus(bool error, string text)
-    {
-        CustomDownloadSourceStatus.Text = text;
-        CustomDownloadSourceStatus.Classes.Set("muted", !error);
-        CustomDownloadSourceStatus.Classes.Set("danger", error);
-        CustomDownloadSourceStatus.IsVisible = text.Length > 0;
-    }
+    private void SetCustomDownloadSourceStatus(bool error, string text) => SetStatusLine(CustomDownloadSourceStatus, error, text);
 
     private void SaveDownloadSource(string source, string? custom)
     {
@@ -708,105 +706,42 @@ public partial class SettingsPage : UserControl
     /// the composer's compact menu describes the same three tiers, and two spellings of "what auto-approve lets
     /// through" is how the page and the menu start disagreeing about the gate.</para>
     /// </summary>
-    private void LocalizeToolApprovalItems()
+    private void LocalizeToolApprovalItems() => LocalizeItems(ToolApprovalPicker, (mode, tag) =>
     {
-        foreach (var item in ToolApprovalPicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } mode && IsToolApprovalMode(tag))
-            {
-                mode.Content = HubStrings.Get(ChatPanel.ToolApprovalModeKey(tag));
-                ToolTip.SetTip(mode, HubStrings.Get(ChatPanel.ToolApprovalModeHintKey(tag)));
-            }
-        }
-    }
+        if (!IsToolApprovalMode(tag)) return;
+        mode.Content = HubStrings.Get(ChatPanel.ToolApprovalModeKey(tag));
+        ToolTip.SetTip(mode, HubStrings.Get(ChatPanel.ToolApprovalModeHintKey(tag)));
+    });
 
     private static bool IsToolApprovalMode(string tag)
         => tag is ToolApprovalModes.Ask or ToolApprovalModes.Auto or ToolApprovalModes.Full;
 
-    internal void SelectToolApproval(string mode)
+    internal void SelectToolApproval(string mode) => SelectByTag(ToolApprovalPicker, ToolApprovalModes.Normalize(mode));
+
+    private void LocalizeSpeedTierItems() => LocalizeItems(DefaultSpeedTierPicker, (tierItem, tag) =>
     {
-        var normalized = ToolApprovalModes.Normalize(mode);
-        var index = 0;
-        foreach (var item in ToolApprovalPicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } && tag == normalized)
-            {
-                ToolApprovalPicker.SelectedIndex = index;
-                return;
-            }
+        if (!ChatSpeedTiers.TryParse(tag, out var normalized)) return;
+        var label = HubStrings.Get(ChatPanel.SpeedTierLabelKey(normalized));
+        if (ChatPanel.SpeedTierCostBadgeKey(normalized) is { } badgeKey)
+            label += " · " + HubStrings.Get(badgeKey);
+        tierItem.Content = label;
+        ToolTip.SetTip(tierItem, HubStrings.Get(ChatPanel.SpeedTierHintKey(normalized)));
+    });
 
-            index++;
-        }
+    internal void SelectDefaultSpeedTier(string tier) => SelectByTag(DefaultSpeedTierPicker, ChatSpeedTiers.Normalize(tier));
 
-        ToolApprovalPicker.SelectedIndex = 0;
-    }
-
-    private void LocalizeSpeedTierItems()
+    private void LocalizeUpdateChannelItems() => LocalizeItems(UpdateChannelPicker, (channel, tag) =>
     {
-        foreach (var item in DefaultSpeedTierPicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } tierItem && ChatSpeedTiers.TryParse(tag, out var normalized))
-            {
-                var label = HubStrings.Get(ChatPanel.SpeedTierLabelKey(normalized));
-                if (ChatPanel.SpeedTierCostBadgeKey(normalized) is { } badgeKey)
-                    label += " · " + HubStrings.Get(badgeKey);
-                tierItem.Content = label;
-                ToolTip.SetTip(tierItem, HubStrings.Get(ChatPanel.SpeedTierHintKey(normalized)));
-            }
-        }
-    }
-
-    internal void SelectDefaultSpeedTier(string tier)
-    {
-        var normalized = ChatSpeedTiers.Normalize(tier);
-        var index = 0;
-        foreach (var item in DefaultSpeedTierPicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } && tag == normalized)
-            {
-                DefaultSpeedTierPicker.SelectedIndex = index;
-                return;
-            }
-            index++;
-        }
-        DefaultSpeedTierPicker.SelectedIndex = 0;
-    }
-
-    private void LocalizeUpdateChannelItems()
-    {
-        foreach (var item in UpdateChannelPicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } channel && UpdateChannels.IsSupported(tag))
-            {
-                channel.Content = HubStrings.Get(tag == UpdateChannels.Preview
-                    ? "UpdateChannelPreview"
-                    : "UpdateChannelStable");
-            }
-        }
-    }
+        if (UpdateChannels.IsSupported(tag))
+            channel.Content = HubStrings.Get(tag == UpdateChannels.Preview ? "UpdateChannelPreview" : "UpdateChannelStable");
+    });
 
     internal string SelectedUpdateChannel
         => UpdateChannelPicker.SelectedItem is ComboBoxItem { Tag: string tag } && UpdateChannels.IsSupported(tag)
             ? UpdateChannels.Normalize(tag)
             : UpdateChannels.DefaultChannel;
 
-    internal void SelectUpdateChannel(string channel)
-    {
-        var normalized = UpdateChannels.Normalize(channel);
-        var index = 0;
-        foreach (var item in UpdateChannelPicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } && tag == normalized)
-            {
-                UpdateChannelPicker.SelectedIndex = index;
-                return;
-            }
-
-            index++;
-        }
-
-        UpdateChannelPicker.SelectedIndex = 0;
-    }
+    internal void SelectUpdateChannel(string channel) => SelectByTag(UpdateChannelPicker, UpdateChannels.Normalize(channel));
 
     private void OnUpdateChannelChanged()
     {
@@ -1129,13 +1064,7 @@ public partial class SettingsPage : UserControl
         }
     }
 
-    private void SetMacPermissionsStatus(bool error, string text)
-    {
-        MacPermissionsStatusLine.Text = text;
-        MacPermissionsStatusLine.Classes.Set("muted", !error);
-        MacPermissionsStatusLine.Classes.Set("danger", error);
-        MacPermissionsStatusLine.IsVisible = text.Length > 0;
-    }
+    private void SetMacPermissionsStatus(bool error, string text) => SetStatusLine(MacPermissionsStatusLine, error, text);
 
     /// <summary>The <c>Tag</c> a ledger row carries, one per list. What the self-checks count a row by lives here,
     /// so a row and the count of it cannot disagree about the string — it used to be spelled three times over, two
@@ -1183,37 +1112,16 @@ public partial class SettingsPage : UserControl
     /// Only the <c>Content</c> is touched, never the selection, so this can't re-enter
     /// <see cref="OnThemeChanged"/>.
     /// </summary>
-    private void LocalizeThemeItems()
+    private void LocalizeThemeItems() => LocalizeItems(ThemePicker, (theme, tag) =>
     {
-        foreach (var item in ThemePicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } theme && HubTheme.IsSupported(tag))
-            {
-                theme.Content = HubStrings.Get(ThemeTextKey(tag));
-            }
-        }
-    }
+        if (HubTheme.IsSupported(tag)) theme.Content = HubStrings.Get(ThemeTextKey(tag));
+    });
 
     /// <summary>
     /// Selects a theme item by the tag the item itself declares; not found → the first item (following
     /// the system), never an empty "nothing selected" state. Same contract as <see cref="SelectLanguage"/>.
     /// </summary>
-    internal void SelectTheme(string theme)
-    {
-        var index = 0;
-        foreach (var item in ThemePicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } && tag == HubTheme.Normalize(theme))
-            {
-                ThemePicker.SelectedIndex = index;
-                return;
-            }
-
-            index++;
-        }
-
-        ThemePicker.SelectedIndex = 0;
-    }
+    internal void SelectTheme(string theme) => SelectByTag(ThemePicker, HubTheme.Normalize(theme));
 
     /// <summary>Updates the theme dropdown without firing <see cref="OnThemeChanged"/>, used when the shell
     /// switches theme from outside the settings overlay (e.g. the bottom appearance menu).</summary>
@@ -1616,12 +1524,8 @@ public partial class SettingsPage : UserControl
     /// provider row: it is a decision about what the assistant may do on this machine, not about which model to use.</summary>
     private void OnSpawnChanged()
     {
-        var value = SpawnCheck.IsChecked == true;
-        SpawnLimitPanel.IsEnabled = value;
-        if (!_ready) return;
-        if (value == _preferences.AllowSpawnedSessions) return;
-        _preferences.AllowSpawnedSessions = value;
-        _preferencesStore.Save(_preferences);
+        SpawnLimitPanel.IsEnabled = SpawnCheck.IsChecked == true;
+        ApplyBoolPreference(SpawnCheck, () => _preferences.AllowSpawnedSessions, v => _preferences.AllowSpawnedSessions = v);
     }
 
     private void OnSpawnLimitChanged()
@@ -1643,23 +1547,14 @@ public partial class SettingsPage : UserControl
     }
 
     private void OnAskQuestionsChanged()
-    {
-        if (!_ready) return;
-        var value = AskQuestionsCheck.IsChecked == true;
-        if (value == _preferences.AllowAssistantQuestions) return;
-        _preferences.AllowAssistantQuestions = value;
-        _preferencesStore.Save(_preferences);
-    }
+        => ApplyBoolPreference(AskQuestionsCheck, () => _preferences.AllowAssistantQuestions, v => _preferences.AllowAssistantQuestions = v);
 
     private void OnRequireNetworkApprovalChanged()
     {
         if (!_ready) return;
-        var value = RequireNetworkApprovalCheck.IsChecked == true;
-        WebAllowedDomainsPanel.IsEnabled = value;
-        if (value == _preferences.RequireNetworkApproval) return;
-        _preferences.RequireNetworkApproval = value;
-        _preferencesStore.Save(_preferences);
-        _chat.NotifyAppSettingsChanged();
+        WebAllowedDomainsPanel.IsEnabled = RequireNetworkApprovalCheck.IsChecked == true;
+        ApplyBoolPreference(RequireNetworkApprovalCheck, () => _preferences.RequireNetworkApproval,
+            v => _preferences.RequireNetworkApproval = v, _ => _chat.NotifyAppSettingsChanged());
     }
 
     private void OnWebAllowedDomainsChanged()
@@ -1680,13 +1575,7 @@ public partial class SettingsPage : UserControl
     /// assistant's own refusal names this setting when it is off, which is the only reason the switch and the
     /// sentence can not drift apart.</summary>
     private void OnWebFetchChanged()
-    {
-        if (!_ready) return;
-        var value = WebFetchCheck.IsChecked == true;
-        if (value == _preferences.AllowOutboundWebFetch) return;
-        _preferences.AllowOutboundWebFetch = value;
-        _preferencesStore.Save(_preferences);
-    }
+        => ApplyBoolPreference(WebFetchCheck, () => _preferences.AllowOutboundWebFetch, v => _preferences.AllowOutboundWebFetch = v);
 
     /// <summary>One global switch enables the configured provider's search route. Keep both legacy preference
     /// fields in sync so existing installations migrate without changing their current choice.</summary>
@@ -1702,35 +1591,17 @@ public partial class SettingsPage : UserControl
         _preferencesStore.Save(_preferences);
     }
 
-    private void LocalizeWebSearchProviderItems()
+    private void LocalizeWebSearchProviderItems() => LocalizeItems(WebSearchProviderPicker, (option, tag) =>
     {
-        foreach (var item in WebSearchProviderPicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } option && tag == WebSearchProviders.Auto)
-                option.Content = HubStrings.Get("WebSearchProviderAuto");
-        }
-    }
+        if (tag == WebSearchProviders.Auto) option.Content = HubStrings.Get("WebSearchProviderAuto");
+    });
 
     private string SelectedWebSearchProvider
         => WebSearchProviderPicker.SelectedItem is ComboBoxItem { Tag: string tag }
             ? WebSearchProviders.Normalize(tag)
             : WebSearchProviders.Auto;
 
-    private void SelectWebSearchProvider(string provider)
-    {
-        var normalized = WebSearchProviders.Normalize(provider);
-        var index = 0;
-        foreach (var item in WebSearchProviderPicker.Items)
-        {
-            if (item is ComboBoxItem { Tag: string tag } && tag == normalized)
-            {
-                WebSearchProviderPicker.SelectedIndex = index;
-                return;
-            }
-            index++;
-        }
-        WebSearchProviderPicker.SelectedIndex = 0;
-    }
+    private void SelectWebSearchProvider(string provider) => SelectByTag(WebSearchProviderPicker, WebSearchProviders.Normalize(provider));
 
     private void OnWebSearchProviderChanged()
     {
@@ -1811,27 +1682,15 @@ public partial class SettingsPage : UserControl
         }
     }
 
-    private void SetWebSearchApiKeyStatus(bool error, string text)
-    {
-        WebSearchApiKeyStatus.Text = text;
-        WebSearchApiKeyStatus.Classes.Set("muted", !error);
-        WebSearchApiKeyStatus.Classes.Set("danger", error);
-        WebSearchApiKeyStatus.IsVisible = text.Length > 0;
-    }
+    private void SetWebSearchApiKeyStatus(bool error, string text) => SetStatusLine(WebSearchApiKeyStatus, error, text);
 
     /// <summary>The one switch on this pane that changes pixels already on screen, so it cannot stop at the file.
     /// The assistant page is cached and its renderer only lays down turns past the last one it painted — a flip
     /// that only wrote the setting would sit there looking broken until the person started a new conversation.
     /// The notice is what makes the turns already in the transcript redraw.</summary>
     private void OnShowThinkingChanged()
-    {
-        if (!_ready) return;
-        var value = ShowThinkingCheck.IsChecked == true;
-        if (value == _preferences.ShowThinking) return;
-        _preferences.ShowThinking = value;
-        _preferencesStore.Save(_preferences);
-        _chat.NotifyAppSettingsChanged();
-    }
+        => ApplyBoolPreference(ShowThinkingCheck, () => _preferences.ShowThinking, v => _preferences.ShowThinking = v,
+            _ => _chat.NotifyAppSettingsChanged());
 
     private void OnCommitSummaryPrefixesChanged()
     {
@@ -1845,26 +1704,11 @@ public partial class SettingsPage : UserControl
     }
 
     private void OnAutoDownloadChanged()
-    {
-        if (!_ready)
+        => ApplyBoolPreference(AutoDownloadCheck, () => _preferences.AutoDownloadUpdates, v => _preferences.AutoDownloadUpdates = v, value =>
         {
-            return;
-        }
-
-        var value = AutoDownloadCheck.IsChecked == true;
-        if (value == _preferences.AutoDownloadUpdates)
-        {
-            return;
-        }
-
-        _preferences.AutoDownloadUpdates = value;
-        _preferencesStore.Save(_preferences);
-        UpdateService.Instance.AutoDownload = value;
-        if (value)
-        {
-            UpdateService.Instance.StartPendingDownload();
-        }
-    }
+            UpdateService.Instance.AutoDownload = value;
+            if (value) UpdateService.Instance.StartPendingDownload();
+        });
 
     /// <summary>Live-renders the card whenever the shared update state changes (check result or download
     /// progress). The event can be raised from the download thread, so marshal before touching controls.</summary>
@@ -2031,13 +1875,7 @@ public partial class SettingsPage : UserControl
     /// empty, so a caller that assigned the text after asking it to re-style would leave it invisible — a
     /// failure that looks exactly like "the operation did nothing".</para>
     /// </summary>
-    private void SetProviderStatus(bool error, string text)
-    {
-        ProviderStatusLine.Text = text;
-        ProviderStatusLine.Classes.Set("muted", !error);
-        ProviderStatusLine.Classes.Set("danger", error);
-        ProviderStatusLine.IsVisible = text.Length > 0;
-    }
+    private void SetProviderStatus(bool error, string text) => SetStatusLine(ProviderStatusLine, error, text);
 
     private static bool IsProviderStorageError(Exception ex) => ex is SecretStoreException or IOException or UnauthorizedAccessException
         or InvalidOperationException or InvalidDataException or JsonException or TimeoutException or PlatformNotSupportedException
@@ -2560,64 +2398,47 @@ public partial class SettingsPage : UserControl
     /// <summary>The linked-state mark in words + glyph, the three states the dot compresses into colour.</summary>
     private Control BuildLinkedStatusMark(ModelProvider provider)
     {
+        bool ok;
+        string textKey;
         if (provider.IsAcp)
         {
             var acpState = EffectiveAcpState(provider);
-            var acpReady = acpState == AcpProbeStates.Ready;
-            var acpStatus = new StackPanel
+            ok = acpState == AcpProbeStates.Ready;
+            textKey = acpState switch
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 5,
-                VerticalAlignment = VerticalAlignment.Center,
+                AcpProbeStates.MissingCli => "AcpStatusMissingCli",
+                AcpProbeStates.Ready => "ProviderConnected",
+                AcpCheckingState => "AcpStatusChecking",
+                "detected" => "AcpStatusDetected",
+                _ => "ProviderNotConnected",
             };
-            acpStatus.Children.Add(acpReady ? BuildCheckIcon() : BuildUnlinkedIcon());
-            var acpLabel = new TextBlock
-            {
-                Text = HubStrings.Get(acpState switch
-                {
-                    AcpProbeStates.MissingCli => "AcpStatusMissingCli",
-                    AcpProbeStates.Ready => "ProviderConnected",
-                    AcpCheckingState => "AcpStatusChecking",
-                    "detected" => "AcpStatusDetected",
-                    _ => "ProviderNotConnected",
-                }),
-                FontSize = 11,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            acpLabel.Bind(TextBlock.ForegroundProperty,
-                new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension(
-                    acpReady ? "Hub.Success" : "Hub.TextTertiary"));
-            acpStatus.Children.Add(acpLabel);
-            return acpStatus;
         }
-
-        var linked = IsLinked(provider);
-        var keyless = !provider.CanAuthenticate;
-        var authenticated = !provider.NeedsOpenAiRelogin && (keyless || linked);
-
-        var status = new StackPanel
+        else
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 5,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        status.Children.Add(authenticated ? BuildCheckIcon() : BuildUnlinkedIcon());
+            var linked = IsLinked(provider);
+            var keyless = !provider.CanAuthenticate;
+            ok = !provider.NeedsOpenAiRelogin && (keyless || linked);
+            textKey = provider.NeedsOpenAiRelogin ? "OpenAiLegacyRelogin"
+                : linked ? "ProviderConnected"
+                : keyless ? "ProviderKeylessReady"
+                : "ProviderNotConnected";
+        }
 
         var label = new TextBlock
         {
-            Text = HubStrings.Get(
-                provider.NeedsOpenAiRelogin ? "OpenAiLegacyRelogin"
-                    : linked ? "ProviderConnected"
-                    : keyless ? "ProviderKeylessReady"
-                    : "ProviderNotConnected"),
+            Text = HubStrings.Get(textKey),
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
         };
         label.Bind(TextBlock.ForegroundProperty,
-            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension(
-                authenticated ? "Hub.Success" : "Hub.TextTertiary"));
-        status.Children.Add(label);
-        return status;
+            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension(ok ? "Hub.Success" : "Hub.TextTertiary"));
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { ok ? BuildCheckIcon() : BuildUnlinkedIcon(), label },
+        };
     }
 
     private Control BuildAddProviderDraft() => BuildCustomProviderDraft();
@@ -3443,132 +3264,25 @@ public partial class SettingsPage : UserControl
     /// it unset renders nothing at all — a silent blank button, which is exactly the kind of failure this
     /// project's self-checks exist to catch.</para>
     /// </summary>
-    private Control BuildRemoveIcon()
-    {
-        // A trash outline drawn as a single Path geometry. Generated instead of pulling in an icon font or an
-        // asset, so the button has no external dependency.
-        //
-        // The stroke is bound with DynamicResource rather than read once through BrushOrNull: these rows are
-        // built inside RebuildProviderGroups, which Reload calls while the page may not yet be attached to a
-        // resource host — a one-off lookup returns null there and the icon renders as an invisible shape
-        // inside a visible button. A binding re-resolves once the control is attached, and again on a theme
-        // switch, which is what the rest of the page relies on.
-        var path = new Avalonia.Controls.Shapes.Path
-        {
-            // Lid, handle, body, two slots.
-            Data = Avalonia.Media.Geometry.Parse(
-                "M1.5,2.5 H10.5 M4.5,1.2 H7.5 M2.5,2.5 H9.5 V11 H2.5 Z M5,4.8 V8.8 M7,4.8 V8.8"),
-            StrokeThickness = 1.2,
-            StrokeLineCap = Avalonia.Media.PenLineCap.Round,
-            StrokeJoin = Avalonia.Media.PenLineJoin.Round,
-        };
-        path.Bind(Avalonia.Controls.Shapes.Shape.StrokeProperty,
-            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Hub.TextSecondary"));
+    private static Control BuildRemoveIcon() => HubActionIcon.FromPathData(
+        "M1.5,2.5 H10.5 M4.5,1.2 H7.5 M2.5,2.5 H9.5 V11 H2.5 Z M5,4.8 V8.8 M7,4.8 V8.8", 12, 1.2);
 
-        return new Viewbox { Width = 12, Height = 12, Child = path };
-    }
+    private static Control BuildEditIcon() => HubActionIcon.FromPathData(
+        "M10.5,2.2 L11.8,3.5 L4.6,10.7 L2.9,11.1 L3.3,9.4 Z M9.4,3.3 L10.7,4.6", 12, 1.2);
 
-    /// <summary>
-    /// The edit affordance: a pencil outline. Same construction as the other icons — generated geometry, stroke
-    /// bound through DynamicResource so it re-resolves on theme/language switch rather than going blank.
-    /// </summary>
-    private Control BuildEditIcon()
-    {
-        var path = new Avalonia.Controls.Shapes.Path
-        {
-            Data = Avalonia.Media.Geometry.Parse(
-                "M10.5,2.2 L11.8,3.5 L4.6,10.7 L2.9,11.1 L3.3,9.4 Z M9.4,3.3 L10.7,4.6"),
-            StrokeThickness = 1.2,
-            StrokeLineCap = Avalonia.Media.PenLineCap.Round,
-            StrokeJoin = Avalonia.Media.PenLineJoin.Round,
-        };
-        path.Bind(Avalonia.Controls.Shapes.Shape.StrokeProperty,
-            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Hub.TextSecondary"));
-        return new Viewbox { Width = 12, Height = 12, Child = path };
-    }
+    private static Control BuildSearchIcon() => HubActionIcon.FromPathData(
+        "M8,4.75 C8,6.55 6.55,8 4.75,8 C2.95,8 1.5,6.55 1.5,4.75 C1.5,2.95 2.95,1.5 4.75,1.5 C6.55,1.5 8,2.95 8,4.75 M7.25,7.25 L11,11", 14, 1.5);
 
-    private Control BuildSearchIcon()
-    {
-        var path = new Avalonia.Controls.Shapes.Path
-        {
-            Data = Avalonia.Media.Geometry.Parse(
-                "M8,4.75 C8,6.55 6.55,8 4.75,8 C2.95,8 1.5,6.55 1.5,4.75 C1.5,2.95 2.95,1.5 4.75,1.5 C6.55,1.5 8,2.95 8,4.75 M7.25,7.25 L11,11"),
-            StrokeThickness = 1.5,
-            StrokeLineCap = Avalonia.Media.PenLineCap.Round,
-            StrokeJoin = Avalonia.Media.PenLineJoin.Round,
-        };
-        path.Bind(Avalonia.Controls.Shapes.Shape.StrokeProperty,
-            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Hub.TextSecondary"));
-        return new Viewbox { Width = 14, Height = 14, Child = path };
-    }
+    private static Control BuildAddIcon() => HubActionIcon.Create("Hub.Icon.Plus", size: 14, strokeThickness: 1.7);
 
-    private Control BuildAddIcon()
-    {
-        var icon = HubActionIcon.Create("Hub.Icon.Plus");
-        icon.Width = 14;
-        icon.Height = 14;
-        icon.StrokeThickness = 1.7;
-        return icon;
-    }
+    private static Control BuildClearListIcon() => HubActionIcon.FromPathData(
+        "M1.5,2.5 H6.5 M1.5,6 H6.5 M1.5,9.5 H6.5 M8,4 L11.5,7.5 M11.5,4 L8,7.5", 14, 1.4);
 
-    /// <summary>
-    /// The remove-all icon: a list (three short strokes) crossed by a small ×. A plain trash would read as
-    /// "remove this row" — the same glyph the per-row button already uses — so the list-plus-cross shape
-    /// carries the "the whole list" meaning. Same construction rules as the other icons: generated geometry,
-    /// stroke bound through DynamicResource.
-    /// </summary>
-    private Control BuildClearListIcon()
-    {
-        var path = new Avalonia.Controls.Shapes.Path
-        {
-            Data = Avalonia.Media.Geometry.Parse(
-                "M1.5,2.5 H6.5 M1.5,6 H6.5 M1.5,9.5 H6.5 M8,4 L11.5,7.5 M11.5,4 L8,7.5"),
-            StrokeThickness = 1.4,
-            StrokeLineCap = Avalonia.Media.PenLineCap.Round,
-            StrokeJoin = Avalonia.Media.PenLineJoin.Round,
-        };
-        path.Bind(Avalonia.Controls.Shapes.Shape.StrokeProperty,
-            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Hub.TextSecondary"));
-        return new Viewbox { Width = 14, Height = 14, Child = path };
-    }
+    private static Control BuildCheckIcon() => HubActionIcon.FromPathData(
+        "M1.5,6.5 L4.6,9.6 L11,2.6", 12, 1.8, "Hub.Success");
 
-    /// <summary>
-    /// The linked state mark: a tick in the success green. Same construction rules as the remove icon — a
-    /// <c>Path</c> whose stroke is bound, because an unset <c>Shape.Stroke</c> draws nothing and the failure is
-    /// silent.
-    /// </summary>
-    private Control BuildCheckIcon()
-    {
-        var path = new Avalonia.Controls.Shapes.Path
-        {
-            Data = Avalonia.Media.Geometry.Parse("M1.5,6.5 L4.6,9.6 L11,2.6"),
-            StrokeThickness = 1.8,
-            StrokeLineCap = Avalonia.Media.PenLineCap.Round,
-            StrokeJoin = Avalonia.Media.PenLineJoin.Round,
-        };
-        path.Bind(Avalonia.Controls.Shapes.Shape.StrokeProperty,
-            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Hub.Success"));
-        return new Viewbox { Width = 12, Height = 12, Child = path };
-    }
-
-    /// <summary>
-    /// The not-linked mark: a broken link (a gap between two short strokes) in the tertiary ink.
-    ///
-    /// <para>Deliberately a different <i>shape</i>, not just a different colour: a grey tick would read as
-    /// "disabled but connected", which is the opposite of what the state says.</para>
-    /// </summary>
-    private Control BuildUnlinkedIcon()
-    {
-        var path = new Avalonia.Controls.Shapes.Path
-        {
-            Data = Avalonia.Media.Geometry.Parse("M1.5,6 H4.6 M7.4,6 H10.5 M6.1,4.4 L5.9,7.6"),
-            StrokeThickness = 1.6,
-            StrokeLineCap = Avalonia.Media.PenLineCap.Round,
-        };
-        path.Bind(Avalonia.Controls.Shapes.Shape.StrokeProperty,
-            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Hub.TextTertiary"));
-        return new Viewbox { Width = 12, Height = 12, Child = path };
-    }
+    private static Control BuildUnlinkedIcon() => HubActionIcon.FromPathData(
+        "M1.5,6 H4.6 M7.4,6 H10.5 M6.1,4.4 L5.9,7.6", 12, 1.6, "Hub.TextTertiary");
 
     /// <summary>
     /// Looks a theme brush up by key, returning <c>null</c> when it is absent.
@@ -4290,13 +4004,7 @@ public partial class SettingsPage : UserControl
                 copy.Click += async (_, _) =>
                 {
                     if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-                    {
-                        var item = new Avalonia.Input.DataTransferItem();
-                        item.Set(Avalonia.Input.DataFormat.Text, installCmd);
-                        var data = new Avalonia.Input.DataTransfer();
-                        data.Add(item);
-                        await clipboard.SetDataAsync(data);
-                    }
+                        await ChatMessageClipboard.SetTextAsync(clipboard, installCmd);
                     SetProviderStatus(false, HubStrings.Get("AcpInstallCommandCopied") + installCmd);
                 };
                 actions.Children.Add(copy);

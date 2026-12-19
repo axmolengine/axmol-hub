@@ -67,9 +67,7 @@ internal static class FileRevealMenu
             if (pathFor() is not { } path || ownerFor()?.Clipboard is not { } clipboard) return;
             try
             {
-                var data = new DataTransfer();
-                data.Add(DataTransferItem.Create(DataFormat.Text, path));
-                await clipboard.SetDataAsync(data);
+                await ChatMessageClipboard.SetTextAsync(clipboard, path);
                 var key = relative ? "WorkspaceRelativePathCopied" : "WorkspaceEntryPathCopied";
                 report?.Invoke(UserFeedback.Success(HubStrings.Get(key), key));
             }
