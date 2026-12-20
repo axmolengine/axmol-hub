@@ -53,8 +53,8 @@ public sealed class ProjectService(ProcessRunner runner, EngineCommandLine comma
             cameraMode = null;
         if (!File.Exists(Path.Combine(engine.Path, "templates", projectType, "axproj-template.json")))
             throw new InvalidDataException("Selected engine does not contain the requested project template.");
-        // The name enters the official template substitution logic, so restrict it to a safe C++ / CMake identifier.
-        if (!Regex.IsMatch(name, @"^[A-Za-z][A-Za-z0-9_]{0,63}$")) throw new ArgumentException("Project name must start with a letter and contain only letters, digits or underscores (max 64).");
+        // The engine's own `axmol new` accepts any non-empty name; keep only what the template substitution cannot carry.
+        if (!Regex.IsMatch(name, @"^[A-Za-z0-9_]{1,64}$")) throw new ArgumentException("Project name must contain only letters, digits or underscores (max 64).");
         if (forceOverwrite && !repair) throw new ArgumentException("Overwrite requires repair.", nameof(forceOverwrite));
         parent = Path.GetFullPath(parent);
         var path = Path.Combine(parent, name);
