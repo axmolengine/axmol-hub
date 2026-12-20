@@ -1034,6 +1034,67 @@ internal static class ShellCheckSupport
         }
     }
 
+    internal sealed class ScopedSession : IAsyncDisposable
+    {
+        private readonly ChatWorkspace _chat;
+        private readonly ChatPanel? _panel;
+        private readonly Func<ModelProvider, string, IChatClient>? _savedOverride;
+        private readonly bool _restoreOverride;
+        private readonly bool _waitForIdle;
+        private readonly string? _restoreConversationId;
+        private readonly Action? _beforeDelete;
+        private readonly List<string> _extraIds = [];
+        private readonly List<TaskCompletionSource<bool>> _gates = [];
+
+        internal Conversation Session { get; }
+
+        internal ScopedSession(
+            ChatWorkspace chat,
+            Conversation? session = null,
+            ChatPanel? panel = null,
+            bool saveClientOverride = true,
+            bool waitForIdle = false,
+            string? restoreConversationId = null,
+            Action? beforeDelete = null)
+        {
+            _chat = chat;
+            _restoreOverride = saveClientOverride;
+            _savedOverride = saveClientOverride ? chat.ClientOverride : null;
+            Session = session ?? chat.StartConversation();
+            _panel = panel;
+            _waitForIdle = waitForIdle;
+            _restoreConversationId = restoreConversationId;
+            _beforeDelete = beforeDelete;
+        }
+
+        internal Conversation Track(Conversation extra) { _extraIds.Add(extra.Id); return extra; }
+        internal void TrackId(string id) => _extraIds.Add(id);
+        internal TaskCompletionSource<bool> Track(TaskCompletionSource<bool> gate) { _gates.Add(gate); return gate; }
+        internal void RestoreClientOverride() => _chat.ClientOverride = _savedOverride;
+
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var gate in _gates) gate.TrySetResult(true);
+            if (_restoreOverride) _chat.ClientOverride = _savedOverride;
+            _beforeDelete?.Invoke();
+            for (var i = _extraIds.Count - 1; i >= 0; i--)
+                await DeleteIfPresentAsync(_extraIds[i]);
+            await DeleteIfPresentAsync(Session.Id);
+            if (_waitForIdle) await WaitForIdleAsync(_chat);
+            if (_restoreConversationId is not null) _chat.OpenConversation(_restoreConversationId);
+            if (_panel is not null)
+            {
+                _panel.Reload();
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
+
+        private Task DeleteIfPresentAsync(string id)
+            => _chat.Conversations.Any(summary => summary.Id == id)
+                ? _chat.DeleteConversationAsync(id, useRecycleBin: false)
+                : Task.CompletedTask;
+    }
+
     internal static void FlushLayout(Layoutable? target)
     {
         target?.UpdateLayout();

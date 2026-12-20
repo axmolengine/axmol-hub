@@ -345,29 +345,8 @@ public partial class SettingsPage : UserControl
     }
 
     internal ModelCatalogWindow? ModelCatalogForCheck(string providerId) => _chat?.Providers.FirstOrDefault(candidate => candidate.Id == providerId)is { } provider ? CreateModelCatalogWindow(provider) : null;
-    /// <summary>
-    /// Scrolls to the second provider group, so a screenshot shows that the groups actually stack rather than
-    /// only that one of them renders. A feature that puts every provider in the same single card would look
-    /// identical to this one in a picture of the first group alone.
-    /// </summary>
-    internal void ScrollToSecondGroupForCheck()
-    {
-        Avalonia.Visual? node = ProviderGroupList;
-        while (node is not null and not ScrollViewer)
-            node = node.GetVisualParent();
-        if (node is not ScrollViewer viewer || viewer.Content is not Control content)
-            return;
-        // Skipped through GroupCards rather than the raw children: the list now holds rules between groups, so a
-        // positional Skip(1) would land on the divider above the second group and scroll to the boundary
-        // between them — the one place the picture cannot show a second card.
-        var second = GroupCards.Skip(1).FirstOrDefault();
-        if (second is null)
-            return;
-        var offset = second.TranslatePoint(new Point(0, 0), content) ?? new Point(0, 0);
-        viewer.Offset = new Vector(0, Math.Max(0, offset.Y - 40));
-    }
 
-    /// <summary>Drives the rail the way a click on it does, for the checks and the shot modes that need one
+    /// <summary>Drives the rail the way a click on it does, for the checks that need one
     /// specific group on screen. This replaced <c>ScrollToProviderCardForCheck</c>, which no longer means
     /// anything: the provider list is not below a fold to crawl past any more, it is a category the rail
     /// selects, and selecting it already lands at its top.</summary>

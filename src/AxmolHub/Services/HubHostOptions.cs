@@ -11,11 +11,6 @@ internal sealed record HubHostOptions(
     string PreferencesPath,
     string? SmokeImagePath,
     string? SmokePagesDirectory,
-    string? ShotProviderPickerPath,
-    string? ShotSettingsAuthPath,
-    string? ShotAuthDialogPath,
-    string? ShotBottomMenuPath,
-    string? ShotComposerMenuPath,
     string? VerifyThemeReport,
     string? VerifyFoundationReport,
     string? VerifyShellReport,
@@ -44,9 +39,7 @@ internal sealed record HubHostOptions(
     /// informational dialogs (with no corresponding operation to fail).
     /// </summary>
     public bool IsAutomation =>
-        SmokeImagePath is not null || SmokePagesDirectory is not null || ShotProviderPickerPath is not null
-        || ShotSettingsAuthPath is not null || ShotAuthDialogPath is not null || ShotBottomMenuPath is not null
-        || ShotComposerMenuPath is not null
+        SmokeImagePath is not null || SmokePagesDirectory is not null
         || VerifyThemeReport is not null || VerifyFoundationReport is not null
         || VerifyShellReport is not null || VerifyOpsReport is not null || Gallery;
 
@@ -198,11 +191,6 @@ internal sealed record HubHostOptions(
             preferencesPath,
             Value(args, "--smoke"),
             Value(args, "--smoke-pages"),
-            Value(args, "--shot-provider-picker"),
-            Value(args, "--shot-settings-auth"),
-            Value(args, "--shot-auth-dialog"),
-            Value(args, "--shot-bottom-menu"),
-            Value(args, "--shot-composer-menu"),
             Value(args, "--verify-theme"),
             Value(args, "--verify-foundation"),
             Value(args, "--verify-shell"),

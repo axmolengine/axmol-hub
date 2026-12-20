@@ -1976,7 +1976,7 @@ internal sealed class ShellLayoutChecks
         var boxResult = await pending;
         Dispatcher.UIThread.RunJobs();
         Check(boxPlate is not null && boxResult == HubDialogResult.Cancel && HubDialogWindows().Length == dialogsBefore, "确认框的 × 就是它的取消出口：拿到 " + boxResult + "，窗口也真的关了（弹窗数回到 " + HubDialogWindows().Length + "）");
-        // ② The picker, built the way --shot-provider-picker builds it. Its × must not be read as a choice.
+        // ② The picker, constructed as a standalone modal. Its × must not be read as a choice.
         var picker = ProviderPickerWindow.ForCheck(shell.Chat.AvailablePresets());
         picker.Show();
         FlushLayout(picker);

@@ -19,8 +19,8 @@ internal sealed class ShellScrollDragChecks
     {
         var groupClock = System.Diagnostics.Stopwatch.StartNew();
         var chat = shell.Chat;
-        var savedOverride = chat.ClientOverride;
-        var session = chat.StartConversation();
+        await using var scope = new ScopedSession(chat);
+        var session = scope.Session;
         // A scratch workspace with no repository: the transcript's composer band reserves room for the change
         // tally, and a dirty checkout would make that tally appear between the two holds, moving the scrollbar
         // track under the assertion. The fixture is about the thumb, not about this checkout's working tree.
@@ -220,8 +220,5 @@ internal sealed class ShellScrollDragChecks
             + "→" + Fmt(finishOffsetAfter)
             + (finishSynthesis is null ? "" : "，合成失败 " + finishSynthesis)
             + "，本组 " + (int)groupClock.Elapsed.TotalMilliseconds + "ms）");
-
-        chat.ClientOverride = savedOverride;
-        await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
     }
 }

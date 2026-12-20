@@ -3863,45 +3863,15 @@ public partial class ChatPanel : UserControl
     private RunningCommandRow BuildRunningCommandRow(string conversationId, ChatTurn call)
     {
         var command = ArgField(call.ToolArguments, "command", "cmd") ?? "";
-        var grid = new Grid
-        {
-            Classes = { "activity-row", "running" },
-            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto"),
-        };
         // The status slot holds a terminal prompt while a command is in flight, not a success or failure
         // verdict. The expander arrow trades places with it on hover in the same cell, so nothing moves sideways
         // when this row becomes a finished one.
-        grid.Children.Add(new Avalonia.Controls.Shapes.Path
-        {
-            Classes = { "activity-status" },
-            Data = ThemeGeometry("Hub.Icon.CommandPrompt"),
-        });
-        grid.Children.Add(new Avalonia.Controls.Shapes.Path
-        {
-            Classes = { "activity-row-chevron" },
-            Data = ThemeGeometry("Hub.Icon.ChevronRight"),
-        });
-
-        var action = new TextBlock { Classes = { "activity-row-text" }, Text = DescribeToolCall(call) };
-        Grid.SetColumn(action, 1);
-        grid.Children.Add(action);
+        var grid = BuildActivityRowHeader(
+            "Auto,Auto,*,Auto,Auto", "Hub.Icon.CommandPrompt", DescribeToolCall(call), "running");
 
         if (!string.IsNullOrWhiteSpace(command))
         {
-            var oneLine = command.Replace('\r', ' ').Replace('\n', ' ').Trim();
-            var chip = new Border
-            {
-                Classes = { "file-chip", "inline-chip" },
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Child = new TextBlock
-                {
-                    Text = oneLine.Length > CommandPreviewCharacters
-                        ? oneLine[..CommandPreviewCharacters] + "…"
-                        : oneLine,
-                    TextWrapping = TextWrapping.NoWrap,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                },
-            };
+            var chip = BuildCommandPreviewChip(command);
             Grid.SetColumn(chip, 2);
             grid.Children.Add(chip);
         }
@@ -4328,51 +4298,20 @@ public partial class ChatPanel : UserControl
         // a long 「读取 <path>」 gets trimmed.
         var columns = showsCommand || showsCounts ? "Auto,Auto,*" : "Auto,*";
         for (var trailing = 0; trailing < marks; trailing++) columns += ",Auto";
-        var grid = new Grid
-        {
-            Classes = { "activity-row" },
-            ColumnDefinitions = new ColumnDefinitions(columns),
-        };
-        if (result.ToolFailed) grid.Classes.Add("failed");
-
-        grid.Children.Add(new Avalonia.Controls.Shapes.Path
-        {
-            Classes = { "activity-status" },
-            Data = ThemeGeometry(result.ToolFailed ? "Hub.Icon.Close" : "Hub.Icon.CopySuccess"),
-        });
-
-        // Same cell as the status, so the hover swap never shifts the row's text sideways; both glyphs are 10×10.
-        grid.Children.Add(new Avalonia.Controls.Shapes.Path
-        {
-            Classes = { "activity-row-chevron" },
-            Data = ThemeGeometry("Hub.Icon.ChevronRight"),
-        });
-
-        var text = new TextBlock { Classes = { "activity-row-text" } };
-        text.Text = call is not null
+        var labelText = call is not null
             ? DescribeToolCall(call, result)
             : FirstLine(result.Text);
-        Grid.SetColumn(text, 1);
-        grid.Children.Add(text);
+        var grid = BuildActivityRowHeader(
+            columns,
+            result.ToolFailed ? "Hub.Icon.Close" : "Hub.Icon.CopySuccess",
+            labelText,
+            result.ToolFailed ? ["failed"] : []);
 
         if (showsCommand)
         {
-            var oneLine = command!.Replace('\r', ' ').Replace('\n', ' ').Trim();
-            var chip = new Border
-            {
-                // file-chip for the look, source-chip so a check can tell these from the other chips in the same
-                // panel — the run_command preview and the diff counters share the styling and nothing else.
-                Classes = { "file-chip", "source-chip", "inline-chip" },
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Child = new TextBlock
-                {
-                    Text = oneLine.Length > CommandPreviewCharacters
-                        ? oneLine[..CommandPreviewCharacters] + "…"
-                        : oneLine,
-                    TextWrapping = TextWrapping.NoWrap,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                },
-            };
+            // file-chip for the look, source-chip so a check can tell these from the other chips in the same
+            // panel — the run_command preview and the diff counters share the styling and nothing else.
+            var chip = BuildCommandPreviewChip(command!, markAsSourceChip: true);
             Grid.SetColumn(chip, 2);
             grid.Children.Add(chip);
         }
@@ -4423,6 +4362,52 @@ public partial class ChatPanel : UserControl
         }
 
         return grid;
+    }
+
+    private static Grid BuildActivityRowHeader(
+        string columns, string statusIconKey, string labelText, params string[] extraClasses)
+    {
+        var grid = new Grid
+        {
+            Classes = { "activity-row" },
+            ColumnDefinitions = new ColumnDefinitions(columns),
+        };
+        foreach (var extra in extraClasses) grid.Classes.Add(extra);
+        grid.Children.Add(new Avalonia.Controls.Shapes.Path
+        {
+            Classes = { "activity-status" },
+            Data = ThemeGeometry(statusIconKey),
+        });
+        // Same cell as the status, so the hover swap never shifts the row's text sideways; both glyphs are 10×10.
+        grid.Children.Add(new Avalonia.Controls.Shapes.Path
+        {
+            Classes = { "activity-row-chevron" },
+            Data = ThemeGeometry("Hub.Icon.ChevronRight"),
+        });
+        var text = new TextBlock { Classes = { "activity-row-text" }, Text = labelText };
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
+        return grid;
+    }
+
+    private static Border BuildCommandPreviewChip(string command, bool markAsSourceChip = false)
+    {
+        var oneLine = command.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        var chip = new Border
+        {
+            Classes = { "file-chip", "inline-chip" },
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = new TextBlock
+            {
+                Text = oneLine.Length > CommandPreviewCharacters
+                    ? oneLine[..CommandPreviewCharacters] + "…"
+                    : oneLine,
+                TextWrapping = TextWrapping.NoWrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            },
+        };
+        if (markAsSourceChip) chip.Classes.Add("source-chip");
+        return chip;
     }
 
     /// <summary>How much of a command the collapsed row pre-truncates. The visual cut is the trimming's, at whatever

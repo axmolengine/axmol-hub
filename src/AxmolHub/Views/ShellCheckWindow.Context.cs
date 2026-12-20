@@ -15,7 +15,6 @@ internal sealed class ShellContextChecks
     internal async Task CheckAutoCompactionAsync(MainWindow shell, ChatPanel panel, string providerId)
     {
         var chat = shell.Chat;
-        var savedOverride = chat.ClientOverride;
         var savedMemoryOverride = chat.MemoryClientOverride;
         var memoryGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var memoryClient = new ScriptedChatClient(["### 问题\n- 读取大文件\n### 调查与结论\n- 已读取文件\n### 修复\n- 无改动\n### 验证\n- 读取完成\n### 未决事项\n- 未记录"], gate: memoryGate.Task);
@@ -37,7 +36,14 @@ internal sealed class ShellContextChecks
         var fixtureProvider = chat.Providers.FirstOrDefault(candidate => candidate.Id == providerId);
         var savedWindow = fixtureProvider?.MaxContextTokens;
         if (fixtureProvider is not null) fixtureProvider.MaxContextTokens = 24_000;
-        var session = chat.StartConversation(providerId);
+        await using var scope = new ScopedSession(chat, session: chat.StartConversation(providerId), panel: panel, waitForIdle: true,
+            beforeDelete: () =>
+            {
+                chat.MemoryClientOverride = savedMemoryOverride;
+                if (fixtureProvider is not null) fixtureProvider.MaxContextTokens = savedWindow;
+            });
+        scope.Track(memoryGate);
+        var session = scope.Session;
         // Five calls rather than a dozen: each one is a request, and the reply that follows is another, so the
         // fixture stays small on purpose — the loop has no round cap, and this check is about compaction, not
         // about how long a loop may run.
@@ -50,166 +56,152 @@ internal sealed class ShellContextChecks
                 ["path"] = $"big-{Math.Min(5, call)}.txt",
             },
         };
-        try
+        // A summary may now happen between tool rounds, while the tool script still has calls left.
+        chat.ClientOverride = (_, id) => chat.IsCompressingContext(id)
+            ? new ScriptedChatClient(["Summary: continue reading the remaining requested files."])
+            : client;
+        chat.SetWorkspaceRoot(session.Id, workspace);
+        chat.OpenConversation(session.Id);
+        chat.TryEnqueueSend(session.Id, "把大文件读五次", null, out var refusal);
+        await WaitForIdleAsync(chat);
+
+        var copy = chat.StoredCopyForCheck(session.Id);
+        var usage = chat.TranscriptUsageForCheck(session.Id);
+        var used = usage.Used;
+        var budget = usage.Room;
+        var results = copy?.Messages.Where(turn => turn.Role == ChatRoles.Tool).ToList() ?? [];
+        var cleared = results.Count(turn => turn.Text.StartsWith(ContextElider.Marker, StringComparison.Ordinal));
+        var firstResult = results.FirstOrDefault()?.Text ?? "无";
+        Check(refusal is null && copy is not null
+              && copy.ContextSummaryThroughMessageCount > 0
+              && copy.ContextSummary.Length > 0
+              && EveryToolCallAnswered(copy)
+              && copy.Messages[^1].Text == ApprovalChatClient.Answer,
+            "工具循环把上下文顶过有效窗口 85% 之后自动压缩，且每个调用仍有配对结果（压缩边界 "
+            + (copy?.ContextSummaryThroughMessageCount ?? -1) + "，共 " + (copy?.Messages.Count ?? -1)
+            + " 条，占用 " + used + "/" + budget + " tokens，首个工具结果「"
+            + firstResult[..Math.Min(160, firstResult.Length)] + "」）");
+        // The task must become idle even while its separate memory stream is held open.
+        var memoryDidNotBlock = !chat.IsRunning(session.Id) && !System.IO.File.Exists(logFile);
+        memoryGate.TrySetResult(true);
+        await WaitUntilAsync(() => System.IO.File.Exists(logFile));
+        var logged = System.IO.File.Exists(logFile) ? System.IO.File.ReadAllText(logFile) : "";
+        // Pure decision, no window involved: a summary that exists is added to, and only one that has outgrown
+        // its ceiling is rewritten whole. Both halves are asserted because the loss this guards against — a
+        // summary of a summary of a summary — is invisible in any single compaction and only shows up on the
+        // third one, which no fixture in this suite runs.
+        Check(ContextCompression.AddSection("第一段", "第二段") == "第一段\n\n第二段"
+              && ContextCompression.AddSection("", "第二段") == "第二段"
+              && !ContextCompression.ExceedsCeiling("短摘要", 128)
+              && ContextCompression.ExceedsCeiling(new string('x', 4096), 128),
+            "已有摘要时新一轮压缩追加一节，只有超出存储上限时才整篇重写");
+        // Mid-run summarization can archive a prefix before those results are old enough for tier one.
+        // Seed the retained transcript as an uncompressed history for the second run, so persisted elision
+        // is still checked independently, rather than requiring both tiers at the old end-of-run timing.
+        session.ContextSummary = "";
+        session.ContextSummaryThroughMessageCount = 0;
+        session.ContextCompactionBlocked = false;
+        session.ContextIneffectiveCompactions = 0;
+        chat.OpenConversation(session.Id);
+        chat.TryEnqueueSend(session.Id, "再处理保留的完整历史", null, out _);
+        await WaitForIdleAsync(chat);
+        copy = chat.StoredCopyForCheck(session.Id);
+        results = copy?.Messages.Where(turn => turn.Role == ChatRoles.Tool).ToList() ?? [];
+        cleared = results.Count(turn => turn.Text.StartsWith(ContextElider.Marker, StringComparison.Ordinal));
+        // Tier one lands on the disk: the older results are rewritten where they are kept, the watermark says
+        // how far the clear reached, and the ones the model is still working with keep their bodies. A tier
+        // that only edited the outgoing copy would leave all three of those at zero.
+        Check(cleared > 0 && copy?.ContextElidedThroughMessageCount > 0
+              && results.Count > cleared
+              && results.All(turn => turn.ToolCallId is { Length: > 0 }),
+            "第一档就地清掉较早的工具结果、最近的留着正文，一条调用也没被拆散（清了 "
+            + cleared + "/" + results.Count + " 条，水印 " + (copy?.ContextElidedThroughMessageCount ?? -1)
+            + "，转录仍剩 " + (copy?.Messages.Count ?? -1) + " 条）");
+        Check(results.Any(turn => turn.Text.StartsWith(ContextElider.Marker, StringComparison.Ordinal)
+                  && turn.Text.Contains("call the tool again", StringComparison.Ordinal)),
+            "清掉的那条写明了怎么把内容取回来，而不是留个空洞让模型以为自己跳过了这一步");
+        Check(copy is not null && copy.Messages.Count(turn => turn.Role == ChatRoles.Tool) == 5
+              && copy.Messages.Skip(SummaryBoundary(copy)).All(turn => turn.ApprovalState is null),
+            "压缩只归档较早的前缀，磁盘上的转录一条没少（工具结果 "
+            + (copy?.Messages.Count(turn => turn.Role == ChatRoles.Tool) ?? -1) + " 条）");
+
+        // The tool declarations used to be the meter's blind spot: they went on the wire of every request
+        // while no line of the panel priced them, and a total that leaves one out reports a session smaller
+        // than the request that carries it. This is the fixture where the schemas are certainly measured, so
+        // it is where the rows have to add up to the reading.
+        var schemaRow = usage.Categories.FirstOrDefault(
+            category => category.Kind == ContextCostKind.ToolSchema);
+        Check(schemaRow is { Tokens: > 0 }
+              && usage.Categories.Sum(category => category.Tokens) == usage.Used,
+            "工具声明在明细里有自己的一行，而所有行相加就是圆环的读数（声明 " + schemaRow?.Tokens
+            + " tokens，合计 " + usage.Used + "）");
+
+        Check(HubStrings.Get("ChatContextCompacted") is { Length: > 0 } notice
+              && notice != "ChatContextCompacted",
+            "自动压缩有一行用户可见的提示文案，而不是把键名显示出来");
+
+        Check(memoryDidNotBlock && memoryClient.Requests == 1
+              && memoryClient.LastOptions?.ToolMode == Microsoft.Extensions.AI.ChatToolMode.None
+              && logged.Contains("### 问题", StringComparison.Ordinal)
+              && logged.Contains("### 验证", StringComparison.Ordinal)
+              && !logged.Contains("- 工具：", StringComparison.Ordinal),
+            "运行收尾后台写入结构化任务记忆，不再重复工具和压缩流水（" + logFile + "）");
+
+        // The second send was tool-less: it must not pay for a summary or overwrite the first task's memory.
+        var twice = System.IO.File.Exists(logFile) ? System.IO.File.ReadAllText(logFile) : "";
+        Check(twice == logged && memoryClient.Requests == 1,
+            "无工具的成功对话不重复生成记忆，已有任务总结保持不变（" + logFile + "）");
+
+        // Anti-thrash: when the window is too small to fit even the floor of "system prompt + tool
+        // declarations + newest turn", no number of compression tiers will reach the target. The three-pass
+        // budget exists for this case and the hard stop ends it early; the stopping pass must say why in the
+        // audit, or the user only sees a ring that stays full without knowing the Hub has stopped acting.
+        var stuckAudits = new List<string>();
+        var savedAuditWrite = chat.AuditWrite;
+        chat.AuditWrite = line => stuckAudits.Add(line);
+        if (fixtureProvider is not null) fixtureProvider.MaxContextTokens = 1_600;
+        var stuck = chat.StartConversation(providerId);
+        chat.SetWorkspaceRoot(stuck.Id, workspace);
+        chat.ClientOverride = (_, _) => new ApprovalChatClient
         {
-            // A summary may now happen between tool rounds, while the tool script still has calls left.
-            chat.ClientOverride = (_, id) => chat.IsCompressingContext(id)
-                ? new ScriptedChatClient(["Summary: continue reading the remaining requested files."])
-                : client;
-            chat.SetWorkspaceRoot(session.Id, workspace);
-            chat.OpenConversation(session.Id);
-            chat.TryEnqueueSend(session.Id, "把大文件读五次", null, out var refusal);
-            await WaitForIdleAsync(chat);
+            CallsRemaining = 2,
+            ToolName = ToolNames.FsRead,
+            // Two identical asks are under the guard's repeat limit, and this fixture is about a window that
+            // cannot be compressed at all — the same path twice is the simplest way to fill it.
+            Arguments = new Dictionary<string, object?> { ["path"] = "big-1.txt" },
+        };
+        chat.OpenConversation(stuck.Id);
+        chat.TryEnqueueSend(stuck.Id, "在小窗口上反复压缩", null, out _);
+        await WaitForIdleAsync(chat);
+        var stuckCopy = chat.StoredCopyForCheck(stuck.Id);
+        Check(stuckCopy?.ContextCompactionBlocked == true
+              && stuckAudits.Any(line => line.Contains("Auto compaction stopped", StringComparison.Ordinal)),
+            "压不动的会话被停止自动压缩，并留下一行说明原因的审计（无效次数 "
+            + (stuckCopy?.ContextIneffectiveCompactions ?? -1) + "，硬顶读数由那行写着）");
 
-            var copy = chat.StoredCopyForCheck(session.Id);
-            var usage = chat.TranscriptUsageForCheck(session.Id);
-            var used = usage.Used;
-            var budget = usage.Room;
-            var results = copy?.Messages.Where(turn => turn.Role == ChatRoles.Tool).ToList() ?? [];
-            var cleared = results.Count(turn => turn.Text.StartsWith(ContextElider.Marker, StringComparison.Ordinal));
-            var firstResult = results.FirstOrDefault()?.Text ?? "无";
-            Check(refusal is null && copy is not null
-                  && copy.ContextSummaryThroughMessageCount > 0
-                  && copy.ContextSummary.Length > 0
-                  && EveryToolCallAnswered(copy)
-                  && copy.Messages[^1].Text == ApprovalChatClient.Answer,
-                "工具循环把上下文顶过有效窗口 85% 之后自动压缩，且每个调用仍有配对结果（压缩边界 "
-                + (copy?.ContextSummaryThroughMessageCount ?? -1) + "，共 " + (copy?.Messages.Count ?? -1)
-                + " 条，占用 " + used + "/" + budget + " tokens，首个工具结果「"
-                + firstResult[..Math.Min(160, firstResult.Length)] + "」）");
-            // The task must become idle even while its separate memory stream is held open.
-            var memoryDidNotBlock = !chat.IsRunning(session.Id) && !System.IO.File.Exists(logFile);
-            memoryGate.TrySetResult(true);
-            await WaitUntilAsync(() => System.IO.File.Exists(logFile));
-            var logged = System.IO.File.Exists(logFile) ? System.IO.File.ReadAllText(logFile) : "";
-            // Pure decision, no window involved: a summary that exists is added to, and only one that has outgrown
-            // its ceiling is rewritten whole. Both halves are asserted because the loss this guards against — a
-            // summary of a summary of a summary — is invisible in any single compaction and only shows up on the
-            // third one, which no fixture in this suite runs.
-            Check(ContextCompression.AddSection("第一段", "第二段") == "第一段\n\n第二段"
-                  && ContextCompression.AddSection("", "第二段") == "第二段"
-                  && !ContextCompression.ExceedsCeiling("短摘要", 128)
-                  && ContextCompression.ExceedsCeiling(new string('x', 4096), 128),
-                "已有摘要时新一轮压缩追加一节，只有超出存储上限时才整篇重写");
-            // Mid-run summarization can archive a prefix before those results are old enough for tier one.
-            // Seed the retained transcript as an uncompressed history for the second run, so persisted elision
-            // is still checked independently, rather than requiring both tiers at the old end-of-run timing.
-            session.ContextSummary = "";
-            session.ContextSummaryThroughMessageCount = 0;
-            session.ContextCompactionBlocked = false;
-            session.ContextIneffectiveCompactions = 0;
-            chat.OpenConversation(session.Id);
-            chat.TryEnqueueSend(session.Id, "再处理保留的完整历史", null, out _);
-            await WaitForIdleAsync(chat);
-            copy = chat.StoredCopyForCheck(session.Id);
-            results = copy?.Messages.Where(turn => turn.Role == ChatRoles.Tool).ToList() ?? [];
-            cleared = results.Count(turn => turn.Text.StartsWith(ContextElider.Marker, StringComparison.Ordinal));
-            // Tier one lands on the disk: the older results are rewritten where they are kept, the watermark says
-            // how far the clear reached, and the ones the model is still working with keep their bodies. A tier
-            // that only edited the outgoing copy would leave all three of those at zero.
-            Check(cleared > 0 && copy?.ContextElidedThroughMessageCount > 0
-                  && results.Count > cleared
-                  && results.All(turn => turn.ToolCallId is { Length: > 0 }),
-                "第一档就地清掉较早的工具结果、最近的留着正文，一条调用也没被拆散（清了 "
-                + cleared + "/" + results.Count + " 条，水印 " + (copy?.ContextElidedThroughMessageCount ?? -1)
-                + "，转录仍剩 " + (copy?.Messages.Count ?? -1) + " 条）");
-            Check(results.Any(turn => turn.Text.StartsWith(ContextElider.Marker, StringComparison.Ordinal)
-                      && turn.Text.Contains("call the tool again", StringComparison.Ordinal)),
-                "清掉的那条写明了怎么把内容取回来，而不是留个空洞让模型以为自己跳过了这一步");
-            Check(copy is not null && copy.Messages.Count(turn => turn.Role == ChatRoles.Tool) == 5
-                  && copy.Messages.Skip(SummaryBoundary(copy)).All(turn => turn.ApprovalState is null),
-                "压缩只归档较早的前缀，磁盘上的转录一条没少（工具结果 "
-                + (copy?.Messages.Count(turn => turn.Role == ChatRoles.Tool) ?? -1) + " 条）");
+        chat.AuditWrite = savedAuditWrite;
+        // The floor the audit just described has a half a person can act on: turns this session still holds
+        // that never go out. A full ring cannot say it, and "压缩了三次还是满的" without "有几轮根本没发出去"
+        // reads like the transcript is all still there.
+        panel.OpenContextPopoverForCheck();
+        Dispatcher.UIThread.RunJobs();
+        var stuckUsage = panel.ContextReadingForCheck;
+        var droppedLine = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+            HubStrings.Get("ChatContextDroppedFormat"), stuckUsage.DroppedTurns);
+        Check(stuckUsage.DroppedTurns > 0
+              && panel.ContextPopoverNoteForCheck.Contains(droppedLine, StringComparison.Ordinal)
+              && panel.ContextPopoverNoteForCheck.Contains(HubStrings.Get("ChatContextOverfull"),
+                  StringComparison.Ordinal),
+            "窗口小到放不下时，面板直说最早几轮没有发出去，而不是让人以为整段历史都还在（截了 "
+            + stuckUsage.DroppedTurns + " 轮，读数 " + stuckUsage.Used + "/" + stuckUsage.Room + "）");
+        Check(stuckUsage.Estimated == stuckUsage.Categories.Sum(category => category.Tokens)
+              || stuckUsage.IsMeasured,
+            "每一行的数字都来自总数：要么相加就是读数，要么读数已经换成模型自己报的（行 "
+            + string.Join("、", stuckUsage.Categories.Select(category => category.Kind + ":"
+                + category.Tokens)) + "）");
+        panel.CloseContextPopoverForCheck();
 
-            // The tool declarations used to be the meter's blind spot: they went on the wire of every request
-            // while no line of the panel priced them, and a total that leaves one out reports a session smaller
-            // than the request that carries it. This is the fixture where the schemas are certainly measured, so
-            // it is where the rows have to add up to the reading.
-            var schemaRow = usage.Categories.FirstOrDefault(
-                category => category.Kind == ContextCostKind.ToolSchema);
-            Check(schemaRow is { Tokens: > 0 }
-                  && usage.Categories.Sum(category => category.Tokens) == usage.Used,
-                "工具声明在明细里有自己的一行，而所有行相加就是圆环的读数（声明 " + schemaRow?.Tokens
-                + " tokens，合计 " + usage.Used + "）");
-
-            Check(HubStrings.Get("ChatContextCompacted") is { Length: > 0 } notice
-                  && notice != "ChatContextCompacted",
-                "自动压缩有一行用户可见的提示文案，而不是把键名显示出来");
-
-            Check(memoryDidNotBlock && memoryClient.Requests == 1
-                  && memoryClient.LastOptions?.ToolMode == Microsoft.Extensions.AI.ChatToolMode.None
-                  && logged.Contains("### 问题", StringComparison.Ordinal)
-                  && logged.Contains("### 验证", StringComparison.Ordinal)
-                  && !logged.Contains("- 工具：", StringComparison.Ordinal),
-                "运行收尾后台写入结构化任务记忆，不再重复工具和压缩流水（" + logFile + "）");
-
-            // The second send was tool-less: it must not pay for a summary or overwrite the first task's memory.
-            var twice = System.IO.File.Exists(logFile) ? System.IO.File.ReadAllText(logFile) : "";
-            Check(twice == logged && memoryClient.Requests == 1,
-                "无工具的成功对话不重复生成记忆，已有任务总结保持不变（" + logFile + "）");
-
-            // Anti-thrash: when the window is too small to fit even the floor of "system prompt + tool
-            // declarations + newest turn", no number of compression tiers will reach the target. The three-pass
-            // budget exists for this case and the hard stop ends it early; the stopping pass must say why in the
-            // audit, or the user only sees a ring that stays full without knowing the Hub has stopped acting.
-            var stuckAudits = new List<string>();
-            var savedAuditWrite = chat.AuditWrite;
-            chat.AuditWrite = line => stuckAudits.Add(line);
-            if (fixtureProvider is not null) fixtureProvider.MaxContextTokens = 1_600;
-            var stuck = chat.StartConversation(providerId);
-            chat.SetWorkspaceRoot(stuck.Id, workspace);
-            chat.ClientOverride = (_, _) => new ApprovalChatClient
-            {
-                CallsRemaining = 2,
-                ToolName = ToolNames.FsRead,
-                // Two identical asks are under the guard's repeat limit, and this fixture is about a window that
-                // cannot be compressed at all — the same path twice is the simplest way to fill it.
-                Arguments = new Dictionary<string, object?> { ["path"] = "big-1.txt" },
-            };
-            chat.OpenConversation(stuck.Id);
-            chat.TryEnqueueSend(stuck.Id, "在小窗口上反复压缩", null, out _);
-            await WaitForIdleAsync(chat);
-            var stuckCopy = chat.StoredCopyForCheck(stuck.Id);
-            Check(stuckCopy?.ContextCompactionBlocked == true
-                  && stuckAudits.Any(line => line.Contains("Auto compaction stopped", StringComparison.Ordinal)),
-                "压不动的会话被停止自动压缩，并留下一行说明原因的审计（无效次数 "
-                + (stuckCopy?.ContextIneffectiveCompactions ?? -1) + "，硬顶读数由那行写着）");
-
-            chat.AuditWrite = savedAuditWrite;
-            // The floor the audit just described has a half a person can act on: turns this session still holds
-            // that never go out. A full ring cannot say it, and "压缩了三次还是满的" without "有几轮根本没发出去"
-            // reads like the transcript is all still there.
-            panel.OpenContextPopoverForCheck();
-            Dispatcher.UIThread.RunJobs();
-            var stuckUsage = panel.ContextReadingForCheck;
-            var droppedLine = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                HubStrings.Get("ChatContextDroppedFormat"), stuckUsage.DroppedTurns);
-            Check(stuckUsage.DroppedTurns > 0
-                  && panel.ContextPopoverNoteForCheck.Contains(droppedLine, StringComparison.Ordinal)
-                  && panel.ContextPopoverNoteForCheck.Contains(HubStrings.Get("ChatContextOverfull"),
-                      StringComparison.Ordinal),
-                "窗口小到放不下时，面板直说最早几轮没有发出去，而不是让人以为整段历史都还在（截了 "
-                + stuckUsage.DroppedTurns + " 轮，读数 " + stuckUsage.Used + "/" + stuckUsage.Room + "）");
-            Check(stuckUsage.Estimated == stuckUsage.Categories.Sum(category => category.Tokens)
-                  || stuckUsage.IsMeasured,
-                "每一行的数字都来自总数：要么相加就是读数，要么读数已经换成模型自己报的（行 "
-                + string.Join("、", stuckUsage.Categories.Select(category => category.Kind + ":"
-                    + category.Tokens)) + "）");
-            panel.CloseContextPopoverForCheck();
-
-            await chat.DeleteConversationAsync(stuck.Id, useRecycleBin: false);
-        }
-        finally
-        {
-            memoryGate.TrySetResult(true);
-            chat.MemoryClientOverride = savedMemoryOverride;
-            chat.ClientOverride = savedOverride;
-            if (fixtureProvider is not null) fixtureProvider.MaxContextTokens = savedWindow;
-            await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
-            await WaitForIdleAsync(chat);
-            panel.Reload();
-            Dispatcher.UIThread.RunJobs();
-        }
+        await chat.DeleteConversationAsync(stuck.Id, useRecycleBin: false);
     }
 
     internal async Task CheckOverflowRecoveryAsync(MainWindow shell, ChatPanel panel, string model)

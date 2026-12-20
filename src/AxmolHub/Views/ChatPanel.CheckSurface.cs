@@ -1230,12 +1230,6 @@ public partial class ChatPanel : UserControl
         return _openMenu?.Items.OfType<MenuItem>().FirstOrDefault();
     }
 
-    internal Control? OpenComposerMenuForCheck()
-    {
-        ShowAddContextMenu();
-        return _openMenu?.Items.OfType<MenuItem>().FirstOrDefault();
-    }
-
     internal string[] PermissionMenuTitlesForCheck => PermissionMenuTierItems().Select(MenuItemTitle).ToArray();
     internal bool PermissionMenuIsCompactForCheck
     {
@@ -1481,8 +1475,7 @@ public partial class ChatPanel : UserControl
 
     /// <summary>Asks for the composer's right-click menu the way a right-click does — the request the framework
     /// raises is raised here too, rather than the menu being opened by hand — so the flyout opens and takes the
-    /// focus the box reacts to. Named apart from <see cref = "OpenComposerMenuForCheck"/>, which opens the ＋ menu.
-    /// Reports whether the menu is up.</summary>
+    /// focus the box reacts to. Reports whether the menu is up.</summary>
     internal bool OpenComposerContextMenuForCheck()
     {
         InputBox.RaiseEvent(new ContextRequestedEventArgs());

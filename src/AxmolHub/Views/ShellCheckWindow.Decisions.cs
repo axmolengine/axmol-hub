@@ -23,967 +23,954 @@ internal sealed partial class ShellDecisionsChecks
     internal async Task CheckActivityOrchestrationAsync(MainWindow shell, ChatPanel panel)
     {
         var chat = shell.Chat;
-        var savedOverride = chat.ClientOverride;
-        var session = chat.StartConversation();
+        await using var scope = new ScopedSession(chat, panel: panel);
+        var session = scope.Session;
         var workspace = Path.Combine(ScratchDirectory.Resolve("activity-workspace"), Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(workspace);
         // Held open by the last scene so a check can work on a run that is still calling tools; released on the
         // way out whatever an assertion did, because a closed gate parks the suite, not just the cell.
-        var livePark = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var liveArrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var answerPark = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var answerReached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var livePark = scope.Track(PeerGate());
+        var liveArrived = PeerGate();
+        var answerPark = scope.Track(PeerGate());
+        var answerReached = PeerGate();
         chat.SetWorkspaceRoot(session.Id, workspace);
         chat.SetApprovalMode(session.Id, ToolApprovalModes.Full);
         chat.OpenConversation(session.Id);
         panel.Reload();
         Dispatcher.UIThread.RunJobs();
-        try
+        // ── the thinking glyph starts its clock, and stops it ──
+        var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.ClientOverride = (_, _) => new ScriptedChatClient(["想好了再答"], gate: hold.Task);
+        panel.SetInputForCheck("先想想");
+        _ = panel.SendComposerForCheck();
+        await WaitUntilAsync(() => panel.IsStreamingForCheck);
+        // Wait on the bubble's frame counter, not on the ticking itself: the 350ms tick drives both the
+        // elapsed label and the glyph's phase, so a frame > 0 proves that tick has run at least once — and
+        // waiting on the asserted predicate would turn the cell into a retry-until-pass.
+        await WaitUntilAsync(() => panel.LiveFrameForCheck > 0);
+        Check(panel.LiveGlyphTickingForCheck
+              && panel.LiveGlyphPhaseForCheck == ActivityPhase.WaitingFirstToken,
+            "回复还没吐字时，思考指示器按「等第一个字」的相位走针（相位 "
+            + panel.LiveGlyphPhaseForCheck + "，可见 " + panel.LiveGlyphVisibleForCheck
+            + "，走针 " + panel.LiveGlyphTickingForCheck + "，帧 " + panel.LiveFrameForCheck + "）");
+        hold.SetResult(true);
+        await panel.WaitForRunToFinishForCheck();
+        Check(!panel.LiveGlyphTickingForCheck,
+            "回复结束后思考指示器停针：一个停不下来的动画会一直重绘整块画布");
+
+        // ── switching sessions does not restart the reply's clock ──
+        // The elapsed counter used to live on the bubble, and the bubble is destroyed the moment the user
+        // looks at another session, so coming back rebuilt it from zero and the reply claimed a duration that
+        // started on the way back in. The clock is the run's now, which is the only thing in this pairing that
+        // was ever running while the session was out of sight.
+        var timedSession = chat.StartConversation();
+        var idleSession = chat.StartConversation();
+        var laterPark = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstArrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.ClientOverride = (_, id) => id == timedSession.Id
+            ? new ScriptedChatClient(["切走这段时间还在跑"], null, laterPark.Task, firstArrived)
+            : new ScriptedChatClient(["另一路会话的回复"]);
+        chat.OpenConversation(timedSession.Id);
+        panel.Reload();
+        Dispatcher.UIThread.RunJobs();
+        panel.SetInputForCheck("别在切回来的时候重启计时");
+        _ = panel.SendComposerForCheck();
+        await WaitForSignalAsync(firstArrived.Task);
+        // A precondition, not the assertion: until the answer has been running for a whole second there is no
+        // number on the label for a rebuilt bubble to lose, and this scene would prove nothing.
+        await WaitUntilAsync(() => panel.ChatActivityElapsedForCheck != "0s", 800);
+        var elapsedBefore = panel.ChatActivityElapsedForCheck;
+        chat.OpenConversation(idleSession.Id);
+        panel.Reload();
+        Dispatcher.UIThread.RunJobs();
+        Check(!panel.ChatActivityVisibleForCheck,
+            "切到别的会话，这一页不再画那条回复的活动状态（它在自己那一路接着跑）");
+        chat.OpenConversation(timedSession.Id);
+        panel.Reload();
+        FlushLayout(shell);
+        var elapsedAfter = panel.ChatActivityElapsedForCheck;
+        // Frame 0 is what makes this a brand-new bubble rather than the one that never left, so the label it
+        // shows can only have come off the run.
+        Check(panel.LiveFrameForCheck == 0 && elapsedAfter != "0s"
+              && ElapsedSeconds(elapsedAfter) >= ElapsedSeconds(elapsedBefore),
+            "切回来气泡是新建的（帧 " + panel.LiveFrameForCheck + "），耗时却从「" + elapsedBefore
+            + "」继续走到「" + elapsedAfter + "」，而不是从 0s 重新开始");
+        laterPark.SetResult(true);
+        await panel.WaitForRunToFinishForCheck();
+        await chat.DeleteConversationAsync(timedSession.Id, useRecycleBin: false);
+        await chat.DeleteConversationAsync(idleSession.Id, useRecycleBin: false);
+
+        // ── a run of tool calls folds into one collapsible group, counted rather than listed ──
+        // Its own session: the waiting-glyph run above leaves a thinking-only turn behind, and a second
+        // activity run in the same transcript would fold into a second group and miscount this one.
+        var groupSession = chat.StartConversation();
+        chat.SetWorkspaceRoot(groupSession.Id, workspace);
+        chat.SetApprovalMode(groupSession.Id, ToolApprovalModes.Full);
+        chat.OpenConversation(groupSession.Id);
+        panel.Reload();
+        Dispatcher.UIThread.RunJobs();
+        var activity = new ApprovalChatClient
         {
-            // ── the thinking glyph starts its clock, and stops it ──
-            var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            chat.ClientOverride = (_, _) => new ScriptedChatClient(["想好了再答"], gate: hold.Task);
-            panel.SetInputForCheck("先想想");
-            _ = panel.SendComposerForCheck();
-            await WaitUntilAsync(() => panel.IsStreamingForCheck);
-            // Wait on the bubble's frame counter, not on the ticking itself: the 350ms tick drives both the
-            // elapsed label and the glyph's phase, so a frame > 0 proves that tick has run at least once — and
-            // waiting on the asserted predicate would turn the cell into a retry-until-pass.
-            await WaitUntilAsync(() => panel.LiveFrameForCheck > 0);
-            Check(panel.LiveGlyphTickingForCheck
-                  && panel.LiveGlyphPhaseForCheck == ActivityPhase.WaitingFirstToken,
-                "回复还没吐字时，思考指示器按「等第一个字」的相位走针（相位 "
-                + panel.LiveGlyphPhaseForCheck + "，可见 " + panel.LiveGlyphVisibleForCheck
-                + "，走针 " + panel.LiveGlyphTickingForCheck + "，帧 " + panel.LiveFrameForCheck + "）");
-            hold.SetResult(true);
-            await panel.WaitForRunToFinishForCheck();
-            Check(!panel.LiveGlyphTickingForCheck,
-                "回复结束后思考指示器停针：一个停不下来的动画会一直重绘整块画布");
+            CallsRemaining = 1,
+            ToolName = ToolNames.FsList,
+            Arguments = new Dictionary<string, object?> { ["path"] = "." },
+        };
+        chat.ClientOverride = (_, _) => activity;
+        panel.SetInputForCheck("看看这仓库根目录");
+        await panel.SendComposerForCheck();
+        await panel.WaitForRunToFinishForCheck();
+        panel.Reload();
+        FlushLayout(shell);
 
-            // ── switching sessions does not restart the reply's clock ──
-            // The elapsed counter used to live on the bubble, and the bubble is destroyed the moment the user
-            // looks at another session, so coming back rebuilt it from zero and the reply claimed a duration that
-            // started on the way back in. The clock is the run's now, which is the only thing in this pairing that
-            // was ever running while the session was out of sight.
-            var timedSession = chat.StartConversation();
-            var idleSession = chat.StartConversation();
-            var laterPark = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var firstArrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            chat.ClientOverride = (_, id) => id == timedSession.Id
-                ? new ScriptedChatClient(["切走这段时间还在跑"], null, laterPark.Task, firstArrived)
-                : new ScriptedChatClient(["另一路会话的回复"]);
-            chat.OpenConversation(timedSession.Id);
-            panel.Reload();
-            Dispatcher.UIThread.RunJobs();
-            panel.SetInputForCheck("别在切回来的时候重启计时");
-            _ = panel.SendComposerForCheck();
-            await WaitForSignalAsync(firstArrived.Task);
-            // A precondition, not the assertion: until the answer has been running for a whole second there is no
-            // number on the label for a rebuilt bubble to lose, and this scene would prove nothing.
-            await WaitUntilAsync(() => panel.ChatActivityElapsedForCheck != "0s", 800);
-            var elapsedBefore = panel.ChatActivityElapsedForCheck;
-            chat.OpenConversation(idleSession.Id);
-            panel.Reload();
-            Dispatcher.UIThread.RunJobs();
-            Check(!panel.ChatActivityVisibleForCheck,
-                "切到别的会话，这一页不再画那条回复的活动状态（它在自己那一路接着跑）");
-            chat.OpenConversation(timedSession.Id);
-            panel.Reload();
-            FlushLayout(shell);
-            var elapsedAfter = panel.ChatActivityElapsedForCheck;
-            // Frame 0 is what makes this a brand-new bubble rather than the one that never left, so the label it
-            // shows can only have come off the run.
-            Check(panel.LiveFrameForCheck == 0 && elapsedAfter != "0s"
-                  && ElapsedSeconds(elapsedAfter) >= ElapsedSeconds(elapsedBefore),
-                "切回来气泡是新建的（帧 " + panel.LiveFrameForCheck + "），耗时却从「" + elapsedBefore
-                + "」继续走到「" + elapsedAfter + "」，而不是从 0s 重新开始");
-            laterPark.SetResult(true);
-            await panel.WaitForRunToFinishForCheck();
-            await chat.DeleteConversationAsync(timedSession.Id, useRecycleBin: false);
-            await chat.DeleteConversationAsync(idleSession.Id, useRecycleBin: false);
+        Check(panel.ActivityGroupCountForCheck == 1,
+            "一段带工具调用的活动折成一个可折叠组，而不是一路铺开（实际 "
+            + panel.ActivityGroupCountForCheck + " 组：["
+            + string.Join(" | ", Enumerable.Range(0, panel.ActivityGroupCountForCheck)
+                .Select(g => panel.ActivityGroupTitleForCheck(g)))
+            + "]；转录 " + string.Join(",", groupSession.Messages.Select(m =>
+                m.Role + (m.ToolCallId is { Length: > 0 } ? "/call" : "")
+                + (m.Reasoning is { Length: > 0 } ? "/reason" : "")
+                + (m.Text.Length == 0 ? "/empty" : ""))) + "）");
+        var listVerb = string.Format(CultureInfo.CurrentCulture, HubStrings.Get("ActivityRowList"), ".");
+        Check(panel.ActivityGroupTitleForCheck(0).Contains(listVerb, StringComparison.Ordinal),
+            "组头用满宽的一句话点名这次做了什么，而不是一个贴左的计数药丸（实际「"
+            + panel.ActivityGroupTitleForCheck(0) + "」）");
+        Check(!panel.ActivityGroupExpandedForCheck(0),
+            "活动组默认收起：细节是点进去才看的，不该先糊一屏");
+        panel.SetActivityGroupExpandedForCheck(0, true);
+        Check(panel.ActivityGroupExpandedForCheck(0)
+              && panel.ActivityRowsForCheck.Count(row => row == listVerb) == 1,
+            "点一下组头展开，每个工具是一行描述动作的行（实际行 "
+            + string.Join(" / ", panel.ActivityRowsForCheck) + "）");
+        panel.SetActivityGroupExpandedForCheck(0, false);
+        Check(!panel.ActivityGroupExpandedForCheck(0), "再点一下收回去");
+        await chat.DeleteConversationAsync(groupSession.Id, useRecycleBin: false);
 
-            // ── a run of tool calls folds into one collapsible group, counted rather than listed ──
-            // Its own session: the waiting-glyph run above leaves a thinking-only turn behind, and a second
-            // activity run in the same transcript would fold into a second group and miscount this one.
-            var groupSession = chat.StartConversation();
-            chat.SetWorkspaceRoot(groupSession.Id, workspace);
-            chat.SetApprovalMode(groupSession.Id, ToolApprovalModes.Full);
-            chat.OpenConversation(groupSession.Id);
-            panel.Reload();
-            Dispatcher.UIThread.RunJobs();
-            var activity = new ApprovalChatClient
+        // ── one action row opens into its own concrete operation ──
+        // The group opening was only half the story: inside, each row still folded its command to a 60-char chip
+        // and hid the tool's answer behind a hover that a trackpad can't reach and a check can't read. A row now
+        // carries its own expander, and it is the payload's only surface — so the seed uses a run_command whose
+        // command is longer than that chip and a return long enough to overflow the opened box, neither of which
+        // the collapsed row can show.
+        var detailSession = chat.StartConversation();
+        chat.SetWorkspaceRoot(detailSession.Id, workspace);
+        chat.SetApprovalMode(detailSession.Id, ToolApprovalModes.Full);
+        chat.OpenConversation(detailSession.Id);
+        var longCommand =
+            "cmake -S D:/dev/axmolengine/axmol-hub/samples/cpp/CMakeLists.txt -B build && cmake --build build";
+        var longPayload = "shell: PowerShell 7 · exit: 0\n" + string.Join("\n",
+            Enumerable.Range(1, 60).Select(step =>
+                $"[ 42%] Building CXX object CMakeFiles/app.dir/src/Scene{step}.cpp.o，这一行足够长以撑出输出块"));
+        var detailTurns = chat.ActiveConversation!.Messages;
+        detailTurns.Add(ChatTurn.User("把计算器编一下"));
+        detailTurns.Add(ChatTurn.FunctionCall("call_det", "run_command", "{\"command\":\"" + longCommand + "\"}"));
+        detailTurns.Add(ChatTurn.FunctionResult("call_det", longPayload));
+        panel.Reload();
+        FlushLayout(shell);
+        panel.SetActivityGroupExpandedForCheck(0, true);
+        Relayout(shell, panel, measure: true);
+        Check(panel.ActivityGroupCountForCheck == 1 && panel.ActivityRowToggleCountForCheck == 1,
+            "每条工具行自带一个可点开的展开器（组 " + panel.ActivityGroupCountForCheck
+            + "，展开器 " + panel.ActivityRowToggleCountForCheck + "）");
+        panel.SetActivityGroupExpandedForCheck(0, true);
+        Dispatcher.UIThread.RunJobs();
+        Check(!panel.ActivityRowExpandedForCheck(0),
+            "工具行默认也是收起的：先只看到一句动作，点开才看那次调用的细节");
+        Check(panel.ActivityRowTooltipForCheck(0).Length == 0,
+            "收起的工具行身上不再挂 payload tooltip，整段返回只属于展开面（实际挂了 "
+            + panel.ActivityRowTooltipForCheck(0).Length + " 字）");
+        panel.SetActivityRowExpandedForCheck(0, true);
+        FlushLayout(shell);
+        var detailText = panel.ActivityRowDetailTextForCheck(0);
+        // The report is one line per cell, and this payload is deliberately 60 lines long, so what it prints is
+        // the head of the detail on one line — enough to see what actually rendered, not the whole box.
+        var detailHead = detailText.Replace('\n', ' ').Replace('\r', ' ');
+        if (detailHead.Length > 100) detailHead = detailHead[..100] + "…";
+        Check(panel.ActivityRowExpandedForCheck(0)
+              && detailText.Contains(longCommand, StringComparison.Ordinal)
+              && detailText.Contains("shell: PowerShell 7 · exit: 0", StringComparison.Ordinal),
+            "点开这一行看得到完整命令原文（未截断）与工具返回的 payload（实际详情「" + detailHead + "」）");
+        Check(panel.ActivityRowDetailScrollsForCheck(0),
+            "输出块是有界可滚动的：比界面装得下的还长时读得到底，而不是被省略号截掉");
+        panel.SetActivityRowExpandedForCheck(0, false);
+        Dispatcher.UIThread.RunJobs();
+        Check(!panel.ActivityRowExpandedForCheck(0), "再点一下把这条行收回去");
+
+        // ── the expander arrow lives on the left, in the status slot, and is the sidebar's own glyph ──
+        // The arrow used to sit on the row's right edge, so the eye crossed the whole column to reach it, and a
+        // checked group head wore the Fluent accent plate like a purple pill. The arrow is now the sidebar's
+        // ChevronRight, sharing the status cell (it swaps in on hover), and the head borrows the Expander theme.
+        Check(panel.ActivityRowChevronCountForCheck == panel.ActivityRowsForCheck.Length
+              && panel.ActivityRowChevronColumnForCheck(0) == 0,
+            "每条工具行的展开箭头在左侧、与状态图标同一格（箭头 " + panel.ActivityRowChevronCountForCheck
+            + " 颗 / 行 " + panel.ActivityRowsForCheck.Length + " 条，第 0 行箭头在第 "
+            + panel.ActivityRowChevronColumnForCheck(0) + " 列）");
+        Check(panel.ActivityRowChevronUsesSidebarGlyphForCheck,
+            "展开箭头用的就是左栏工作区那颗 >／v，不是另画的相似物");
+        Check(panel.ActivityGroupHeadUsesExpanderForCheck,
+            "组头走左栏的 Expander 主题：拿它的左箭头，也不再被涂成紫色药丸");
+        Check(panel.ActivityRowStatusSizeForCheck == 10,
+            "执行状态的对勾/八叉缩到 10，安静地待在箭头旁边（实际 " + panel.ActivityRowStatusSizeForCheck + "）");
+        await chat.DeleteConversationAsync(detailSession.Id, useRecycleBin: false);
+
+        // ── a command's card: on the page while it prints, and what it ended with afterwards ──
+        // A command used to leave a status line in the live bubble and nothing in the transcript until it came
+        // back, so a ten-minute build was one row shown after the wait it should have filled. The call is
+        // recorded before it runs, and this card is drawn from that call: the command, the directory it runs
+        // in, the state, and the shell's own lines appended as they arrive. When it ends, the row the transcript
+        // keeps carries the two numbers a person asks for — the exit code and how long it took.
+        var verdictSession = chat.StartConversation();
+        chat.SetWorkspaceRoot(verdictSession.Id, workspace);
+        chat.SetApprovalMode(verdictSession.Id, ToolApprovalModes.Full);
+        chat.OpenConversation(verdictSession.Id);
+        var verdictTurns = chat.ActiveConversation!.Messages;
+        verdictTurns.Add(ChatTurn.User("先编，再跑测试"));
+        verdictTurns.Add(ChatTurn.FunctionCall("call_ok", "run_command", "{\"command\":\"dotnet build\"}"));
+        verdictTurns.Add(ChatTurn.FunctionResult("call_ok", "shell: pwsh · exit: 0\nBuild succeeded",
+            facts: new ToolRunFacts(0, TimeSpan.FromSeconds(5))));
+        verdictTurns.Add(ChatTurn.FunctionCall("call_bad", "run_command", "{\"command\":\"dotnet test\"}"));
+        verdictTurns.Add(ChatTurn.FunctionResult("call_bad", "shell: pwsh · exit: 1\n1 test failed",
+            failed: true, facts: new ToolRunFacts(1, TimeSpan.FromSeconds(42))));
+        panel.Reload();
+        FlushLayout(shell);
+        panel.SetActivityGroupExpandedForCheck(0, true);
+        FlushLayout(shell);
+        var exitChips = panel.ActivityRowExitChipsForCheck;
+        var rowMetas = panel.ActivityRowMetaForCheck;
+        Check(exitChips.Length == 2 && exitChips[0].Contains('0') && exitChips[1].Contains('1'),
+            "命令结束时把退出码留在那一行上（实际 [" + string.Join(" / ", exitChips) + "]）");
+        Check(rowMetas.Contains("5s") && rowMetas.Contains("42s"),
+            "行尾还写着这条命令花了多久（实际 [" + string.Join(" / ", rowMetas) + "]）");
+        await chat.DeleteConversationAsync(verdictSession.Id, useRecycleBin: false);
+
+        // ── the card exists while the command is still printing ──
+        // A real process this time, and a slow one on purpose: the whole claim is about the stretch *before*
+        // the result exists, which no finished fixture can stand in for.
+        var printingSession = chat.StartConversation();
+        chat.SetWorkspaceRoot(printingSession.Id, workspace);
+        chat.SetApprovalMode(printingSession.Id, ToolApprovalModes.Full);
+        chat.OpenConversation(printingSession.Id);
+        panel.Reload();
+        var printingShell = CommandShells.ForCurrent();
+        var slowCommand = printingShell.IsPowerShell
+            ? "Write-Output 'first-line-of-build'; Start-Sleep -Seconds 3; Write-Output 'last-line-of-build'"
+            : "echo first-line-of-build; sleep 3; echo last-line-of-build";
+        var printing = new ApprovalChatClient
+        {
+            CallsRemaining = 1,
+            ToolName = "run_command",
+            Arguments = new Dictionary<string, object?> { ["command"] = slowCommand },
+        };
+        chat.ClientOverride = (_, _) => printing;
+        panel.SetInputForCheck("编一下这个工程");
+        await panel.SendComposerForCheck();
+        // The call is filed before the gate, so the first frame of this card may honestly say 「即将执行」 —
+        // what is asserted here is that the card exists at all in that breath, and that it turns into
+        // 「正在执行」 when the tool actually owns the run.
+        await WaitUntilAsync(() => panel.RunningCommandRowShownForCheck, 2000);
+        Check(panel.RunningCommandRowShownForCheck,
+            "命令一开始跑，页面上就有一张卡片，而不是等它结束才有（行「"
+            + panel.RunningCommandRowTextForCheck + "」）");
+        Check(panel.RunningCommandRowTextForCheck.Contains("first-line-of-build", StringComparison.Ordinal),
+            "卡片上带着要跑的那条命令（实际「" + panel.RunningCommandRowTextForCheck + "」）");
+        await WaitUntilAsync(() => panel.RunningCommandRowTextForCheck.Contains(
+            HubStrings.Get("ActivityRowCommandRunning"), StringComparison.Ordinal), 400);
+        Check(panel.RunningCommandRowTextForCheck.Contains(
+                  HubStrings.Get("ActivityRowCommandRunning"), StringComparison.Ordinal),
+            "工具真正拿到这段运行时，卡片说的是「正在执行」（实际「"
+            + panel.RunningCommandRowTextForCheck + "」）");
+        // A command in flight uses a terminal prompt rather than a verdict or the regenerate button's arrow.
+        // Check the glyph identity so a visually similar but misleading icon cannot silently replace it.
+        Check(panel.ActivityRowRunningGlyphForCheck,
+            "运行中的命令行用终端提示符 >_，不是可点击的重试箭头");
+        Check(!panel.RunningCommandExpandedForCheck,
+            "卡片默认收着：一行说清在跑什么，输出不替人把整列顶开");
+        // The clock is what tells a silent command from a dead one, so it has to be there before the first line
+        // is: this is the same number the finished row will keep.
+        Check(panel.ActivityRowMetaForCheck.Any(meta => meta.EndsWith('s')),
+            "运行中的卡片带一个计时（实际 [" + string.Join(" / ", panel.ActivityRowMetaForCheck) + "]）");
+        await WaitUntilAsync(() =>
+            panel.RunningCommandOutputForCheck.Contains("first-line-of-build", StringComparison.Ordinal), 600);
+        Check(panel.RunningCommandOutputForCheck.Contains("first-line-of-build", StringComparison.Ordinal),
+            "命令的输出一边跑一边追加进这张卡片（实际「" + panel.RunningCommandOutputForCheck + "」）");
+        panel.SetRunningCommandExpandedForCheck(true);
+        FlushLayout(shell);
+        Check(panel.RunningCommandExpandedForCheck,
+            "点一下展开：已经打出来的内容就在那里，不用等命令结束");
+        panel.SetRunningCommandExpandedForCheck(false);
+        Dispatcher.UIThread.RunJobs();
+        Check(!panel.RunningCommandExpandedForCheck, "再点一下收回去");
+        // A command that prints and sleeps is longer than the run helper's own one-second budget, so the wait
+        // is the harness's poll loop rather than that helper.
+        await WaitUntilAsync(() => !panel.IsStreamingForCheck, 2000);
+        panel.Reload();
+        FlushLayout(shell);
+        Check(!panel.RunningCommandRowShownForCheck,
+            "命令结束后临时卡片让位给正式那一行，页面上不会同时有两条");
+        panel.SetActivityGroupExpandedForCheck(0, true);
+        FlushLayout(shell);
+        Check(panel.ActivityRowExitChipsForCheck is [var printedExit] && printedExit.Contains('0'),
+            "结束的那一行带着退出码（实际 [" + string.Join(" / ", panel.ActivityRowExitChipsForCheck) + "]）");
+        await chat.DeleteConversationAsync(printingSession.Id, useRecycleBin: false);
+
+        // ── a call waiting for a decision is not "running" ──
+        // The same command, in a mode that has to ask: the card that owns this stretch is the approval one, and
+        // a row claiming the command had started would say a person's click had already happened.
+        var askingSession = chat.StartConversation();
+        chat.SetWorkspaceRoot(askingSession.Id, workspace);
+        chat.SetApprovalMode(askingSession.Id, ToolApprovalModes.Ask);
+        chat.OpenConversation(askingSession.Id);
+        panel.Reload();
+        var asking = new ApprovalChatClient
+        {
+            CallsRemaining = 1,
+            ToolName = "run_command",
+            Arguments = new Dictionary<string, object?> { ["command"] = "echo hello" },
+        };
+        chat.ClientOverride = (_, _) => asking;
+        panel.SetInputForCheck("跑个 echo");
+        await panel.SendComposerForCheck();
+        await WaitUntilAsync(() => !panel.IsStreamingForCheck);
+        panel.Reload();
+        FlushLayout(shell);
+        var parkedCall = chat.ActiveConversation!.Messages.LastOrDefault(turn =>
+            turn.Role == ChatRoles.Assistant && turn.ApprovalState == ChatApprovalStates.Pending);
+        Check(parkedCall is not null && !panel.RunningCommandRowShownForCheck,
+            "等审批的命令不画成「正在执行」：那一格里站着的是提问的卡片（运行中卡片 "
+            + panel.RunningCommandRowShownForCheck + "）");
+        await chat.DeleteConversationAsync(askingSession.Id, useRecycleBin: false);
+        scope.RestoreClientOverride();
+
+        // ── the command preview reads beside its verb, not across the column ──
+        // The row laid its label into a star column and the preview after it, so the label ate the slack and the
+        // preview landed on the row's right edge — the same second-column problem the expander arrow was moved
+        // off, one line further down. A short command on purpose: a preview long enough to fill the column sits
+        // beside its verb for the wrong reason, because there was nowhere else to be, and that is the reading
+        // this pair of numbers exists to rule out.
+        var alignSession = chat.StartConversation();
+        chat.SetWorkspaceRoot(alignSession.Id, workspace);
+        chat.SetApprovalMode(alignSession.Id, ToolApprovalModes.Full);
+        chat.OpenConversation(alignSession.Id);
+        var alignTurns = chat.ActiveConversation!.Messages;
+        alignTurns.Add(ChatTurn.User("跑个短命令"));
+        alignTurns.Add(ChatTurn.FunctionCall("call_align", "run_command",
+            "{\"command\":\"git status --short\"}"));
+        alignTurns.Add(ChatTurn.FunctionResult("call_align", "ok"));
+        panel.Reload();
+        panel.SetActivityGroupExpandedForCheck(0, true);
+        FlushLayout(shell);
+        var (rowInline, rowGapText) = panel.ActivityRowTrailingGapForCheck(0) is { } measured
+            ? (measured.Gap <= 12 && measured.RightSlack > 40,
+               "间隙 " + measured.Gap.ToString("0.#") + "px，右余 "
+               + measured.RightSlack.ToString("0.#") + "px")
+            : (false, "量不出来");
+        Check(rowInline,
+            "工具行的命令预览紧跟在动作名后面，不再隔着整列钉到右端（实际 " + rowGapText + "）");
+        Check(panel.ActivityRowChipColumnForCheck(0) == 2 && panel.ActivityRowChevronColumnForCheck(0) == 0,
+            "命令预览排在动作名之后那一列，展开箭头仍在第 0 列（实际 预览第 "
+            + panel.ActivityRowChipColumnForCheck(0) + " 列，箭头第 "
+            + panel.ActivityRowChevronColumnForCheck(0) + " 列）");
+        await chat.DeleteConversationAsync(alignSession.Id, useRecycleBin: false);
+
+        // ── a group the person opened stays open while the model keeps calling tools ──
+        // Every cell above reads a finished transcript, which is how this slipped through: each new call used
+        // to tear the whole flow down and lay it back out, so the head somebody had opened to read came up
+        // collapsed again — once per call, for as long as the model kept working. The window to see it is
+        // between two calls, so the fixture parks in front of its follow-up request.
+        var liveSession = chat.StartConversation();
+        chat.SetWorkspaceRoot(liveSession.Id, workspace);
+        chat.SetApprovalMode(liveSession.Id, ToolApprovalModes.Full);
+        chat.OpenConversation(liveSession.Id);
+        panel.Reload();
+        // Reading position only means something when there is somewhere else to be, so the run is put at the
+        // end of a transcript that already overflows the column.
+        var filler = string.Join("\n\n", Enumerable.Range(1, 40)
+            .Select(line => $"第 {line} 段：这一段的长度足够把消息列撑出一屏之外，剩下的要滚动才读得完。"));
+        chat.ClientOverride = (_, _) => new ScriptedChatClient([filler]);
+        panel.SetInputForCheck("先写满一屏");
+        await panel.SendComposerForCheck();
+        await panel.WaitForRunToFinishForCheck();
+
+        var live = new ApprovalChatClient
+        {
+            CallsRemaining = 2,
+            ToolName = ToolNames.FsList,
+            Arguments = new Dictionary<string, object?> { ["path"] = "." },
+            ParkBeforeFollowUp = livePark.Task,
+            FollowUpReached = liveArrived,
+            ParkBeforeAnswer = answerPark.Task,
+            AnswerReached = answerReached,
+        };
+        chat.ClientOverride = (_, _) => live;
+        panel.SetInputForCheck("接着列两次目录");
+        _ = panel.SendComposerForCheck();
+        await WaitForSignalAsync(liveArrived.Task);
+        // One call answered is one row inside one group, and the stream is now held at the park.
+        panel.SetActivityGroupExpandedForCheck(0, true);
+        Relayout(shell, panel, measure: true);
+        await WaitUntilAsync(() => panel.ActivityRowsForCheck.Length == 1);
+        panel.SetActivityRowExpandedForCheck(0, true);
+        Relayout(shell, panel, measure: true);
+        // Leave the bottom while keeping the expanded group visible; an absolute offset near zero reads
+        // the earlier filler document, whose offscreen group correctly has no realized controls.
+        panel.ScrollTranscriptForCheck(Math.Max(0, panel.FlowOffsetForCheck - 40));
+        FlushLayout(shell);
+        var openedToken = panel.ActivityGroupInstanceTokenForCheck(0);
+        var openedDetail = panel.ActivityRowDetailTextForCheck(0);
+        Check(panel.ActivityGroupExpandedForCheck(0) && openedToken != 0
+              && panel.ActivityRowExpandedForCheck(0) && openedDetail.Length > 0
+              && !panel.ViewAtBottomForCheck && panel.ScrollToBottomVisible,
+            "夹具：组与其第一行都展开了、转录读到中间，回底板的按钮升起来了（组 "
+            + panel.ActivityGroupCountForCheck + "，行 " + panel.ActivityRowsForCheck.Length + "）");
+
+        var liveAnchor = panel.VirtualAnchorForCheck;
+        livePark.SetResult(true);
+        // Signalled from the fixture rather than polled off a row count. Counting rows stopped meaning "the
+        // second call landed" once a thinking row was one of them, and polling for the second verb row raced
+        // the answer: by the time it came true the run had finished, and a finished run scrolling to the newest
+        // line is correct behaviour that would have read here as the bug this check exists to catch.
+        await WaitForSignalAsync(answerReached.Task);
+        FlushLayout(shell);
+        Check(panel.ActivityGroupCountForCheck == 1,
+            "第二个工具折进同一个组里，而不是又开一折（实际 " + panel.ActivityGroupCountForCheck + " 组：["
+            + string.Join(" | ", Enumerable.Range(0, panel.ActivityGroupCountForCheck)
+                .Select(g => panel.ActivityGroupTitleForCheck(g))) + "]）");
+        // The count side of the head's rule, on a run with two actions: naming whichever one happened to come
+        // first reads as a claim about what the whole run was for. The single-call group further up still
+        // names its verb, and that half of the boundary is what the assertion there guards.
+        Check(panel.ActivityGroupTitleForCheck(0) == string.Format(CultureInfo.CurrentCulture,
+                HubStrings.Get("ActivityGroupToolCountFormat"), 2),
+            "两个以上调用的组头只报数，不再点名第一个动作（实际「" + panel.ActivityGroupTitleForCheck(0) + "」）");
+        Check(panel.ActivityGroupExpandedForCheck(0),
+            "模型又调了一个工具，用户展开的根节点不会当场折叠回去");
+        Check(panel.ActivityGroupInstanceTokenForCheck(0) == openedToken,
+            "组是就地长出来的同一个控件，而不是整段重建后再恢复成展开（展开前 " + openedToken
+            + "，现在 " + panel.ActivityGroupInstanceTokenForCheck(0) + "）");
+        Check(panel.VirtualExchangeIdsForCheck.Length == 2
+              && panel.VirtualExchangeIdsForCheck.Distinct().Count() == 2
+              && panel.ActivityRowsForCheck.Count(row => row == listVerb) <= 2,
+            "两次调用各有一个稳定结果项，离屏行无需保留控件（当前已实现行 "
+            + string.Join(" / ", panel.ActivityRowsForCheck) + "）");
+        Check(!panel.ViewAtBottomForCheck && panel.ScrollToBottomVisible
+              && panel.VirtualAnchorForCheck.Key == liveAnchor.Key
+              && Math.Abs(panel.VirtualAnchorForCheck.Top - liveAnchor.Top) <= 2,
+            "跑着的工具调用不再把读数位置拽回底部，也没有因为整段清空而被夹到 0（offset 现在是 "
+            + panel.FlowOffsetForCheck + "，在底部 " + panel.ViewAtBottomForCheck + "，回底板 "
+            + panel.ScrollToBottomVisible + "；此刻仍在运行 "
+            + (chat.IsRunning(liveSession.Id) ? "是" : "否") + "，流式气泡 "
+            + (panel.IsStreamingForCheck ? "在" : "没") + "，行 ["
+            + string.Join(" / ", panel.ActivityRowsForCheck) + "]）");
+        // The group re-derives its rows off the transcript as each call lands, so a row the person opened only
+        // stays open if that choice was remembered by the call it reports rather than left on a control that
+        // is being replaced.
+        Check(panel.ActivityRowExpandedForCheck(0) && panel.ActivityRowDetailTextForCheck(0) == openedDetail,
+            "组重新推导过行之后，人点开的那条工具行还开着，详情也还是同一份（详情「"
+            + panel.ActivityRowDetailTextForCheck(0) + "」）");
+        Check(!panel.ActivityRowExpandedForCheck(1),
+            "新长出来的那条工具行默认收起：记住人开过的折叠，不等于替他每一个都打开");
+        answerPark.SetResult(true);
+        await panel.WaitForRunToFinishForCheck();
+
+        // The same page then gets a second run, which has to open its own fold and default it to collapsed:
+        // keeping the person's choice is one thing, inventing a second one for a group they never touched is
+        // another. It also proves the run's prose closed the first group rather than the tail folding in.
+        chat.ClientOverride = (_, _) => new ApprovalChatClient
+        {
+            CallsRemaining = 1,
+            ToolName = ToolNames.FsList,
+            Arguments = new Dictionary<string, object?> { ["path"] = "." },
+        };
+        panel.SetInputForCheck("再列一次目录");
+        await panel.SendComposerForCheck();
+        await panel.WaitForRunToFinishForCheck();
+        FlushLayout(shell);
+        Check(panel.ActivityGroupCountForCheck == 2
+              && panel.ActivityGroupExpandedForCheck(0) && !panel.ActivityGroupExpandedForCheck(1),
+            "新的一轮机器活开自己的第二折，默认收起；人开过的那一折不受牵连（组 "
+            + panel.ActivityGroupCountForCheck + "，第一折展开 " + panel.ActivityGroupExpandedForCheck(0)
+            + "，第二折展开 " + panel.ActivityGroupExpandedForCheck(1) + "）");
+
+        // The one rebuild no running stream can avoid: reading another session and coming back lays this one
+        // out from nothing, so the fold the person left open has to return from a remembered choice rather
+        // than from a control that no longer exists.
+        var readBack = chat.StartConversation();
+        chat.OpenConversation(readBack.Id);
+        panel.Reload();
+        Dispatcher.UIThread.RunJobs();
+        chat.OpenConversation(liveSession.Id);
+        panel.Reload();
+        FlushLayout(shell);
+        Check(panel.ActivityGroupCountForCheck == 2
+              && panel.ActivityGroupExpandedForCheck(0) && !panel.ActivityGroupExpandedForCheck(1)
+              && panel.ActivityRowExpandedForCheck(0) && !panel.ActivityRowExpandedForCheck(1)
+              && panel.ActivityRowDetailTextForCheck(0) == openedDetail,
+            "切到别的会话再切回来（整段重建），开过的组与行按人留下的选择恢复，没开过的照旧收起（第一折 "
+            + panel.ActivityGroupExpandedForCheck(0) + "，第二折 " + panel.ActivityGroupExpandedForCheck(1)
+            + "，行 0 " + panel.ActivityRowExpandedForCheck(0) + "，行 1 "
+            + panel.ActivityRowExpandedForCheck(1) + "，行 " + panel.ActivityRowsForCheck.Length
+            + " 条，详情「" + panel.ActivityRowDetailTextForCheck(0) + "」对照「" + openedDetail + "」）");
+        // ── the run's aggregate count is the way into the pane ──
+        // The chip only exists when a write parked and froze a preview, so this fixture is the ask tier: the
+        // number on the group head is the same diff the approval card just asked about, and pressing it has to
+        // land the reader on that file rather than on a plan they did not ask for.
+        var chipSession = chat.StartConversation();
+        chat.SetWorkspaceRoot(chipSession.Id, workspace);
+        chat.SetApprovalMode(chipSession.Id, ToolApprovalModes.Ask);
+        chat.OpenConversation(chipSession.Id);
+        System.IO.File.WriteAllText(System.IO.Path.Combine(workspace, "chip-note.txt"), "第一行\n第二行\n");
+        var chipAnswerPark = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var chipAnswerReached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var chipClient = new ApprovalChatClient
+        {
+            CallsRemaining = 1,
+            ToolName = "file_write",
+            Arguments = new Dictionary<string, object?>
             {
-                CallsRemaining = 1,
-                ToolName = ToolNames.FsList,
-                Arguments = new Dictionary<string, object?> { ["path"] = "." },
-            };
-            chat.ClientOverride = (_, _) => activity;
-            panel.SetInputForCheck("看看这仓库根目录");
-            await panel.SendComposerForCheck();
-            await panel.WaitForRunToFinishForCheck();
-            panel.Reload();
-            FlushLayout(shell);
-
-            Check(panel.ActivityGroupCountForCheck == 1,
-                "一段带工具调用的活动折成一个可折叠组，而不是一路铺开（实际 "
-                + panel.ActivityGroupCountForCheck + " 组：["
-                + string.Join(" | ", Enumerable.Range(0, panel.ActivityGroupCountForCheck)
-                    .Select(g => panel.ActivityGroupTitleForCheck(g)))
-                + "]；转录 " + string.Join(",", groupSession.Messages.Select(m =>
-                    m.Role + (m.ToolCallId is { Length: > 0 } ? "/call" : "")
-                    + (m.Reasoning is { Length: > 0 } ? "/reason" : "")
-                    + (m.Text.Length == 0 ? "/empty" : ""))) + "）");
-            var listVerb = string.Format(CultureInfo.CurrentCulture, HubStrings.Get("ActivityRowList"), ".");
-            Check(panel.ActivityGroupTitleForCheck(0).Contains(listVerb, StringComparison.Ordinal),
-                "组头用满宽的一句话点名这次做了什么，而不是一个贴左的计数药丸（实际「"
-                + panel.ActivityGroupTitleForCheck(0) + "」）");
-            Check(!panel.ActivityGroupExpandedForCheck(0),
-                "活动组默认收起：细节是点进去才看的，不该先糊一屏");
-            panel.SetActivityGroupExpandedForCheck(0, true);
-            Check(panel.ActivityGroupExpandedForCheck(0)
-                  && panel.ActivityRowsForCheck.Count(row => row == listVerb) == 1,
-                "点一下组头展开，每个工具是一行描述动作的行（实际行 "
-                + string.Join(" / ", panel.ActivityRowsForCheck) + "）");
-            panel.SetActivityGroupExpandedForCheck(0, false);
-            Check(!panel.ActivityGroupExpandedForCheck(0), "再点一下收回去");
-            await chat.DeleteConversationAsync(groupSession.Id, useRecycleBin: false);
-
-            // ── one action row opens into its own concrete operation ──
-            // The group opening was only half the story: inside, each row still folded its command to a 60-char chip
-            // and hid the tool's answer behind a hover that a trackpad can't reach and a check can't read. A row now
-            // carries its own expander, and it is the payload's only surface — so the seed uses a run_command whose
-            // command is longer than that chip and a return long enough to overflow the opened box, neither of which
-            // the collapsed row can show.
-            var detailSession = chat.StartConversation();
-            chat.SetWorkspaceRoot(detailSession.Id, workspace);
-            chat.SetApprovalMode(detailSession.Id, ToolApprovalModes.Full);
-            chat.OpenConversation(detailSession.Id);
-            var longCommand =
-                "cmake -S D:/dev/axmolengine/axmol-hub/samples/cpp/CMakeLists.txt -B build && cmake --build build";
-            var longPayload = "shell: PowerShell 7 · exit: 0\n" + string.Join("\n",
-                Enumerable.Range(1, 60).Select(step =>
-                    $"[ 42%] Building CXX object CMakeFiles/app.dir/src/Scene{step}.cpp.o，这一行足够长以撑出输出块"));
-            var detailTurns = chat.ActiveConversation!.Messages;
-            detailTurns.Add(ChatTurn.User("把计算器编一下"));
-            detailTurns.Add(ChatTurn.FunctionCall("call_det", "run_command", "{\"command\":\"" + longCommand + "\"}"));
-            detailTurns.Add(ChatTurn.FunctionResult("call_det", longPayload));
-            panel.Reload();
-            FlushLayout(shell);
-            panel.SetActivityGroupExpandedForCheck(0, true);
-            Relayout(shell, panel, measure: true);
-            Check(panel.ActivityGroupCountForCheck == 1 && panel.ActivityRowToggleCountForCheck == 1,
-                "每条工具行自带一个可点开的展开器（组 " + panel.ActivityGroupCountForCheck
-                + "，展开器 " + panel.ActivityRowToggleCountForCheck + "）");
-            panel.SetActivityGroupExpandedForCheck(0, true);
-            Dispatcher.UIThread.RunJobs();
-            Check(!panel.ActivityRowExpandedForCheck(0),
-                "工具行默认也是收起的：先只看到一句动作，点开才看那次调用的细节");
-            Check(panel.ActivityRowTooltipForCheck(0).Length == 0,
-                "收起的工具行身上不再挂 payload tooltip，整段返回只属于展开面（实际挂了 "
-                + panel.ActivityRowTooltipForCheck(0).Length + " 字）");
-            panel.SetActivityRowExpandedForCheck(0, true);
-            FlushLayout(shell);
-            var detailText = panel.ActivityRowDetailTextForCheck(0);
-            // The report is one line per cell, and this payload is deliberately 60 lines long, so what it prints is
-            // the head of the detail on one line — enough to see what actually rendered, not the whole box.
-            var detailHead = detailText.Replace('\n', ' ').Replace('\r', ' ');
-            if (detailHead.Length > 100) detailHead = detailHead[..100] + "…";
-            Check(panel.ActivityRowExpandedForCheck(0)
-                  && detailText.Contains(longCommand, StringComparison.Ordinal)
-                  && detailText.Contains("shell: PowerShell 7 · exit: 0", StringComparison.Ordinal),
-                "点开这一行看得到完整命令原文（未截断）与工具返回的 payload（实际详情「" + detailHead + "」）");
-            Check(panel.ActivityRowDetailScrollsForCheck(0),
-                "输出块是有界可滚动的：比界面装得下的还长时读得到底，而不是被省略号截掉");
-            panel.SetActivityRowExpandedForCheck(0, false);
-            Dispatcher.UIThread.RunJobs();
-            Check(!panel.ActivityRowExpandedForCheck(0), "再点一下把这条行收回去");
-
-            // ── the expander arrow lives on the left, in the status slot, and is the sidebar's own glyph ──
-            // The arrow used to sit on the row's right edge, so the eye crossed the whole column to reach it, and a
-            // checked group head wore the Fluent accent plate like a purple pill. The arrow is now the sidebar's
-            // ChevronRight, sharing the status cell (it swaps in on hover), and the head borrows the Expander theme.
-            Check(panel.ActivityRowChevronCountForCheck == panel.ActivityRowsForCheck.Length
-                  && panel.ActivityRowChevronColumnForCheck(0) == 0,
-                "每条工具行的展开箭头在左侧、与状态图标同一格（箭头 " + panel.ActivityRowChevronCountForCheck
-                + " 颗 / 行 " + panel.ActivityRowsForCheck.Length + " 条，第 0 行箭头在第 "
-                + panel.ActivityRowChevronColumnForCheck(0) + " 列）");
-            Check(panel.ActivityRowChevronUsesSidebarGlyphForCheck,
-                "展开箭头用的就是左栏工作区那颗 >／v，不是另画的相似物");
-            Check(panel.ActivityGroupHeadUsesExpanderForCheck,
-                "组头走左栏的 Expander 主题：拿它的左箭头，也不再被涂成紫色药丸");
-            Check(panel.ActivityRowStatusSizeForCheck == 10,
-                "执行状态的对勾/八叉缩到 10，安静地待在箭头旁边（实际 " + panel.ActivityRowStatusSizeForCheck + "）");
-            await chat.DeleteConversationAsync(detailSession.Id, useRecycleBin: false);
-
-            // ── a command's card: on the page while it prints, and what it ended with afterwards ──
-            // A command used to leave a status line in the live bubble and nothing in the transcript until it came
-            // back, so a ten-minute build was one row shown after the wait it should have filled. The call is
-            // recorded before it runs, and this card is drawn from that call: the command, the directory it runs
-            // in, the state, and the shell's own lines appended as they arrive. When it ends, the row the transcript
-            // keeps carries the two numbers a person asks for — the exit code and how long it took.
-            var verdictSession = chat.StartConversation();
-            chat.SetWorkspaceRoot(verdictSession.Id, workspace);
-            chat.SetApprovalMode(verdictSession.Id, ToolApprovalModes.Full);
-            chat.OpenConversation(verdictSession.Id);
-            var verdictTurns = chat.ActiveConversation!.Messages;
-            verdictTurns.Add(ChatTurn.User("先编，再跑测试"));
-            verdictTurns.Add(ChatTurn.FunctionCall("call_ok", "run_command", "{\"command\":\"dotnet build\"}"));
-            verdictTurns.Add(ChatTurn.FunctionResult("call_ok", "shell: pwsh · exit: 0\nBuild succeeded",
-                facts: new ToolRunFacts(0, TimeSpan.FromSeconds(5))));
-            verdictTurns.Add(ChatTurn.FunctionCall("call_bad", "run_command", "{\"command\":\"dotnet test\"}"));
-            verdictTurns.Add(ChatTurn.FunctionResult("call_bad", "shell: pwsh · exit: 1\n1 test failed",
-                failed: true, facts: new ToolRunFacts(1, TimeSpan.FromSeconds(42))));
-            panel.Reload();
-            FlushLayout(shell);
-            panel.SetActivityGroupExpandedForCheck(0, true);
-            FlushLayout(shell);
-            var exitChips = panel.ActivityRowExitChipsForCheck;
-            var rowMetas = panel.ActivityRowMetaForCheck;
-            Check(exitChips.Length == 2 && exitChips[0].Contains('0') && exitChips[1].Contains('1'),
-                "命令结束时把退出码留在那一行上（实际 [" + string.Join(" / ", exitChips) + "]）");
-            Check(rowMetas.Contains("5s") && rowMetas.Contains("42s"),
-                "行尾还写着这条命令花了多久（实际 [" + string.Join(" / ", rowMetas) + "]）");
-            await chat.DeleteConversationAsync(verdictSession.Id, useRecycleBin: false);
-
-            // ── the card exists while the command is still printing ──
-            // A real process this time, and a slow one on purpose: the whole claim is about the stretch *before*
-            // the result exists, which no finished fixture can stand in for.
-            var printingSession = chat.StartConversation();
-            chat.SetWorkspaceRoot(printingSession.Id, workspace);
-            chat.SetApprovalMode(printingSession.Id, ToolApprovalModes.Full);
-            chat.OpenConversation(printingSession.Id);
-            panel.Reload();
-            var printingShell = CommandShells.ForCurrent();
-            var slowCommand = printingShell.IsPowerShell
-                ? "Write-Output 'first-line-of-build'; Start-Sleep -Seconds 3; Write-Output 'last-line-of-build'"
-                : "echo first-line-of-build; sleep 3; echo last-line-of-build";
-            var printing = new ApprovalChatClient
+                ["path"] = "chip-note.txt",
+                ["old_string"] = "第二行",
+                ["new_string"] = "第二行（改过）",
+            },
+            ParkBeforeFollowUp = chipAnswerPark.Task,
+            FollowUpReached = chipAnswerReached,
+        };
+        chat.ClientOverride = (_, _) => chipClient;
+        panel.Reload();
+        Dispatcher.UIThread.RunJobs();
+        panel.SetInputForCheck("改一行，然后我要看改动");
+        _ = panel.SendComposerForCheck();
+        var chipCallId = await WaitForPendingCallAsync(chipSession);
+        Check(chipCallId is not null, "夹具：那次写入先挂起来等批准，所以它才有一段被冻结的预览");
+        chat.TryResolveApproval(chipSession.Id, chipCallId ?? "", approved: true, alwaysAllow: false, out _);
+        await WaitForSignalAsync(chipAnswerReached.Task);
+        await WaitUntilAsync(() => panel.TurnChangesPillVisibleForCheck);
+        FlushLayout(shell);
+        var livePill = panel.TurnChangesPillTextForCheck;
+        var pillPlacement = panel.TurnChangesPillPlacementForCheck;
+        Check(pillPlacement is { } placement && Math.Abs(placement.CenterOffset) <= 1 && placement.Bottom <= 0,
+            "修改胶囊居中位于输入框上方，不覆盖输入框（偏移 "
+            + (pillPlacement?.CenterOffset.ToString("F1", CultureInfo.InvariantCulture) ?? "无")
+            + "，底部 " + (pillPlacement?.Bottom.ToString("F1", CultureInfo.InvariantCulture) ?? "无") + "）");
+        panel.ClickTurnChangesPillForCheck();
+        Dispatcher.UIThread.RunJobs();
+        Check(panel.TurnChangesPillVisibleForCheck && livePill.Contains("+1", StringComparison.Ordinal)
+              && livePill.Contains("−1", StringComparison.Ordinal)
+              && shell.InspectorPaneForCheck?.Scope == GitReviewScope.LastTurn,
+            "工作中的修改胶囊显示本轮文件数和净增删，点击打开 Last turn（实际「" + livePill + "」）");
+        // The ordinary +1/-1 scene cannot catch losing Exact=false at the composer boundary. Temporarily
+        // point the parked call at an over-budget synthetic revision, without changing the fixture's file.
+        var chipIndex = chipSession.IndexOfToolCall(chipCallId ?? "");
+        if (chipIndex >= 0)
+        {
+            var savedChip = chipSession.Messages[chipIndex];
+            var budgetBefore = string.Join('\n', Enumerable.Range(0, 5000).Select(i => "old " + i));
+            var budgetAfter = string.Join('\n', Enumerable.Range(0, 5000).Select(i => "new " + i));
+            var budgetRevision = ChatChangeStore.Prepare(shell.Workspace.Store.Root, chipSession.Id,
+                Path.Combine(workspace, "chip-note.txt"), workspace, budgetBefore, budgetAfter, out var budgetLease);
+            using (budgetLease) ChatChangeStore.CompleteRevision(shell.Workspace.Store.Root, budgetRevision);
+            try
             {
-                CallsRemaining = 1,
-                ToolName = "run_command",
-                Arguments = new Dictionary<string, object?> { ["command"] = slowCommand },
-            };
-            chat.ClientOverride = (_, _) => printing;
-            panel.SetInputForCheck("编一下这个工程");
-            await panel.SendComposerForCheck();
-            // The call is filed before the gate, so the first frame of this card may honestly say 「即将执行」 —
-            // what is asserted here is that the card exists at all in that breath, and that it turns into
-            // 「正在执行」 when the tool actually owns the run.
-            await WaitUntilAsync(() => panel.RunningCommandRowShownForCheck, 2000);
-            Check(panel.RunningCommandRowShownForCheck,
-                "命令一开始跑，页面上就有一张卡片，而不是等它结束才有（行「"
-                + panel.RunningCommandRowTextForCheck + "」）");
-            Check(panel.RunningCommandRowTextForCheck.Contains("first-line-of-build", StringComparison.Ordinal),
-                "卡片上带着要跑的那条命令（实际「" + panel.RunningCommandRowTextForCheck + "」）");
-            await WaitUntilAsync(() => panel.RunningCommandRowTextForCheck.Contains(
-                HubStrings.Get("ActivityRowCommandRunning"), StringComparison.Ordinal), 400);
-            Check(panel.RunningCommandRowTextForCheck.Contains(
-                      HubStrings.Get("ActivityRowCommandRunning"), StringComparison.Ordinal),
-                "工具真正拿到这段运行时，卡片说的是「正在执行」（实际「"
-                + panel.RunningCommandRowTextForCheck + "」）");
-            // A command in flight uses a terminal prompt rather than a verdict or the regenerate button's arrow.
-            // Check the glyph identity so a visually similar but misleading icon cannot silently replace it.
-            Check(panel.ActivityRowRunningGlyphForCheck,
-                "运行中的命令行用终端提示符 >_，不是可点击的重试箭头");
-            Check(!panel.RunningCommandExpandedForCheck,
-                "卡片默认收着：一行说清在跑什么，输出不替人把整列顶开");
-            // The clock is what tells a silent command from a dead one, so it has to be there before the first line
-            // is: this is the same number the finished row will keep.
-            Check(panel.ActivityRowMetaForCheck.Any(meta => meta.EndsWith('s')),
-                "运行中的卡片带一个计时（实际 [" + string.Join(" / ", panel.ActivityRowMetaForCheck) + "]）");
-            await WaitUntilAsync(() =>
-                panel.RunningCommandOutputForCheck.Contains("first-line-of-build", StringComparison.Ordinal), 600);
-            Check(panel.RunningCommandOutputForCheck.Contains("first-line-of-build", StringComparison.Ordinal),
-                "命令的输出一边跑一边追加进这张卡片（实际「" + panel.RunningCommandOutputForCheck + "」）");
-            panel.SetRunningCommandExpandedForCheck(true);
-            FlushLayout(shell);
-            Check(panel.RunningCommandExpandedForCheck,
-                "点一下展开：已经打出来的内容就在那里，不用等命令结束");
-            panel.SetRunningCommandExpandedForCheck(false);
-            Dispatcher.UIThread.RunJobs();
-            Check(!panel.RunningCommandExpandedForCheck, "再点一下收回去");
-            // A command that prints and sleeps is longer than the run helper's own one-second budget, so the wait
-            // is the harness's poll loop rather than that helper.
-            await WaitUntilAsync(() => !panel.IsStreamingForCheck, 2000);
-            panel.Reload();
-            FlushLayout(shell);
-            Check(!panel.RunningCommandRowShownForCheck,
-                "命令结束后临时卡片让位给正式那一行，页面上不会同时有两条");
-            panel.SetActivityGroupExpandedForCheck(0, true);
-            FlushLayout(shell);
-            Check(panel.ActivityRowExitChipsForCheck is [var printedExit] && printedExit.Contains('0'),
-                "结束的那一行带着退出码（实际 [" + string.Join(" / ", panel.ActivityRowExitChipsForCheck) + "]）");
-            await chat.DeleteConversationAsync(printingSession.Id, useRecycleBin: false);
-
-            // ── a call waiting for a decision is not "running" ──
-            // The same command, in a mode that has to ask: the card that owns this stretch is the approval one, and
-            // a row claiming the command had started would say a person's click had already happened.
-            var askingSession = chat.StartConversation();
-            chat.SetWorkspaceRoot(askingSession.Id, workspace);
-            chat.SetApprovalMode(askingSession.Id, ToolApprovalModes.Ask);
-            chat.OpenConversation(askingSession.Id);
-            panel.Reload();
-            var asking = new ApprovalChatClient
-            {
-                CallsRemaining = 1,
-                ToolName = "run_command",
-                Arguments = new Dictionary<string, object?> { ["command"] = "echo hello" },
-            };
-            chat.ClientOverride = (_, _) => asking;
-            panel.SetInputForCheck("跑个 echo");
-            await panel.SendComposerForCheck();
-            await WaitUntilAsync(() => !panel.IsStreamingForCheck);
-            panel.Reload();
-            FlushLayout(shell);
-            var parkedCall = chat.ActiveConversation!.Messages.LastOrDefault(turn =>
-                turn.Role == ChatRoles.Assistant && turn.ApprovalState == ChatApprovalStates.Pending);
-            Check(parkedCall is not null && !panel.RunningCommandRowShownForCheck,
-                "等审批的命令不画成「正在执行」：那一格里站着的是提问的卡片（运行中卡片 "
-                + panel.RunningCommandRowShownForCheck + "）");
-            await chat.DeleteConversationAsync(askingSession.Id, useRecycleBin: false);
-            chat.ClientOverride = savedOverride;
-
-            // ── the command preview reads beside its verb, not across the column ──
-            // The row laid its label into a star column and the preview after it, so the label ate the slack and the
-            // preview landed on the row's right edge — the same second-column problem the expander arrow was moved
-            // off, one line further down. A short command on purpose: a preview long enough to fill the column sits
-            // beside its verb for the wrong reason, because there was nowhere else to be, and that is the reading
-            // this pair of numbers exists to rule out.
-            var alignSession = chat.StartConversation();
-            chat.SetWorkspaceRoot(alignSession.Id, workspace);
-            chat.SetApprovalMode(alignSession.Id, ToolApprovalModes.Full);
-            chat.OpenConversation(alignSession.Id);
-            var alignTurns = chat.ActiveConversation!.Messages;
-            alignTurns.Add(ChatTurn.User("跑个短命令"));
-            alignTurns.Add(ChatTurn.FunctionCall("call_align", "run_command",
-                "{\"command\":\"git status --short\"}"));
-            alignTurns.Add(ChatTurn.FunctionResult("call_align", "ok"));
-            panel.Reload();
-            panel.SetActivityGroupExpandedForCheck(0, true);
-            FlushLayout(shell);
-            var (rowInline, rowGapText) = panel.ActivityRowTrailingGapForCheck(0) is { } measured
-                ? (measured.Gap <= 12 && measured.RightSlack > 40,
-                   "间隙 " + measured.Gap.ToString("0.#") + "px，右余 "
-                   + measured.RightSlack.ToString("0.#") + "px")
-                : (false, "量不出来");
-            Check(rowInline,
-                "工具行的命令预览紧跟在动作名后面，不再隔着整列钉到右端（实际 " + rowGapText + "）");
-            Check(panel.ActivityRowChipColumnForCheck(0) == 2 && panel.ActivityRowChevronColumnForCheck(0) == 0,
-                "命令预览排在动作名之后那一列，展开箭头仍在第 0 列（实际 预览第 "
-                + panel.ActivityRowChipColumnForCheck(0) + " 列，箭头第 "
-                + panel.ActivityRowChevronColumnForCheck(0) + " 列）");
-            await chat.DeleteConversationAsync(alignSession.Id, useRecycleBin: false);
-
-            // ── a group the person opened stays open while the model keeps calling tools ──
-            // Every cell above reads a finished transcript, which is how this slipped through: each new call used
-            // to tear the whole flow down and lay it back out, so the head somebody had opened to read came up
-            // collapsed again — once per call, for as long as the model kept working. The window to see it is
-            // between two calls, so the fixture parks in front of its follow-up request.
-            var liveSession = chat.StartConversation();
-            chat.SetWorkspaceRoot(liveSession.Id, workspace);
-            chat.SetApprovalMode(liveSession.Id, ToolApprovalModes.Full);
-            chat.OpenConversation(liveSession.Id);
-            panel.Reload();
-            // Reading position only means something when there is somewhere else to be, so the run is put at the
-            // end of a transcript that already overflows the column.
-            var filler = string.Join("\n\n", Enumerable.Range(1, 40)
-                .Select(line => $"第 {line} 段：这一段的长度足够把消息列撑出一屏之外，剩下的要滚动才读得完。"));
-            chat.ClientOverride = (_, _) => new ScriptedChatClient([filler]);
-            panel.SetInputForCheck("先写满一屏");
-            await panel.SendComposerForCheck();
-            await panel.WaitForRunToFinishForCheck();
-
-            var live = new ApprovalChatClient
-            {
-                CallsRemaining = 2,
-                ToolName = ToolNames.FsList,
-                Arguments = new Dictionary<string, object?> { ["path"] = "." },
-                ParkBeforeFollowUp = livePark.Task,
-                FollowUpReached = liveArrived,
-                ParkBeforeAnswer = answerPark.Task,
-                AnswerReached = answerReached,
-            };
-            chat.ClientOverride = (_, _) => live;
-            panel.SetInputForCheck("接着列两次目录");
-            _ = panel.SendComposerForCheck();
-            await WaitForSignalAsync(liveArrived.Task);
-            // One call answered is one row inside one group, and the stream is now held at the park.
-            panel.SetActivityGroupExpandedForCheck(0, true);
-            Relayout(shell, panel, measure: true);
-            await WaitUntilAsync(() => panel.ActivityRowsForCheck.Length == 1);
-            panel.SetActivityRowExpandedForCheck(0, true);
-            Relayout(shell, panel, measure: true);
-            // Leave the bottom while keeping the expanded group visible; an absolute offset near zero reads
-            // the earlier filler document, whose offscreen group correctly has no realized controls.
-            panel.ScrollTranscriptForCheck(Math.Max(0, panel.FlowOffsetForCheck - 40));
-            FlushLayout(shell);
-            var openedToken = panel.ActivityGroupInstanceTokenForCheck(0);
-            var openedDetail = panel.ActivityRowDetailTextForCheck(0);
-            Check(panel.ActivityGroupExpandedForCheck(0) && openedToken != 0
-                  && panel.ActivityRowExpandedForCheck(0) && openedDetail.Length > 0
-                  && !panel.ViewAtBottomForCheck && panel.ScrollToBottomVisible,
-                "夹具：组与其第一行都展开了、转录读到中间，回底板的按钮升起来了（组 "
-                + panel.ActivityGroupCountForCheck + "，行 " + panel.ActivityRowsForCheck.Length + "）");
-
-            var liveAnchor = panel.VirtualAnchorForCheck;
-            livePark.SetResult(true);
-            // Signalled from the fixture rather than polled off a row count. Counting rows stopped meaning "the
-            // second call landed" once a thinking row was one of them, and polling for the second verb row raced
-            // the answer: by the time it came true the run had finished, and a finished run scrolling to the newest
-            // line is correct behaviour that would have read here as the bug this check exists to catch.
-            await WaitForSignalAsync(answerReached.Task);
-            FlushLayout(shell);
-            Check(panel.ActivityGroupCountForCheck == 1,
-                "第二个工具折进同一个组里，而不是又开一折（实际 " + panel.ActivityGroupCountForCheck + " 组：["
-                + string.Join(" | ", Enumerable.Range(0, panel.ActivityGroupCountForCheck)
-                    .Select(g => panel.ActivityGroupTitleForCheck(g))) + "]）");
-            // The count side of the head's rule, on a run with two actions: naming whichever one happened to come
-            // first reads as a claim about what the whole run was for. The single-call group further up still
-            // names its verb, and that half of the boundary is what the assertion there guards.
-            Check(panel.ActivityGroupTitleForCheck(0) == string.Format(CultureInfo.CurrentCulture,
-                    HubStrings.Get("ActivityGroupToolCountFormat"), 2),
-                "两个以上调用的组头只报数，不再点名第一个动作（实际「" + panel.ActivityGroupTitleForCheck(0) + "」）");
-            Check(panel.ActivityGroupExpandedForCheck(0),
-                "模型又调了一个工具，用户展开的根节点不会当场折叠回去");
-            Check(panel.ActivityGroupInstanceTokenForCheck(0) == openedToken,
-                "组是就地长出来的同一个控件，而不是整段重建后再恢复成展开（展开前 " + openedToken
-                + "，现在 " + panel.ActivityGroupInstanceTokenForCheck(0) + "）");
-            Check(panel.VirtualExchangeIdsForCheck.Length == 2
-                  && panel.VirtualExchangeIdsForCheck.Distinct().Count() == 2
-                  && panel.ActivityRowsForCheck.Count(row => row == listVerb) <= 2,
-                "两次调用各有一个稳定结果项，离屏行无需保留控件（当前已实现行 "
-                + string.Join(" / ", panel.ActivityRowsForCheck) + "）");
-            Check(!panel.ViewAtBottomForCheck && panel.ScrollToBottomVisible
-                  && panel.VirtualAnchorForCheck.Key == liveAnchor.Key
-                  && Math.Abs(panel.VirtualAnchorForCheck.Top - liveAnchor.Top) <= 2,
-                "跑着的工具调用不再把读数位置拽回底部，也没有因为整段清空而被夹到 0（offset 现在是 "
-                + panel.FlowOffsetForCheck + "，在底部 " + panel.ViewAtBottomForCheck + "，回底板 "
-                + panel.ScrollToBottomVisible + "；此刻仍在运行 "
-                + (chat.IsRunning(liveSession.Id) ? "是" : "否") + "，流式气泡 "
-                + (panel.IsStreamingForCheck ? "在" : "没") + "，行 ["
-                + string.Join(" / ", panel.ActivityRowsForCheck) + "]）");
-            // The group re-derives its rows off the transcript as each call lands, so a row the person opened only
-            // stays open if that choice was remembered by the call it reports rather than left on a control that
-            // is being replaced.
-            Check(panel.ActivityRowExpandedForCheck(0) && panel.ActivityRowDetailTextForCheck(0) == openedDetail,
-                "组重新推导过行之后，人点开的那条工具行还开着，详情也还是同一份（详情「"
-                + panel.ActivityRowDetailTextForCheck(0) + "」）");
-            Check(!panel.ActivityRowExpandedForCheck(1),
-                "新长出来的那条工具行默认收起：记住人开过的折叠，不等于替他每一个都打开");
-            answerPark.SetResult(true);
-            await panel.WaitForRunToFinishForCheck();
-
-            // The same page then gets a second run, which has to open its own fold and default it to collapsed:
-            // keeping the person's choice is one thing, inventing a second one for a group they never touched is
-            // another. It also proves the run's prose closed the first group rather than the tail folding in.
-            chat.ClientOverride = (_, _) => new ApprovalChatClient
-            {
-                CallsRemaining = 1,
-                ToolName = ToolNames.FsList,
-                Arguments = new Dictionary<string, object?> { ["path"] = "." },
-            };
-            panel.SetInputForCheck("再列一次目录");
-            await panel.SendComposerForCheck();
-            await panel.WaitForRunToFinishForCheck();
-            FlushLayout(shell);
-            Check(panel.ActivityGroupCountForCheck == 2
-                  && panel.ActivityGroupExpandedForCheck(0) && !panel.ActivityGroupExpandedForCheck(1),
-                "新的一轮机器活开自己的第二折，默认收起；人开过的那一折不受牵连（组 "
-                + panel.ActivityGroupCountForCheck + "，第一折展开 " + panel.ActivityGroupExpandedForCheck(0)
-                + "，第二折展开 " + panel.ActivityGroupExpandedForCheck(1) + "）");
-
-            // The one rebuild no running stream can avoid: reading another session and coming back lays this one
-            // out from nothing, so the fold the person left open has to return from a remembered choice rather
-            // than from a control that no longer exists.
-            var readBack = chat.StartConversation();
-            chat.OpenConversation(readBack.Id);
-            panel.Reload();
-            Dispatcher.UIThread.RunJobs();
-            chat.OpenConversation(liveSession.Id);
-            panel.Reload();
-            FlushLayout(shell);
-            Check(panel.ActivityGroupCountForCheck == 2
-                  && panel.ActivityGroupExpandedForCheck(0) && !panel.ActivityGroupExpandedForCheck(1)
-                  && panel.ActivityRowExpandedForCheck(0) && !panel.ActivityRowExpandedForCheck(1)
-                  && panel.ActivityRowDetailTextForCheck(0) == openedDetail,
-                "切到别的会话再切回来（整段重建），开过的组与行按人留下的选择恢复，没开过的照旧收起（第一折 "
-                + panel.ActivityGroupExpandedForCheck(0) + "，第二折 " + panel.ActivityGroupExpandedForCheck(1)
-                + "，行 0 " + panel.ActivityRowExpandedForCheck(0) + "，行 1 "
-                + panel.ActivityRowExpandedForCheck(1) + "，行 " + panel.ActivityRowsForCheck.Length
-                + " 条，详情「" + panel.ActivityRowDetailTextForCheck(0) + "」对照「" + openedDetail + "」）");
-            // ── the run's aggregate count is the way into the pane ──
-            // The chip only exists when a write parked and froze a preview, so this fixture is the ask tier: the
-            // number on the group head is the same diff the approval card just asked about, and pressing it has to
-            // land the reader on that file rather than on a plan they did not ask for.
-            var chipSession = chat.StartConversation();
-            chat.SetWorkspaceRoot(chipSession.Id, workspace);
-            chat.SetApprovalMode(chipSession.Id, ToolApprovalModes.Ask);
-            chat.OpenConversation(chipSession.Id);
-            System.IO.File.WriteAllText(System.IO.Path.Combine(workspace, "chip-note.txt"), "第一行\n第二行\n");
-            var chipAnswerPark = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var chipAnswerReached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var chipClient = new ApprovalChatClient
-            {
-                CallsRemaining = 1,
-                ToolName = "file_write",
-                Arguments = new Dictionary<string, object?>
+                chipSession.Messages[chipIndex] = savedChip with
                 {
-                    ["path"] = "chip-note.txt",
-                    ["old_string"] = "第二行",
-                    ["new_string"] = "第二行（改过）",
-                },
-                ParkBeforeFollowUp = chipAnswerPark.Task,
-                FollowUpReached = chipAnswerReached,
-            };
-            chat.ClientOverride = (_, _) => chipClient;
-            panel.Reload();
-            Dispatcher.UIThread.RunJobs();
-            panel.SetInputForCheck("改一行，然后我要看改动");
-            _ = panel.SendComposerForCheck();
-            var chipCallId = await WaitForPendingCallAsync(chipSession);
-            Check(chipCallId is not null, "夹具：那次写入先挂起来等批准，所以它才有一段被冻结的预览");
-            chat.TryResolveApproval(chipSession.Id, chipCallId ?? "", approved: true, alwaysAllow: false, out _);
-            await WaitForSignalAsync(chipAnswerReached.Task);
-            await WaitUntilAsync(() => panel.TurnChangesPillVisibleForCheck);
-            FlushLayout(shell);
-            var livePill = panel.TurnChangesPillTextForCheck;
-            var pillPlacement = panel.TurnChangesPillPlacementForCheck;
-            Check(pillPlacement is { } placement && Math.Abs(placement.CenterOffset) <= 1 && placement.Bottom <= 0,
-                "修改胶囊居中位于输入框上方，不覆盖输入框（偏移 "
-                + (pillPlacement?.CenterOffset.ToString("F1", CultureInfo.InvariantCulture) ?? "无")
-                + "，底部 " + (pillPlacement?.Bottom.ToString("F1", CultureInfo.InvariantCulture) ?? "无") + "）");
-            panel.ClickTurnChangesPillForCheck();
-            Dispatcher.UIThread.RunJobs();
-            Check(panel.TurnChangesPillVisibleForCheck && livePill.Contains("+1", StringComparison.Ordinal)
-                  && livePill.Contains("−1", StringComparison.Ordinal)
-                  && shell.InspectorPaneForCheck?.Scope == GitReviewScope.LastTurn,
-                "工作中的修改胶囊显示本轮文件数和净增删，点击打开 Last turn（实际「" + livePill + "」）");
-            // The ordinary +1/-1 scene cannot catch losing Exact=false at the composer boundary. Temporarily
-            // point the parked call at an over-budget synthetic revision, without changing the fixture's file.
-            var chipIndex = chipSession.IndexOfToolCall(chipCallId ?? "");
-            if (chipIndex >= 0)
-            {
-                var savedChip = chipSession.Messages[chipIndex];
-                var budgetBefore = string.Join('\n', Enumerable.Range(0, 5000).Select(i => "old " + i));
-                var budgetAfter = string.Join('\n', Enumerable.Range(0, 5000).Select(i => "new " + i));
-                var budgetRevision = ChatChangeStore.Prepare(shell.Workspace.Store.Root, chipSession.Id,
-                    Path.Combine(workspace, "chip-note.txt"), workspace, budgetBefore, budgetAfter, out var budgetLease);
-                using (budgetLease) ChatChangeStore.CompleteRevision(shell.Workspace.Store.Root, budgetRevision);
-                try
-                {
-                    chipSession.Messages[chipIndex] = savedChip with
-                    {
-                        ChangeId = budgetRevision.Id, ChangeRefs = [], ChangeLines = budgetRevision.Lines,
-                    };
-                    panel.Reload();
-                    FlushLayout(shell);
-                    var limitedPill = panel.TurnChangesPillTextForCheck;
-                    Check(panel.TurnChangesPillVisibleForCheck
-                        && limitedPill.Contains(HubStrings.Get("ChangeCountsBudgetExceeded"), StringComparison.Ordinal)
-                        && !limitedPill.Contains("5000", StringComparison.Ordinal),
-                        "比较超限的本轮胶囊明确提示计数不可用，不把替代脚本的整段增删当成精确值（实际「"
-                        + limitedPill + "」）");
-                }
-                finally
-                {
-                    chipSession.Messages[chipIndex] = savedChip;
-                    panel.Reload();
-                    Dispatcher.UIThread.RunJobs();
-                }
-            }
-            else Check(false, "夹具：修改胶囊的已完成写入仍在会话中");
-            chipAnswerPark.TrySetResult(true);
-            await panel.WaitForRunToFinishForCheck();
-            FlushLayout(shell);
-            Check(!panel.TurnChangesPillVisibleForCheck && panel.ReviewCardTextForCheck.Length > 0,
-                "本轮完成后修改胶囊消失，由审阅卡片接替");
-            // The aggregate stays a number and stops being a control: the run totals what its edits did, and the
-            // way into a diff is the row of the edit, which is the only thing that knows which file it touched.
-            // The head carries it right after the sentence — pinned to the head's right edge it became a column of
-            // its own, and a column whose left edge moves with every label width is not something the eye learns to
-            // scan in a transcript.
-            var headTotal = panel.ActivityGroupDiffTotalForCheck(0);
-            var (headInline, headGapText) = panel.ActivityGroupHeadTrailingGapForCheck(0) is { } headMeasured
-                ? (headMeasured.Gap <= 12 && headMeasured.RightSlack > 40,
-                   "间隙 " + headMeasured.Gap.ToString("0.#") + "px，右余 "
-                   + headMeasured.RightSlack.ToString("0.#") + "px")
-                : (false, "量不出来");
-            Check(headTotal.Contains("+1", StringComparison.Ordinal)
-                  && headTotal.Contains("−1", StringComparison.Ordinal)
-                  && panel.RunDiffChipCountForCheck == 0,
-                "组头上带出这轮的 +N −M，数字正是刚批准的那段 diff，而且它是个数字而不是按钮（实际「"
-                + headTotal + "」，可点 " + panel.RunDiffChipCountForCheck + " 个）");
-            Check(headInline,
-                "组头的 +N −M 跟着那句话走，右端留给空白（实际 " + headGapText + "）");
-            // ── the edit row carries its own diff ──
-            // One row, one file, one diff. The row is where the fold already lives, so there is nothing to press
-            // twice: a reader who wants to see what a write did opens the write.
-            if (shell.InspectorVisibleForCheck) shell.CloseInspector();
-            FlushLayout(shell);
-            panel.SetActivityGroupExpandedForCheck(0, true);
-            FlushLayout(shell);
-            Check(panel.EditRowCountForCheck == 1
-                  && panel.EditRowDiffTotalForCheck(0).Contains("+1", StringComparison.Ordinal)
-                  && panel.EditRowInlineCountsAndNoUndoForCheck(0),
-                "展开工具组后那次写入是一行改动，行内自带 +N −M（实际 " + panel.EditRowCountForCheck + " 行，「"
-                + panel.EditRowDiffTotalForCheck(0) + "」）");
-            var chipTokenBefore = panel.ActivityGroupInstanceTokenForCheck(0);
-            panel.SetEditRowExpandedForCheck(0, true);
-            FlushLayout(shell);
-            Check(panel.EditRowDiffExpandedForCheck(0)
-                  && panel.EditRowDetailTextForCheck(0).Contains("第一", StringComparison.Ordinal)
-                  && !panel.EditRowDetailTextForCheck(0).Contains("chip-note.txt", StringComparison.Ordinal)
-                  && !panel.EditRowDetailTextForCheck(0).Contains("@@", StringComparison.Ordinal)
-                  && !shell.InspectorVisibleForCheck
-                  && panel.ActivityGroupInstanceTokenForCheck(0) == chipTokenBefore,
-                "展开那行改动直接在行内显示该文件的历史 diff，不打开右侧 Changes，且虚拟列表组控件保持不变"
-                + $"（行内 diff {panel.EditRowDiffExpandedForCheck(0)}，右栏 {shell.InspectorVisibleForCheck}，"
-                + $"组 {chipTokenBefore}/{panel.ActivityGroupInstanceTokenForCheck(0)}）");
-            // The row's own fold belongs to the row, so a fold of the run must not take it with it. Collapsing the
-            // run recycles the rows; reopening it has to hand back the same open detail, because the fold the
-            // reader chose is theirs and not the run's.
-            panel.SetActivityGroupExpandedForCheck(0, false);
-            FlushLayout(shell);
-            panel.SetActivityGroupExpandedForCheck(0, true);
-            FlushLayout(shell);
-            Check(panel.EditRowCountForCheck == 1 && panel.EditRowDiffExpandedForCheck(0)
-                  && panel.EditRowDetailTextForCheck(0).Contains("第一", StringComparison.Ordinal),
-                "收起再展开工具组后，那行改动仍记得自己展开过，diff 还在行内（行 "
-                + panel.EditRowCountForCheck + "，展开 " + panel.EditRowDiffExpandedForCheck(0) + "）");
-            // The detailed historical diff remains attached to its turn; it is not duplicated as a session-wide
-            // list in the repository view.
-            Check(ChatChanges.Of(chipSession).Any(change => change.RelativePath == "chip-note.txt"
-                  && change.Lines is { Added: 1, Removed: 1 }),
-                "轮次历史快照仍保留精确 diff 数据，但不混入 Repo Changes 的列表（实际 "
-                + string.Join(" / ", ChatChanges.Of(chipSession).Select(change =>
-                    change.RelativePath + " " + change.Verdict
-                    + (change.Lines is { } counts ? $" +{counts.Added} −{counts.Removed}" : " 无计数")
-                    + " 副本 " + (change.ChangeId ?? "无"))) + "）");
-            // The repo pane stays repository-wide while the assistant keeps working.
-            var chipTwoClient = new ApprovalChatClient
-            {
-                CallsRemaining = 1,
-                ToolName = "file_write",
-                Arguments = new Dictionary<string, object?>
-                {
-                    ["path"] = "chip-two.txt",
-                    ["old_string"] = "",
-                    ["new_string"] = "新建的一行\n",
-                },
-            };
-            chat.ClientOverride = (_, _) => chipTwoClient;
-            panel.SetInputForCheck("再新建一个文件");
-            _ = panel.SendComposerForCheck();
-            var secondCallId = await WaitForPendingCallAsync(chipSession);
-            chat.TryResolveApproval(chipSession.Id, secondCallId ?? "", approved: true, alwaysAllow: false, out _);
-            await panel.WaitForRunToFinishForCheck();
-            FlushLayout(shell);
-            Check(panel.EditRowCountForCheck >= 1 && panel.EditRowDiffExpandedForCheck(0)
-                  && panel.EditRowDetailTextForCheck(0).Contains("第一", StringComparison.Ordinal),
-                "虚拟转录在后续轮次写入后仍保留先前那行改动展开的 diff");
-            // ── the same number in the tier that never asked ──
-            // This is the premise the recorded tally exists for. A write only freezes a preview when it parks for a
-            // card, so in 自动审批 there is no diff text in the transcript at all — and a count read off previews
-            // therefore reports nothing for exactly the runs that never interrupted anybody. The number has to come
-            // from the write itself, which is the one moment both sides of it are in memory.
-            var silentSession = chat.StartConversation();
-            chat.SetWorkspaceRoot(silentSession.Id, workspace);
-            chat.SetApprovalMode(silentSession.Id, ToolApprovalModes.Auto);
-            chat.OpenConversation(silentSession.Id);
-            panel.Reload();
-            Dispatcher.UIThread.RunJobs();
-            // Seeded rather than created: an empty anchor against a file that is already there is a refusal by
-            // design, and a scratch workspace left over from the last run would silently turn this cell into a
-            // fixture about nothing. An edit from three lines to five is the same claim with no such dependency.
-            System.IO.File.WriteAllText(System.IO.Path.Combine(workspace, "silent-write.txt"), "甲\n乙\n丙\n");
-            chat.ClientOverride = (_, _) => new ApprovalChatClient
-            {
-                CallsRemaining = 1,
-                ToolName = "file_write",
-                Arguments = new Dictionary<string, object?>
-                {
-                    ["path"] = "silent-write.txt",
-                    ["old_string"] = "甲\n乙\n丙\n",
-                    ["new_string"] = "一\n二\n三\n四\n五\n",
-                },
-            };
-            panel.SetInputForCheck("自动审批档改三行为五行，不会有任何卡片");
-            _ = panel.SendComposerForCheck();
-            await panel.WaitForRunToFinishForCheck();
-            FlushLayout(shell);
-            var silentTurn = silentSession.Messages.Find(turn => turn.ToolName == "fs_replace");
-            var silentTotal = panel.ActivityGroupDiffTotalForCheck(0);
-            // The turn has to be named, not merely "not carrying a preview": a null turn satisfies a null check on
-            // its own and would let a fixture that wrote nothing pass as a tier that never asked.
-            Check(silentTurn is not null
-                  && silentTotal.Contains("+5", StringComparison.Ordinal)
-                  && silentTotal.Contains("−3", StringComparison.Ordinal)
-                  && silentTurn.ApprovalPreview is null
-                  && silentTurn.ChangeLines is { Added: 5, Removed: 3 },
-                "自动审批档那次写入没有卡片、也冻不出预览，组头上照样报出 +5 −3（实际「"
-                + silentTotal + "」，调用轮 "
-                + (silentTurn is null ? "不存在" : "在") + "，预览 "
-                + (silentTurn?.ApprovalPreview is null ? "没有" : "有") + "）");
-            shell.OpenInspector("repo", -1);
-            var bandPane = shell.InspectorPaneForCheck ?? new InspectorPanel();
-            // ── one response asking for six writes: each number belongs to its own call ──
-            // The tally is handed from the tool to the turn through a queue keyed by conversation, so a batch that
-            // lands several writes in one response is exactly the shape that could pair them wrongly. Each fixture
-            // edit moves a different number of lines, which is what makes a mispairing observable at all.
-            var bandSession = chat.StartConversation();
-            // The scratch tree lives inside this checkout, so a plain directory under it is scanned as part of
-            // the Hub repository itself: the band then reported however many files happened to be dirty in
-            // somebody's tree, which is why this line went green on a checkout with six edits in it and red on a
-            // clean one. A repository of its own leaves the six writes as the only thing the scan can find.
-            var bandWorkspace = System.IO.Path.Combine(ScratchDirectory.Resolve("band-repository"),
-                Guid.NewGuid().ToString("N"));
-            System.IO.Directory.CreateDirectory(bandWorkspace);
-            if (CommandShells.Resolve("git") is { } bandGit)
-                await new ProcessRunner(_ => { }).RunAsync(bandGit, ["init"], bandWorkspace);
-            chat.SetWorkspaceRoot(bandSession.Id, bandWorkspace);
-            chat.SetApprovalMode(bandSession.Id, ToolApprovalModes.Full);
-            chat.OpenConversation(bandSession.Id);
-            var bandClient = new ApprovalChatClient { CallsRemaining = 0 };
-            var bandBatch = new List<(string, Dictionary<string, object?>)>();
-            for (var file = 0; file < 6; file++)
-            {
-                var name = $"band-{file + 1}.txt";
-                System.IO.File.WriteAllText(System.IO.Path.Combine(bandWorkspace, name), "旧一\n旧二\n旧三\n");
-                bandBatch.Add(("file_write", new Dictionary<string, object?>
-                {
-                    ["path"] = name,
-                    ["old_string"] = "旧一\n旧二\n旧三\n",
-                    ["new_string"] = string.Concat(Enumerable.Range(0, file + 2)
-                        .Select(line => $"新{line + 1}\n")),
-                }));
-            }
-            bandClient.Batch = bandBatch;
-            chat.ClientOverride = (_, _) => bandClient;
-            panel.SetInputForCheck("一次响应里改六个文件，每个改的行数都不一样");
-            _ = panel.SendComposerForCheck();
-            await panel.WaitForRunToFinishForCheck();
-            FlushLayout(shell);
-            var bandPairs = bandSession.Messages
-                .Where(turn => turn.ToolName == "fs_replace" && turn.ChangeLines is not null)
-                .Select(turn => (turn.ChangeLines!.Added, turn.ChangeLines.Removed))
-                .ToList();
-            Check(bandPairs.Count == 6
-                  && bandPairs.Select(pair => pair.Added).SequenceEqual(Enumerable.Range(2, 6))
-                  && bandPairs.All(pair => pair.Removed == 3),
-                "六个写入各归各的调用，增删行数按各自那次编辑落下（实际 "
-                + string.Join(" / ", bandPairs.Select(pair => "+" + pair.Added + " −" + pair.Removed)) + "）");
-            await chat.RefreshRepositoryAsync(bandSession.Id);
-            Dispatcher.UIThread.RunJobs();
-            panel.Reload();
-            FlushLayout(shell);
-            var bandRepository = chat.RepositoryFor(bandWorkspace)?.State;
-            // Hub writes one file of its own into a session workspace — the dated note under .agents — so the six
-            // writes are what the scan reports once that note is set aside. Anything else in the list would be a
-            // path from the checkout this scratch tree sits in, which is the confusion this fixture exists for.
-            var bandWrites = bandRepository?.Entries
-                .Where(entry => !entry.RelativePath.StartsWith(".agents/", StringComparison.Ordinal))
-                .Select(entry => entry.RelativePath)
-                .Order(StringComparer.Ordinal)
-                .ToArray() ?? [];
-            Check(bandRepository is { IsReadable: true, Root: { } scanRoot }
-                  && bandWrites.SequenceEqual(Enumerable.Range(1, 6).Select(index => "band-" + index + ".txt"))
-                  && bandRepository.Entries.All(entry => entry.Untracked)
-                  && System.IO.Path.GetFullPath(scanRoot) == System.IO.Path.GetFullPath(bandWorkspace),
-                "仓库扫描只报出这个工作区自己的六个写入，不把宿主检出算成改动（实际 "
-                + (bandRepository is null
-                    ? "没有快照"
-                    : bandRepository.Outcome + " " + bandRepository.Entries.Count + " 条，工作区写入「"
-                      + string.Join("、", bandWrites) + "」，根 " + bandRepository.Root
-                      + "，详情 " + (bandRepository.Detail ?? "无"))
-                + "）");
-            bandPane = shell.InspectorPaneForCheck ?? bandPane;
-            // The picker stays wherever the fixture before this one left it, and a scope that is not on show has
-            // no rows built at all — so the check names the scope it is counting rows for instead of inheriting one.
-            bandPane.PickScopeForCheck(GitReviewScope.Uncommitted);
-            FlushLayout(shell);
-            Check(bandPane.RepoRowCountForCheck == bandRepository?.Entries.Count,
-                "Repo Changes 文件行数与胶囊共享同一仓库快照（页 " + bandPane.RepoRowCountForCheck + " 行）");
-            // ── the two plates share one row, and scrolling does not move the box ──
-            // The band's height is reserved by whether the transcript <i>can</i> scroll rather than by where the
-            // reading position stopped. Without that, the way back down would lift the composer every time the
-            // bottom edge was crossed — the jump being the reason the plate does not float over the transcript any
-            // more, so the check has to measure the box, not the plate.
-            panel.SetActivityGroupExpandedForCheck(0, true);
-            for (var row = 0; row < panel.ActivityRowsForCheck.Length; row++) panel.SetActivityRowExpandedForCheck(row, true);
-            // Six edits are not reliably one screen of transcript, and a fixture that quietly did not overflow would
-            // make every claim below about the plate vacuous — it would pass on a transcript that never needed one.
-            // Notice rows will not do it either: they live below the flow, outside the scroller, so they never grow
-            // its extent. Bubbles are the only thing that does.
-            //
-            // It is the *range* that has to be big enough, not merely non-zero. A reading position is set in pixels
-            // and the scroller clamps it to the range, so on a host whose paragraphs happen to be shorter the whole
-            // travel was 37.5 px: the scroll below asked for more than that, landed back at the bottom, and the
-            // plate that is the subject of this cell never rose — reported as a layout fault when it was the
-            // fixture that had nothing to scroll through. So the pad loop runs until the travel clears the scroll
-            // below several times over, and the scroll itself asks for the middle of that travel.
-            for (var pad = 0; pad < 40 && panel.TranscriptScrollRangeForCheck < 160; pad++)
-            {
-                bandSession.Messages.Add(new ChatTurn(ChatRoles.Assistant,
-                    "第 " + (pad + 1) + " 条回答。这一段只为把转录推过一屏而存在：回底板的板子中不中，要看的是"
-                    + "转录到底超出没超出视口，而不是这个夹具碰巧长到了多高。", DateTimeOffset.UnixEpoch.AddMinutes(pad)));
+                    ChangeId = budgetRevision.Id, ChangeRefs = [], ChangeLines = budgetRevision.Lines,
+                };
                 panel.Reload();
                 FlushLayout(shell);
+                var limitedPill = panel.TurnChangesPillTextForCheck;
+                Check(panel.TurnChangesPillVisibleForCheck
+                    && limitedPill.Contains(HubStrings.Get("ChangeCountsBudgetExceeded"), StringComparison.Ordinal)
+                    && !limitedPill.Contains("5000", StringComparison.Ordinal),
+                    "比较超限的本轮胶囊明确提示计数不可用，不把替代脚本的整段增删当成精确值（实际「"
+                    + limitedPill + "」）");
             }
-            // ── the reading column stops where the reader's eye does, not where the scroller does ──
-            // The transcript's own bar is opaque, 10px, and painted over the content it belongs to, so a column
-            // laid out to the scroller's whole width keeps its right edge behind the track — the user pill's tail
-            // (the row asserted above to hug the column's right edge) and a tool row's trailing chip are what the
-            // reader loses. This fixture is the one that can see it: the inspector is open, which is what presses
-            // the column down to a width the viewport clamps, and the padded transcript is what puts a bar on
-            // screen at all. Both halves are asserted, because either one missing makes the claim vacuous.
-            var transcriptBarWidth = panel.TranscriptScrollBarWidthForCheck;
-            var transcriptViewport = panel.MessageScrollerViewportWidthForCheck;
-            var columnRight = panel.MessageFlowRightInScrollerForCheck;
-            var pillRight = panel.UserPillRightInScrollerForCheck(0);
-            Check(transcriptBarWidth > 0
-                  && panel.MessageFlowWidthForCheck < HubMetrics.ColumnMaxWidth
-                  && columnRight > 0 && columnRight <= transcriptViewport - transcriptBarWidth + 0.5
-                  && pillRight > 0 && pillRight <= transcriptViewport - transcriptBarWidth + 0.5,
-                "转录的滚动条压的是留白而不是消息列：列右沿与用户气泡右沿都停在滚动条左侧（视口 "
-                + Fmt(transcriptViewport) + "，条宽 " + Fmt(transcriptBarWidth)
-                + "，列宽 " + Fmt(panel.MessageFlowWidthForCheck)
-                + "，列右沿 " + Fmt(columnRight) + "，气泡右沿 " + Fmt(pillRight) + "）");
-            // The composer is the same column, so the same gutter has to sit under both: drop it from one side and
-            // the box ends one bar-width right of the text it sits under.
-            Check(panel.ComposerFrameRightForCheck > 0
-                  && Math.Abs(panel.ComposerFrameRightForCheck - panel.MessageColumnRightForCheck) <= 1,
-                "作曲栏与转录共用同一条留白：输入框右沿与消息列右沿是同一条线（输入框 "
-                + Fmt(panel.ComposerFrameRightForCheck) + "，消息列 "
-                + Fmt(panel.MessageColumnRightForCheck) + "）");
-            panel.ClickScrollToBottomForCheck();
-            Relayout(shell, panel, measure: true);
-            var frameAtBottom = panel.ComposerFrameTopForCheck;
-            var bandAtBottom = panel.ChangesPillRowHeightForCheck;
-            Check(panel.TranscriptScrollableForCheck && panel.ViewAtBottomForCheck
-                  && !panel.ScrollToBottomVisible,
-                "夹具：这六个文件摊开之后转录确实超出一屏，停在最底时不显示回底按钮（组 "
-                + panel.ActivityGroupCountForCheck + "，行 " + panel.ActivityRowsForCheck.Length
-                + "，可滚 " + panel.TranscriptScrollableForCheck + "）");
-            panel.ScrollTranscriptForCheck(panel.TranscriptScrollRangeForCheck / 2);
-            FlushLayout(shell);
-            Check(!panel.ViewAtBottomForCheck && panel.ScrollToBottomVisible,
-                "往上读到中间时显示回底按钮（offset "
-                + Fmt(panel.FlowOffsetForCheck) + " / 可滚 " + Fmt(panel.TranscriptScrollRangeForCheck) + "）");
-            Check(Math.Abs(panel.ComposerFrameTopForCheck - frameAtBottom) <= 0.5
-                  && Math.Abs(panel.ChangesPillRowHeightForCheck - bandAtBottom) <= 0.5,
-                "回底板升起来没有把输入框推走，也没有把横排撑高：滚动位置变了，输入框上沿还在 "
-                + frameAtBottom.ToString("F1", CultureInfo.InvariantCulture) + "（现在 "
-                + panel.ComposerFrameTopForCheck.ToString("F1", CultureInfo.InvariantCulture) + "），行高还在 "
-                + bandAtBottom.ToString("F1", CultureInfo.InvariantCulture) + "（现在 "
-                + panel.ChangesPillRowHeightForCheck.ToString("F1", CultureInfo.InvariantCulture) + "）");
-
-            // Opening and closing the inspector changes the message column width, not just the available height.
-            // Preserve the person's intent in both directions: an intentional mid-transcript reading must stay up
-            // there, while a tail-following reader must still see the review card after wrapped rows grow the tail.
-            var readingOffset = panel.FlowOffsetForCheck;
-            shell.CloseInspector();
-            Relayout(shell, panel, measure: true);
-            shell.OpenInspector("repo", -1);
-            Relayout(shell, panel, measure: true);
-            Dispatcher.UIThread.RunJobs();
-            Check(!panel.ViewAtBottomForCheck && panel.ScrollToBottomVisible
-                  && panel.ReviewCardTextForCheck.Length > 0,
-                "打开右侧栏重排消息列时保留中段阅读位置，不把读者强制送到底部（原 offset "
-                + Fmt(readingOffset) + "，现 " + Fmt(panel.FlowOffsetForCheck) + "，底部 "
-                + panel.ViewAtBottomForCheck + "）");
-            shell.CloseInspector();
-            Relayout(shell, panel, measure: true);
-            panel.ClickScrollToBottomForCheck();
-            // Let the virtualized tail finish measuring at each width without reloading the conversation.
-            SettleTranscript(shell, panel, 4);
-            Check(panel.ViewAtBottomForCheck && panel.TranscriptTailVisibleForCheck
-                  && panel.ReviewCardTextForCheck.Length > 0,
-                "夹具在打开侧栏前确实贴着含审阅卡的转录底部");
-            shell.OpenInspector("repo", -1);
-            SettleTranscript(shell, panel, 4);
-            Check(panel.ViewAtBottomForCheck && panel.TranscriptTailVisibleForCheck
-                  && panel.ReviewCardTextForCheck.Length > 0,
-                "贴底时打开右侧栏，窄列换行重排后仍留在最底且审阅卡可见（底部 "
-                + panel.ViewAtBottomForCheck + "，尾行可见 " + panel.TranscriptTailVisibleForCheck + "，offset "
-                + Fmt(panel.FlowOffsetForCheck) + " / 范围 " + Fmt(panel.TranscriptScrollRangeForCheck) + "）");
-
-            // ── a question and the tally up at the same time: which one is nearest the box ──
-            // The band was put above the decision host rather than below it for this one cell, and the existing
-            // placement assertion cannot see the difference on its own: with the band hidden the card is flush with
-            // the frame, and with it shown the card is still the nearest thing — a check that only measured the
-            // card would stay green while the band sat underneath it, covering nothing but outranking a question.
-            var rankedSession = chat.StartConversation();
-            chat.SetWorkspaceRoot(rankedSession.Id, workspace);
-            chat.SetApprovalMode(rankedSession.Id, ToolApprovalModes.Ask);
-            chat.OpenConversation(rankedSession.Id);
-            System.IO.File.WriteAllText(System.IO.Path.Combine(workspace, "ranked.txt"), "甲\n乙\n");
-            var rankedFirst = new ApprovalChatClient
+            finally
             {
-                CallsRemaining = 1,
-                ToolName = "file_write",
-                Arguments = new Dictionary<string, object?>
-                {
-                    ["path"] = "ranked.txt", ["old_string"] = "乙", ["new_string"] = "乙\n丙",
-                },
-            };
-            chat.ClientOverride = (_, _) => rankedFirst;
-            panel.SetInputForCheck("先改一行，这条会挂起来等批准");
-            _ = panel.SendComposerForCheck();
-            var rankedCall = await WaitForPendingCallAsync(rankedSession);
-            chat.TryResolveApproval(rankedSession.Id, rankedCall ?? "", approved: true, alwaysAllow: false, out _);
-            await panel.WaitForRunToFinishForCheck();
-            // A second write, left unanswered: the card is up and the first file has already landed.
-            var rankedSecond = new ApprovalChatClient
-            {
-                CallsRemaining = 1,
-                ToolName = "file_write",
-                Arguments = new Dictionary<string, object?>
-                {
-                    ["path"] = "ranked.txt", ["old_string"] = "乙\n丙", ["new_string"] = "乙\n丙\n丁",
-                },
-            };
-            chat.ClientOverride = (_, _) => rankedSecond;
-            panel.SetInputForCheck("再改一行，这条先挂着");
-            _ = panel.SendComposerForCheck();
-            var rankedPending = await WaitForPendingCallAsync(rankedSession);
-            FlushLayout(shell);
-            var rankedCardBottom = panel.DecisionHostPlacementForCheck;
-            Check(rankedPending is not null && rankedCardBottom is { } card && card.BottomRelativeToFrame <= 0.5,
-                "有待批准问题时，问题卡贴着输入框（卡片下沿 "
-                + (rankedCardBottom?.BottomRelativeToFrame.ToString("F1", CultureInfo.InvariantCulture) ?? "?") + "）");
-            await chat.DeleteConversationAsync(rankedSession.Id, useRecycleBin: false);
-            // A row that fits is the other half of the same claim: nothing is owed a row that holds nothing.
-            var bareSession = chat.StartConversation();
-            chat.OpenConversation(bareSession.Id);
-            panel.Reload();
-            FlushLayout(shell);
-            Check(!panel.ScrollToBottomVisible && panel.ChangesPillRowHeightForCheck <= 0.5,
-                "一个还没改过文件、也装得下的会话不占输入框上方的一行（行高 "
-                + panel.ChangesPillRowHeightForCheck.ToString("F1", CultureInfo.InvariantCulture) + "）");
-            await chat.DeleteConversationAsync(bareSession.Id, useRecycleBin: false);
-            await chat.DeleteConversationAsync(bandSession.Id, useRecycleBin: false);
-            await chat.DeleteConversationAsync(silentSession.Id, useRecycleBin: false);
-            await chat.DeleteConversationAsync(chipSession.Id, useRecycleBin: false);
-            panel.Reload();
-            Dispatcher.UIThread.RunJobs();
-            await chat.DeleteConversationAsync(readBack.Id, useRecycleBin: false);
-            await chat.DeleteConversationAsync(liveSession.Id, useRecycleBin: false);
+                chipSession.Messages[chipIndex] = savedChip;
+                panel.Reload();
+                Dispatcher.UIThread.RunJobs();
+            }
         }
-        finally
+        else Check(false, "夹具：修改胶囊的已完成写入仍在会话中");
+        chipAnswerPark.TrySetResult(true);
+        await panel.WaitForRunToFinishForCheck();
+        FlushLayout(shell);
+        Check(!panel.TurnChangesPillVisibleForCheck && panel.ReviewCardTextForCheck.Length > 0,
+            "本轮完成后修改胶囊消失，由审阅卡片接替");
+        // The aggregate stays a number and stops being a control: the run totals what its edits did, and the
+        // way into a diff is the row of the edit, which is the only thing that knows which file it touched.
+        // The head carries it right after the sentence — pinned to the head's right edge it became a column of
+        // its own, and a column whose left edge moves with every label width is not something the eye learns to
+        // scan in a transcript.
+        var headTotal = panel.ActivityGroupDiffTotalForCheck(0);
+        var (headInline, headGapText) = panel.ActivityGroupHeadTrailingGapForCheck(0) is { } headMeasured
+            ? (headMeasured.Gap <= 12 && headMeasured.RightSlack > 40,
+               "间隙 " + headMeasured.Gap.ToString("0.#") + "px，右余 "
+               + headMeasured.RightSlack.ToString("0.#") + "px")
+            : (false, "量不出来");
+        Check(headTotal.Contains("+1", StringComparison.Ordinal)
+              && headTotal.Contains("−1", StringComparison.Ordinal)
+              && panel.RunDiffChipCountForCheck == 0,
+            "组头上带出这轮的 +N −M，数字正是刚批准的那段 diff，而且它是个数字而不是按钮（实际「"
+            + headTotal + "」，可点 " + panel.RunDiffChipCountForCheck + " 个）");
+        Check(headInline,
+            "组头的 +N −M 跟着那句话走，右端留给空白（实际 " + headGapText + "）");
+        // ── the edit row carries its own diff ──
+        // One row, one file, one diff. The row is where the fold already lives, so there is nothing to press
+        // twice: a reader who wants to see what a write did opens the write.
+        if (shell.InspectorVisibleForCheck) shell.CloseInspector();
+        FlushLayout(shell);
+        panel.SetActivityGroupExpandedForCheck(0, true);
+        FlushLayout(shell);
+        Check(panel.EditRowCountForCheck == 1
+              && panel.EditRowDiffTotalForCheck(0).Contains("+1", StringComparison.Ordinal)
+              && panel.EditRowInlineCountsAndNoUndoForCheck(0),
+            "展开工具组后那次写入是一行改动，行内自带 +N −M（实际 " + panel.EditRowCountForCheck + " 行，「"
+            + panel.EditRowDiffTotalForCheck(0) + "」）");
+        var chipTokenBefore = panel.ActivityGroupInstanceTokenForCheck(0);
+        panel.SetEditRowExpandedForCheck(0, true);
+        FlushLayout(shell);
+        Check(panel.EditRowDiffExpandedForCheck(0)
+              && panel.EditRowDetailTextForCheck(0).Contains("第一", StringComparison.Ordinal)
+              && !panel.EditRowDetailTextForCheck(0).Contains("chip-note.txt", StringComparison.Ordinal)
+              && !panel.EditRowDetailTextForCheck(0).Contains("@@", StringComparison.Ordinal)
+              && !shell.InspectorVisibleForCheck
+              && panel.ActivityGroupInstanceTokenForCheck(0) == chipTokenBefore,
+            "展开那行改动直接在行内显示该文件的历史 diff，不打开右侧 Changes，且虚拟列表组控件保持不变"
+            + $"（行内 diff {panel.EditRowDiffExpandedForCheck(0)}，右栏 {shell.InspectorVisibleForCheck}，"
+            + $"组 {chipTokenBefore}/{panel.ActivityGroupInstanceTokenForCheck(0)}）");
+        // The row's own fold belongs to the row, so a fold of the run must not take it with it. Collapsing the
+        // run recycles the rows; reopening it has to hand back the same open detail, because the fold the
+        // reader chose is theirs and not the run's.
+        panel.SetActivityGroupExpandedForCheck(0, false);
+        FlushLayout(shell);
+        panel.SetActivityGroupExpandedForCheck(0, true);
+        FlushLayout(shell);
+        Check(panel.EditRowCountForCheck == 1 && panel.EditRowDiffExpandedForCheck(0)
+              && panel.EditRowDetailTextForCheck(0).Contains("第一", StringComparison.Ordinal),
+            "收起再展开工具组后，那行改动仍记得自己展开过，diff 还在行内（行 "
+            + panel.EditRowCountForCheck + "，展开 " + panel.EditRowDiffExpandedForCheck(0) + "）");
+        // The detailed historical diff remains attached to its turn; it is not duplicated as a session-wide
+        // list in the repository view.
+        Check(ChatChanges.Of(chipSession).Any(change => change.RelativePath == "chip-note.txt"
+              && change.Lines is { Added: 1, Removed: 1 }),
+            "轮次历史快照仍保留精确 diff 数据，但不混入 Repo Changes 的列表（实际 "
+            + string.Join(" / ", ChatChanges.Of(chipSession).Select(change =>
+                change.RelativePath + " " + change.Verdict
+                + (change.Lines is { } counts ? $" +{counts.Added} −{counts.Removed}" : " 无计数")
+                + " 副本 " + (change.ChangeId ?? "无"))) + "）");
+        // The repo pane stays repository-wide while the assistant keeps working.
+        var chipTwoClient = new ApprovalChatClient
         {
-            livePark.TrySetResult(true);
-            answerPark.TrySetResult(true);
-            chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
-            panel.Reload();
-            Dispatcher.UIThread.RunJobs();
+            CallsRemaining = 1,
+            ToolName = "file_write",
+            Arguments = new Dictionary<string, object?>
+            {
+                ["path"] = "chip-two.txt",
+                ["old_string"] = "",
+                ["new_string"] = "新建的一行\n",
+            },
+        };
+        chat.ClientOverride = (_, _) => chipTwoClient;
+        panel.SetInputForCheck("再新建一个文件");
+        _ = panel.SendComposerForCheck();
+        var secondCallId = await WaitForPendingCallAsync(chipSession);
+        chat.TryResolveApproval(chipSession.Id, secondCallId ?? "", approved: true, alwaysAllow: false, out _);
+        await panel.WaitForRunToFinishForCheck();
+        FlushLayout(shell);
+        Check(panel.EditRowCountForCheck >= 1 && panel.EditRowDiffExpandedForCheck(0)
+              && panel.EditRowDetailTextForCheck(0).Contains("第一", StringComparison.Ordinal),
+            "虚拟转录在后续轮次写入后仍保留先前那行改动展开的 diff");
+        // ── the same number in the tier that never asked ──
+        // This is the premise the recorded tally exists for. A write only freezes a preview when it parks for a
+        // card, so in 自动审批 there is no diff text in the transcript at all — and a count read off previews
+        // therefore reports nothing for exactly the runs that never interrupted anybody. The number has to come
+        // from the write itself, which is the one moment both sides of it are in memory.
+        var silentSession = chat.StartConversation();
+        chat.SetWorkspaceRoot(silentSession.Id, workspace);
+        chat.SetApprovalMode(silentSession.Id, ToolApprovalModes.Auto);
+        chat.OpenConversation(silentSession.Id);
+        panel.Reload();
+        Dispatcher.UIThread.RunJobs();
+        // Seeded rather than created: an empty anchor against a file that is already there is a refusal by
+        // design, and a scratch workspace left over from the last run would silently turn this cell into a
+        // fixture about nothing. An edit from three lines to five is the same claim with no such dependency.
+        System.IO.File.WriteAllText(System.IO.Path.Combine(workspace, "silent-write.txt"), "甲\n乙\n丙\n");
+        chat.ClientOverride = (_, _) => new ApprovalChatClient
+        {
+            CallsRemaining = 1,
+            ToolName = "file_write",
+            Arguments = new Dictionary<string, object?>
+            {
+                ["path"] = "silent-write.txt",
+                ["old_string"] = "甲\n乙\n丙\n",
+                ["new_string"] = "一\n二\n三\n四\n五\n",
+            },
+        };
+        panel.SetInputForCheck("自动审批档改三行为五行，不会有任何卡片");
+        _ = panel.SendComposerForCheck();
+        await panel.WaitForRunToFinishForCheck();
+        FlushLayout(shell);
+        var silentTurn = silentSession.Messages.Find(turn => turn.ToolName == "fs_replace");
+        var silentTotal = panel.ActivityGroupDiffTotalForCheck(0);
+        // The turn has to be named, not merely "not carrying a preview": a null turn satisfies a null check on
+        // its own and would let a fixture that wrote nothing pass as a tier that never asked.
+        Check(silentTurn is not null
+              && silentTotal.Contains("+5", StringComparison.Ordinal)
+              && silentTotal.Contains("−3", StringComparison.Ordinal)
+              && silentTurn.ApprovalPreview is null
+              && silentTurn.ChangeLines is { Added: 5, Removed: 3 },
+            "自动审批档那次写入没有卡片、也冻不出预览，组头上照样报出 +5 −3（实际「"
+            + silentTotal + "」，调用轮 "
+            + (silentTurn is null ? "不存在" : "在") + "，预览 "
+            + (silentTurn?.ApprovalPreview is null ? "没有" : "有") + "）");
+        shell.OpenInspector("repo", -1);
+        var bandPane = shell.InspectorPaneForCheck ?? new InspectorPanel();
+        // ── one response asking for six writes: each number belongs to its own call ──
+        // The tally is handed from the tool to the turn through a queue keyed by conversation, so a batch that
+        // lands several writes in one response is exactly the shape that could pair them wrongly. Each fixture
+        // edit moves a different number of lines, which is what makes a mispairing observable at all.
+        var bandSession = chat.StartConversation();
+        // The scratch tree lives inside this checkout, so a plain directory under it is scanned as part of
+        // the Hub repository itself: the band then reported however many files happened to be dirty in
+        // somebody's tree, which is why this line went green on a checkout with six edits in it and red on a
+        // clean one. A repository of its own leaves the six writes as the only thing the scan can find.
+        var bandWorkspace = System.IO.Path.Combine(ScratchDirectory.Resolve("band-repository"),
+            Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(bandWorkspace);
+        if (CommandShells.Resolve("git") is { } bandGit)
+            await new ProcessRunner(_ => { }).RunAsync(bandGit, ["init"], bandWorkspace);
+        chat.SetWorkspaceRoot(bandSession.Id, bandWorkspace);
+        chat.SetApprovalMode(bandSession.Id, ToolApprovalModes.Full);
+        chat.OpenConversation(bandSession.Id);
+        var bandClient = new ApprovalChatClient { CallsRemaining = 0 };
+        var bandBatch = new List<(string, Dictionary<string, object?>)>();
+        for (var file = 0; file < 6; file++)
+        {
+            var name = $"band-{file + 1}.txt";
+            System.IO.File.WriteAllText(System.IO.Path.Combine(bandWorkspace, name), "旧一\n旧二\n旧三\n");
+            bandBatch.Add(("file_write", new Dictionary<string, object?>
+            {
+                ["path"] = name,
+                ["old_string"] = "旧一\n旧二\n旧三\n",
+                ["new_string"] = string.Concat(Enumerable.Range(0, file + 2)
+                    .Select(line => $"新{line + 1}\n")),
+            }));
         }
+        bandClient.Batch = bandBatch;
+        chat.ClientOverride = (_, _) => bandClient;
+        panel.SetInputForCheck("一次响应里改六个文件，每个改的行数都不一样");
+        _ = panel.SendComposerForCheck();
+        await panel.WaitForRunToFinishForCheck();
+        FlushLayout(shell);
+        var bandPairs = bandSession.Messages
+            .Where(turn => turn.ToolName == "fs_replace" && turn.ChangeLines is not null)
+            .Select(turn => (turn.ChangeLines!.Added, turn.ChangeLines.Removed))
+            .ToList();
+        Check(bandPairs.Count == 6
+              && bandPairs.Select(pair => pair.Added).SequenceEqual(Enumerable.Range(2, 6))
+              && bandPairs.All(pair => pair.Removed == 3),
+            "六个写入各归各的调用，增删行数按各自那次编辑落下（实际 "
+            + string.Join(" / ", bandPairs.Select(pair => "+" + pair.Added + " −" + pair.Removed)) + "）");
+        await chat.RefreshRepositoryAsync(bandSession.Id);
+        Dispatcher.UIThread.RunJobs();
+        panel.Reload();
+        FlushLayout(shell);
+        var bandRepository = chat.RepositoryFor(bandWorkspace)?.State;
+        // Hub writes one file of its own into a session workspace — the dated note under .agents — so the six
+        // writes are what the scan reports once that note is set aside. Anything else in the list would be a
+        // path from the checkout this scratch tree sits in, which is the confusion this fixture exists for.
+        var bandWrites = bandRepository?.Entries
+            .Where(entry => !entry.RelativePath.StartsWith(".agents/", StringComparison.Ordinal))
+            .Select(entry => entry.RelativePath)
+            .Order(StringComparer.Ordinal)
+            .ToArray() ?? [];
+        Check(bandRepository is { IsReadable: true, Root: { } scanRoot }
+              && bandWrites.SequenceEqual(Enumerable.Range(1, 6).Select(index => "band-" + index + ".txt"))
+              && bandRepository.Entries.All(entry => entry.Untracked)
+              && System.IO.Path.GetFullPath(scanRoot) == System.IO.Path.GetFullPath(bandWorkspace),
+            "仓库扫描只报出这个工作区自己的六个写入，不把宿主检出算成改动（实际 "
+            + (bandRepository is null
+                ? "没有快照"
+                : bandRepository.Outcome + " " + bandRepository.Entries.Count + " 条，工作区写入「"
+                  + string.Join("、", bandWrites) + "」，根 " + bandRepository.Root
+                  + "，详情 " + (bandRepository.Detail ?? "无"))
+            + "）");
+        bandPane = shell.InspectorPaneForCheck ?? bandPane;
+        // The picker stays wherever the fixture before this one left it, and a scope that is not on show has
+        // no rows built at all — so the check names the scope it is counting rows for instead of inheriting one.
+        bandPane.PickScopeForCheck(GitReviewScope.Uncommitted);
+        FlushLayout(shell);
+        Check(bandPane.RepoRowCountForCheck == bandRepository?.Entries.Count,
+            "Repo Changes 文件行数与胶囊共享同一仓库快照（页 " + bandPane.RepoRowCountForCheck + " 行）");
+        // ── the two plates share one row, and scrolling does not move the box ──
+        // The band's height is reserved by whether the transcript <i>can</i> scroll rather than by where the
+        // reading position stopped. Without that, the way back down would lift the composer every time the
+        // bottom edge was crossed — the jump being the reason the plate does not float over the transcript any
+        // more, so the check has to measure the box, not the plate.
+        panel.SetActivityGroupExpandedForCheck(0, true);
+        for (var row = 0; row < panel.ActivityRowsForCheck.Length; row++) panel.SetActivityRowExpandedForCheck(row, true);
+        // Six edits are not reliably one screen of transcript, and a fixture that quietly did not overflow would
+        // make every claim below about the plate vacuous — it would pass on a transcript that never needed one.
+        // Notice rows will not do it either: they live below the flow, outside the scroller, so they never grow
+        // its extent. Bubbles are the only thing that does.
+        //
+        // It is the *range* that has to be big enough, not merely non-zero. A reading position is set in pixels
+        // and the scroller clamps it to the range, so on a host whose paragraphs happen to be shorter the whole
+        // travel was 37.5 px: the scroll below asked for more than that, landed back at the bottom, and the
+        // plate that is the subject of this cell never rose — reported as a layout fault when it was the
+        // fixture that had nothing to scroll through. So the pad loop runs until the travel clears the scroll
+        // below several times over, and the scroll itself asks for the middle of that travel.
+        for (var pad = 0; pad < 40 && panel.TranscriptScrollRangeForCheck < 160; pad++)
+        {
+            bandSession.Messages.Add(new ChatTurn(ChatRoles.Assistant,
+                "第 " + (pad + 1) + " 条回答。这一段只为把转录推过一屏而存在：回底板的板子中不中，要看的是"
+                + "转录到底超出没超出视口，而不是这个夹具碰巧长到了多高。", DateTimeOffset.UnixEpoch.AddMinutes(pad)));
+            panel.Reload();
+            FlushLayout(shell);
+        }
+        // ── the reading column stops where the reader's eye does, not where the scroller does ──
+        // The transcript's own bar is opaque, 10px, and painted over the content it belongs to, so a column
+        // laid out to the scroller's whole width keeps its right edge behind the track — the user pill's tail
+        // (the row asserted above to hug the column's right edge) and a tool row's trailing chip are what the
+        // reader loses. This fixture is the one that can see it: the inspector is open, which is what presses
+        // the column down to a width the viewport clamps, and the padded transcript is what puts a bar on
+        // screen at all. Both halves are asserted, because either one missing makes the claim vacuous.
+        var transcriptBarWidth = panel.TranscriptScrollBarWidthForCheck;
+        var transcriptViewport = panel.MessageScrollerViewportWidthForCheck;
+        var columnRight = panel.MessageFlowRightInScrollerForCheck;
+        var pillRight = panel.UserPillRightInScrollerForCheck(0);
+        Check(transcriptBarWidth > 0
+              && panel.MessageFlowWidthForCheck < HubMetrics.ColumnMaxWidth
+              && columnRight > 0 && columnRight <= transcriptViewport - transcriptBarWidth + 0.5
+              && pillRight > 0 && pillRight <= transcriptViewport - transcriptBarWidth + 0.5,
+            "转录的滚动条压的是留白而不是消息列：列右沿与用户气泡右沿都停在滚动条左侧（视口 "
+            + Fmt(transcriptViewport) + "，条宽 " + Fmt(transcriptBarWidth)
+            + "，列宽 " + Fmt(panel.MessageFlowWidthForCheck)
+            + "，列右沿 " + Fmt(columnRight) + "，气泡右沿 " + Fmt(pillRight) + "）");
+        // The composer is the same column, so the same gutter has to sit under both: drop it from one side and
+        // the box ends one bar-width right of the text it sits under.
+        Check(panel.ComposerFrameRightForCheck > 0
+              && Math.Abs(panel.ComposerFrameRightForCheck - panel.MessageColumnRightForCheck) <= 1,
+            "作曲栏与转录共用同一条留白：输入框右沿与消息列右沿是同一条线（输入框 "
+            + Fmt(panel.ComposerFrameRightForCheck) + "，消息列 "
+            + Fmt(panel.MessageColumnRightForCheck) + "）");
+        panel.ClickScrollToBottomForCheck();
+        Relayout(shell, panel, measure: true);
+        var frameAtBottom = panel.ComposerFrameTopForCheck;
+        var bandAtBottom = panel.ChangesPillRowHeightForCheck;
+        Check(panel.TranscriptScrollableForCheck && panel.ViewAtBottomForCheck
+              && !panel.ScrollToBottomVisible,
+            "夹具：这六个文件摊开之后转录确实超出一屏，停在最底时不显示回底按钮（组 "
+            + panel.ActivityGroupCountForCheck + "，行 " + panel.ActivityRowsForCheck.Length
+            + "，可滚 " + panel.TranscriptScrollableForCheck + "）");
+        panel.ScrollTranscriptForCheck(panel.TranscriptScrollRangeForCheck / 2);
+        FlushLayout(shell);
+        Check(!panel.ViewAtBottomForCheck && panel.ScrollToBottomVisible,
+            "往上读到中间时显示回底按钮（offset "
+            + Fmt(panel.FlowOffsetForCheck) + " / 可滚 " + Fmt(panel.TranscriptScrollRangeForCheck) + "）");
+        Check(Math.Abs(panel.ComposerFrameTopForCheck - frameAtBottom) <= 0.5
+              && Math.Abs(panel.ChangesPillRowHeightForCheck - bandAtBottom) <= 0.5,
+            "回底板升起来没有把输入框推走，也没有把横排撑高：滚动位置变了，输入框上沿还在 "
+            + frameAtBottom.ToString("F1", CultureInfo.InvariantCulture) + "（现在 "
+            + panel.ComposerFrameTopForCheck.ToString("F1", CultureInfo.InvariantCulture) + "），行高还在 "
+            + bandAtBottom.ToString("F1", CultureInfo.InvariantCulture) + "（现在 "
+            + panel.ChangesPillRowHeightForCheck.ToString("F1", CultureInfo.InvariantCulture) + "）");
+
+        // Opening and closing the inspector changes the message column width, not just the available height.
+        // Preserve the person's intent in both directions: an intentional mid-transcript reading must stay up
+        // there, while a tail-following reader must still see the review card after wrapped rows grow the tail.
+        var readingOffset = panel.FlowOffsetForCheck;
+        shell.CloseInspector();
+        Relayout(shell, panel, measure: true);
+        shell.OpenInspector("repo", -1);
+        Relayout(shell, panel, measure: true);
+        Dispatcher.UIThread.RunJobs();
+        Check(!panel.ViewAtBottomForCheck && panel.ScrollToBottomVisible
+              && panel.ReviewCardTextForCheck.Length > 0,
+            "打开右侧栏重排消息列时保留中段阅读位置，不把读者强制送到底部（原 offset "
+            + Fmt(readingOffset) + "，现 " + Fmt(panel.FlowOffsetForCheck) + "，底部 "
+            + panel.ViewAtBottomForCheck + "）");
+        shell.CloseInspector();
+        Relayout(shell, panel, measure: true);
+        panel.ClickScrollToBottomForCheck();
+        // Let the virtualized tail finish measuring at each width without reloading the conversation.
+        SettleTranscript(shell, panel, 4);
+        Check(panel.ViewAtBottomForCheck && panel.TranscriptTailVisibleForCheck
+              && panel.ReviewCardTextForCheck.Length > 0,
+            "夹具在打开侧栏前确实贴着含审阅卡的转录底部");
+        shell.OpenInspector("repo", -1);
+        SettleTranscript(shell, panel, 4);
+        Check(panel.ViewAtBottomForCheck && panel.TranscriptTailVisibleForCheck
+              && panel.ReviewCardTextForCheck.Length > 0,
+            "贴底时打开右侧栏，窄列换行重排后仍留在最底且审阅卡可见（底部 "
+            + panel.ViewAtBottomForCheck + "，尾行可见 " + panel.TranscriptTailVisibleForCheck + "，offset "
+            + Fmt(panel.FlowOffsetForCheck) + " / 范围 " + Fmt(panel.TranscriptScrollRangeForCheck) + "）");
+
+        // ── a question and the tally up at the same time: which one is nearest the box ──
+        // The band was put above the decision host rather than below it for this one cell, and the existing
+        // placement assertion cannot see the difference on its own: with the band hidden the card is flush with
+        // the frame, and with it shown the card is still the nearest thing — a check that only measured the
+        // card would stay green while the band sat underneath it, covering nothing but outranking a question.
+        var rankedSession = chat.StartConversation();
+        chat.SetWorkspaceRoot(rankedSession.Id, workspace);
+        chat.SetApprovalMode(rankedSession.Id, ToolApprovalModes.Ask);
+        chat.OpenConversation(rankedSession.Id);
+        System.IO.File.WriteAllText(System.IO.Path.Combine(workspace, "ranked.txt"), "甲\n乙\n");
+        var rankedFirst = new ApprovalChatClient
+        {
+            CallsRemaining = 1,
+            ToolName = "file_write",
+            Arguments = new Dictionary<string, object?>
+            {
+                ["path"] = "ranked.txt", ["old_string"] = "乙", ["new_string"] = "乙\n丙",
+            },
+        };
+        chat.ClientOverride = (_, _) => rankedFirst;
+        panel.SetInputForCheck("先改一行，这条会挂起来等批准");
+        _ = panel.SendComposerForCheck();
+        var rankedCall = await WaitForPendingCallAsync(rankedSession);
+        chat.TryResolveApproval(rankedSession.Id, rankedCall ?? "", approved: true, alwaysAllow: false, out _);
+        await panel.WaitForRunToFinishForCheck();
+        // A second write, left unanswered: the card is up and the first file has already landed.
+        var rankedSecond = new ApprovalChatClient
+        {
+            CallsRemaining = 1,
+            ToolName = "file_write",
+            Arguments = new Dictionary<string, object?>
+            {
+                ["path"] = "ranked.txt", ["old_string"] = "乙\n丙", ["new_string"] = "乙\n丙\n丁",
+            },
+        };
+        chat.ClientOverride = (_, _) => rankedSecond;
+        panel.SetInputForCheck("再改一行，这条先挂着");
+        _ = panel.SendComposerForCheck();
+        var rankedPending = await WaitForPendingCallAsync(rankedSession);
+        FlushLayout(shell);
+        var rankedCardBottom = panel.DecisionHostPlacementForCheck;
+        Check(rankedPending is not null && rankedCardBottom is { } card && card.BottomRelativeToFrame <= 0.5,
+            "有待批准问题时，问题卡贴着输入框（卡片下沿 "
+            + (rankedCardBottom?.BottomRelativeToFrame.ToString("F1", CultureInfo.InvariantCulture) ?? "?") + "）");
+        await chat.DeleteConversationAsync(rankedSession.Id, useRecycleBin: false);
+        // A row that fits is the other half of the same claim: nothing is owed a row that holds nothing.
+        var bareSession = chat.StartConversation();
+        chat.OpenConversation(bareSession.Id);
+        panel.Reload();
+        FlushLayout(shell);
+        Check(!panel.ScrollToBottomVisible && panel.ChangesPillRowHeightForCheck <= 0.5,
+            "一个还没改过文件、也装得下的会话不占输入框上方的一行（行高 "
+            + panel.ChangesPillRowHeightForCheck.ToString("F1", CultureInfo.InvariantCulture) + "）");
+        await chat.DeleteConversationAsync(bareSession.Id, useRecycleBin: false);
+        await chat.DeleteConversationAsync(bandSession.Id, useRecycleBin: false);
+        await chat.DeleteConversationAsync(silentSession.Id, useRecycleBin: false);
+        await chat.DeleteConversationAsync(chipSession.Id, useRecycleBin: false);
+        panel.Reload();
+        Dispatcher.UIThread.RunJobs();
+        await chat.DeleteConversationAsync(readBack.Id, useRecycleBin: false);
+        await chat.DeleteConversationAsync(liveSession.Id, useRecycleBin: false);
     }
 
     internal async Task CheckInspectorAndSteerAsync(MainWindow shell, ChatPanel panel)
     {
         var chat = shell.Chat;
-        var savedOverride = chat.ClientOverride;
 
         // ── the inspector column: a real third column that belongs to the assistant page ──
         shell.OpenAssistant();
@@ -2044,79 +2031,70 @@ internal sealed partial class ShellDecisionsChecks
         inspector.SetScope(GitReviewScope.Uncommitted);
 
         // ── the steer strip: a second tap before an interjection spends a request ──
-        var session = chat.StartConversation();
+        await using var steerScope = new ScopedSession(chat, panel: panel);
+        var session = steerScope.Session;
         chat.OpenConversation(session.Id);
         panel.Reload();
         Dispatcher.UIThread.RunJobs();
-        try
-        {
-            var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            chat.ClientOverride = (_, _) => new ScriptedChatClient(["这条会被引导打断"], gate: hold.Task);
-            panel.SetInputForCheck("正在答的这句");
-            _ = panel.SendComposerForCheck();
-            await WaitUntilAsync(() => panel.IsStreamingForCheck);
+        var hold = steerScope.Track(PeerGate());
+        chat.ClientOverride = (_, _) => new ScriptedChatClient(["这条会被引导打断"], gate: hold.Task);
+        panel.SetInputForCheck("正在答的这句");
+        _ = panel.SendComposerForCheck();
+        await WaitUntilAsync(() => panel.IsStreamingForCheck);
 
-            panel.SetInputForCheck("半路改的主意");
-            await panel.SendComposerForCheck();
-            Dispatcher.UIThread.RunJobs();
-            Check(panel.SteerConfirmVisibleForCheck
-                  && panel.SteerConfirmTextForCheck == "半路改的主意"
-                  && panel.InputTextForCheck.Length == 0,
-                "回复进行中第一次回车只是把草稿摆上确认条、输入框随之清空，还没有真的引导出去（条上「"
-                + panel.SteerConfirmTextForCheck + "」，框里「" + panel.InputTextForCheck + "」）");
+        panel.SetInputForCheck("半路改的主意");
+        await panel.SendComposerForCheck();
+        Dispatcher.UIThread.RunJobs();
+        Check(panel.SteerConfirmVisibleForCheck
+              && panel.SteerConfirmTextForCheck == "半路改的主意"
+              && panel.InputTextForCheck.Length == 0,
+            "回复进行中第一次回车只是把草稿摆上确认条、输入框随之清空，还没有真的引导出去（条上「"
+            + panel.SteerConfirmTextForCheck + "」，框里「" + panel.InputTextForCheck + "」）");
 
-            panel.ClickSteerEditForCheck();
-            Check(!panel.SteerConfirmVisibleForCheck && panel.InputTextForCheck == "半路改的主意",
-                "「编辑」把草稿原样放回输入框，确认条收起：这是草稿回到框里的唯一一条路");
+        panel.ClickSteerEditForCheck();
+        Check(!panel.SteerConfirmVisibleForCheck && panel.InputTextForCheck == "半路改的主意",
+            "「编辑」把草稿原样放回输入框，确认条收起：这是草稿回到框里的唯一一条路");
 
-            await panel.SendComposerForCheck();
-            Dispatcher.UIThread.RunJobs();
-            Check(panel.SteerConfirmVisibleForCheck, "夹具：再按一次发送，确认条又出现了");
-            panel.PressComposerKeyForCheck(Key.Escape);
-            Check(!panel.SteerConfirmVisibleForCheck && panel.InputTextForCheck == "半路改的主意",
-                "Esc 等于「编辑」而不是「丢弃」：一个会删掉整句的键不能是随手按下的那个");
+        await panel.SendComposerForCheck();
+        Dispatcher.UIThread.RunJobs();
+        Check(panel.SteerConfirmVisibleForCheck, "夹具：再按一次发送，确认条又出现了");
+        panel.PressComposerKeyForCheck(Key.Escape);
+        Check(!panel.SteerConfirmVisibleForCheck && panel.InputTextForCheck == "半路改的主意",
+            "Esc 等于「编辑」而不是「丢弃」：一个会删掉整句的键不能是随手按下的那个");
 
-            await panel.SendComposerForCheck();
-            Dispatcher.UIThread.RunJobs();
-            panel.ClickSteerDiscardForCheck();
-            Check(!panel.SteerConfirmVisibleForCheck && panel.InputTextForCheck.Length == 0,
-                "「丢弃」是唯一会毁掉草稿的动作，只有图标、没有键盘路径");
+        await panel.SendComposerForCheck();
+        Dispatcher.UIThread.RunJobs();
+        panel.ClickSteerDiscardForCheck();
+        Check(!panel.SteerConfirmVisibleForCheck && panel.InputTextForCheck.Length == 0,
+            "「丢弃」是唯一会毁掉草稿的动作，只有图标、没有键盘路径");
 
-            // The line gives way rather than running on. The commit button has no plate of its own, so a draft that
-            // overflowed its column read as two sentences printed on top of each other — which a short draft
-            // satisfies the first assertion of without asking anything. Hence a draft longer than the strip, and the
-            // second half: the line really did have to give something up.
-            var longDraft = new string('1', 200);
-            panel.SetInputForCheck(longDraft);
-            await panel.SendComposerForCheck();
-            Dispatcher.UIThread.RunJobs();
-            shell.UpdateLayout();
-            var clip = panel.SteerConfirmClipForCheck;
-            var textWidth = clip?.TextWidth ?? double.NaN;
-            var naturalWidth = clip?.NaturalWidth ?? double.NaN;
-            var textRight = clip?.TextRight ?? double.NaN;
-            var actionsLeft = clip?.ActionsLeft ?? double.NaN;
-            Check(clip is { } strip && strip.TextRight <= strip.ActionsLeft + 1
-                  && strip.TextWidth < strip.NaturalWidth - 20,
-                "长草稿在确认条上占一行、到发送键前就收住，不进到那个透明底板的字底下，而且确实是被裁过的（草稿 "
-                + longDraft.Length + " 字符，行里量到 " + Fmt(textWidth) + "，不设限是 " + Fmt(naturalWidth)
-                + "，行右端 " + Fmt(textRight) + "，动作列左端 " + Fmt(actionsLeft) + "）");
-            Check(panel.SteerConfirmTextTipForCheck == longDraft,
-                "裁掉的部分没有丢：整句挂在确认条的提示里（提示 " + panel.SteerConfirmTextTipForCheck.Length
-                + " 字符，草稿 " + longDraft.Length + " 字符）");
-            // The fixture puts the strip back the way it found it, so no later scene inherits an armed draft.
-            panel.ClickSteerDiscardForCheck();
+        // The line gives way rather than running on. The commit button has no plate of its own, so a draft that
+        // overflowed its column read as two sentences printed on top of each other — which a short draft
+        // satisfies the first assertion of without asking anything. Hence a draft longer than the strip, and the
+        // second half: the line really did have to give something up.
+        var longDraft = new string('1', 200);
+        panel.SetInputForCheck(longDraft);
+        await panel.SendComposerForCheck();
+        Dispatcher.UIThread.RunJobs();
+        shell.UpdateLayout();
+        var clip = panel.SteerConfirmClipForCheck;
+        var textWidth = clip?.TextWidth ?? double.NaN;
+        var naturalWidth = clip?.NaturalWidth ?? double.NaN;
+        var textRight = clip?.TextRight ?? double.NaN;
+        var actionsLeft = clip?.ActionsLeft ?? double.NaN;
+        Check(clip is { } strip && strip.TextRight <= strip.ActionsLeft + 1
+              && strip.TextWidth < strip.NaturalWidth - 20,
+            "长草稿在确认条上占一行、到发送键前就收住，不进到那个透明底板的字底下，而且确实是被裁过的（草稿 "
+            + longDraft.Length + " 字符，行里量到 " + Fmt(textWidth) + "，不设限是 " + Fmt(naturalWidth)
+            + "，行右端 " + Fmt(textRight) + "，动作列左端 " + Fmt(actionsLeft) + "）");
+        Check(panel.SteerConfirmTextTipForCheck == longDraft,
+            "裁掉的部分没有丢：整句挂在确认条的提示里（提示 " + panel.SteerConfirmTextTipForCheck.Length
+            + " 字符，草稿 " + longDraft.Length + " 字符）");
+        // The fixture puts the strip back the way it found it, so no later scene inherits an armed draft.
+        panel.ClickSteerDiscardForCheck();
 
-            hold.SetResult(true);
-            await panel.WaitForRunToFinishForCheck();
-        }
-        finally
-        {
-            chat.ClientOverride = savedOverride;
-            if (chat.Conversations.Any(summary => summary.Id == session.Id)) await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
-            panel.Reload();
-            Dispatcher.UIThread.RunJobs();
-        }
+        hold.SetResult(true);
+        await panel.WaitForRunToFinishForCheck();
     }
 
     internal async Task CheckPlanApprovalAsync(MainWindow shell, ChatPanel panel)
