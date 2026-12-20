@@ -15,7 +15,10 @@ public static class WebDomainAllowlist
     [
         "axmol.dev", "github.com", "raw.githubusercontent.com", "atomgit.com",
         "cppreference.com", "cmake.org", "lua.org", "emscripten.org", "docs.python.org",
-        "learn.microsoft.com", "developer.apple.com", "developer.android.com",
+        "learn.microsoft.com", "docs.microsoft.com", "msdn.microsoft.com",
+        "developer.microsoft.com", "devblogs.microsoft.com",
+        "visualstudio.microsoft.com", "developercommunity.visualstudio.com",
+        "developer.apple.com", "developer.android.com",
         "developer.mozilla.org", "vulkan.org", "khronos.org",
     ];
 
