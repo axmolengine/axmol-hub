@@ -89,8 +89,7 @@ internal sealed partial class ShellDecisionsChecks
                 "切到别的会话，这一页不再画那条回复的活动状态（它在自己那一路接着跑）");
             chat.OpenConversation(timedSession.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var elapsedAfter = panel.ChatActivityElapsedForCheck;
             // Frame 0 is what makes this a brand-new bubble rather than the one that never left, so the label it
             // shows can only have come off the run.
@@ -123,8 +122,7 @@ internal sealed partial class ShellDecisionsChecks
             await panel.SendComposerForCheck();
             await panel.WaitForRunToFinishForCheck();
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
 
             Check(panel.ActivityGroupCountForCheck == 1,
                 "一段带工具调用的活动折成一个可折叠组，而不是一路铺开（实际 "
@@ -170,8 +168,7 @@ internal sealed partial class ShellDecisionsChecks
             detailTurns.Add(ChatTurn.FunctionCall("call_det", "run_command", "{\"command\":\"" + longCommand + "\"}"));
             detailTurns.Add(ChatTurn.FunctionResult("call_det", longPayload));
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             panel.SetActivityGroupExpandedForCheck(0, true);
             Relayout(shell, panel, measure: true);
             Check(panel.ActivityGroupCountForCheck == 1 && panel.ActivityRowToggleCountForCheck == 1,
@@ -185,8 +182,7 @@ internal sealed partial class ShellDecisionsChecks
                 "收起的工具行身上不再挂 payload tooltip，整段返回只属于展开面（实际挂了 "
                 + panel.ActivityRowTooltipForCheck(0).Length + " 字）");
             panel.SetActivityRowExpandedForCheck(0, true);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var detailText = panel.ActivityRowDetailTextForCheck(0);
             // The report is one line per cell, and this payload is deliberately 60 lines long, so what it prints is
             // the head of the detail on one line — enough to see what actually rendered, not the whole box.
@@ -238,11 +234,9 @@ internal sealed partial class ShellDecisionsChecks
             verdictTurns.Add(ChatTurn.FunctionResult("call_bad", "shell: pwsh · exit: 1\n1 test failed",
                 failed: true, facts: new ToolRunFacts(1, TimeSpan.FromSeconds(42))));
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             panel.SetActivityGroupExpandedForCheck(0, true);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var exitChips = panel.ActivityRowExitChipsForCheck;
             var rowMetas = panel.ActivityRowMetaForCheck;
             Check(exitChips.Length == 2 && exitChips[0].Contains('0') && exitChips[1].Contains('1'),
@@ -302,8 +296,7 @@ internal sealed partial class ShellDecisionsChecks
             Check(panel.RunningCommandOutputForCheck.Contains("first-line-of-build", StringComparison.Ordinal),
                 "命令的输出一边跑一边追加进这张卡片（实际「" + panel.RunningCommandOutputForCheck + "」）");
             panel.SetRunningCommandExpandedForCheck(true);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.RunningCommandExpandedForCheck,
                 "点一下展开：已经打出来的内容就在那里，不用等命令结束");
             panel.SetRunningCommandExpandedForCheck(false);
@@ -313,13 +306,11 @@ internal sealed partial class ShellDecisionsChecks
             // is the harness's poll loop rather than that helper.
             await WaitUntilAsync(() => !panel.IsStreamingForCheck, 2000);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(!panel.RunningCommandRowShownForCheck,
                 "命令结束后临时卡片让位给正式那一行，页面上不会同时有两条");
             panel.SetActivityGroupExpandedForCheck(0, true);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.ActivityRowExitChipsForCheck is [var printedExit] && printedExit.Contains('0'),
                 "结束的那一行带着退出码（实际 [" + string.Join(" / ", panel.ActivityRowExitChipsForCheck) + "]）");
             await chat.DeleteConversationAsync(printingSession.Id, useRecycleBin: false);
@@ -343,8 +334,7 @@ internal sealed partial class ShellDecisionsChecks
             await panel.SendComposerForCheck();
             await WaitUntilAsync(() => !panel.IsStreamingForCheck);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var parkedCall = chat.ActiveConversation!.Messages.LastOrDefault(turn =>
                 turn.Role == ChatRoles.Assistant && turn.ApprovalState == ChatApprovalStates.Pending);
             Check(parkedCall is not null && !panel.RunningCommandRowShownForCheck,
@@ -370,8 +360,7 @@ internal sealed partial class ShellDecisionsChecks
             alignTurns.Add(ChatTurn.FunctionResult("call_align", "ok"));
             panel.Reload();
             panel.SetActivityGroupExpandedForCheck(0, true);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var (rowInline, rowGapText) = panel.ActivityRowTrailingGapForCheck(0) is { } measured
                 ? (measured.Gap <= 12 && measured.RightSlack > 40,
                    "间隙 " + measured.Gap.ToString("0.#") + "px，右余 "
@@ -427,8 +416,7 @@ internal sealed partial class ShellDecisionsChecks
             // Leave the bottom while keeping the expanded group visible; an absolute offset near zero reads
             // the earlier filler document, whose offscreen group correctly has no realized controls.
             panel.ScrollTranscriptForCheck(Math.Max(0, panel.FlowOffsetForCheck - 40));
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var openedToken = panel.ActivityGroupInstanceTokenForCheck(0);
             var openedDetail = panel.ActivityRowDetailTextForCheck(0);
             Check(panel.ActivityGroupExpandedForCheck(0) && openedToken != 0
@@ -444,8 +432,7 @@ internal sealed partial class ShellDecisionsChecks
             // the answer: by the time it came true the run had finished, and a finished run scrolling to the newest
             // line is correct behaviour that would have read here as the bug this check exists to catch.
             await WaitForSignalAsync(answerReached.Task);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.ActivityGroupCountForCheck == 1,
                 "第二个工具折进同一个组里，而不是又开一折（实际 " + panel.ActivityGroupCountForCheck + " 组：["
                 + string.Join(" | ", Enumerable.Range(0, panel.ActivityGroupCountForCheck)
@@ -498,8 +485,7 @@ internal sealed partial class ShellDecisionsChecks
             panel.SetInputForCheck("再列一次目录");
             await panel.SendComposerForCheck();
             await panel.WaitForRunToFinishForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.ActivityGroupCountForCheck == 2
                   && panel.ActivityGroupExpandedForCheck(0) && !panel.ActivityGroupExpandedForCheck(1),
                 "新的一轮机器活开自己的第二折，默认收起；人开过的那一折不受牵连（组 "
@@ -515,8 +501,7 @@ internal sealed partial class ShellDecisionsChecks
             Dispatcher.UIThread.RunJobs();
             chat.OpenConversation(liveSession.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.ActivityGroupCountForCheck == 2
                   && panel.ActivityGroupExpandedForCheck(0) && !panel.ActivityGroupExpandedForCheck(1)
                   && panel.ActivityRowExpandedForCheck(0) && !panel.ActivityRowExpandedForCheck(1)
@@ -560,8 +545,7 @@ internal sealed partial class ShellDecisionsChecks
             chat.TryResolveApproval(chipSession.Id, chipCallId ?? "", approved: true, alwaysAllow: false, out _);
             await WaitForSignalAsync(chipAnswerReached.Task);
             await WaitUntilAsync(() => panel.TurnChangesPillVisibleForCheck);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var livePill = panel.TurnChangesPillTextForCheck;
             var pillPlacement = panel.TurnChangesPillPlacementForCheck;
             Check(pillPlacement is { } placement && Math.Abs(placement.CenterOffset) <= 1 && placement.Bottom <= 0,
@@ -592,8 +576,7 @@ internal sealed partial class ShellDecisionsChecks
                         ChangeId = budgetRevision.Id, ChangeRefs = [], ChangeLines = budgetRevision.Lines,
                     };
                     panel.Reload();
-                    shell.UpdateLayout();
-                    Dispatcher.UIThread.RunJobs();
+                    FlushLayout(shell);
                     var limitedPill = panel.TurnChangesPillTextForCheck;
                     Check(panel.TurnChangesPillVisibleForCheck
                         && limitedPill.Contains(HubStrings.Get("ChangeCountsBudgetExceeded"), StringComparison.Ordinal)
@@ -611,8 +594,7 @@ internal sealed partial class ShellDecisionsChecks
             else Check(false, "夹具：修改胶囊的已完成写入仍在会话中");
             chipAnswerPark.TrySetResult(true);
             await panel.WaitForRunToFinishForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(!panel.TurnChangesPillVisibleForCheck && panel.ReviewCardTextForCheck.Length > 0,
                 "本轮完成后修改胶囊消失，由审阅卡片接替");
             // The aggregate stays a number and stops being a control: the run totals what its edits did, and the
@@ -637,11 +619,9 @@ internal sealed partial class ShellDecisionsChecks
             // One row, one file, one diff. The row is where the fold already lives, so there is nothing to press
             // twice: a reader who wants to see what a write did opens the write.
             if (shell.InspectorVisibleForCheck) shell.CloseInspector();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             panel.SetActivityGroupExpandedForCheck(0, true);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.EditRowCountForCheck == 1
                   && panel.EditRowDiffTotalForCheck(0).Contains("+1", StringComparison.Ordinal)
                   && panel.EditRowInlineCountsAndNoUndoForCheck(0),
@@ -649,8 +629,7 @@ internal sealed partial class ShellDecisionsChecks
                 + panel.EditRowDiffTotalForCheck(0) + "」）");
             var chipTokenBefore = panel.ActivityGroupInstanceTokenForCheck(0);
             panel.SetEditRowExpandedForCheck(0, true);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.EditRowDiffExpandedForCheck(0)
                   && panel.EditRowDetailTextForCheck(0).Contains("第一", StringComparison.Ordinal)
                   && !panel.EditRowDetailTextForCheck(0).Contains("chip-note.txt", StringComparison.Ordinal)
@@ -664,11 +643,9 @@ internal sealed partial class ShellDecisionsChecks
             // run recycles the rows; reopening it has to hand back the same open detail, because the fold the
             // reader chose is theirs and not the run's.
             panel.SetActivityGroupExpandedForCheck(0, false);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             panel.SetActivityGroupExpandedForCheck(0, true);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.EditRowCountForCheck == 1 && panel.EditRowDiffExpandedForCheck(0)
                   && panel.EditRowDetailTextForCheck(0).Contains("第一", StringComparison.Ordinal),
                 "收起再展开工具组后，那行改动仍记得自己展开过，diff 还在行内（行 "
@@ -700,8 +677,7 @@ internal sealed partial class ShellDecisionsChecks
             var secondCallId = await WaitForPendingCallAsync(chipSession);
             chat.TryResolveApproval(chipSession.Id, secondCallId ?? "", approved: true, alwaysAllow: false, out _);
             await panel.WaitForRunToFinishForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.EditRowCountForCheck >= 1 && panel.EditRowDiffExpandedForCheck(0)
                   && panel.EditRowDetailTextForCheck(0).Contains("第一", StringComparison.Ordinal),
                 "虚拟转录在后续轮次写入后仍保留先前那行改动展开的 diff");
@@ -734,8 +710,7 @@ internal sealed partial class ShellDecisionsChecks
             panel.SetInputForCheck("自动审批档改三行为五行，不会有任何卡片");
             _ = panel.SendComposerForCheck();
             await panel.WaitForRunToFinishForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var silentTurn = silentSession.Messages.Find(turn => turn.ToolName == "fs_replace");
             var silentTotal = panel.ActivityGroupDiffTotalForCheck(0);
             // The turn has to be named, not merely "not carrying a preview": a null turn satisfies a null check on
@@ -787,8 +762,7 @@ internal sealed partial class ShellDecisionsChecks
             panel.SetInputForCheck("一次响应里改六个文件，每个改的行数都不一样");
             _ = panel.SendComposerForCheck();
             await panel.WaitForRunToFinishForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var bandPairs = bandSession.Messages
                 .Where(turn => turn.ToolName == "fs_replace" && turn.ChangeLines is not null)
                 .Select(turn => (turn.ChangeLines!.Added, turn.ChangeLines.Removed))
@@ -801,8 +775,7 @@ internal sealed partial class ShellDecisionsChecks
             await chat.RefreshRepositoryAsync(bandSession.Id);
             Dispatcher.UIThread.RunJobs();
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var bandRepository = chat.RepositoryFor(bandWorkspace)?.State;
             // Hub writes one file of its own into a session workspace — the dated note under .agents — so the six
             // writes are what the scan reports once that note is set aside. Anything else in the list would be a
@@ -827,8 +800,7 @@ internal sealed partial class ShellDecisionsChecks
             // The picker stays wherever the fixture before this one left it, and a scope that is not on show has
             // no rows built at all — so the check names the scope it is counting rows for instead of inheriting one.
             bandPane.PickScopeForCheck(GitReviewScope.Uncommitted);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(bandPane.RepoRowCountForCheck == bandRepository?.Entries.Count,
                 "Repo Changes 文件行数与胶囊共享同一仓库快照（页 " + bandPane.RepoRowCountForCheck + " 行）");
             // ── the two plates share one row, and scrolling does not move the box ──
@@ -855,8 +827,7 @@ internal sealed partial class ShellDecisionsChecks
                     "第 " + (pad + 1) + " 条回答。这一段只为把转录推过一屏而存在：回底板的板子中不中，要看的是"
                     + "转录到底超出没超出视口，而不是这个夹具碰巧长到了多高。", DateTimeOffset.UnixEpoch.AddMinutes(pad)));
                 panel.Reload();
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
             }
             // ── the reading column stops where the reader's eye does, not where the scroller does ──
             // The transcript's own bar is opaque, 10px, and painted over the content it belongs to, so a column
@@ -894,8 +865,7 @@ internal sealed partial class ShellDecisionsChecks
                 + panel.ActivityGroupCountForCheck + "，行 " + panel.ActivityRowsForCheck.Length
                 + "，可滚 " + panel.TranscriptScrollableForCheck + "）");
             panel.ScrollTranscriptForCheck(panel.TranscriptScrollRangeForCheck / 2);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(!panel.ViewAtBottomForCheck && panel.ScrollToBottomVisible,
                 "往上读到中间时显示回底按钮（offset "
                 + Fmt(panel.FlowOffsetForCheck) + " / 可滚 " + Fmt(panel.TranscriptScrollRangeForCheck) + "）");
@@ -976,8 +946,7 @@ internal sealed partial class ShellDecisionsChecks
             panel.SetInputForCheck("再改一行，这条先挂着");
             _ = panel.SendComposerForCheck();
             var rankedPending = await WaitForPendingCallAsync(rankedSession);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var rankedCardBottom = panel.DecisionHostPlacementForCheck;
             Check(rankedPending is not null && rankedCardBottom is { } card && card.BottomRelativeToFrame <= 0.5,
                 "有待批准问题时，问题卡贴着输入框（卡片下沿 "
@@ -987,8 +956,7 @@ internal sealed partial class ShellDecisionsChecks
             var bareSession = chat.StartConversation();
             chat.OpenConversation(bareSession.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(!panel.ScrollToBottomVisible && panel.ChangesPillRowHeightForCheck <= 0.5,
                 "一个还没改过文件、也装得下的会话不占输入框上方的一行（行高 "
                 + panel.ChangesPillRowHeightForCheck.ToString("F1", CultureInfo.InvariantCulture) + "）");
@@ -1085,8 +1053,7 @@ internal sealed partial class ShellDecisionsChecks
         var restored = new MainWindow(restoreRoot, restoreStore, restoreStore.Load(), isolatedAuthForChecks: true);
         restored.Show();
         restored.NavigateTo("Assistant");
-        restored.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(restored);
         var restoredPane = restored.InspectorPaneForCheck;
         Check(restored.InspectorVisibleForCheck && restored.InspectorWidthForCheck == 420
               && restoredPane is not null
@@ -1121,8 +1088,7 @@ internal sealed partial class ShellDecisionsChecks
         restored.Width = restored.MinWidth;
         restored.SetInspectorWidthForCheck(1000);
         await WaitUntilAsync(() => restored.ClientSize.Width <= restored.MinWidth + 0.5);
-        restored.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(restored);
         var narrowClient = restored.ClientBoundsForCheck;
         var narrowBar = restored.TitleBarBoundsForCheck;
         var narrowPlates = restored.WindowControlsBoundsForCheck;
@@ -1138,8 +1104,7 @@ internal sealed partial class ShellDecisionsChecks
             + "，标题栏 " + Fmt(narrowBar.Right) + "，窗口按钮 " + Fmt(narrowPlates.Right)
             + "，页签 " + Fmt(narrowTabs.Right) + "，操作组左缘 " + Fmt(narrowActions.Left) + "）");
         restored.ClickInspectorToggleForCheck();
-        restored.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(restored);
         Check(!restored.InspectorVisibleForCheck
               && new PreferencesStore(PreferencesPathFor(restoreRoot)).Load().InspectorOpen == false,
             "点标题栏那枚抽屉按钮：列真的让位给聊天，设置里也记成关着，而不是下次启动又回来");
@@ -1153,12 +1118,10 @@ internal sealed partial class ShellDecisionsChecks
         chat.OpenConversation(tabSession.Id);
         panel.Reload();
         shell.OpenInspector("plan", -1);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var tabPane = shell.InspectorPaneForCheck;
         tabPane?.ClickChangesTabForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.InspectorTabForCheck == "repo" && tabPane is { } afterChanges
               && afterChanges.ChangesTabVisibleForCheck && !afterChanges.PlanTabVisibleForCheck
               && afterChanges.SelectedTabKeyForCheck == "changes",
@@ -1168,8 +1131,7 @@ internal sealed partial class ShellDecisionsChecks
         // The transcript moves underneath them, which is the whole reason the column repaints at all.
         chat.SeedTurnForCheck(tabSession.Id, "又一句");
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.InspectorPaneForCheck is { } afterPaint && afterPaint.ChangesTabVisibleForCheck
               && !afterPaint.PlanTabVisibleForCheck && shell.InspectorTabForCheck == "repo",
             "转录又长一截之后重画，那一列还停在改动页，不会把人弹回他两分钟前就走开的计划页");
@@ -1178,8 +1140,7 @@ internal sealed partial class ShellDecisionsChecks
         // on it when the answer comes back.
         var repoTabReads = chat.RepositoryReadsForCheck;
         shell.InspectorPaneForCheck?.ClickRepoTabForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var repoTabLanded = false;
         await WaitUntilAsync(() =>
         {
@@ -1195,8 +1156,7 @@ internal sealed partial class ShellDecisionsChecks
         var quietReads = chat.RepositoryReadsForCheck;
         shell.InspectorPaneForCheck?.ClickPlanTabForCheck();
         shell.InspectorPaneForCheck?.ClickChangesTabForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(chat.RepositoryReadsForCheck == quietReads && shell.InspectorTabForCheck == "repo"
               && ReferenceEquals(shell.InspectorPaneForCheck, tabPane),
             "计划与改动两页一次 git 都不问，换页也不重造面板（外壳记的是「"
@@ -1217,11 +1177,9 @@ internal sealed partial class ShellDecisionsChecks
             // menu offers is decided here rather than inside the pane: a check that left this out would be asking
             // the pane for a menu it was never given a quote target for.
             text => panel.QuoteIntoComposer(text));
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         iconPane?.ApplyPlanSyntaxHighlightingForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(iconPane is { } paintedPlan && paintedPlan.PlanCopyIconForCheck,
             "计划页代码块的复制按钮画出图标：复制图标跟渲染器走，不是只写在聊天面板作用域里的样式");
         Check(iconPane is { } copyPlacement && copyPlacement.PlanCopyButtonInHeaderForCheck
@@ -1250,13 +1208,11 @@ internal sealed partial class ShellDecisionsChecks
         // lift, which is the other half of that rule.
         shell.OpenInspector("plan", -1);
         shell.NavigateTo("Projects");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!shell.InspectorToggleVisibleForCheck && !shell.InspectorExpandToggleVisibleForCheck,
             "审阅面板的两枚按钮都只在助手页出现：别的页上没有可开可关的东西，也没有可撑开的东西");
         shell.NavigateTo("Assistant");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.InspectorToggleVisibleForCheck && shell.InspectorExpandToggleVisibleForCheck
               && shell.InspectorVisibleForCheck
               && shell.InspectorToggleTipForCheck == HubTexts.Get("InspectorToggleTip", HubStrings.Language)
@@ -1268,8 +1224,7 @@ internal sealed partial class ShellDecisionsChecks
 
         shell.InspectorPaneForCheck?.ClickChangesTabForCheck();
         shell.ClickInspectorToggleForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!shell.InspectorVisibleForCheck && !shell.InspectorGripVisibleForCheck
               && !shell.InspectorExpandedForCheck && !shell.InspectorOverlayVisibleForCheck
               && !shell.InspectorExpandToggleVisibleForCheck,
@@ -1280,8 +1235,7 @@ internal sealed partial class ShellDecisionsChecks
             + shell.InspectorExpandToggleVisibleForCheck + "）");
 
         shell.ClickInspectorToggleForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.InspectorVisibleForCheck && shell.InspectorTabForCheck == "repo"
               && shell.InspectorPaneForCheck is { } reopened
               && reopened.ChangesTabVisibleForCheck && !reopened.PlanTabVisibleForCheck,
@@ -1298,8 +1252,7 @@ internal sealed partial class ShellDecisionsChecks
         // column would otherwise pass on two copies of 360.
         shell.OpenInspector("plan", -1);
         shell.SetInspectorWidthForCheck(480);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         // The tabs, before the lift. Two numbers are taken here and not after, because once the pane is lifted the
         // column has no width left to measure against — and both states have to agree on the same pane edge.
         var dockedSlot = shell.InspectorTabSlotBoundsForCheck;
@@ -1310,8 +1263,7 @@ internal sealed partial class ShellDecisionsChecks
         var dockedPaneEdgeVisible = shell.InspectorEdgeDividerVisibleForCheck;
         var dockedChrome = shell.SidebarToggleVisibleForCheck && shell.NavTitleVisibleForCheck;
         shell.ClickInspectorExpandToggleForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var overlay = shell.InspectorOverlayBoundsForCheck;
         var client = shell.ClientBoundsForCheck;
         Check(shell.InspectorExpandedForCheck
@@ -1367,8 +1319,7 @@ internal sealed partial class ShellDecisionsChecks
             "撑开后抽屉按钮切换为还原操作并保持可见（提示「"
             + shell.InspectorToggleTipForCheck + "」）");
         shell.PressInspectorKeyForCheck(Key.Escape);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!shell.InspectorExpandedForCheck
               && !shell.InspectorOverlayVisibleForCheck
               && shell.InspectorVisibleForCheck
@@ -1391,11 +1342,9 @@ internal sealed partial class ShellDecisionsChecks
         // click closed everything, so the button itself is what this cell has to press. End state = column open,
         // not lifted, same as before this block, so the sequence below still starts from a liftable pane.
         shell.ClickInspectorExpandToggleForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         shell.ClickInspectorToggleForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!shell.InspectorExpandedForCheck
               && !shell.InspectorOverlayVisibleForCheck
               && shell.InspectorVisibleForCheck
@@ -1670,8 +1619,7 @@ internal sealed partial class ShellDecisionsChecks
         shell.NavigateTo("Assistant");
         panel.Reload();
         shell.OpenInspector("repo", -1);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var repoReadLanded = false;
         await WaitUntilAsync(() =>
         {
@@ -1710,8 +1658,7 @@ internal sealed partial class ShellDecisionsChecks
         // that repeated a dirty count in 28 pixels was a second door onto the same tab. Asked of the live strip,
         // so putting it back fails here rather than passing on a memory of how it used to look.
         shell.NavigateTo("Assistant");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!shell.RepoChangesEntryInStripForCheck,
             "底部状态条不再有仓库改动入口，仓库状态只在 Changes 列里读");
         var (stripWidth, stripHeight) = shell.LogTogglePlateForCheck;
@@ -2325,8 +2272,7 @@ internal sealed partial class ShellDecisionsChecks
             Check(chat.ViewedConversationId == background,
                 "还没离开过前台的激活不消费待处理会话：没人点过通知，视图不该被挪走（实际 " + chat.ViewedConversationId + "）");
             shell.ReturnToForegroundForCheck(true);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(chat.ViewedConversationId == viewed && shell.AssistantVisible
                   && shell.WindowState != WindowState.Minimized,
                 "走开再回来后，回到助手页并选中最近一次系统通知的那个会话（实际 " + chat.ViewedConversationId + "）");
@@ -2351,8 +2297,7 @@ internal sealed partial class ShellDecisionsChecks
 
             await shell.HandleActivationAsync(deepLink);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var planCardVisible = panel.PlanApprovalCardOnScreenForCheck;
             var planCardsPainted = panel.PlanCardCountForCheck;
             var planCardText = panel.PlanCardTextsForCheck.FirstOrDefault() ?? "";
@@ -2379,8 +2324,7 @@ internal sealed partial class ShellDecisionsChecks
                 + "转录里的正文 " + planBodyInk + "）");
             shell.CloseInspector();
             panel.ClickPlanCardForCheck(0);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(shell.InspectorVisibleForCheck
                   && shell.InspectorPlanMarkdownForCheck.Contains("Reviewed plan", StringComparison.Ordinal),
                 "点计划卡即打开右栏，全文只在那里：卡片是正文的入口而不是正文的替代品（面板 "
@@ -2403,8 +2347,7 @@ internal sealed partial class ShellDecisionsChecks
             panel.SetInputForCheck(revision);
             var beforeFocus = approvedSession.Messages.Count;
             panel.ClickPlanActionForCheck("ChatPlanRevise");
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.InputTextForCheck == revision && !panel.DecisionHostFocusedForCheck
                   && approvedSession.Messages.Count == beforeFocus && panel.PendingPlanApprovalCardsForCheck == 1,
                 "在聊天中修改只聚焦原输入区，保留草稿、不消费待审决定、不启动请求");
@@ -2456,8 +2399,7 @@ internal sealed partial class ShellDecisionsChecks
             // The card is the one surface for every disposition, so its wording has to change with the state
             // rather than a second record line appear under it. Two cards now: the older one already answered.
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.PlanCardCountForCheck == 2
                   && panel.PlanCardStateKeysForCheck.SequenceEqual(
                       ["ChatPlanRevisionRequested", "ChatPlanPending"], StringComparer.Ordinal),
@@ -2533,8 +2475,7 @@ internal sealed partial class ShellDecisionsChecks
 
             chat.OpenConversation(rejectedSession.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             panel.SetInputForCheck("取消前写好的修改意见");
             panel.AddImageBytesForCheck(PictureFixture(), "unsent-feedback.png");
             var rejectedCount = rejectedSession.Messages.Count;
@@ -2554,8 +2495,7 @@ internal sealed partial class ShellDecisionsChecks
                   && chat.PendingApprovalConversationCount() == 0,
                 "拒绝计划会留下拒绝记录、不启动 Agent、清空会话徽标计数，并保持计划模式");
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.PlanCardStateKeysForCheck.SequenceEqual(["ChatPlanRejected"], StringComparer.Ordinal)
                   && panel.PlanBodiesSuppressedForCheck,
                 "被拒绝的计划也只剩一张说「计划已拒绝」的卡片，正文从头到尾没有进过转录（实际 "
@@ -2650,8 +2590,7 @@ internal sealed partial class ShellDecisionsChecks
             // without it. Keep laying out until the viewport is genuinely smaller than the extent.
             for (var pass = 0; pass < 4 && taskExtent <= taskViewport + 1; pass++)
             {
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 (taskExtent, taskViewport) = panel.PlanTaskListMeasureForCheck;
             }
             panel.ScrollPlanTasksForCheck(24);
@@ -2669,8 +2608,7 @@ internal sealed partial class ShellDecisionsChecks
                 },
             };
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(taskExtent > taskViewport + 1 && scrolledTaskOffset > 0
                   && Math.Abs(panel.PlanTaskScrollForCheck - scrolledTaskOffset) <= 1,
                 "计划步骤改状态后任务清单停在原处，不把滚到第几步的人甩回第一条（偏移 "
@@ -2710,8 +2648,7 @@ internal sealed partial class ShellDecisionsChecks
                 PlanApprovalState = PlanApprovalStates.Approved,
             };
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(!panel.PlanTasksVisibleForCheck && panel.ComposerBandGapForCheck <= 18,
                 "运行结束后旧计划即使保留未完成条目也不常驻输入区，横排与输入框之间没有空卡片占位");
             twoPlanSession.Messages[taskPlanIndex] = taskPlanTurn;
@@ -2729,8 +2666,7 @@ internal sealed partial class ShellDecisionsChecks
             panel.SetInputForCheck(draftUnderPlan);
             await WaitForIdleAsync(chat);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.PlanCardCountForCheck == 2
                   && panel.PlanCardTextsForCheck[0].Contains("First draft", StringComparison.Ordinal)
                   && panel.PlanCardTextsForCheck[1].Contains("Second draft", StringComparison.Ordinal),
@@ -2815,8 +2751,7 @@ internal sealed partial class ShellDecisionsChecks
             chat.OpenConversation(thinkingPlan.Id);
             chat.SeedPlanReplyForCheck(thinkingPlan.Id, plan, "先想清楚要动哪几个文件");
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(chat.StoredCopyForCheck(thinkingPlan.Id)?.Messages
                       .LastOrDefault(turn => turn.PlanApprovalState == PlanApprovalStates.Pending)
                   is { Text.Length: 0, Reasoning.Length: > 0, Plan.File.Length: > 0 } thoughtPlan
@@ -2829,8 +2764,7 @@ internal sealed partial class ShellDecisionsChecks
             // below would press nothing — the assertion would read as a missing plan rather than as a missing view.
             chat.OpenConversation(twoPlanSession.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
 
             // The store is bounded, so an older plan's document can be gone while its turn stays in the
             // transcript. Neither surface gets to pretend: the column names the file that is missing instead of
@@ -2854,11 +2788,9 @@ internal sealed partial class ShellDecisionsChecks
             shell.CloseInspector();
             // Closing the column changes transcript width and realizes its cards on the next layout pass.
             // Do not click a not-yet-realized card: that presses nothing and leaves the old plan in the pane.
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             panel.ClickPlanCardForCheck(1);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(missingName.Length > 0
                   && shell.InspectorPlanMarkdownForCheck.Contains(missingName, StringComparison.Ordinal)
                   && shell.InspectorPlanMarkdownForCheck != HubStrings.Get("InspectorPlanEmpty")
@@ -2897,8 +2829,7 @@ internal sealed partial class ShellDecisionsChecks
             carriedShell.NavigateTo("Assistant");
             carriedShell.Chat.OpenConversation(approvedSession.Id);
             carriedShell.OpenInspector("plan", -1);
-            carriedShell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(carriedShell);
             Check(carriedName.Length > 0
                   && carriedShell.InspectorPlanMarkdownForCheck
                       .Contains("First, inspect the implementation", StringComparison.Ordinal)
@@ -3038,8 +2969,7 @@ internal sealed partial class ShellDecisionsChecks
 
             chat.OpenConversation(cardSession.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var placement = panel.DecisionHostPlacementForCheck;
             Check(panel.QuestionChoicesForCheck.SequenceEqual(["A", "B", "C", "D", "free"])
                   && panel.QuestionHasSkipForCheck && panel.QuestionTitleForCheck.Contains("重试逻辑放在哪一层", StringComparison.Ordinal)
@@ -3108,8 +3038,7 @@ internal sealed partial class ShellDecisionsChecks
             await WaitForIdleAsync(chat);
             chat.OpenConversation(skipSession.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var skipCallId = skipSession.Messages.LastOrDefault(
                 turn => turn.ToolName == AskUserTool.ToolName)?.ToolCallId;
             // Pressed on the card, not in the composer: a caret in the input box outranks the card by the
@@ -3131,8 +3060,7 @@ internal sealed partial class ShellDecisionsChecks
             await WaitForIdleAsync(chat);
             chat.OpenConversation(owedSession.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var owedCalls = owedSession.Messages
                 .Where(turn => turn.ToolName == AskUserTool.ToolName && turn.ToolCallId is not null)
                 .Select(turn => turn.ToolCallId!).ToArray();
@@ -3169,8 +3097,7 @@ internal sealed partial class ShellDecisionsChecks
             await WaitForIdleAsync(chat);
             chat.OpenConversation(longSession.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.QuestionLabelForCheck("A").EndsWith('…')
                   && panel.QuestionLabelTipForCheck("A") == longLabel
                   && panel.QuestionLabelTipForCheck("B").Length == 0

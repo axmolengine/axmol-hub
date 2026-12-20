@@ -91,8 +91,7 @@ internal sealed class ShellVirtualScrollChecks
             for (var step = 0; step < 6; step++)
             {
                 Wheel(panel.TranscriptColumnForCheck, shell, 1);
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 var now = panel.TranscriptCoverageForCheck;
                 if (!now.Covered)
                     gaps += " up" + step + ":" + panel.TranscriptCoverageDetailForCheck + ";";
@@ -106,8 +105,7 @@ internal sealed class ShellVirtualScrollChecks
             for (var step = 0; step < 6; step++)
             {
                 Wheel(panel.TranscriptColumnForCheck, shell, -1);
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 var now = panel.TranscriptCoverageForCheck;
                 if (!now.Covered)
                     gaps += " down" + step + ":" + panel.TranscriptCoverageDetailForCheck + ";";
@@ -119,8 +117,7 @@ internal sealed class ShellVirtualScrollChecks
             for (var step = 0; step < 4; step++)
             {
                 Wheel(panel.TranscriptBarForCheck, shell, 1);
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 var now = panel.TranscriptCoverageForCheck;
                 if (!now.Covered)
                     barGaps += " " + step + ":" + panel.TranscriptCoverageDetailForCheck + ";";
@@ -144,8 +141,7 @@ internal sealed class ShellVirtualScrollChecks
                 Source = scroller,
             };
             scroller.RaiseEvent(pageUp);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(!panel.TranscriptStickForCheck && scroller.Offset.Y < pageUpBefore - 1,
                 "键盘 PageUp 离开尾部并停掉跟随（stick " + panel.TranscriptStickForCheck
                 + "，offset " + Fmt(pageUpBefore) + "→" + Fmt(scroller.Offset.Y) + "）");
@@ -202,15 +198,13 @@ internal sealed class ShellVirtualScrollChecks
             for (var step = 0; step < 24; step++)
             {
                 panel.ScrollTranscriptForCheck(Math.Max(0, scroll.Offset.Y - 137));
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 if (panel.VirtualCoverageForCheck is { Gap: > 40 } coverage)
                     gaps += $" step={step} {coverage.Detail};";
             }
             Check(gaps.Length == 0, "混合行高逐像素滚动期间视口没有空白缺口：" + gaps);
             panel.ClickScrollToBottomForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var track = panel.TranscriptBarForCheck.GetVisualDescendants().OfType<Track>()
                 .FirstOrDefault(candidate => candidate.Orientation == Orientation.Vertical && candidate.Thumb is not null);
             if (track?.Thumb is not { } thumb) { Check(false, "混合行高转录有真实滚动条"); return; }
@@ -225,8 +219,7 @@ internal sealed class ShellVirtualScrollChecks
                 {
                     var delta = -step * 15d;
                     Move(thumb, origin, delta, shell);
-                    shell.UpdateLayout();
-                    Dispatcher.UIThread.RunJobs();
+                    FlushLayout(shell);
                     slip = Math.Max(slip, Math.Abs(ThumbTopInTrack(thumb, track) - top - delta));
                     if (panel.VirtualCoverageForCheck is { Gap: > 40 } coverage)
                         dragGaps += $" step={step} {coverage.Detail};";
@@ -264,8 +257,7 @@ internal sealed class ShellVirtualScrollChecks
             for (var step = 0; step < 24; step++)
             {
                 panel.ScrollTranscriptForCheck(Math.Max(0, scroll.Offset.Y - 113));
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 if (panel.VirtualCoverageForCheck is { Gap: > 40 } coverage) narrowGaps += coverage.Detail + ";";
             }
             Check(shell.InspectorVisibleForCheck && narrowGaps.Length == 0,
@@ -294,8 +286,7 @@ internal sealed class ShellVirtualScrollChecks
                 Check(panel.ViewAtBottomForCheck && panel.VirtualIndexRealizedForCheck(panel.VirtualItemCountForCheck - 1),
                     "拖动中切入的新会话先定位最新消息：" + panel.VirtualCoverageForCheck.Detail);
                 Move(thumb, origin, -25, shell);
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 Check(!panel.TranscriptThumbDraggingForCheck && panel.ViewAtBottomForCheck
                     && panel.VirtualIndexRealizedForCheck(panel.VirtualItemCountForCheck - 1),
                     "拖动中切换会话取消旧手势，旧指针移动不滚动新会话："
@@ -344,8 +335,7 @@ internal sealed class ShellVirtualScrollChecks
             for (var step = 0; step < 6; step++)
             {
                 Wheel(panel.TranscriptColumnForCheck, shell, 1);
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
             }
             Check(panel.TranscriptCoverageForCheck.Covered,
                 "真实长会话滚轮向上六步仍有行覆盖（" + panel.TranscriptCoverageDetailForCheck + "）");

@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
-using Avalonia.Threading;
 using AxmolHub.Agent;
 using AxmolHub.Core;
 using static AxmolHub.ThemeProbe;
@@ -56,8 +55,7 @@ internal sealed class ShellDialogCancellationChecks(Action<bool, string> check)
             {
                 var result = sample.Open();
                 window = desktop.Windows.Except(before).SingleOrDefault();
-                window?.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                ShellCheckSupport.FlushLayout(window);
                 var plate = window is null ? null : NamedDescendant<Button>(window, "DialogCloseButton");
                 var chrome = window is null ? null : NamedDescendant<Border>(window, "DialogChrome");
                 var drag = window is null ? null : NamedDescendant<Border>(window, "DialogDragArea");

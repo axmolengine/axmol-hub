@@ -1,4 +1,3 @@
-using Avalonia.Threading;
 using AxmolHub.Core;
 
 namespace AxmolHub;
@@ -124,8 +123,7 @@ internal sealed class ShellCheckSuite
         if (Environment.GetEnvironmentVariable("AXMOL_VIRTUAL_CHECK_ONLY") == "1")
         {
             var panel = shell.OpenAssistant();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            ShellCheckSupport.FlushLayout(shell);
             if (Environment.GetEnvironmentVariable("AXMOL_VIRTUAL_BENCHMARK_ONLY") == "1")
                 await TranscriptBenchmark.RunTranscriptBenchmarkAsync(shell, panel);
             else

@@ -1,8 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Styling;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AxmolHub.Core;
 using Avalonia.Controls.Primitives;
@@ -31,19 +29,8 @@ internal sealed class ShellCodeBlocksChecks
         surface.Children.Add(column);
         Grid.SetColumn(inspector, 1);
         surface.Children.Add(inspector);
-        var window = new Window
+        WithStandaloneWindow(surface, 960, 600, window =>
         {
-            Width = 960, Height = 600, Content = surface,
-            WindowDecorations = WindowDecorations.None,
-        };
-        var previous = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)
-            ?.Windows.FirstOrDefault(candidate => candidate.IsActive);
-        window.Show();
-        try
-        {
-            window.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
             var chatEditors = column.GetVisualDescendants().OfType<TextEditor>().ToArray();
             var planEditors = inspector.GetVisualDescendants().OfType<TextEditor>().ToArray();
             Check(chatEditors.Length == 2 && planEditors.Length == 2,
@@ -56,13 +43,7 @@ internal sealed class ShellCodeBlocksChecks
             }
             CheckCodeBlockLinkInk(chatEditors.Concat(planEditors).ToArray(), "会话历史与计划栏");
             SmokeCapture.Capture(window, System.IO.Path.Combine(ScratchDirectory.Resolve("code-block-geometry"), "after.png"));
-        }
-        finally
-        {
-            window.Close();
-            previous?.Activate();
-            Dispatcher.UIThread.RunJobs();
-        }
+        });
         return Task.CompletedTask;
     }
 
@@ -88,15 +69,13 @@ internal sealed class ShellCodeBlocksChecks
             // and the scripted client is still gated — so waiting for the paint cannot outlive 「before it was
             // filed」, while reading before the paint is what made this line depend on the machine's load.
             await WaitUntilAsync(() => CodeEditor(panel, command) is not null, maxTicks: 120);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var live = CodeEditor(panel, command);
             Check(live is not null, "流式回复在尚未落盘时已经把长命令渲染为代码块" + Observed(panel, shell, session));
             if (live is not null) CheckCodeBlockGeometry(live, "流式回复长命令");
             gate.TrySetResult(true);
             await panel.WaitForRunToFinishForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var stored = CodeEditor(panel, command);
             Check(stored is not null, "完成后长命令回到历史消息的代码块" + Observed(panel, shell, session));
             if (stored is not null) CheckCodeBlockGeometry(stored, "流式落盘后长命令");
@@ -110,8 +89,7 @@ internal sealed class ShellCodeBlocksChecks
             if (before is { } previous) shell.Chat.OpenConversation(previous);
             shell.OpenAssistant();
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
         }
     }
 

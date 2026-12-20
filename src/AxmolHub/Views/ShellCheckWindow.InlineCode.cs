@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Avalonia.Styling;
@@ -10,6 +9,7 @@ using AxmolHub.Core;
 using Markdown.Avalonia;
 using Pointer = Avalonia.Input.Pointer;
 using ColorTextBlock.Avalonia;
+using static AxmolHub.ShellCheckSupport;
 
 namespace AxmolHub;
 internal sealed class ShellInlineCodeChecks
@@ -30,22 +30,11 @@ internal sealed class ShellInlineCodeChecks
         content.Children.Add(chatViewer);
         Grid.SetColumn(inspector, 1);
         content.Children.Add(inspector);
-        var window = new Window
+        var background = Application.Current is { } app
+            && app.TryGetResource("Hub.Background", app.ActualThemeVariant, out var brush)
+                ? brush as Avalonia.Media.IBrush : null;
+        WithStandaloneWindow(content, 1000, 400, window =>
         {
-            Width = 1000, Height = 400, Content = content,
-            WindowDecorations = WindowDecorations.None,
-            Background = Application.Current is { } app
-                && app.TryGetResource("Hub.Background", app.ActualThemeVariant, out var brush)
-                    ? brush as Avalonia.Media.IBrush : null,
-        };
-        var previousWindow = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)
-            ?.Windows.FirstOrDefault(candidate => candidate.IsActive);
-        window.Show();
-        try
-        {
-            window.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
             foreach (var (name, viewer) in new[]
                      {
                          ("会话", chatViewer),
@@ -211,7 +200,7 @@ internal sealed class ShellInlineCodeChecks
                     Check(false, name + "：夹具：旁边没有能拿到键盘焦点的控件（实际「"
                         + (holder.Content as string ?? holder.Content?.GetType().Name) + "」，类 "
                         + string.Join(".", holder.Classes) + "）");
-                    return Task.CompletedTask;
+                    return;
                 }
                 Dispatcher.UIThread.RunJobs();
                 Drag(2, 2);
@@ -232,13 +221,7 @@ internal sealed class ShellInlineCodeChecks
                 Check(link.Cursor?.ToString() == "Ibeam", name + "：离开链接后恢复文本选择光标");
                 pointer.Capture(null);
             }
-        }
-        finally
-        {
-            window.Close();
-            previousWindow?.Activate();
-            Dispatcher.UIThread.RunJobs();
-        }
+        }, background);
         return Task.CompletedTask;
     }
 }

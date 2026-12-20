@@ -36,8 +36,7 @@ internal sealed class ShellScrollDragChecks
         session.Messages.AddRange(Enumerable.Range(1, 6).Select(part => ChatTurn.Assistant(
             "```cpp\nint main() { return " + part + "; }\n```\n\n第 " + part + " 段：" + new string('长', 600))));
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         var scroller = panel.TranscriptScrollerForCheck;
         var track = panel.TranscriptBarForCheck.GetVisualDescendants().OfType<Track>()
@@ -71,8 +70,7 @@ internal sealed class ShellScrollDragChecks
             {
                 var at = -24.0 * step;
                 Move(thumb, origin, at, shell);
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 travel = ThumbTopInTrack(thumb, track) - topBefore;
                 slip = Math.Max(slip, Math.Abs(travel - at));
                 steps += (step == 1 ? "" : " / ") + "指针 " + Fmt(at) + "→滑块 " + Fmt(travel)
@@ -114,8 +112,7 @@ internal sealed class ShellScrollDragChecks
         // The static hold above leaves the reading position wherever the drag ended; the streaming hold is
         // about a reply arriving under a hand at the bottom, so put the transcript back there first.
         panel.ClickScrollToBottomForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         // ── Under the hand: a reply streaming in moves neither the thumb nor the reading position ──
         // Two holds around one gated reply, each catching a different theft. The first takes the thumb and drags
@@ -130,8 +127,7 @@ internal sealed class ShellScrollDragChecks
         chat.ClientOverride = (_, _) => new ScriptedChatClient(
             ["\n\n" + new string('流', 300), new string('续', 200)], gate.Task, tailGate.Task, reached);
         var streaming = panel.BeginSendForCheckAsync("流式提问");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         var heldTop = ThumbTopInTrack(thumb, track);
         var heldExtent = scroller.Extent.Height;
@@ -147,12 +143,10 @@ internal sealed class ShellScrollDragChecks
         {
             Press(thumb, heldOrigin, shell);
             Move(thumb, heldOrigin, -20, shell);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             heldSlip = Math.Max(heldSlip, Math.Abs((ThumbTopInTrack(thumb, track) - heldTop) + 20));
             Move(thumb, heldOrigin, -40, shell);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             heldSlip = Math.Max(heldSlip, Math.Abs((ThumbTopInTrack(thumb, track) - heldTop) + 40));
             heldOffset = scroller.Offset.Y;
             heldBarBefore = panel.TranscriptBarForCheck.Value + "/" + panel.TranscriptBarForCheck.Maximum
@@ -219,8 +213,7 @@ internal sealed class ShellScrollDragChecks
         tailGate.TrySetResult(true);
         await streaming;
         await panel.WaitForRunToFinishForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         Check(finishSynthesis is null && Math.Abs(finishOffsetAfter - finishOffset) <= 2,
             "回复收尾的重画与回底滚动在按住的滑块前让路（offset " + Fmt(finishOffset)

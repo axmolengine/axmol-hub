@@ -27,8 +27,7 @@ internal sealed class ShellTranscriptChecks
         {
             chat.OpenConversation(session.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
 
             var chips = panel.SuggestionChipCountForCheck;
             var first = panel.SuggestionChipTextForCheck(0);
@@ -83,8 +82,7 @@ internal sealed class ShellTranscriptChecks
             {
                 chat.OpenConversation(another.Id);
                 panel.Reload();
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 Check(panel.EmptyStateVisibleForCheck
                       && panel.SuggestionChipCountForCheck == chips
                       && panel.SuggestionChipTextForCheck(0) == first,
@@ -195,8 +193,7 @@ internal sealed class ShellTranscriptChecks
             pictureConversation.Messages.Add(ChatTurn.FunctionResult("call_capture_picture",
                 "Captured application window \"Fixture App\".", images: [capturedFixture]));
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             panel.ExpandVirtualGroupsForCheck();
             Relayout(shell, panel, measure: true);
             await WaitUntilAsync(() => panel.RenderedPictureCountForCheck == 2);
@@ -209,8 +206,7 @@ internal sealed class ShellTranscriptChecks
             shell.PressViewerKeyForCheck(Key.Escape);
             pictureConversation.Messages.RemoveRange(pictureConversation.Messages.Count - 2, 2);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
 
             // ── An unsent draft must be viewable too ──
             panel.AddImageForCheck(png);
@@ -228,15 +224,13 @@ internal sealed class ShellTranscriptChecks
             SmokeCapture.Capture(shell, shot);
             var thumbnails = FixturePixels(shot);
             panel.ClickRenderedPictureForCheck(0);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             SmokeCapture.Capture(shell, shot);
             var enlarged = FixturePixels(shot);
             Check(shell.PictureViewerOpenForCheck && enlarged > thumbnails + 50_000,
                 "查看器把那张图放大画在屏幕上（缩略图 " + thumbnails + " 像素 → 打开后 " + enlarged + "）");
             shell.ClickPictureViewerButtonForCheck(1);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             SmokeCapture.Capture(shell, shot);
             var closed = FixturePixels(shot);
             Check(!shell.PictureViewerOpenForCheck && closed * 4 < enlarged,
@@ -309,13 +303,11 @@ internal sealed class ShellTranscriptChecks
             // taking it away a handler that never gave it back would pass this cell standing still.
             panel.SetInputForCheck("发完这句");
             panel.MoveFocusOffComposerForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(!panel.ComposerHasKeyboardFocusForCheck,
                 "夹具：焦点确实被挪走了，否则下一条断言什么都证明不了");
             panel.ClickSendButtonForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.ComposerHasKeyboardFocusForCheck,
                 "按下发送后焦点回到输入框：接下来通常还要接着说");
             await panel.WaitForRunToFinishForCheck();
@@ -669,8 +661,7 @@ internal sealed class ShellTranscriptChecks
                 // is paid for out of the suite's shared 120s ceiling, where it reads as an unrelated check
                 // timing out three groups later.
                 await WaitUntilAsync(settled, maxTicks: 60);
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
             }
 
             await ReleaseAndAwaitAsync(14, () =>
@@ -687,8 +678,7 @@ internal sealed class ShellTranscriptChecks
             // A box that always follows is a box nobody can read the top of. Scrolling inside it is a position
             // somebody took, and thinking still arriving underneath must not drag them back down.
             panel.ScrollLiveThoughtForCheck(0);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var parkedAt = panel.LiveThoughtScrollForCheck.Extent;
             await ReleaseAndAwaitAsync(3, () => panel.LiveThoughtScrollForCheck.Extent > parkedAt);
             var (heldOffset, grownExtent, _) = panel.LiveThoughtScrollForCheck;
@@ -699,8 +689,7 @@ internal sealed class ShellTranscriptChecks
             // And it picks the follow back up the moment the reader goes back down. The lock is a position they
             // are standing in, not a mode the box is caught in for the rest of the answer.
             panel.ScrollLiveThoughtForCheck(grownExtent);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var beforeResumed = panel.LiveThoughtScrollForCheck.Extent;
             await ReleaseAndAwaitAsync(1, () => panel.LiveThoughtScrollForCheck.Extent > beforeResumed);
             var (resumedOffset, resumedExtent, resumedViewport) = panel.LiveThoughtScrollForCheck;
@@ -743,15 +732,13 @@ internal sealed class ShellTranscriptChecks
             for (var round = 0; round < 3; round++) step2.Release();
             await WaitUntilAsync(() => panel.LiveThoughtExpandedForCheck, maxTicks: 60);
             panel.ToggleLiveThoughtForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             // Two things have to survive this: more thinking arriving must not spring the row back open, and the
             // answer arriving must not fold it shut again. Without the "a hand moved this" rule the first of those
             // fails on every paint while the answer is absent, and the box reopens under whoever just shut it.
             for (var round = 0; round < 5; round++) step2.Release();
             await WaitUntilAsync(() => panel.LivePaintedTextForCheck.Contains("第二段答案", StringComparison.Ordinal));
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(!panel.LiveThoughtExpandedForCheck && panel.LiveThoughtVisibleForCheck,
                 "人手动收起思考行之后，后续到达的思考和正文都不再改它的开合，行也仍在屏上（仍收起="
                 + (!panel.LiveThoughtExpandedForCheck ? "是" : "否") + "，仍在屏上="
@@ -767,8 +754,7 @@ internal sealed class ShellTranscriptChecks
             session.Append(ChatTurn.Assistant("这是答案正文。", proseThought));
             session.Append(ChatTurn.Assistant("", onlyThought));
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             panel.ExpandVirtualGroupsForCheck();
             Relayout(shell, panel, measure: true);
             var painted = panel.ReasoningTextsForCheck();
@@ -830,8 +816,7 @@ internal sealed class ShellTranscriptChecks
             await panel.SendComposerForCheck();
             await panel.WaitForRunToFinishForCheck();
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             panel.ExpandVirtualGroupsForCheck();
             Relayout(shell, panel, measure: true);
             Check(panel.ReasoningTextsForCheck().Contains(silentThought),
@@ -862,8 +847,7 @@ internal sealed class ShellTranscriptChecks
             await panel.SendComposerForCheck();
             await panel.WaitForRunToFinishForCheck();
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var answer = session.Messages.Last(turn => turn.Role == ChatRoles.Assistant);
             var wanted = answer.RunElapsed is { } one
                 ? string.Format(CultureInfo.CurrentCulture, HubStrings.Get("ChatRunElapsedFormat"),
@@ -890,8 +874,7 @@ internal sealed class ShellTranscriptChecks
             await panel.SendComposerForCheck();
             await panel.WaitForRunToFinishForCheck();
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var stamped = loopSession.Messages.Count(turn => turn.RunElapsed is not null);
             Check(stamped == 1 && panel.RunElapsedLinesForCheck().Count == 1,
                 "跑了几轮工具的回答只盖一个总耗时，不会每轮都写、也不会滚回去看见同一个回答在变大（盖了 "
@@ -906,8 +889,7 @@ internal sealed class ShellTranscriptChecks
             oldSession.Append(ChatTurn.User("老问题"));
             oldSession.Append(ChatTurn.Assistant("老回答"));
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(oldSession.Messages.Last().RunElapsed is null && panel.RunElapsedLinesForCheck().Count == 0,
                 "没记总耗时的轮次（老会话就是这种）不画那一行，也不谎报成本次共 0s（屏上 "
                 + panel.RunElapsedLinesForCheck().Count + " 行）");
@@ -942,8 +924,7 @@ internal sealed class ShellTranscriptChecks
             // to let go, so by the time this settles the repaint under test has already run.
             await WaitUntilAsync(() => panel.FiledRowTextsForCheck.Any(
                 row => row.Contains(narration, StringComparison.Ordinal)), maxTicks: 120);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var painted = panel.FiledRowTextsForCheck.Count(
                 row => row.Contains(narration, StringComparison.Ordinal));
             Check(painted == 1 && panel.LiveBlockCountForCheck == 0,
@@ -1021,8 +1002,7 @@ internal sealed class ShellTranscriptChecks
             panel.SetInputForCheck("给我一屏以上");
             await panel.SendComposerForCheck();
             await panel.WaitForRunToFinishForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.ViewAtBottomForCheck && !panel.ScrollToBottomVisible,
                 "长回复写完之后视图停在最后一条，也不需要那个回底板的按钮");
             Check(panel.ComposerBandGapForCheck >= 0 && panel.ComposerBandGapForCheck <= 18,
@@ -1031,16 +1011,14 @@ internal sealed class ShellTranscriptChecks
 
             // ── A notice line survives one rebuild ──
             panel.AppendNoticeForCheck("这条提示要在重建之后还在");
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var paintedNotice = panel.NoticeInstanceTokenForCheck;
             Check(panel.NoticeVisibleForCheck && paintedNotice != 0
                   && panel.LastNoticeTextForCheck == "这条提示要在重建之后还在",
                 "夹具：提示行已经落在会话末尾");
             Check(panel.ClickBubbleAction(panel.BubbleCount - 1, "RegenerateMessage"), "重新生成按钮在最后一次回复上");
             await panel.WaitForRunToFinishForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.NoticeVisibleForCheck
                   && panel.NoticeInstanceTokenForCheck != paintedNotice
                   && panel.NoticeInstanceTokenForCheck != 0
@@ -1051,8 +1029,7 @@ internal sealed class ShellTranscriptChecks
             panel.SetInputForCheck("再说一句新的");
             await panel.SendComposerForCheck();
             await panel.WaitForRunToFinishForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(!panel.NoticeVisibleForCheck,
                 "人开口之后上一条提示就退场：旧警告回答不了新问题");
 
@@ -1061,13 +1038,11 @@ internal sealed class ShellTranscriptChecks
             // reading position is the viewer's rather than the conversation's, so both have to be decided here
             // rather than inherited from wherever the last one happened to be left.
             panel.AppendNoticeForCheck("这条属于这个会话");
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var other = chat.StartConversation();
             chat.OpenConversation(other.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(!panel.NoticeVisibleForCheck,
                 "换到另一个会话，上一条提示不跟过去：它说的是另一个会话的事");
 
@@ -1076,17 +1051,14 @@ internal sealed class ShellTranscriptChecks
             await panel.WaitForRunToFinishForCheck();
             chat.OpenConversation(session.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             panel.ScrollTranscriptForCheck(40);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(!panel.ViewAtBottomForCheck && panel.ScrollToBottomVisible,
                 "夹具：这个会话被读到中间，回底板的按钮升起来了");
             chat.OpenConversation(other.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.ViewAtBottomForCheck,
                 "切到一个长会话时落在最新一条，而不是继承上一处的读数");
             await chat.DeleteConversationAsync(other.Id, useRecycleBin: false);
@@ -1094,11 +1066,9 @@ internal sealed class ShellTranscriptChecks
             // ── An attachment row shrinking the viewport is not the person leaving the bottom ──
             chat.OpenConversation(session.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             panel.AddImageForCheck(png);
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.PendingPictureCountForCheck == 1 && panel.ViewAtBottomForCheck
                   && !panel.ScrollToBottomVisible,
                 "贴上图片让输入框长高一截，视图仍然跟着底部，不冒出回底板的按钮");

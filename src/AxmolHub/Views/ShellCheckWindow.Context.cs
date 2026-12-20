@@ -368,8 +368,7 @@ internal sealed class ShellContextChecks
                 try
                 {
                     shell.Width = 900;
-                    shell.UpdateLayout();
-                    Dispatcher.UIThread.RunJobs();
+                    FlushLayout(shell);
                     var layout = panel.ComposerStatusBoundsForCheck;
                     var speedLabel = panel.FindControl<TextBlock>("RequestSpeedLabel")!;
                     var readableSpeed = new TextBlock
@@ -387,8 +386,7 @@ internal sealed class ShellContextChecks
                 finally
                 {
                     shell.Width = originalWidth;
-                    shell.UpdateLayout();
-                    Dispatcher.UIThread.RunJobs();
+                    FlushLayout(shell);
                 }
                 chat.OpenConversation(measured.Id);
                 panel.Reload();

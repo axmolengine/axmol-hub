@@ -71,8 +71,7 @@ internal sealed class ShellDiffSelectionChecks(Action<bool, string> check)
                 pane.PickScopeForCheck(GitReviewScope.Uncommitted);
                 Dispatcher.UIThread.RunJobs();
                 if (!pane.RepoRowExpandedForCheck(0)) pane.ClickRepoRowForCheck(0);
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                ShellCheckSupport.FlushLayout(shell);
                 if (pane.RepoRowCountForCheck > 0 && pane.RepoRowExpandedForCheck(0)) break;
             }
             await Task.Delay(30);

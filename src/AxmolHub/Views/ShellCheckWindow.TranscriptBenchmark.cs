@@ -61,8 +61,7 @@ internal sealed class ShellTranscriptBenchmarkChecks
                     {
                         // Fixture setup creates a large transient heap. Isolate its cleanup from open timings.
                         chat.OpenConversation(alternate.Id);
-                        shell.UpdateLayout();
-                        Dispatcher.UIThread.RunJobs();
+                        ShellCheckSupport.FlushLayout(shell);
                         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
                         GC.WaitForPendingFinalizers();
                         Dispatcher.UIThread.RunJobs();
@@ -81,8 +80,7 @@ internal sealed class ShellTranscriptBenchmarkChecks
                         var openReturnMs = openClock.Elapsed.TotalMilliseconds;
                         var work = panel.VirtualWorkForCheck;
                         var operation = chat.CurrentSessionOpen!;
-                        shell.UpdateLayout();
-                        Dispatcher.UIThread.RunJobs();
+                        ShellCheckSupport.FlushLayout(shell);
                         samples.Add(operation);
                         var layoutAndJobsMs = openClock.Elapsed.TotalMilliseconds - openReturnMs;
                         var openAllocation = GC.GetTotalAllocatedBytes(false) - allocated;
@@ -91,8 +89,7 @@ internal sealed class ShellTranscriptBenchmarkChecks
                     if (shape == "tools")
                     {
                         panel.SetActivityGroupExpandedForCheck(0, true);
-                        shell.UpdateLayout();
-                        Dispatcher.UIThread.RunJobs();
+                        ShellCheckSupport.FlushLayout(shell);
                     }
                     var scrollsReached = true;
                     var retainedBounded = true;
@@ -102,8 +99,7 @@ internal sealed class ShellTranscriptBenchmarkChecks
                         var allocation = GC.GetTotalAllocatedBytes(false);
                         var scrolling = Stopwatch.StartNew();
                         panel.ScrollVirtualItemForCheck(index);
-                        shell.UpdateLayout();
-                        Dispatcher.UIThread.RunJobs();
+                        ShellCheckSupport.FlushLayout(shell);
                         scrolling.Stop();
                         scrollsReached &= panel.VirtualIndexRealizedForCheck(index);
                         retainedBounded &= panel.RealizedItemCountForCheck is > 0 and < 150;

@@ -43,8 +43,7 @@ internal sealed class ShellAssistantChecks
 
         var panel = shell.OpenAssistant();
         var sidebar = shell.ChatSidebarSection;
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.AssistantVisible, "导航到助手页后它真的显示出来");
         Check(shell.CurrentPage is ChatPanel, "助手页由 ChatPanel 承载（整屏页面而不是右侧抽屉）");
         Check(shell.NavAssistant.IsChecked == true, "助手页同时点亮了左侧导航项");
@@ -61,8 +60,7 @@ internal sealed class ShellAssistantChecks
               && (ToolTip.GetTip(shell.NavigateForwardButtonForCheck)?.ToString() ?? "").Length > 0,
             "助手新建、全局搜索与顶栏前进/后退按钮保留各自提示");
         shell.ClickGlobalSearchForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.GlobalSearchOverlayVisibleForCheck
               && shell.GlobalSearchOverlayBoundsForCheck.Bottom <= shell.StatusStripBoundsForCheck.Top + 0.5,
             "点击顶栏搜索按钮打开全局搜索浮层且不遮挡状态栏");
@@ -255,8 +253,7 @@ internal sealed class ShellAssistantChecks
         panel.SetInputForCheck("");
         if (composerHadFocus) panel.FocusComposerForCheck();
         else panel.MoveFocusOffComposerForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(pressedCut && cutText == "copy me" && composerAfterCut == " please",
             "点「剪切」把选中的那截从输入框里拿走并送进剪贴板（剪贴板「" + cutText + "」，输入框「" + composerAfterCut + "」）");
         panel.SetInputForCheck("unsent first draft");
@@ -464,13 +461,11 @@ internal sealed class ShellAssistantChecks
         shell.Chat.ClientOverride = (_, _) => new ScriptedChatClient(replyChunks);
         shell.Chat.StartConversation();
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         var before = panel.BubbleCount;
         await panel.SendForCheckAsync("测试提问");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         Check(panel.VirtualIndexRealizedForCheck(panel.VirtualItemCountForCheck - 1),
             "长回复默认定位最新消息，离屏用户消息可通过滚动重新实现");
@@ -570,8 +565,7 @@ internal sealed class ShellAssistantChecks
         var themeBeforeSyntax = ThemeService.Current;
         ThemeService.Apply(HubTheme.Dark);
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         panel.ApplyMarkdownSyntaxHighlightingForCheck();
         var landed = syntaxLanguages.Prepend("cpp")
             .Select(language => (Language: language, Reading: panel.DarkSyntaxForCheck(language)))
@@ -626,8 +620,7 @@ internal sealed class ShellAssistantChecks
             + (leftUnreadable.Count == 0 ? "无" : string.Join(" / ", leftUnreadable)) + "）");
         ThemeService.Apply(themeBeforeSyntax);
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(panel.HasMarkdownCopyToolbar(),
             "代码块右上角显示复制按钮且不显示语言标签");
         Check(HubTexts.Get("CopyCode", HubTexts.ChineseLanguage) == "复制代码"
@@ -649,15 +642,13 @@ internal sealed class ShellAssistantChecks
         ScriptedChatClient? leakedClient = null;
         shell.Chat.ClientOverride = (_, _) => leakedClient = new ScriptedChatClient([leakedCall]);
         await panel.SendForCheckAsync("查一下计划任务记在哪");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         // The reply arrived as markup and stays in the transcript exactly as it arrived. What keeps that a
         // one-off is the wire rather than a scrubber: every request of a tool session carries its declarations,
         // so the endpoint always has a schema to decode against and no request is ever the tool-less shape a
         // thinking model answers in its native markup. The request after the leaked turn is the one that proves it.
         await panel.SendForCheckAsync("那再看一眼别的地方");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(leakedClient?.LastOptions?.Tools is { Count: > 0 },
             "泄漏轮之后的请求仍带着工具声明——会话里不存在缺 schema 的请求（实际声明 "
             + (leakedClient?.LastOptions?.Tools?.Count ?? -1) + " 个，"
@@ -674,8 +665,7 @@ internal sealed class ShellAssistantChecks
         // the fixture back and re-enter, or the next assertion reads this check's title.
         shell.OpenAssistant();
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         // ── A call for a name the request never declared ──
         // The response is well formed and asks for `write`, which is not in this request (the tool is `file_write`)
@@ -690,8 +680,7 @@ internal sealed class ShellAssistantChecks
             : new ScriptedChatClient(["不该被使用"]);
         panel.Reload();
         await panel.SendForCheckAsync("把结论写进 docs/plan.md");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var undeclaredSaid = undeclaredClient.LastUser?.Contains("no tool named `write`", StringComparison.Ordinal) == true;
         Check(undeclaredClient.Round == 2
               && undeclaredSaid
@@ -704,8 +693,7 @@ internal sealed class ShellAssistantChecks
         if (undeclaredBefore is { } undeclaredBack) shell.Chat.OpenConversation(undeclaredBack);
         shell.OpenAssistant();
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         // ── Prose that rode in on a call ──
         // The model writes its answer and then asks: one assistant message, one stored turn carrying the text and
@@ -742,8 +730,7 @@ internal sealed class ShellAssistantChecks
         // The fold is closed by default — the charter hides secondary things — so its rows are painted but not
         // measured until the head is opened. Open it the way a reader would before reading anything off bounds.
         panel.SetActivityGroupExpandedForCheck(0, true);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         // While the call is still parked the row is already painted — its signpost is the card on screen — so the
         // prose can be read back in the state a reader sees it in.
         Check(panel.QuestionChoicesForCheck.SequenceEqual(["A", "B", "free"])
@@ -757,8 +744,7 @@ internal sealed class ShellAssistantChecks
         panel.ClickQuestionContinueForCheck();
         await panel.WaitForRunToFinishForCheck();
         panel.SetActivityGroupExpandedForCheck(0, true);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(panel.ApprovalRecordsForCheck.Any(record => record.Contains("ask_user", StringComparison.Ordinal)),
             "决定之后 call record 行仍在（实际 " + string.Join(" / ", panel.ApprovalRecordsForCheck) + "）");
         Check(!panel.PlainTurnHoldsForCheck(ridingHeading)
@@ -770,12 +756,10 @@ internal sealed class ShellAssistantChecks
         // it is the body's own visibility — a control that has been arranged keeps the last bounds it was handed,
         // so the state is read off the fold rather than off a stale rectangle.
         panel.SetActivityGroupExpandedForCheck(0, false);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var ridingFoldedAway = !panel.ActivityGroupExpandedForCheck(0);
         panel.SetActivityGroupExpandedForCheck(0, true);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(ridingFoldedAway && panel.ActivityGroupExpandedForCheck(0)
               && panel.HasVisibleMarkdownCodeBlock(ridingFence),
             "收起折叠时正文随之隐藏、展开后仍以 Markdown 回到屏上（收起隐藏=" + ridingFoldedAway
@@ -785,8 +769,7 @@ internal sealed class ShellAssistantChecks
         if (ridingBefore is { } backFromRiding) shell.Chat.OpenConversation(backFromRiding);
         shell.OpenAssistant();
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         const string sampleMarkdown =
             "# Heading\n\nA **bold** word and `inline code`.\n\n"
@@ -826,8 +809,7 @@ internal sealed class ShellAssistantChecks
         // says which page this is (and does not move when the conversation does), the conversation zone carries the
         // session's title, its tooltip carries the whole of it, and the hairline between the two zones is the
         // sidebar's own border continued into the bar — the same pixel column, not a second line near it.
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var zoneDivider = shell.TitleZoneDividerBoundsForCheck;
         var sidebarBorder = shell.SidebarBoundsForCheck.Right - 1;
         Check(shell.ConversationTitleText == saved.Title
@@ -934,8 +916,7 @@ internal sealed class ShellAssistantChecks
         Check(sidebar.ConversationCount == 1 && panel.BubbleCount == 0,
             "删除当前会话只清除该记录（实际会话 " + sidebar.ConversationCount + "，气泡 " + panel.BubbleCount + "）");
         var openedDelete = sidebar.DeleteConversationFromMenuForCheck(second.Id);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var sessionDeleteView = shell.GetVisualDescendants().OfType<DeleteConfirmation>().Single();
         Check(openedDelete && sidebar.ConversationCount == 1
               && NamedDescendant<CheckBox>(sessionDeleteView, "UseRecycleBin")?.IsChecked == true,
@@ -962,8 +943,7 @@ internal sealed class ShellAssistantChecks
             fillers.Add(filler.Id);
         }
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(sidebar.ConversationCount == 18 && sidebar.ListIsScrollableForCheck,
             "会话超出侧栏高度时列表可滚动（而不是覆盖底部品牌行，实际 " + sidebar.ConversationCount + " 项）");
         var scrollbarThumbLayout = sidebar.VerticalScrollBarThumbLayoutForCheck;
@@ -982,8 +962,7 @@ internal sealed class ShellAssistantChecks
         Check(shell.Chat.PruneEmptyConversations() >= 1 && sidebar.ConversationCount == 0,
             "自检清理：滚动夹具删除后空会话也被一次性移除");
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!sidebar.ListIsScrollableForCheck && sidebar.IdleScrollThumbVisibleForCheck
               && sidebar.IdleScrollThumbTrackCoverageForCheck >= 0.98,
             "列表从溢出缩回空闲状态后恢复完整滚动条滑块（覆盖率 "
@@ -993,15 +972,13 @@ internal sealed class ShellAssistantChecks
         Check(shell.SidebarExpandedForCheck && shell.SidebarClipsForCheck,
             "侧栏默认展开且开启内容裁剪");
         shell.ToggleSidebarForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!shell.SidebarExpandedForCheck && Math.Abs(shell.SidebarWidthForCheck) < 0.5
               && !shell.ResizeGripVisibleForCheck
               && !shell.TitleZoneDividerVisibleForCheck,
             "点击 ☰ 后侧栏宽度收为 0、拖拽手柄隐藏，标题栏那条区线也随边框一起消失");
         shell.ToggleSidebarForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.SidebarExpandedForCheck && shell.SidebarWidthForCheck >= 240
               && Math.Abs(shell.TitleNavZoneBoundsForCheck.Width - shell.SidebarWidthForCheck) <= 0.5
               && shell.TitleZoneDividerVisibleForCheck,
@@ -1189,8 +1166,7 @@ internal sealed class ShellAssistantChecks
               && trayMenuCommands.All(command => command.HasClickHandlers),
             "托盘菜单提供本地化的显示主窗口与退出动作");
         shell.SetWindowStateForCheck(WindowState.Maximized);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var maximizedClient = shell.Bounds.Size;
         var rememberedUnderMaximize = shell.NormalClientSizeForCheck;
         // Whether the request was granted is the platform's answer, not this file's, and on a host that never
@@ -1227,8 +1203,7 @@ internal sealed class ShellAssistantChecks
             "那枚按钮说的是下一次点击会做的事（" + (maximizedGranted ? "还原" : "最大化") + "，实际提示「"
             + shell.MaximizeTipForCheck + "」）");
         shell.SetWindowStateForCheck(WindowState.Normal);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         if (OperatingSystem.IsLinux())
         {
             var restoredCorners = shell.WindowSurfaceCornerRadiusForCheck;
@@ -1422,13 +1397,11 @@ internal sealed class ShellAssistantChecks
             ["改写前的回复"], streamGate.Task, firstChunkGate.Task, firstChunkReached);
         var opsConversation = shell.Chat.StartConversation();
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         // Held open at the first token so the mid-stream button state can be asserted, not just the end state.
         var streaming = panel.BeginSendForCheckAsync("第一问");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var streamingFlowWidth = panel.MessageFlowWidthForCheck;
         Check(streamingFlowWidth > 0
               && Math.Abs(panel.MessageRowWidthForCheck(0) - streamingFlowWidth) <= 1
@@ -1455,8 +1428,7 @@ internal sealed class ShellAssistantChecks
         firstChunkGate.SetResult(true);
         await streaming;
         await panel.WaitForRunToFinishForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!panel.SendIconIsStopForCheck && panel.SendButtonTooltipForCheck == HubStrings.Get("Send"),
             "流式结束后按钮回到发送箭头");
         Check(!panel.ChatActivityVisibleForCheck && panel.ChatActivityTextForCheck.Length == 0,
@@ -1508,8 +1480,7 @@ internal sealed class ShellAssistantChecks
         opsConversation.Messages.Add(ChatTurn.FunctionCall("call_check", "project_list", "{}"));
         opsConversation.Messages.Add(ChatTurn.FunctionResult("call_check", "[]"));
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         panel.ExpandVirtualGroupsForCheck();
         Relayout(shell, panel, measure: true);
         var genericRow = string.Format(CultureInfo.CurrentCulture, HubStrings.Get("ActivityRowGeneric"), "project_list");
@@ -1518,8 +1489,7 @@ internal sealed class ShellAssistantChecks
             + string.Join(" / ", panel.ActivityRowsForCheck) + "，行内按钮 " + panel.ActivityRowActionCountForCheck + "）");
         opsConversation.Messages.RemoveRange(opsConversation.Messages.Count - 2, 2);
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         // In-place edit: the bubble's own text turns into the editor, the row's hover actions become cancel
         // and confirm, and Escape / a click away both abandon it. No dialog anywhere in the path.
@@ -1594,8 +1564,7 @@ internal sealed class ShellAssistantChecks
         shell.Chat.PreferencesProvider!()!.ProviderMaxRetries = 0; // These probes assert terminal notices, not the retry schedule.
         var failureCheckConversation = shell.Chat.StartConversation();
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         shell.Chat.ClientOverride = (_, _) => new ScriptedChatClient([]);
         await panel.SendForCheckAsync("空回复问题");
@@ -2064,8 +2033,7 @@ internal sealed class ShellAssistantChecks
         shell.Chat.OpenConversation(opsConversation.Id);
         opsConversation = shell.Chat.ActiveConversation!;
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         // Incremental rendering: an unrelated reload must reuse the existing bubbles, not rebuild the flow.
         var firstBubble = panel.FirstBubbleForCheck;
@@ -2094,8 +2062,7 @@ internal sealed class ShellAssistantChecks
         shell.Chat.ClientOverride = (_, _) => new ScriptedChatClient(["重试之后的回复"]);
         var retrySeeded = shell.Chat.SeedTurnForCheck(retrySession.Id, "这条没有回复");
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var stranded = panel.BubbleCount - 1;
         Check(retrySeeded && panel.BubbleHasIconAction(stranded, "RetryMessage")
               && !panel.BubbleHasIconAction(stranded, "RegenerateMessage"),
@@ -2407,8 +2374,7 @@ internal sealed class ShellAssistantChecks
         shell.Chat.ClientOverride = (_, _) => summaryRequest = new ScriptedChatClient(["保留的历史摘要"]);
         panel.SetInputForCheck("");
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var usageBeforeCompression = panel.ContextUsedForCheck;
         panel.OpenContextPopoverForCheck();
         Check(panel.ContextCompressButtonEnabledForCheck,
@@ -2502,8 +2468,7 @@ internal sealed class ShellAssistantChecks
         // is on screen, and a fixture that leaves its session active tests its leftovers.
         if (beforeLeaky is { } leakyBack) shell.Chat.OpenConversation(leakyBack);
         shell.OpenAssistant();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.Chat.PreparedHistoryCountForCheck(compressionSession.Id) == 4
               && shell.Chat.PreparedSystemPromptForCheck(compressionSession.Id)
                   .Contains("保留的历史摘要", StringComparison.Ordinal),
@@ -2593,8 +2558,7 @@ internal sealed class ShellAssistantChecks
         ScriptedChatClient? routedClient = null;
         shell.Chat.ClientOverride = (_, _) => routedClient = new ScriptedChatClient(["路由回答"]);
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var routeAudits = new List<string>();
         var savedAudit = shell.Chat.AuditWrite;
         shell.Chat.AuditWrite = line => routeAudits.Add(line);

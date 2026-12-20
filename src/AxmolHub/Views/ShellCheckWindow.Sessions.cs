@@ -23,8 +23,7 @@ internal sealed class ShellSessionsChecks
         // The sidebar only exists on screen while the assistant page is showing — and a control that is not laid
         // out has no bounds to render, which would make every frame captured below a 1x1 blank.
         shell.OpenAssistant();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         // The workspace fixtures must land outside the data root: Hub's own data directory is a place the
         // assistant can never write into (WorkspacePaths.IsProtected). Parking "some project" inside the data
@@ -46,8 +45,7 @@ internal sealed class ShellSessionsChecks
         chat.PruneEmptyConversations();
         chat.ForgetAllWorkspacesForCheck();
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         var expectedWorkspaceAddMenu = new List<string>();
         if (sidebar.OpenFolderRequested is not null)
@@ -116,8 +114,7 @@ internal sealed class ShellSessionsChecks
         // has started. The draft still exists and still belongs to that directory, which is what lets the ＋ hand the
         // very same one back instead of stacking a second blank session.
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var draftOnlyTags = sidebar.GroupHeaderTagsForCheck();
         var unclaimedDraft = chat.StartConversation();
         var reopenedWorkspaceVerdict = shell.OpenWorkspaceFolder(workspaceA);
@@ -137,8 +134,7 @@ internal sealed class ShellSessionsChecks
         if (createdWorkspace is not null) await chat.DeleteConversationAsync(createdWorkspace.Id, useRecycleBin: false);
         chat.PruneEmptyConversations();
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         // The state this whole change exists for: the workspace ran out of sessions and did not take its entry
         // points with it. No session names the directory any more, so anything left on screen comes from the
         // registry and nothing else.
@@ -175,8 +171,7 @@ internal sealed class ShellSessionsChecks
         // the case fold, and the case fold is the half only a case-insensitive host performs.
         var aOne = Seeded(workspaceA + System.IO.Path.DirectorySeparatorChar, "A 项目一");
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         var tags = sidebar.GroupHeaderTagsForCheck();
         var nested = tags.Skip(1).TakeWhile(tag => tag.StartsWith("ws:", StringComparison.Ordinal)).ToArray();
@@ -250,8 +245,7 @@ internal sealed class ShellSessionsChecks
         var groupRows = sidebar.GroupRowIdsForCheck(keyA).Length;
         Check(sidebar.ToggleGroupForCheck(keyA) && sidebar.GroupCollapsedForCheck(keyA),
             "点击分组标题把它折起（实测折起状态 " + sidebar.GroupCollapsedForCheck(keyA) + "）");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(sidebar.SessionRowCountForCheck == rowsBefore - groupRows
               && sidebar.GroupHeaderTagsForCheck().Contains(keyA)
               && sidebar.GroupRowIdsForCheck(keyA).Length == 0,
@@ -275,8 +269,7 @@ internal sealed class ShellSessionsChecks
               && sidebar.SessionRowCountForCheck == rowsBefore,
             "再次点击标题把这一组的会话行全部放回（实际行数 " + sidebar.SessionRowCountForCheck + "）");
         // The header was rebuilt by that fold, and a template part only exists after layout has run on it.
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var expandedShot = System.IO.Path.Combine(ScratchDirectory.Resolve("group-fold"), "expanded.png");
         var expandedFrame = sidebar.CaptureGroupHeaderForCheck(keyA, expandedShot);
         var changed = DifferingPixels(foldedShot, expandedShot);
@@ -289,8 +282,7 @@ internal sealed class ShellSessionsChecks
         // ── Pinned sessions no longer form their own group ──
         chat.SetPinned(aUpper.Id, true);
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var pinnedTags = sidebar.GroupHeaderTagsForCheck();
         // Which group the pinned row belongs to is that same filesystem question: keyA where the uppercase
         // spelling is the same directory, the uppercase group where the host says it is a second one. What the
@@ -449,8 +441,7 @@ internal sealed class ShellSessionsChecks
         // At rest it must be invisible (it surfaces on hover — see the UI charter's "secondary things wait
         // for the pointer"). This one can only be read from the object graph: in a screenshot it is invisible
         // by nature, and pixels can prove neither that it shows nor that it does not.
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(groupAFirst is { Length: > 0 } && sidebar.NewSessionFromGroupForCheck(keyA) == groupAFirst
               && sidebar.ConversationCount == liveAfterFirst,
             "连着点两次 ＋ 还是同一条空会话，列表没有堆草稿（实际 " + sidebar.ConversationCount + " 项）");
@@ -529,8 +520,7 @@ internal sealed class ShellSessionsChecks
         sidebar.NewWorkspaceForCheck(workspaceD);
         var draftD = chat.ActiveConversation?.Id ?? "";
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var twoGroups = sidebar.GroupHeaderTagsForCheck();
         Check(draftC.Length > 0 && draftD.Length > 0 && draftC != draftD
               && twoGroups.Contains(keyC) && twoGroups.Contains(keyD)
@@ -544,8 +534,7 @@ internal sealed class ShellSessionsChecks
         shell.ClickAssistantNewForCheck();
         var plainDraft = chat.ActiveConversation?.Id ?? "";
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var afterPlain = sidebar.GroupHeaderTagsForCheck();
         Check(plainDraft.Length > 0 && plainDraft != draftC && plainDraft != draftD
               && chat.WorkspaceRootFor(plainDraft) is null
@@ -580,8 +569,7 @@ internal sealed class ShellSessionsChecks
         // deliberately does not reach it: a draft with no directory and no message still takes a row there once put away.
         chat.SetArchived(plainDraft, true);
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(chat.ArchivedConversations.Any(summary => summary.Id == plainDraft)
               && settings.ArchivedSessionRowIdsForCheck.Contains(plainDraft),
             "没有目录也没有消息的草稿归档后仍在「设置 → 已归档会话」列表里占一行，看得见才恢复得了（实际归档行："
@@ -593,8 +581,7 @@ internal sealed class ShellSessionsChecks
             if (id.Length > 0) await chat.DeleteConversationAsync(id, useRecycleBin: false);
         chat.PruneEmptyConversations();
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         // ws-c and ws-d are registered groups with nothing in them now; folding a group takes its placeholder with it.
         Check(sidebar.GroupHeaderTagsForCheck().Contains(keyC)
@@ -609,8 +596,7 @@ internal sealed class ShellSessionsChecks
 
         // And it has to be legible, not merely present: an 11px line in the same ink as the plate behind it answers
         // every property check above while showing nothing on screen, so this one is put to the renderer.
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var noticeShot = System.IO.Path.Combine(ScratchDirectory.Resolve("workspace-empty"), "notice.png");
         var noticeStats = sidebar.CaptureGroupNoticeForCheck(keyC, noticeShot);
         Check(noticeStats is not null && System.IO.File.Exists(noticeShot) && !noticeStats.IsBlank(),
@@ -636,8 +622,7 @@ internal sealed class ShellSessionsChecks
         chat.RestoreArchivedSessions();
         chat.PruneEmptyConversations();
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         // Emptying the history is the case the registry exists for: every designated workspace is still on the list,
         // each with its one line, and the sidebar's own 「还没有对话。」 stays out of the way because a group already
         // says what it holds. ws-d was removed above and stays removed through every repaint since.
@@ -652,8 +637,7 @@ internal sealed class ShellSessionsChecks
             + string.Join(" / ", emptiedTags) + "）");
         chat.ForgetAllWorkspacesForCheck();
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(sidebar.ConversationCount == 0
               && sidebar.GroupHeaderTagsForCheck().SequenceEqual([SessionGroupKey.Workspaces])
               && sidebar.SessionRowCountForCheck == 0
@@ -669,8 +653,7 @@ internal sealed class ShellSessionsChecks
             virtualIds.Add(created.Id);
         }
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var sidebarRealized = sidebar.RealizedRowCountForCheck;
         var sidebarTotal = sidebar.TotalRowCountForCheck;
         Check(sidebar.UsesVirtualizingPanelForCheck
@@ -681,8 +664,7 @@ internal sealed class ShellSessionsChecks
 
         foreach (var id in virtualIds) chat.SetArchived(id, true);
         var archivedSettings = shell.OpenSettingsForCheck("archived")!;
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var archivedRealized = archivedSettings.ArchivedSessionRealizedCountForCheck;
         var archivedTotal = archivedSettings.ArchivedSessionRenderedCountForCheck;
         var tailArchivedId = archivedSettings.ArchivedSessionRowIdsForCheck.Last();
@@ -699,8 +681,7 @@ internal sealed class ShellSessionsChecks
         foreach (var id in virtualIds) await chat.DeleteConversationAsync(id, useRecycleBin: false);
         chat.PruneEmptyConversations();
         sidebar.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
     }
 
     internal async Task CheckParallelRunsAsync(MainWindow shell, ChatPanel panel, ChatSidebar sidebar)
@@ -1089,8 +1070,7 @@ internal sealed class ShellSessionsChecks
         shiftedTurns.Add(ChatTurn.FunctionCall("call_s2", "list_directory", "{}"));
         shiftedTurns.Add(ChatTurn.FunctionResult("call_s2", "list_directory · '.agents/' · depth 2"));
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         panel.ExpandVirtualGroupsForCheck();
         Relayout(shell, panel, measure: true);
         var rowsBefore = panel.ActivityRowsForCheck.Length;
@@ -1099,8 +1079,7 @@ internal sealed class ShellSessionsChecks
         chat.ActiveConversation!
             .AppendFunctionResult(ChatTurn.FunctionResult("call_s1", "shell: PowerShell 7 · exit: 0"));
         panel.Reload();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var rowsAfter = panel.ActivityRowsForCheck;
         // A tool exchange folds into one action row, so the invariant the incremental renderer must keep is that
         // the late-inserted result adds exactly one row and rebuilds — no call drawn twice, none skipped.
@@ -1469,8 +1448,7 @@ internal sealed class ShellSessionsChecks
         {
             chat.OpenConversation(session.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
 
             // Visible with nothing bound. Hiding it would be the one state where the user most needs to know
             // why every file tool is refusing.
@@ -1659,8 +1637,7 @@ internal sealed class ShellSessionsChecks
             // Outside the chat box, at its lower-left — the placement is the change, so it is measured rather
             // than looked at: x=0 lines the picker up with the frame's left edge, y past the frame's height
             // puts it below the input box, and neither holds if the button creeps back into the composer row.
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var plate = panel.WorkspaceChipPlateForCheck;
             Check(!plate.InsideFrame && panel.WorkspaceChipVisibleForCheck
                   && Math.Abs(plate.X) <= 1.5

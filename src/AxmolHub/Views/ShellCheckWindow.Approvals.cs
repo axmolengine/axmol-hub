@@ -834,8 +834,7 @@ internal sealed class ShellApprovalsChecks
             // is refused, and the refusal is the key raised <b>on the card</b> — the positive half of the pair the
             // composer reads: the same Escape from a caret in the box is not an answer, this one is.
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var escapeOnCardAnswered = panel.PendingApprovalCardsForCheck == 1
                                        && panel.PressPlanCardKeyForCheck(Key.Escape);
             await WaitForIdleAsync(chat);
@@ -924,8 +923,7 @@ internal sealed class ShellApprovalsChecks
             chat.TryEnqueueSend(tripleSession.Id, "建三个文件", null, out _);
             var tripleCallId = await WaitForPendingCallAsync(tripleSession);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var tripleText = panel.ApprovalCardTextForCheck;
             Check(tripleCallId is not null
                   && panel.PendingApprovalCardsForCheck == 1
@@ -967,8 +965,7 @@ internal sealed class ShellApprovalsChecks
             chat.TryEnqueueSend(buildSession.Id, "清一下重编", null, out _);
             var buildCallId = await WaitForPendingCallAsync(buildSession);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(buildCallId is not null && panel.PendingApprovalCardsForCheck == 1
                   && panel.ApprovalCardTextForCheck.Contains("rm -rf build", StringComparison.Ordinal)
                   // Two answers and no third: the grant button is not drawn here (it would be a promise that the
@@ -1008,8 +1005,7 @@ internal sealed class ShellApprovalsChecks
             chat.TryEnqueueSend(quietBuildSession.Id, "编一下", null, out _);
             await WaitForIdleAsync(chat);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var afterQuiet = chat.StoredCopyForCheck(quietBuildSession.Id);
             Check(panel.PendingApprovalCardsForCheck == 0
                   && afterQuiet is not null
@@ -1054,8 +1050,7 @@ internal sealed class ShellApprovalsChecks
                     && (turn.Text ?? "").Contains("no longer watching", StringComparison.Ordinal)) == true;
             }, 1200);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             // Which shell the fixture asked through decides the verb on the card, so the name is checked as
             // "the command line, one way or the other" rather than by one spelling.
             var namesTheCommand = stallCardText.Contains("Write-Output", StringComparison.Ordinal)
@@ -1088,8 +1083,7 @@ internal sealed class ShellApprovalsChecks
                     && (turn.Text ?? "").Contains("finished on its own", StringComparison.Ordinal)) == true;
             }, 1200);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(cardUpAgain && withdrawn && lateClickDoesNothing
                   && afterWithdrawal is not null
                   && afterWithdrawal.Messages.Any(turn => turn.Role == ChatRoles.Tool
@@ -1129,8 +1123,7 @@ internal sealed class ShellApprovalsChecks
             chat.TryEnqueueSend(gitWriteSession.Id, "把那个临时分支删掉", null, out _);
             var gitCallId = await WaitForPendingCallAsync(gitWriteSession);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             // The card's third answer is the narrow one, and this cell is where the ruling is visible: one verb,
             // granted for every session, instead of the whole run_command tool — which is exactly why the tool-level
             // 「总是允许」 stays off this card. Asserted as a triple because the two halves fail differently: without
@@ -1248,8 +1241,7 @@ internal sealed class ShellApprovalsChecks
             var screenCallId = await WaitForPendingCallAsync(screenSession);
             panel.SetInputForCheck("preserved computer use draft");
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(screenCallId is not null
                   && panel.ApprovalCardTextForCheck.Contains("Axmol Hub Desktop Preview - Multi Monitor Session", StringComparison.Ordinal)
                   && panel.ApprovalCardActionsForCheck.SequenceEqual(new[]
@@ -1506,8 +1498,7 @@ internal sealed class ShellApprovalsChecks
                 chat.TryEnqueueSend(screenSession.Id, "Observe the portal window", null, out _);
                 var portalCallId = await WaitForPendingCallAsync(screenSession);
                 panel.Reload();
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 var portalCard = panel.ApprovalCardForCheck;
                 var portalShown = portalCallId is not null && portalCard is not null
                     && NamedDescendant<Button>(portalCard, "ComputerUseAlwaysAllowButton") is null
@@ -1517,7 +1508,7 @@ internal sealed class ShellApprovalsChecks
                 var portalScroll = portalCard is null ? null : NamedDescendant<ScrollViewer>(portalCard, "ComputerUseApprovalScroll");
                 var savedMax = portalCard?.MaxHeight ?? double.PositiveInfinity;
                 if (portalCard is not null) portalCard.MaxHeight = 220;
-                shell.UpdateLayout(); Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 var actionPosition = portalAllow?.TranslatePoint(default, portalCard!);
                 Check(portalScroll is not null && portalAllow is not null && actionPosition is { } pos
                     && pos.Y >= 0 && pos.Y + portalAllow.Bounds.Height <= portalCard!.Bounds.Height + 0.5,
@@ -1540,8 +1531,7 @@ internal sealed class ShellApprovalsChecks
                 chat.TryEnqueueSend(screenSession.Id, "Confirm one portal input", null, out _);
                 var portalInputId = await WaitForPendingCallAsync(screenSession);
                 panel.Reload();
-                shell.UpdateLayout();
-                Dispatcher.UIThread.RunJobs();
+                FlushLayout(shell);
                 var portalInputCard = panel.ApprovalCardForCheck;
                 Check(portalInputId is not null && portalInputCard is not null
                       && NamedDescendant<TextBlock>(portalInputCard, "ComputerUseGrantDescription")?.Text
@@ -1555,7 +1545,7 @@ internal sealed class ShellApprovalsChecks
                 screenClient.CallsRemaining = 1;
                 chat.TryEnqueueSend(screenSession.Id, "Grant continuous portal interaction", null, out _);
                 var continuousId = await WaitForPendingCallAsync(screenSession);
-                panel.Reload(); shell.UpdateLayout(); Dispatcher.UIThread.RunJobs();
+                panel.Reload(); FlushLayout(shell);
                 var choice = NamedDescendant<CheckBox>(panel.ApprovalCardForCheck!, "ComputerUseInteractionChoice");
                 var optedIn = choice is { IsChecked: false } && continuousId is not null
                     && chat.TryResolveApproval(screenSession.Id, continuousId, approved: true, alwaysAllow: false,
@@ -1591,8 +1581,7 @@ internal sealed class ShellApprovalsChecks
             chat.TryEnqueueSend(fetchSession.Id, "读一下这页", null, out _);
             var fetchCallId = await WaitForPendingCallAsync(fetchSession);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(fetchCallId is not null
                   && panel.ApprovalCardActionsForCheck.SequenceEqual(
                       new[] { "ApprovalAllowAlways", "ApprovalDeny", "ApprovalAllow" }, StringComparer.Ordinal),
@@ -1903,8 +1892,7 @@ internal sealed class ShellApprovalsChecks
             // The card is what makes a parked call answerable, so it is read back as painted: on screen without
             // hovering, naming the tool and showing what it would do, with the three exits and nothing else.
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.PendingApprovalCardsForCheck == 1 && panel.ApprovalCardOnScreenForCheck,
                 "待批准的调用画出占位的可见卡片（实际 " + panel.PendingApprovalCardsForCheck + " 张）");
             Check(panel.ApprovalCardTextForCheck.Contains("fs_replace", StringComparison.Ordinal)
@@ -1948,8 +1936,7 @@ internal sealed class ShellApprovalsChecks
             // Read as arranged rather than as intended — the bottom edge in the frame's own coordinates is the number
             // that says 「上方」, and the left edge says the card stayed in the same column as the frame.
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var cardPlacement = panel.DecisionHostPlacementForCheck;
             Check(cardPlacement is { } placed && placed.BottomRelativeToFrame <= 0.5
                   && Math.Abs(placed.LeftOffsetFromFrame) <= 1.5,
@@ -2052,8 +2039,7 @@ internal sealed class ShellApprovalsChecks
             // grant let through without asking. Both left a pre-image, so both rows carry the same exit — while
             // the line above it still says whether anybody was asked.
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             // A write's copy is recorded in the same dispatcher step that ends its run, so the row offering the
             // undo can arrive one job later than "idle" — wait for it instead of reading the flow once.
             panel.ExpandVirtualGroupsForCheck();
@@ -2140,8 +2126,7 @@ internal sealed class ShellApprovalsChecks
             chat.TryEnqueueSend(denySession.Id, "别写", null, out _);
             var deniedCallId = await WaitForPendingCallAsync(denySession);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
 
             // The reason the sidebar says this at all: a *different* session can be waiting while you are looking
             // somewhere else, and the row nobody is reading is the one that has to say so.
@@ -2159,8 +2144,7 @@ internal sealed class ShellApprovalsChecks
             sidebar.RenameConversationForCheck(badgeSession.Id,
                 "置顶之后标题排满整行也推不动这个红点置顶之后标题排满整行也推不动这个红点");
             sidebar.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(sidebar.ApprovalDotIsRowLevelForCheck(badgeSession.Id)
                   && Math.Abs(sidebar.ApprovalDotXForCheck(badgeSession.Id)
                               - sidebar.ApprovalDotXForCheck(denySession.Id)) < 0.5,
@@ -2233,14 +2217,12 @@ internal sealed class ShellApprovalsChecks
             chat.TryEnqueueSend(longCardSession.Id, "写一份长说明", null, out _);
             var longCallId = await WaitForPendingCallAsync(longCardSession);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(longCallId is not null && panel.PendingApprovalCardsForCheck == 1
                   && panel.ApprovalCardActionsForCheck.Contains("ChatApprovalExpand"),
                 "长改动的审批卡给出展开按钮（按钮 " + string.Join(",", panel.ApprovalCardActionsForCheck) + "）");
             panel.ExpandApprovalDetailForCheck();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             var footerOverflow = panel.ApprovalActionsOverflowForCheck;
             Check(footerOverflow > double.NegativeInfinity && footerOverflow <= 0.5,
                 "展开长 diff 后拒绝 / 允许仍落在卡片可视范围内，没有被裁掉（超出下沿 "
@@ -2393,8 +2375,7 @@ internal sealed class ShellApprovalsChecks
             chat.PreferencesProvider = savedPreferencesProvider;
             chat.OpenConversation(parkSession.Id);
             panel.Reload();
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             Check(panel.PermissionChipLabelForCheck == HubStrings.Get("ToolApprovalAsk")
                   && panel.PermissionChipIconIsDrawnForCheck && !panel.PermissionChipMarksDangerForCheck,
                 "输入行上的权限胶囊写出当前生效档位（实际「" + panel.PermissionChipLabelForCheck + "」）");

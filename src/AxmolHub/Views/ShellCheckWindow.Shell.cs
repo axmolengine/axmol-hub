@@ -121,8 +121,7 @@ internal sealed class ShellLayoutChecks
         const int htMaxButton = 9;
 
         shell.SetWindowStateForCheck(WindowState.Normal);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         if (ScreenCentreOf(plate, shell) is not { } over || ScreenCentreOf(close, shell) is not { } away)
         {
             _report.Skip("窗口还没落到屏幕上，取不到按钮的屏幕坐标");
@@ -155,8 +154,7 @@ internal sealed class ShellLayoutChecks
         // happens — the same rule a real caption button has. The coordinates are re-measured because maximizing
         // moved every one of them.
         shell.SetWindowStateForCheck(WindowState.Normal);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         if (ScreenCentreOf(plate, shell) is { } overAgain && ScreenCentreOf(close, shell) is { } awayAgain)
         {
             TitleBarSnapHook.SendNonClientForCheck(shell, wmNcLButtonDown, overAgain);
@@ -168,8 +166,7 @@ internal sealed class ShellLayoutChecks
                 + shell.WindowState + "）");
         }
 
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
     }
 
     internal void CheckRestoreDragPlacement(MainWindow shell, Border? dragArea)
@@ -187,8 +184,7 @@ internal sealed class ShellLayoutChecks
         }
 
         shell.SetWindowStateForCheck(WindowState.Maximized);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         if (shell.Bounds.Width <= shell.NormalClientSizeForCheck.Width + 1)
         {
             _report.Skip("没有窗口管理器把这个窗口真的最大化，非 Windows 的落位实测在这里量不到东西");
@@ -207,8 +203,7 @@ internal sealed class ShellLayoutChecks
             clientOrigin, windowOrigin, barWidth, press, restored, shell.RenderScaling);
 
         shell.RestoreForDragForCheck(press);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         Check(shell.WindowState == WindowState.Normal
               && Math.Abs(shell.Position.X - expected.X) <= 2
@@ -220,15 +215,13 @@ internal sealed class ShellLayoutChecks
         // The live window has just been moved on purpose; the caption-plate assertions further down re-read screen
         // coordinates, so the window goes back where it was found.
         shell.Position = windowOrigin;
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
     }
 
     internal void CheckHostShellCard(MainWindow shell)
     {
         var page = (ToolchainsPage)shell.NavigateTo("Toolchains");
-        page.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(page);
 
         var card = NamedDescendant<Border>(page, "HostShellCard");
         var line = NamedDescendant<TextBlock>(page, "HostShellStatus");
@@ -341,8 +334,7 @@ internal sealed class ShellLayoutChecks
         Check(listedMigration && concurrent is null && !migration.IsCompleted,
             "数据迁移进入通用任务队列并让出 UI 线程，独占任务拒绝并发写入");
         var changed = await migration;
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         Check(changed && shell.Workspace.Store.Root == nextRoot,
             "切换后工作区的数据根指向新目录（实际 " + shell.Workspace.Store.Root + "）");
@@ -372,8 +364,7 @@ internal sealed class ShellLayoutChecks
 
         // Relocation preserves Hub state, rather than opening an empty independent dataset.
         var installs = (InstallsPage)shell.NavigateTo("Installs");
-        installs.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(installs);
         Check(shell.Workspace.State.Engines.Count == new StateStore(scratchRoot).Load().Engines.Count
             && shell.Chat.Conversations.Any(session => session.Id == keptSession.Id)
             && shell.Chat.OpenConversation(keptSession.Id)?.Messages.Any(turn => turn.Text == "Keep this history") == true
@@ -392,8 +383,7 @@ internal sealed class ShellLayoutChecks
             "拒绝把数据根切到盘符根目录（抛 IOException，而不是把整个盘当成数据目录）");
 
         await shell.SwitchDataRootAsync(scratchRoot, migrate: false);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.Workspace.Store.Root == new StateStore(scratchRoot).Root,
             "再切回原数据根同样有效（双向可逆，不是一次性的）");
     }
@@ -402,8 +392,7 @@ internal sealed class ShellLayoutChecks
     {
         var shell = Fixture.OpenShell(scratchRoot);
         shell.Show();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         // What is asserted is "the window carries an icon", not "the icon paints right": Linux taskbars and
         // alt-Tab read _NET_WM_ICON, which is only written when Window.Icon has a value (Avalonia's X11 backend
         // calls XDeleteProperty when there is none). Pixel correctness is not proven here — the desktop-entry
@@ -458,8 +447,7 @@ internal sealed class ShellLayoutChecks
         Check(shell.SettingsLabel == HubTexts.Get("Settings", HubStrings.Language), "齿轮按钮的提示文案来自 HubTexts（图标按钮没有文字，提示是它唯一的名称，实际「" + shell.SettingsLabel + "」）");
         shell.NavigateTo("Toolchains");
         shell.ClickSettingsGearForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.SettingsOverlayVisibleForCheck, "点底部齿轮真的升起设置浮层（事件接线有效）");
         Check(shell.CurrentPage is ToolchainsPage && navs.Single(nav => nav.Page == "Toolchains").Button.IsChecked == true, "浮层是一次覆盖而不是一次导航：底下那页和它的高亮都不动（当前页 " + shell.CurrentPage?.GetType().Name + "）");
         // Beside the gear, the brand/host text block opens the bottom popup menu.
@@ -470,8 +458,7 @@ internal sealed class ShellLayoutChecks
         Check(shell.BottomMenuLabel == HubTexts.Get("BottomMenuTip", HubStrings.Language), "底部文字块的提示文案来自 HubTexts（文字命名的是机器，提示才说明它打开什么，实际「" + shell.BottomMenuLabel + "」）");
         shell.NavigateTo("Toolchains");
         shell.ClickBottomMenuForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var bottomMenu = shell.BottomMenuForCheck;
         Check(bottomMenu is { IsOpen: true }, "点底部入口真的弹出菜单（事件接线有效）");
         // Two levels, and the shape itself is the assertion: Settings plus Appearance, with Language and Theme
@@ -519,8 +506,7 @@ internal sealed class ShellLayoutChecks
         // also where a leaf click gets pressed on: `menu.Hide()` now has a submenu popup to take down with it,
         // and a flyout left standing would make every toggle below close the menu instead of opening it.
         shell.ClickBottomMenuForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.BottomMenuForCheck is { IsOpen: true }, "点主题叶子之后整块面板收干净：再点一次是重开菜单，不是把它关掉");
         var reopened = BottomMenuSubmenuRows(shell, MainWindow.MenuRowTag.Theme);
         var movedThemeRow = reopened.FirstOrDefault(item => item.Tag as string == menuTarget);
@@ -532,30 +518,24 @@ internal sealed class ShellLayoutChecks
         // keeps running in the language every assertion below is written in. Rows are found by the tag they
         // carry rather than by position, because "the first language row" is the one already in force.
         shell.ClickBottomMenuForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         BottomMenuSubmenuRows(shell, MainWindow.MenuRowTag.Language).Single(item => item.Tag as string == HubTexts.EnglishLanguage).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(HubStrings.Language == HubTexts.EnglishLanguage && new PreferencesStore(PreferencesPathFor(shell.Workspace.Store.Root)).Load().Language == HubTexts.EnglishLanguage, "点语言行真的换过去并落了盘（当前 " + HubStrings.Language + "）");
         shell.ClickBottomMenuForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(RowTicked(BottomMenuSubmenuRows(shell, MainWindow.MenuRowTag.Language).Single(item => item.Tag as string == HubTexts.EnglishLanguage)), "重开菜单，勾落在英文那一行了：语言行的勾和主题行一样跟着当前状态重建");
         BottomMenuSubmenuRows(shell, MainWindow.MenuRowTag.Language).Single(item => item.Tag as string == HubTexts.ChineseLanguage).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(HubStrings.Language == HubTexts.ChineseLanguage, "再点另一行换回中文：菜单每开一次都是按当前状态重建的，反向也一样走得通");
         shell.ClickBottomMenuForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var menuSettings = shell.BottomMenuForCheck!.Items.OfType<MenuItem>().First();
         menuSettings.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Check(shell.SettingsOverlayVisibleForCheck, "弹出菜单里的「设置」真的升起设置浮层（事件接线有效）");
         Check(shell.CurrentPage is ToolchainsPage, "从菜单进浮层也不换底下那页：浮层是一次覆盖，不是一次导航");
         var projects = (ProjectsPage)shell.NavigateTo("Projects");
-        projects.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(projects);
         Check(NamedDescendant<TextBox>(projects, "SearchBox")is { IsVisible: true } && NamedDescendant<Button>(projects, "OpenExistingButton")is { IsVisible: true } && NamedDescendant<Button>(projects, "NewProjectButton")is { IsVisible: true } && projects.GridForCheck.Columns.Count == 5, "项目页以搜索/添加/新建为主入口，列表保留五个独立数据列");
         var originalProjects = shell.Workspace.State.Projects.ToArray();
         var projectA = new ProjectEntry
@@ -596,8 +576,7 @@ internal sealed class ShellLayoutChecks
             "项目行提供完整目标/配置状态/引擎渠道/时间及脚本类型，默认按最近活动倒序（实际 "
             + string.Join(" ｜ ", allRows.Select(x => x.Project.Name + "：" + x.CompactDetails)) + "）");
         projects.GridForCheck.SelectedItem = allRows[0];
-        projects.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(projects);
         var rowActions = projects.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains("project-row-action")).ToArray();
         Check(rowActions.Length >= 6 && rowActions.Count(button => button.Tag is ProjectEntry entry && entry == projectB) == 3 && rowActions.Where(button => button.Tag is ProjectEntry).All(button => button.Content is not null), "项目行在键盘选择后只显示构建/运行/更多动作，编辑器入口收在菜单里");
         // Exercise the shared layout with and without a reserved vertical scrollbar track.
@@ -611,8 +590,7 @@ internal sealed class ShellLayoutChecks
         foreach (var visibility in new[] { ScrollBarVisibility.Visible, ScrollBarVisibility.Disabled })
         {
             projectGrid.VerticalScrollBarVisibility = visibility;
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(shell);
             shell.UpdateLayout();
             var headerRight = headersPanel.TranslatePoint(new Point(headersPanel.Bounds.Width, 0), projectGrid)?.X;
             var rowRight = rowsPanel.TranslatePoint(new Point(rowsPanel.Bounds.Width, 0), projectGrid)?.X;
@@ -655,8 +633,7 @@ internal sealed class ShellLayoutChecks
         Dispatcher.UIThread.RunJobs();
         Directory.CreateDirectory(projectA.Path);
         _ = projects.ConfirmDeleteForCheckAsync(projectA);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var deleteView = shell.GetVisualDescendants().OfType<DeleteConfirmation>().Single();
         Check(NamedDescendant<TextBlock>(deleteView, "ObjectName")?.Text == projectA.Name
               && NamedDescendant<TextBlock>(deleteView, "ObjectPath")?.Text == projectA.Path
@@ -693,16 +670,14 @@ internal sealed class ShellLayoutChecks
         // turning this assertion into an always-true decoration.
         shell.NavigateTo("Toolchains");
         shell.NavAssistant.IsChecked = true;
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.CurrentPage is ChatPanel && shell.NavToolchains.IsChecked != true, "设置 NavAssistant.IsChecked 真的触发了导航（事件接线有效）");
         shell.SetStatus("状态栏自检");
         Check(shell.Status.Text == "状态栏自检", "SetStatus 写入底部状态栏");
         // Default-page assertion: matching the WPF version, startup lands on the **Projects** page (WPF used NavProjects IsChecked="True").
         var fresh = Fixture.OpenShell(scratchRoot);
         fresh.Show();
-        fresh.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(fresh);
         Check(fresh.CurrentPage is ProjectsPage && fresh.NavProjects.IsChecked == true
               && fresh.Status.Text == HubStrings.Get("Ready") && IsToken(fresh.StatusDot.Fill, "Hub.Success"),
             "启动默认停在项目页，底部状态为绿色就绪");
@@ -747,8 +722,7 @@ internal sealed class ShellLayoutChecks
         System.IO.Directory.CreateDirectory(blankRoot);
         var emptyShell = NewShell(blankRoot);
         emptyShell.Show();
-        emptyShell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(emptyShell);
         var emptyPage = (InstallsPage)emptyShell.NavigateTo("Installs");
         emptyPage.UpdateLayout();
         var emptyRows = (NamedDescendant<DataGrid>(emptyPage, "EnginesGrid")?.ItemsSource as System.Collections.IEnumerable)?.Cast<object>().Count() ?? 0;
@@ -769,8 +743,7 @@ internal sealed class ShellLayoutChecks
         bool PressSetDefault(EngineEntry engine)
         {
             if (grid is null) return false;
-            installs.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(installs);
             var button = EngineRowButton(grid, engine, "SetDefault");
             if (button is not { IsEnabled: true }) return false;
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -993,8 +966,7 @@ internal sealed class ShellLayoutChecks
         // Back to the group the status line lives in: the storage reads above moved the card away from it.
         settings.SelectCategoryForCheck("updates");
         UpdateService.Instance.SetPendingForCheck(pendingUpdate);
-        settings.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(settings);
         var foundLine = settings.UpdateStatusText;
         Check(foundLine == string.Format(HubTexts.Get("UpdateReady", HubStrings.Language), "9.9.9"),
             "检测到新版本时卡片的状态行说出版本号（实际 " + foundLine + "）");
@@ -1010,8 +982,7 @@ internal sealed class ShellLayoutChecks
         // The transfer moving is nobody's business on this page: the line must not change, and no
         // second progress bar may exist here to disagree with the row in the popover.
         UpdateService.Instance.SetPendingForCheck(pendingUpdate, UpdateService.DownloadState.Downloading);
-        settings.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(settings);
         Check(settings.UpdateStatusText == foundLine && settings.ProgressBarCount == 0,
             "下载进行中卡片既不加进度条也不换掉那行版本号（页面内进度条 " + settings.ProgressBarCount + " 个）");
         // What it does say is which phase the transfer is in and which surface holds it — and the button goes
@@ -1024,8 +995,7 @@ internal sealed class ShellLayoutChecks
 
         UpdateService.Instance.SetPendingForCheck(pendingUpdate, UpdateService.DownloadState.Ready);
         settings.UpdateLayout();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(settings.UpdateStatusText == foundLine
               && shell.UpdateActionTipForCheck.Contains("9.9.9", StringComparison.Ordinal)
               && shell.UpdateActionVisibleForCheck
@@ -1043,8 +1013,7 @@ internal sealed class ShellLayoutChecks
         // check that follows (the shell's update button included).
         UpdateService.Instance.ClearForCheck();
         settings.UpdateLayout();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(settings.UpdateStatusText == HubTexts.Get("UpdateCheckHint", HubStrings.Language)
               && settings.UpdateCardButtonVisible
               && settings.UpdateCardButtonLabel == HubTexts.Get("CheckForUpdates", HubStrings.Language)
@@ -1162,8 +1131,7 @@ internal sealed class ShellLayoutChecks
 
         // And live, on the real strip: one scripted transfer that never ends.
         TaskQueue.Instance.EnqueueForCheck("engine:install:9.9.6", "TaskEnginePackage", "9.9.6");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var platesBefore = shell.WindowControlsBoundsForCheck;
         Check(shell.TaskSlotVisibleForCheck
               && shell.TaskSlotTextForCheck == string.Format(System.Globalization.CultureInfo.CurrentCulture,
@@ -1173,8 +1141,7 @@ internal sealed class ShellLayoutChecks
         // Through the button, not the method behind it: the assertion says 点任务槽, so the routing is what
         // has to be proven — a slot wired to nothing would pass a direct ToggleTaskPopupForCheck.
         shell.ClickTaskSlotForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.TaskPopupOpenForCheck && shell.TaskRowCountForCheck == 1,
             "点任务槽弹出任务面板，跑着的那一项有一行（实际 " + shell.TaskRowCountForCheck + " 行）");
         // The frame, not just the tree: a Popup that opens with nothing in it passes every object-graph
@@ -1198,25 +1165,21 @@ internal sealed class ShellLayoutChecks
         TaskQueue.Instance.EnqueueForCheck("engine:install:9.9.4", "TaskEnginePackage", "9.9.4");
         var waiting = TaskQueue.Instance.EnqueueForCheck("engine:install:9.9.3", "TaskEnginePackage", "9.9.3")
             ?? throw new InvalidOperationException("fixture: the third transfer was refused, so nothing is waiting");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(TaskQueue.Instance.Items.Count(item => item.IsMoving) == 2
               && waiting is { State: TaskQueue.Phase.Queued },
             "第三路下载停在等待，闸只有两路（实际在跑 "
             + TaskQueue.Instance.Items.Count(item => item.IsMoving) + " 路）");
         TaskQueue.Instance.Cancel("engine:install:9.9.3");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(waiting.State == TaskQueue.Phase.Cancelled,
             "取消一个还在等待的下载，它就此结束，不会等空位补上（实际 " + waiting.State + "）");
         TaskQueue.Instance.ClearForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         // The scripted transfer has to go before the restart can be read: while anything is moving the slot
         // is the queue, and that is the rule the two states are distinguished by.
         TaskQueue.Instance.ClearForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!shell.TaskSlotVisibleForCheck,
             "脚本下载结束后槽自己熄灭，不留下一个报过去的行");
 
@@ -1225,8 +1188,7 @@ internal sealed class ShellLayoutChecks
         var applied = "";
         UpdateService.Instance.ApplyOverrideForCheck = update => applied = update.TargetFullRelease.Version.ToString();
         UpdateService.Instance.SetPendingForCheck(pendingUpdate, UpdateService.DownloadState.Ready);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.UpdateActionVisibleForCheck
               && shell.UpdateActionShapeForCheck == "icon"
               && shell.UpdateActionGlyphForCheck == "restart"
@@ -1283,13 +1245,11 @@ internal sealed class ShellLayoutChecks
         // re-resolve them or the button keeps last language's sentence forever. Round-tripped the way the
         // menu's own rows are: to English, read the button, back to Chinese, read it again.
         shell.ClickBottomMenuForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         BottomMenuSubmenuRows(shell, MainWindow.MenuRowTag.Language)
             .Single(item => item.Tag as string == HubTexts.EnglishLanguage)
             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.UpdateActionNameForCheck == HubTexts.Get("TaskRestartAction", HubTexts.EnglishLanguage)
               && shell.UpdateActionTipForCheck == string.Format(System.Globalization.CultureInfo.CurrentCulture,
                   HubTexts.Get("UpdateRestartActionTip", HubTexts.EnglishLanguage), "9.9.9")
@@ -1298,13 +1258,11 @@ internal sealed class ShellLayoutChecks
             "切到英文后图标的操作名与提示都跟着换（name「" + shell.UpdateActionNameForCheck + "」，tip「"
             + shell.UpdateActionTipForCheck + "」）");
         shell.ClickBottomMenuForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         BottomMenuSubmenuRows(shell, MainWindow.MenuRowTag.Language)
             .Single(item => item.Tag as string == HubTexts.ChineseLanguage)
             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.UpdateActionNameForCheck == HubTexts.Get("TaskRestartAction", HubTexts.ChineseLanguage),
             "切回中文图标的操作名也回来（实际「" + shell.UpdateActionNameForCheck + "」）");
 
@@ -1312,8 +1270,7 @@ internal sealed class ShellLayoutChecks
         // strip verbatim — it is the rule, not the surface, that was being asserted.
         shell.RestartInterruptsWork = () => true;
         shell.ClickUpdateActionForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.RestartArmedForCheck && applied.Length == 0
               && shell.UpdateActionNameForCheck == HubTexts.Get("TaskRestartArmed", HubStrings.Language)
               && shell.UpdateActionTipForCheck.Contains(HubTexts.Get("TaskRestartArmed", HubStrings.Language), StringComparison.Ordinal),
@@ -1336,8 +1293,7 @@ internal sealed class ShellLayoutChecks
         applied = "";
         settings.ClickUpdateCardButtonForCheck();
         shell.UpdateLayout();
-        settings.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(settings);
         Check(settings.UpdateCardButtonLabel == HubTexts.Get("TaskRestartArmed", HubStrings.Language)
               && shell.UpdateActionNameForCheck == HubTexts.Get("TaskRestartArmed", HubStrings.Language)
               && shell.RestartArmedForCheck && applied.Length == 0,
@@ -1353,8 +1309,7 @@ internal sealed class ShellLayoutChecks
         // lit rail: the update button is chrome that must not survive its own update.
         TaskQueue.Instance.ClearForCheck();
         UpdateService.Instance.ClearForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!shell.TaskSlotVisibleForCheck && !shell.TaskPopupOpenForCheck
               && !shell.UpdateActionVisibleForCheck && !shell.UpdateActionDotVisibleForCheck,
             "清掉脚本队列与脚本更新后任务槽熄灭、面板收起、更新按钮连同红点消失");
@@ -1381,8 +1336,7 @@ internal sealed class ShellLayoutChecks
         var downloaded = "";
         UpdateService.Instance.DownloadOverrideForCheck = update => downloaded = update.TargetFullRelease.Version.ToString();
         UpdateService.Instance.SetPendingForCheck(pendingUpdate);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.UpdateActionVisibleForCheck
               && shell.UpdateActionShapeForCheck == "icon"
               && shell.UpdateActionGlyphForCheck == "download"
@@ -1393,8 +1347,7 @@ internal sealed class ShellLayoutChecks
             + "），状态条不替它发言（槽亮着 " + shell.TaskSlotVisibleForCheck + "）");
 
         settings.ClickUpdateCardButtonForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(downloaded == "9.9.9" && TaskQueue.Instance.Items.Count == 0 && !shell.RestartArmedForCheck,
             "关闭自动下载时点设置卡片的下载按钮只发起下载，不重新检查也不武装重启（实际版本 " + downloaded + "）");
 
@@ -1403,22 +1356,19 @@ internal sealed class ShellLayoutChecks
         UpdateService.Instance.AutoDownload = true;
         downloaded = "";
         UpdateService.Instance.SetPendingForCheck(pendingUpdate); // Download back to None, as a cancel leaves it
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.UpdateActionVisibleForCheck && shell.UpdateActionDotVisibleForCheck
               && !shell.TaskSlotVisibleForCheck,
             "自动下载开着、下载没在跑（刚被取消过的样子）时按钮照样带红点提供重试，槽保持安静");
         shell.ClickUpdateActionForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(downloaded == "9.9.9",
             "这次点击同样真的发起下载——取消后的重试入口找到了（实际版本 " + downloaded + "）");
 
         UpdateService.Instance.AutoDownload = autoDownloadWas;
         UpdateService.Instance.DownloadOverrideForCheck = null;
         UpdateService.Instance.ClearForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         // A failed row is the one settled state with answers left to give, and the retry has to be the same
         // row: a second row for one download would make 「取消这个」 ambiguous.
@@ -1429,13 +1379,11 @@ internal sealed class ShellLayoutChecks
         var firstCompletion = firstAttempt.Completion;
         var failureActions = retryWord + "+" + dismissWord;
         TaskQueue.Instance.FinishTaskForCheck(retryIdentity, TaskQueue.Phase.Failed, "fixture: 503");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var unreadDotBeforeOpen = shell.TaskSlotDotVisibleForCheck && shell.TaskSlotDotIsAlertForCheck;
         var failedTipBeforeOpen = shell.TaskSlotTipForCheck;
         shell.OpenTaskPopupForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.TaskRowCountForCheck == 1 && shell.TaskRowActionsForCheck == failureActions
               && unreadDotBeforeOpen && !shell.TaskSlotDotVisibleForCheck
               && failedTipBeforeOpen.Contains(firstAttempt.Title, StringComparison.Ordinal)
@@ -1445,21 +1393,18 @@ internal sealed class ShellLayoutChecks
         // The trap the retry could walk into: a completion source is single-shot, so reusing it hands an
         // awaiting caller an already-settled task and 「还在下载」 reads as 「装完了」.
         shell.ClickTaskRowActionForCheck(retryIdentity, retryWord);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(firstCompletion.IsCompleted && !firstAttempt.Completion.IsCompleted
               && firstAttempt.State is TaskQueue.Phase.Queued or TaskQueue.Phase.Running
               && shell.TaskRowCountForCheck == 1 && shell.TaskRowActionsForCheck == cancelWord,
             "重试让同一行重新计时，旧的完成承诺不再算数（实际 " + firstAttempt.State + "）");
 
         TaskQueue.Instance.FinishTaskForCheck(retryIdentity, TaskQueue.Phase.Failed, "fixture: 503 again");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.TaskRowActionsForCheck == failureActions,
             "重试后再次失败仍提供相同操作（实际 " + shell.TaskRowActionsForCheck + "）");
         shell.ClickTaskRowActionForCheck(retryIdentity, dismissWord);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(TaskQueue.Instance.Items.Count == 0 && shell.TaskRowCountForCheck == 0
               && !shell.TaskSlotVisibleForCheck,
             "忽略之后这一行不再报，槽也跟着熄灭");
@@ -1473,41 +1418,34 @@ internal sealed class ShellLayoutChecks
         TaskQueue.Instance.EnqueueForCheck(cancelA, "TaskHubUpdate", "7.7.7");
         TaskQueue.Instance.EnqueueForCheck(cancelB, "TaskEnginePackage", "7.7.6");
         TaskQueue.Instance.Cancel(cancelA);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         shell.OpenTaskPopupForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(TaskQueue.Instance.Items.FirstOrDefault(item => item.Identity == cancelA)?.State
               == TaskQueue.Phase.Cancelled
               && shell.TaskRowActionsForCheck == retryWord + "+" + dismissWord + " / " + cancelWord,
             "取消的那一行给重试和忽略，跑着的那一行给取消（实际 " + shell.TaskRowActionsForCheck + "）");
         shell.ClickTaskRowActionForCheck(cancelA, retryWord);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(TaskQueue.Instance.Items.FirstOrDefault(item => item.Identity == cancelA)?.State
               is TaskQueue.Phase.Queued or TaskQueue.Phase.Running,
             "点重试把取消的行原地拉回队列（实际 "
             + TaskQueue.Instance.Items.FirstOrDefault(item => item.Identity == cancelA)?.State + "）");
         TaskQueue.Instance.Cancel(cancelA);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         shell.ClickTaskRowActionForCheck(cancelA, dismissWord);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!TaskQueue.Instance.Items.Any(item => item.Identity == cancelA),
             "再取消一次后也能被忽略，行彻底离场");
         shell.CloseTaskPopupForCheck();
         TaskQueue.Instance.ClearForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         var dupIdentity = "engine:install:9.9.1";
         TaskQueue.Instance.EnqueueForCheck(dupIdentity, "TaskEnginePackage", "9.9.1");
         TaskQueue.Instance.FinishTaskForCheck(dupIdentity, TaskQueue.Phase.Failed, "fixture: first attempt");
         TaskQueue.Instance.EnqueueForCheck(dupIdentity, "TaskEnginePackage", "9.9.1");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(TaskQueue.Instance.Items.Count(item => item.Identity == dupIdentity) == 1,
             "同一次下载的旧失败行让位给新尝试，不并列成两行（实际 "
             + TaskQueue.Instance.Items.Count(item => item.Identity == dupIdentity) + " 行）");
@@ -1522,8 +1460,7 @@ internal sealed class ShellLayoutChecks
         // The rows only exist while the popover is open, and dismissing the last one closed it: reopen so
         // this reads the live row rather than a stale one left over from the previous cell.
         shell.OpenTaskPopupForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var rowReading = shell.TaskRowMeasureForCheck(estimateIdentity);
         Check(rowReading.EndsWith("|42%", StringComparison.Ordinal)
               && rowReading.Contains(TaskQueue.FormatBytes(1_900_000), StringComparison.Ordinal)
@@ -1552,8 +1489,7 @@ internal sealed class ShellLayoutChecks
         // Started from an empty list: the cells above leave a scripted transfer behind on purpose, and a count
         // assertion measured against it would be a number about the fixture rather than about the build.
         TaskQueue.Instance.ClearForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var changeIdentity = "project:build:fixture:windows-x64";
         if (TaskQueue.Instance.EnqueueForCheck(changeIdentity, "Build project", "fixture · windows-x64",
                 TaskQueue.TaskKind.Mutating) is null)
@@ -1561,8 +1497,7 @@ internal sealed class ShellLayoutChecks
             throw new InvalidOperationException("fixture: the build change was refused");
         }
 
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var changeLabel = string.Format(System.Globalization.CultureInfo.CurrentCulture,
             HubTexts.Get("TaskSlotFormat", HubStrings.Language), 1, 1);
         Check(shell.Workspace.IsBusy && shell.TaskSlotVisibleForCheck && shell.TaskSlotTextForCheck == changeLabel,
@@ -1574,8 +1509,7 @@ internal sealed class ShellLayoutChecks
 
         var dialogsBeforeChange = HubDialogWindows().Length;
         await shell.Workspace.UninstallEngineAsync();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.Workspace.IsBusy
               && shell.ToastTextForCheck.Contains(HubTexts.Get("DeepLinkBusy", HubStrings.Language), StringComparison.Ordinal)
               && HubDialogWindows().Length == dialogsBeforeChange,
@@ -1585,16 +1519,14 @@ internal sealed class ShellLayoutChecks
         // can honestly report, where 「—」 would read as a task that stopped saying anything.
         TaskQueue.Instance.AgeForCheck(changeIdentity, TimeSpan.FromMinutes(2));
         shell.OpenTaskPopupForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var changeMeasure = shell.TaskRowMeasureForCheck(changeIdentity);
         Check(changeMeasure.Contains("00:02:", StringComparison.Ordinal)
               && changeMeasure.Contains(HubTexts.Get("BuildElapsed", HubStrings.Language), StringComparison.Ordinal),
             "没有百分比的那一行给的是耗时，不是破折号（实际 " + changeMeasure + "）");
         shell.CloseTaskPopupForCheck();
         TaskQueue.Instance.FinishTaskForCheck(changeIdentity, TaskQueue.Phase.Done);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         // The other half of the same ruling: second-scale work holds this very gate, and takes no row. Were it
         // to show one, the popover would fill with flashes and 「is Hub busy」 would have two answers again.
@@ -1603,15 +1535,13 @@ internal sealed class ShellLayoutChecks
         // picture while still passing every word of this assertion.
         var quiet = shell.Workspace.ExecuteAsync("Open project folder",
             token => Task.Delay(int.MaxValue, token));
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.Workspace.IsBusy && shell.CanCancelForCheck && IsToken(shell.StatusDot.Fill, "Hub.StatusWorking")
               && TaskQueue.Instance.Items.Count == 0 && !shell.TaskSlotVisibleForCheck,
             "秒级操作状态点为琥珀黄，占闸且可取消，但不占任务槽位");
         shell.Workspace.Cancel();
         await quiet;
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(!shell.Workspace.IsBusy && !shell.CanCancelForCheck && IsToken(shell.StatusDot.Fill, "Hub.Success"),
             "取消完成后状态点恢复绿色，状态条的取消也跟着熄灭");
 
@@ -1628,25 +1558,21 @@ internal sealed class ShellLayoutChecks
         }
 
         shell.OpenTaskPopupForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         TaskQueue.Instance.ReportLineForCheck(ownIdentity, "Command: cmake --build build --config Release");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var ownStage = shell.TaskRowTitleForCheck(ownIdentity);
         Check(ownStage.Contains(HubTexts.Get("BuildCompiling", HubStrings.Language), StringComparison.Ordinal),
             "构建的那一行说的是它自己的阶段（行上 " + ownStage + "）");
 
         TaskQueue.Instance.ReportLineForCheck(ownIdentity, "[7/42] Building CXX object CMakeFiles/app.dir/main.cpp.obj");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.TaskRowMeasureForCheck(ownIdentity).Contains("7 / 42", StringComparison.Ordinal),
             "编译器报了自己的步数时，测量列就是那两步数（实际 "
             + shell.TaskRowMeasureForCheck(ownIdentity) + "）");
 
         shell.WriteLog("Command: org.gradle.launcher.GradleMain assembleRelease");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.TaskRowTitleForCheck(ownIdentity) == ownStage
               && !shell.TaskRowTitleForCheck(ownIdentity)
                   .Contains(HubTexts.Get("BuildPackaging", HubStrings.Language), StringComparison.Ordinal),
@@ -1662,8 +1588,7 @@ internal sealed class ShellLayoutChecks
         var pipeRight = TaskQueue.Instance.EnqueueForCheck("engine:install:pipe-right", "TaskEnginePackage", "pipe-right");
         var alongside = TaskQueue.Instance.EnqueueForCheck("project:build:alongside:windows-x64", "Build project",
             "alongside · windows-x64", TaskQueue.TaskKind.Mutating);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(pipeLeft?.IsMoving == true && pipeRight?.IsMoving == true
               && alongside?.State == TaskQueue.Phase.Running,
             "传输与变更互不等待：两路下载在跑时变更直接开跑（实际 " + alongside?.State + "）");
@@ -1673,8 +1598,7 @@ internal sealed class ShellLayoutChecks
         // refusal happens by not enqueuing, which a scripted Enqueue would paper over.
         var dialogsBeforeSecond = HubDialogWindows().Length;
         var second = shell.Workspace.ExecuteAsync("Set default engine", token => Task.Delay(int.MaxValue, token));
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var mutatingRows = TaskQueue.Instance.Items.Count(item => item.Kind == TaskQueue.TaskKind.Mutating);
         Check(mutatingRows == 1 && shell.ToastTextForCheck.Contains(HubTexts.Get("DeepLinkBusy", HubStrings.Language), StringComparison.Ordinal)
               && HubDialogWindows().Length == dialogsBeforeSecond,
@@ -1684,14 +1608,12 @@ internal sealed class ShellLayoutChecks
         // The strip's cancel and the row's cancel cannot be allowed to disagree: one item, and whichever
         // entrance is used leaves the other with nothing left to do.
         shell.OpenTaskPopupForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.CanCancelForCheck
               && shell.TaskRowActionsForCheck.Contains(cancelWord, StringComparison.Ordinal),
             "行上的取消与状态条的取消同时亮着，说的是同一件事");
         shell.ClickTaskRowActionForCheck("project:build:alongside:windows-x64", cancelWord);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(alongside?.State == TaskQueue.Phase.Cancelled && !shell.CanCancelForCheck,
             "从行上取消之后，状态条的取消跟着熄灭（实际 " + alongside?.State + "）");
 
@@ -1706,13 +1628,11 @@ internal sealed class ShellLayoutChecks
         // leave every cell after this one reading a detached surface — which is a false red, not a false green,
         // but still a red nobody caused.
         settings = OpenSettingsOn(shell, "appearance");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(shell.CanCancelForCheck && shell.Workspace.IsBusy,
             "设置浮层开着时状态条的取消仍然按得下去");
         shell.ClickCancelButtonForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(underOverlay?.State == TaskQueue.Phase.Cancelled,
             "从状态条取消之后，浮层底下那条变更真的停了（实际 " + underOverlay?.State + "）");
         TaskQueue.Instance.ClearForCheck();
@@ -1731,8 +1651,7 @@ internal sealed class ShellLayoutChecks
             "游戏跑着的时候闸是空的，运行也不占任务列表");
 
         var blocked = shell.Workspace.BuildAsync(configureOnly: false);
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var blocker = HubDialogWindows().LastOrDefault();
         var blockerText = blocker is null ? "" : NamedDescendant<TextBlock>(blocker, "DialogMessage")?.Text ?? "";
         var failedRed = IsToken(shell.StatusDot.Fill, "Hub.DangerText");
@@ -1759,8 +1678,7 @@ internal sealed class ShellLayoutChecks
 
         TaskQueue.Instance.ClearForCheck();
         UpdateService.Instance.ClearForCheck();
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
 
         // --- 5.2 Really switch the language once ---
         // The shell-side probe uses a nav item that is still a RadioButton (NavToolchains): it is built at
@@ -1775,8 +1693,7 @@ internal sealed class ShellLayoutChecks
 
         settings.SelectLanguage(HubTexts.EnglishLanguage);
         shell.UpdateLayout();
-        settings.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(settings);
 
         Check(settings.SelectedLanguage == HubTexts.EnglishLanguage,
             "选语言真的改变了设置页的当前语言（" + settings.SelectedLanguage + "）");
@@ -1812,8 +1729,7 @@ internal sealed class ShellLayoutChecks
         // --- 5.3 Another migrated page follows along too (cross-page, not just the settings page) ---
         var engines = (InstallsPage)shell.NavigateTo("Installs");
         shell.UpdateLayout();
-        engines.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(engines);
         var englishHeaders = EngineHeaderTexts(NamedDescendant<DataGrid>(engines, "EnginesGrid"));
         Check(englishHeaders == EngineHeaderExpectation(HubTexts.EnglishLanguage),
             "切到英文后引擎页表头是英文（实际 " + englishHeaders + "）");
@@ -1824,8 +1740,7 @@ internal sealed class ShellLayoutChecks
         OpenSettingsOn(shell, "storage");
         settings.SelectLanguage(HubTexts.ChineseLanguage);
         shell.UpdateLayout();
-        settings.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(settings);
 
         Check(NavLabel(shell.NavToolchains) == HubTexts.Get("Toolchains", HubTexts.ChineseLanguage)
               && NamedDescendant<TextBlock>(settings, "DataHintLabel")?.Text == HubTexts.Get("DataHint", HubTexts.ChineseLanguage),
@@ -1835,8 +1750,7 @@ internal sealed class ShellLayoutChecks
             "切回中文也落了盘（自检收尾不留英文设置，否则后面的渲染断言会拍成英文）");
 
         var restoredEngines = (InstallsPage)shell.NavigateTo("Installs");
-        restoredEngines.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(restoredEngines);
         var restoredHeaders = EngineHeaderTexts(NamedDescendant<DataGrid>(restoredEngines, "EnginesGrid"));
         Check(restoredHeaders == EngineHeaderExpectation(HubTexts.ChineseLanguage),
             "切回中文后引擎页表头是中文（实际 " + restoredHeaders + "）");
@@ -1863,8 +1777,7 @@ internal sealed class ShellLayoutChecks
         var darkPreviewBadge = TokenColor("Hub.PreviewBadgeBackground");
         settings.SelectTheme(HubTheme.Light);
         shell.UpdateLayout();
-        settings.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(settings);
 
         Check(Application.Current!.ActualThemeVariant == ThemeVariant.Light,
             "选浅色后实际主题变体跟着变（实际 " + Application.Current!.ActualThemeVariant + "）");
@@ -1953,15 +1866,13 @@ internal sealed class ShellLayoutChecks
         {
             settings.TrustToolForCheck($"fixture_tool_{index}");
         }
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(scroll.Extent.Height > scroll.Viewport.Height + 40,
             "信任清单长到详情区装不下，滚动这才真的在测（内容 " + Fmt(scroll.Extent.Height)
             + "，可视 " + Fmt(scroll.Viewport.Height) + "）");
         scroll.Offset = new Vector(0, 300);
         settings.SelectCategoryForCheck("editors");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(scroll.Offset.Y == 0,
             "换栏时详情滚动回到顶部，不把上一栏的位置带过来（实际偏移 " + Fmt(scroll.Offset.Y) + "）");
         Check(settings.RevokeAllTrustedToolsForCheck() && settings.TrustedToolsForCheck.Length == 0,
@@ -1983,8 +1894,7 @@ internal sealed class ShellLayoutChecks
         var picker = NamedDescendant<ComboBox>(settings, "LanguagePicker")
                      ?? throw new InvalidOperationException("自检夹具：外观栏里没有语言下拉");
         picker.IsDropDownOpen = true;
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         Check(picker.IsDropDownOpen && settings.HasOpenDropDown, "下拉展开时页面报得出「有下拉开着」");
         shell.PressSettingsKeyForCheck(Key.Escape);
         Check(picker.IsDropDownOpen && shell.SettingsOverlayVisibleForCheck,
@@ -2015,8 +1925,7 @@ internal sealed class ShellLayoutChecks
         // whole chat column under its scrim, so an approval that lands while it is up would be a question
         // nobody can see, let alone answer.
         shell.OpenSettingsForCheck("appearance");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         shell.RaiseAttentionForCheck(ChatAttentionKind.ToolApproval);
         Check(!shell.SettingsOverlayVisibleForCheck,
             "会话需要决定时浮层自己让开：审批卡不能长在遮罩底下等人去发现");
@@ -2024,8 +1933,7 @@ internal sealed class ShellLayoutChecks
         // Clipping: the detail column is the tall thing in a bounded card, and an overflow that paints past
         // the rounded corner is a bug here, not a style.
         shell.OpenSettingsForCheck("providers");
-        shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(shell);
         var detail = NamedDescendant<ScrollViewer>(settings, "DetailScroll");
         Check(detail is not null && detail.Bounds.Height <= shell.SettingsCardBoundsForCheck.Height + 0.5,
             "详情区高不过卡片：滚动条长在卡里，不是把卡撑破（详情 "
@@ -2071,8 +1979,7 @@ internal sealed class ShellLayoutChecks
         // ② The picker, built the way --shot-provider-picker builds it. Its × must not be read as a choice.
         var picker = ProviderPickerWindow.ForCheck(shell.Chat.AvailablePresets());
         picker.Show();
-        picker.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(picker);
         Check(picker.IsVisible, "添加提供商选择器能作为独立弹窗打开");
         NamedDescendant<Button>(picker, "DialogCloseButton")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();
@@ -2085,8 +1992,7 @@ internal sealed class ShellLayoutChecks
         if (catalog is not null)
         {
             catalog.Show();
-            catalog.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(catalog);
             Check(catalog.IsVisible, "模型目录能作为独立弹窗打开");
             NamedDescendant<Button>(catalog, "DialogCloseButton")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();

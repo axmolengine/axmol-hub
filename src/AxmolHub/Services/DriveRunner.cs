@@ -127,20 +127,16 @@ internal static class DriveRunner
         {
             case "navigate":
                 window.NavigateTo(Str(step, "page"));
-                await Settle();
-                return null;
+                break;
             case "language":
                 window.UseLanguage(Str(step, "value"));
-                await Settle();
-                return null;
+                break;
             case "theme":
                 if (window.UseTheme(Str(step, "value")) is { } themeError) return themeError;
-                await Settle();
-                return null;
+                break;
             case "nav-view":
                 window.SelectNavigationView(Str(step, "value"));
-                await Settle();
-                return null;
+                break;
             case "select-session":
             {
                 var wanted = Str(step, "contains");
@@ -149,8 +145,7 @@ internal static class DriveRunner
                 if (match is null) return "session not found matching: " + wanted;
                 window.Chat.OpenConversation(match.Id);
                 window.NavigateTo("Assistant");
-                await Settle();
-                return null;
+                break;
             }
             case "open-file":
             {
@@ -160,17 +155,15 @@ internal static class DriveRunner
                 return err;
             }
             case "close-child":
-            {
                 foreach (var child in lifetime.Windows.Where(w => !ReferenceEquals(w, window)).ToArray())
                     child.Close();
-                await Settle();
-                return null;
-            }
+                break;
             case "select-combo":
             {
                 if (Find(window, Str(step, "name"), null) is not ComboBox combo)
                     return "ComboBox not found: " + step;
                 var wanted = Str(step, "text");
+                var selected = false;
                 for (var i = 0; i < combo.ItemCount; i++)
                 {
                     var item = combo.Items[i];
@@ -178,11 +171,12 @@ internal static class DriveRunner
                     if (label is not null && label.Contains(wanted, StringComparison.OrdinalIgnoreCase))
                     {
                         combo.SelectedIndex = i;
-                        await Settle();
-                        return null;
+                        selected = true;
+                        break;
                     }
                 }
-                return "ComboBox item not found: " + wanted;
+                if (!selected) return "ComboBox item not found: " + wanted;
+                break;
             }
             case "inspector":
             {
@@ -222,11 +216,8 @@ internal static class DriveRunner
                 return null;
             }
             case "show-files":
-            {
                 window.WorkspaceViewForCheck?.ShowFiles();
-                await Settle();
-                return null;
-            }
+                break;
             case "open-android-release":
             {
                 var name = Opt(step, "project");
@@ -236,8 +227,7 @@ internal static class DriveRunner
                         string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
                 if (project is null) return "project not found for Android release settings";
                 _ = window.Workspace.EditAndroidReleaseAsync(project);
-                await Settle();
-                return null;
+                break;
             }
             case "workspace":
             {
@@ -247,22 +237,18 @@ internal static class DriveRunner
                 var session = chat.ActiveConversation ?? chat.StartConversation();
                 chat.SetWorkspaceRoot(session.Id, root);
                 window.NavigateTo("Assistant");
-                await Settle();
-                return null;
+                break;
             }
             case "inspector-drag":
                 window.DragInspectorForCheck(step.GetProperty("delta").GetDouble());
-                await Settle();
-                return null;
+                break;
             case "inspector-width":
                 window.SetInspectorWidthForCheck(step.GetProperty("value").GetDouble());
-                await Settle();
-                return null;
+                break;
             case "resize":
                 window.Width = step.GetProperty("w").GetDouble();
                 window.Height = step.GetProperty("h").GetDouble();
-                await Settle();
-                return null;
+                break;
             case "wheel":
             {
                 // A real wheel gesture over the transcript scroll bar: the panel's own tunnel handler owns the
@@ -270,8 +256,7 @@ internal static class DriveRunner
                 // as it does under a hand. Positive dy scrolls up (away from the tail).
                 var dy = step.TryGetProperty("dy", out var wheelDelta) ? wheelDelta.GetDouble() : 3;
                 if (!RaiseWheel(window, dy)) return "transcript scroll bar not found";
-                await Settle();
-                return null;
+                break;
             }
             case "fold":
             {
@@ -304,8 +289,7 @@ internal static class DriveRunner
 
                 if (head is null) return "activity group head not found";
                 head.IsChecked = step.TryGetProperty("open", out var open) ? open.GetBoolean() : true;
-                await Settle();
-                return null;
+                break;
             }
             case "wait":
             {
@@ -319,14 +303,11 @@ internal static class DriveRunner
                         if (DateTime.UtcNow > deadline) return "timeout waiting for '" + target + "'";
                         await Task.Delay(50);
                     }
-
-                    await Settle();
-                    return null;
+                    break;
                 }
 
                 await Task.Delay(ms);
-                await Settle();
-                return null;
+                break;
             }
             case "flyout":
             {
@@ -334,17 +315,14 @@ internal static class DriveRunner
                     return "menu flyout not found: " + step;
                 flyout.ShowAt(owner);
                 await Settle();
-                if (Opt(step, "item") is { } key)
-                {
-                    var item = flyout.Items.OfType<MenuItem>().FirstOrDefault(candidate =>
-                        string.Equals(candidate.Tag as string, key, StringComparison.Ordinal)
-                        || string.Equals(candidate.Header as string, key, StringComparison.Ordinal));
-                    if (item is null) return "flyout item not found: " + key;
-                    item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    flyout.Hide();
-                    await Settle();
-                }
-                return null;
+                if (Opt(step, "item") is not { } key) return null;
+                var item = flyout.Items.OfType<MenuItem>().FirstOrDefault(candidate =>
+                    string.Equals(candidate.Tag as string, key, StringComparison.Ordinal)
+                    || string.Equals(candidate.Header as string, key, StringComparison.Ordinal));
+                if (item is null) return "flyout item not found: " + key;
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                flyout.Hide();
+                break;
             }
             case "menu":
             {
@@ -359,15 +337,13 @@ internal static class DriveRunner
                 if (!item.IsEnabled) return "menu item is disabled: " + key;
                 menu.Close();
                 item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                await Settle();
-                return null;
+                break;
             }
             case "popup":
             {
                 if (FindPopup(window, Str(step, "name")) is not { } popup) return "popup not found: " + step;
                 popup.IsOpen = !step.TryGetProperty("close", out var close) || !close.GetBoolean();
-                await Settle();
-                return null;
+                break;
             }
             case "dialog":
             {
@@ -377,8 +353,7 @@ internal static class DriveRunner
                 var body = string.Format(System.Globalization.CultureInfo.CurrentCulture,
                     HubStrings.Get(Str(step, "bodyKey")), 1);
                 _ = HubDialog.ShowAsync(window, HubStrings.Get(Str(step, "titleKey")), body, buttons, danger);
-                await Settle();
-                return null;
+                break;
             }
             case "click":
             case "type":
@@ -401,8 +376,7 @@ internal static class DriveRunner
                         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
                 else return "not clickable: " + control.GetType().Name;
-                await Settle();
-                return null;
+                break;
             }
             case "screenshot":
             {
@@ -437,6 +411,9 @@ internal static class DriveRunner
             default:
                 return "unknown step: " + kind;
         }
+
+        await Settle();
+        return null;
     }
 
     private static async Task Settle()

@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Styling;
@@ -115,41 +116,28 @@ internal static class ShellCheckSupport
     internal static string LeakedCallAfter(string prose) => prose + "\n\n" + LeakedCall;
     internal static async Task<string?> WaitForPendingCallAsync(Conversation session)
     {
-        var deadline = Environment.TickCount64 + 1000;
-        while (Environment.TickCount64 < deadline)
+        string? callId = null;
+        await WaitForConditionAsync(() =>
         {
-            Dispatcher.UIThread.RunJobs();
-            var callId = session.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Assistant
+            callId = session.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Assistant
                 && turn.ToolCallId is { Length: > 0 }
                 && turn.ApprovalState == ChatApprovalStates.Pending)?.ToolCallId;
-            if (callId is not null) return callId;
-            await Task.Delay(2);
-        }
-
-        return null;
+            return callId is not null;
+        }, TimeSpan.FromSeconds(1), pollMs: 2);
+        return callId;
     }
 
-    internal static async Task<bool> WaitForStaleDeadlineAsync(ChatWorkspace chat, string conversationId)
-    {
-        var until = Environment.TickCount64 + 4000;
-        while (Environment.TickCount64 < until)
-        {
-            Dispatcher.UIThread.RunJobs();
-            if (chat.RunFor(conversationId)?.DeadlineFired == true) return true;
-            await Task.Delay(10);
-        }
+    internal static Task<bool> WaitForStaleDeadlineAsync(ChatWorkspace chat, string conversationId)
+        => WaitForConditionAsync(() => chat.RunFor(conversationId)?.DeadlineFired == true, TimeSpan.FromSeconds(4));
 
-        return false;
-    }
-
-    internal static async Task<bool> WaitForConditionAsync(Func<bool> condition, TimeSpan? timeout = null)
+    internal static async Task<bool> WaitForConditionAsync(Func<bool> condition, TimeSpan? timeout = null, int pollMs = 10)
     {
         var deadline = Environment.TickCount64 + (long)(timeout ?? TimeSpan.FromSeconds(5)).TotalMilliseconds;
         while (Environment.TickCount64 < deadline)
         {
             Dispatcher.UIThread.RunJobs();
             if (condition()) return true;
-            await Task.Delay(10);
+            await Task.Delay(pollMs);
         }
 
         return condition();
@@ -171,8 +159,22 @@ internal static class ShellCheckSupport
     internal static int _callSequence;
     internal static string NextCallId(string prefix)
         => prefix + "-" + Interlocked.Increment(ref _callSequence);
-    internal sealed class ApprovalChatClient : Microsoft.Extensions.AI.IChatClient
+    internal abstract class StreamingCheckChatClient(string? nonStreamingReason = null) : IChatClient
     {
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException(nonStreamingReason ?? "This check only uses the streaming path.");
+
+        public abstract IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default);
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    internal sealed class ApprovalChatClient : StreamingCheckChatClient
+    {
+        public ApprovalChatClient() : base("The approval check only uses the streaming path.") { }
         public const string Answer = "批准之后接着说的话";
         /// <summary>The options of the request that was just made, so a check can read what would have gone on
         /// the wire — the same field <see cref = "ScriptedChatClient"/> keeps, for the same reason.</summary>
@@ -234,8 +236,7 @@ internal static class ShellCheckSupport
         /// <summary>Signalled once the stream has reached that second park.</summary>
         public System.Threading.Tasks.TaskCompletionSource<bool>? AnswerReached { get; set; }
 
-        public Task<Microsoft.Extensions.AI.ChatResponse> GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException("The approval check only uses the streaming path.");
-        public async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public override async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Requests++;
             LastOptions = options;
@@ -304,25 +305,13 @@ internal static class ShellCheckSupport
 
             await Task.Yield();
         }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
-        }
     }
 
-    internal static async Task WaitForRunAsync(ChatWorkspace chat, string conversationId)
-    {
-        var deadline = Environment.TickCount64 + 1000;
-        while (chat.IsRunning(conversationId) && Environment.TickCount64 < deadline)
-        {
-            Dispatcher.UIThread.RunJobs();
-            await Task.Delay(10);
-        }
-    }
+    internal static Task WaitForRunAsync(ChatWorkspace chat, string conversationId)
+        => WaitForConditionAsync(() => !chat.IsRunning(conversationId), TimeSpan.FromSeconds(1));
 
     internal static Task WaitForSignalAsync(Task signal) => Task.WhenAny(signal, Task.Delay(TimeSpan.FromSeconds(3)));
-    internal static async Task WaitForIdleAsync(ChatWorkspace chat)
+    internal static Task WaitForIdleAsync(ChatWorkspace chat)
     {
         bool ExecutingOrResuming() => chat.HasExecutingRuns || chat.Conversations.Any(summary =>
             chat.RunFor(summary.Id) is { Phase: RunPhase.AwaitingApproval }
@@ -332,37 +321,19 @@ internal static class ShellCheckSupport
                     result.Role == ChatRoles.Tool && result.ToolCallId == callId)));
         // Parked decisions intentionally retain run slots. Waiting on RunningCount spent the whole polling
         // allowance on each such call, even though no request was running. Approved continuations still wait.
-        var deadline = Environment.TickCount64 + 3000;
-        while (ExecutingOrResuming() && Environment.TickCount64 < deadline)
-        {
-            Dispatcher.UIThread.RunJobs();
-            await Task.Delay(10);
-        }
+        return WaitForConditionAsync(() => !ExecutingOrResuming(), TimeSpan.FromSeconds(3));
     }
 
     internal static async Task WaitUntilPostedAsync(Func<bool> landed)
     {
-        var deadline = Environment.TickCount64 + 1000;
-        while (!landed() && Environment.TickCount64 < deadline)
-        {
-            Dispatcher.UIThread.RunJobs();
-            await Task.Delay(10);
-        }
-
+        await WaitForConditionAsync(landed, TimeSpan.FromSeconds(1));
         Dispatcher.UIThread.RunJobs();
     }
 
-    internal static async Task WaitUntilAsync(Func<bool> settled, int maxTicks = 400)
-    {
+    internal static Task WaitUntilAsync(Func<bool> settled, int maxTicks = 400)
         // Task.Delay may round to the host timer quantum. A wall-clock budget avoids multiplying that
         // rounding by hundreds of iterations; maxTicks retains the callers' nominal five-ms allowance.
-        var deadline = Environment.TickCount64 + maxTicks * 5L;
-        while (!settled() && Environment.TickCount64 < deadline)
-        {
-            Dispatcher.UIThread.RunJobs();
-            await Task.Delay(10);
-        }
-    }
+        => WaitForConditionAsync(settled, TimeSpan.FromMilliseconds(maxTicks * 5L));
 
     internal static int ElapsedSeconds(string label)
     {
@@ -374,18 +345,13 @@ internal static class ShellCheckSupport
         return parts.Length == 1 && int.TryParse(parts[0], out var seconds) ? seconds : -1;
     }
 
-    internal sealed class StalledChatClient(TimeSpan silence) : Microsoft.Extensions.AI.IChatClient
+    internal sealed class StalledChatClient(TimeSpan silence)
+        : StreamingCheckChatClient("The assistant check only uses the streaming path.")
     {
-        public Task<Microsoft.Extensions.AI.ChatResponse> GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException("The assistant check only uses the streaming path.");
-        public async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public override async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             await Task.Delay(silence, cancellationToken);
             yield break;
-        }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
         }
     }
 
@@ -397,10 +363,10 @@ internal static class ShellCheckSupport
         public void Dispose() => _gate.Dispose();
     }
 
-    internal sealed class ReasoningTrickleChatClient(int deltas, TimeSpan gap, TimeSpan silence, string? text = null, string? unit = null, Task? afterTextGate = null, Func<CancellationToken, Task>? pace = null) : Microsoft.Extensions.AI.IChatClient
+    internal sealed class ReasoningTrickleChatClient(int deltas, TimeSpan gap, TimeSpan silence, string? text = null, string? unit = null, Task? afterTextGate = null, Func<CancellationToken, Task>? pace = null)
+        : StreamingCheckChatClient("The assistant check only uses the streaming path.")
     {
-        public Task<Microsoft.Extensions.AI.ChatResponse> GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException("The assistant check only uses the streaming path.");
-        public async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public override async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             // A check that wants the reasoning to overflow its bounded box needs more than a label per delta, and
             // the length is the thing under test rather than the wording — so the caller chooses it.
@@ -425,18 +391,13 @@ internal static class ShellCheckSupport
             if (afterTextGate is not null)
                 await afterTextGate.WaitAsync(cancellationToken);
         }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
-        }
     }
 
-    internal sealed class SpawnAskingChatClient(string phase) : Microsoft.Extensions.AI.IChatClient
+    internal sealed class SpawnAskingChatClient(string phase)
+        : StreamingCheckChatClient("The assistant check only uses the streaming path.")
     {
         private int _calls;
-        public Task<Microsoft.Extensions.AI.ChatResponse> GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException("The assistant check only uses the streaming path.");
-        public async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public override async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             _calls++;
             if (_calls <= 2)
@@ -445,15 +406,11 @@ internal static class ShellCheckSupport
                 yield return new Microsoft.Extensions.AI.ChatResponseUpdate(Microsoft.Extensions.AI.ChatRole.Assistant, "我已经自己看过一遍了。");
             await Task.Yield();
         }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
-        }
     }
 
-    internal sealed class ToolCallingChatClient : Microsoft.Extensions.AI.IChatClient
+    internal sealed class ToolCallingChatClient : StreamingCheckChatClient
     {
+        public ToolCallingChatClient() : base("The assistant check only uses the streaming path.") { }
         private int _calls;
         /// <summary>Held before the first response is produced. The loop's second request is answered moments
         /// after the first returns, which is no window a check can drive a steer into; parking the first response
@@ -464,8 +421,7 @@ internal static class ShellCheckSupport
         /// the only way a check can tell a steer that landed mid-loop from one that waited for the turn to end.</summary>
         public System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.ChatMessage>? LastMessages { get; private set; }
 
-        public Task<Microsoft.Extensions.AI.ChatResponse> GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException("The assistant check only uses the streaming path.");
-        public async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public override async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             LastMessages = messages.ToList();
             _calls++;
@@ -483,22 +439,17 @@ internal static class ShellCheckSupport
 
             await Task.Yield();
         }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
-        }
     }
 
-    internal sealed class UndeclaredCallChatClient : Microsoft.Extensions.AI.IChatClient
+    internal sealed class UndeclaredCallChatClient : StreamingCheckChatClient
     {
+        public UndeclaredCallChatClient() : base("The undeclared-call check only uses the streaming path.") { }
         private int _round;
         public int Round => _round;
         /// <summary>The trailing user message of the last request, where the correction is delivered.</summary>
         public string? LastUser { get; private set; }
 
-        public Task<Microsoft.Extensions.AI.ChatResponse> GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException("The undeclared-call check only uses the streaming path.");
-        public async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public override async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var list = messages.ToList();
             LastUser = list.LastOrDefault() is { Role: var role } last
@@ -515,18 +466,13 @@ internal static class ShellCheckSupport
 
             await Task.Yield();
         }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
-        }
     }
 
-    internal sealed class NarratedCallChatClient(Task secondRound, string narration) : Microsoft.Extensions.AI.IChatClient
+    internal sealed class NarratedCallChatClient(Task secondRound, string narration)
+        : StreamingCheckChatClient("The handoff check only uses the streaming path.")
     {
         private int _calls;
-        public Task<Microsoft.Extensions.AI.ChatResponse> GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException("The handoff check only uses the streaming path.");
-        public async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public override async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             _calls++;
             if (_calls == 1)
@@ -542,18 +488,13 @@ internal static class ShellCheckSupport
 
             await Task.Yield();
         }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
-        }
     }
 
-    internal sealed class TwoRoundThinkingChatClient(TaskCompletionSource<bool> firstRoundReady, Task releaseFirstRound) : Microsoft.Extensions.AI.IChatClient
+    internal sealed class TwoRoundThinkingChatClient(TaskCompletionSource<bool> firstRoundReady, Task releaseFirstRound)
+        : StreamingCheckChatClient("The duration check only uses the streaming path.")
     {
         private int _calls;
-        public Task<Microsoft.Extensions.AI.ChatResponse> GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException("The duration check only uses the streaming path.");
-        public async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public override async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             _calls++;
             if (_calls == 1)
@@ -571,11 +512,6 @@ internal static class ShellCheckSupport
             }
 
             await Task.Yield();
-        }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
         }
     }
 
@@ -748,11 +684,11 @@ internal static class ShellCheckSupport
         }
     }
 
-    internal sealed class PeerChatClient(System.Collections.Generic.IReadOnlyList<(string Tool, System.Collections.Generic.Dictionary<string, object?> Arguments)> calls, string answer, TaskCompletionSource<bool>? answerReached = null, Task? beforeAnswer = null) : Microsoft.Extensions.AI.IChatClient
+    internal sealed class PeerChatClient(System.Collections.Generic.IReadOnlyList<(string Tool, System.Collections.Generic.Dictionary<string, object?> Arguments)> calls, string answer, TaskCompletionSource<bool>? answerReached = null, Task? beforeAnswer = null)
+        : StreamingCheckChatClient("The cross-session check only uses the streaming path.")
     {
         private int _responses;
-        public Task<Microsoft.Extensions.AI.ChatResponse> GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, System.Threading.CancellationToken cancellationToken = default) => throw new NotSupportedException("The cross-session check only uses the streaming path.");
-        public async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] System.Threading.CancellationToken cancellationToken = default)
+        public override async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] System.Threading.CancellationToken cancellationToken = default)
         {
             var index = _responses++;
             if (index < calls.Count)
@@ -771,11 +707,6 @@ internal static class ShellCheckSupport
 
             await Task.Yield();
         }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
-        }
     }
 
     internal sealed class ScriptedChatClient(IReadOnlyList<string> chunks, Task? gate = null, Task? afterFirstChunkGate = null, System.Threading.Tasks.TaskCompletionSource<bool>? firstChunkReached = null, Exception? exception = null, (long Input, long Output, long Reasoning, long Cached)[]? usage = null, // The two halves of a hosted search, in the shape the bridge hands them over: a start that may carry
@@ -784,7 +715,8 @@ internal static class ShellCheckSupport
     // that has happened, which a client that answers instantly can never show.
     IList<Microsoft.Extensions.AI.AIContent>? searchStart = null, IList<Microsoft.Extensions.AI.AIContent>? searchEnd = null, System.Threading.Tasks.TaskCompletionSource<bool>? searchStartReached = null, // Why the response stopped, on the frame that closes it. A gateway that ends without one is common enough
     // that null has to stay a possible answer, and it is the case the caller must not report as a reason.
-    string? finish = null, IList<Microsoft.Extensions.AI.AIContent>? reasoning = null, Task? afterAllChunksGate = null, System.Threading.Tasks.TaskCompletionSource<bool>? allChunksReached = null) : Microsoft.Extensions.AI.IChatClient
+    string? finish = null, IList<Microsoft.Extensions.AI.AIContent>? reasoning = null, Task? afterAllChunksGate = null, System.Threading.Tasks.TaskCompletionSource<bool>? allChunksReached = null)
+        : StreamingCheckChatClient("The assistant check only uses the streaming path.")
     {
         public int Requests { get; private set; }
         public int FailuresBeforeSuccess { get; init; } = int.MaxValue;
@@ -797,8 +729,7 @@ internal static class ShellCheckSupport
         /// reads the instructions Hub gave the model without reaching into the private builder that made them.</summary>
         public System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.ChatMessage>? LastMessages { get; private set; }
 
-        public Task<Microsoft.Extensions.AI.ChatResponse> GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, System.Threading.CancellationToken cancellationToken = default) => throw new NotSupportedException("The assistant check only uses the streaming path.");
-        public async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] System.Threading.CancellationToken cancellationToken = default)
+        public override async System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate> GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, Microsoft.Extensions.AI.ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] System.Threading.CancellationToken cancellationToken = default)
         {
             Requests++;
             LastOptions = options;
@@ -860,11 +791,6 @@ internal static class ShellCheckSupport
                 await Task.Yield();
             }
         }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
-        }
     }
 
     internal static HubDialog[] HubDialogWindows()
@@ -897,8 +823,7 @@ internal static class ShellCheckSupport
     {
         var settings = shell.OpenSettingsForCheck(category) ?? throw new InvalidOperationException(
             "设置浮层没有构建出页面：" + (category ?? "<last>"));
-        settings.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(settings);
         return settings;
     }
 
@@ -941,15 +866,15 @@ internal static class ShellCheckSupport
         protected override ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken token) => ValueTask.FromResult<object?>(result());
     }
 
-    internal sealed class LoopProbeClient(IChatClient inner, RequestProbe wire, ChatTurn[] calls, List<ChatTurn> transcript) : IChatClient
+    internal sealed class LoopProbeClient(IChatClient inner, RequestProbe wire, ChatTurn[] calls, List<ChatTurn> transcript)
+        : StreamingCheckChatClient
     {
         private int _step;
         private string? _previous;
         public string CurrentResult { get; private set; } = "";
         public List<object> Rounds { get; } = [];
 
-        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             try
             {
@@ -1002,11 +927,6 @@ internal static class ShellCheckSupport
                     FinishReason = ChatFinishReason.Stop,
                     ResponseId = "probe-done"
                 };
-        }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
         }
     }
 
@@ -1064,12 +984,11 @@ internal static class ShellCheckSupport
 
     internal const string AboutWebsiteEnglish = "https://axmol.dev/hub";
     internal const string AboutWebsiteChinese = "https://axmol.dev/zh/hub";
-    internal sealed class ContextBurstClient : IChatClient
+    internal sealed class ContextBurstClient : StreamingCheckChatClient
     {
         public int Executed { get; private set; }
 
-        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (Executed < 8)
@@ -1089,19 +1008,24 @@ internal static class ShellCheckSupport
                 };
             await Task.Yield();
         }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose()
-        {
-        }
     }
 
-    internal static async Task DeleteFixtureConversationAsync(ChatWorkspace chat, string id)
+    internal static Task DeleteFixtureConversationAsync(ChatWorkspace chat, string id)
+        => RetryFixtureIoAsync(() => chat.DeleteConversationAsync(id, useRecycleBin: false));
+
+    internal static Task DeleteFixtureDirectoryAsync(string path)
+        => RetryFixtureIoAsync(() =>
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+            return Task.CompletedTask;
+        });
+
+    private static async Task RetryFixtureIoAsync(Func<Task> action)
     {
         var deadline = Environment.TickCount64 + 2000;
         while (true)
         {
-            try { await chat.DeleteConversationAsync(id, useRecycleBin: false); return; }
+            try { await action(); return; }
             catch (IOException) when (Environment.TickCount64 < deadline)
             {
                 await Task.Delay(20);
@@ -1110,38 +1034,49 @@ internal static class ShellCheckSupport
         }
     }
 
-    internal static async Task DeleteFixtureDirectoryAsync(string path)
+    internal static void FlushLayout(Layoutable? target)
     {
-        var deadline = Environment.TickCount64 + 2000;
-        while (true)
+        target?.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    internal static void WithStandaloneWindow(Control content, double width, double height, Action<Window> body,
+        Avalonia.Media.IBrush? background = null)
+    {
+        var window = new Window
         {
-            try
-            {
-                if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
-                return;
-            }
-            catch (IOException) when (Environment.TickCount64 < deadline)
-            {
-                await Task.Delay(20);
-                Dispatcher.UIThread.RunJobs();
-            }
+            Width = width,
+            Height = height,
+            Content = content,
+            WindowDecorations = WindowDecorations.None,
+        };
+        if (background is not null) window.Background = background;
+        var previous = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)
+            ?.Windows.FirstOrDefault(candidate => candidate.IsActive);
+        window.Show();
+        try
+        {
+            FlushLayout(window);
+            window.UpdateLayout();
+            body(window);
+        }
+        finally
+        {
+            window.Close();
+            previous?.Activate();
+            Dispatcher.UIThread.RunJobs();
         }
     }
 
     internal static void Relayout(MainWindow shell, ChatPanel panel, bool measure = false)
     {
         panel.Reload();
-        if (measure) shell.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(measure ? shell : null);
     }
 
     internal static void SettleTranscript(MainWindow shell, ChatPanel panel, int rounds)
     {
-        for (var i = 0; i < rounds; i++)
-        {
-            shell.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
-        }
+        for (var i = 0; i < rounds; i++) FlushLayout(shell);
     }
 
     internal static void Wheel(Control target, MainWindow shell, double delta)

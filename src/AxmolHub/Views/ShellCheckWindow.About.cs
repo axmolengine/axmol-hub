@@ -4,7 +4,6 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AxmolHub.Core;
 using static AxmolHub.ThemeProbe;
@@ -78,8 +77,7 @@ internal sealed class ShellAboutChecks
             "点开关于项会弹出一个 Hub 自己的对话框（实际 " + windowsBefore + " → " + HubDialogWindows().Length + " 个）");
         if (dialog is null) return;
 
-        dialog.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
+        FlushLayout(dialog);
 
         // ⑤ The title is said once: the menu label without its ellipsis, written into Window.Title and read back
         //    off the drawn bar's caption. Anything else would be two strings that can drift apart.
@@ -168,8 +166,7 @@ internal sealed class ShellAboutChecks
             "关掉之后还能再打开一次，标题不变（实际「" + (second?.Title ?? "没有再弹出对话框") + "」）");
         if (second is not null)
         {
-            second.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(second);
             NamedDescendant<Button>(second, "DialogCloseButton")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
 
@@ -201,8 +198,7 @@ internal sealed class ShellAboutChecks
         // ⑫ …and it is a box, not a wedged process: it closes on its own plate and answers, with no window left over.
         if (alone is not null)
         {
-            alone.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
+            FlushLayout(alone);
             NamedDescendant<Button>(alone, "DialogCloseButton")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
 
