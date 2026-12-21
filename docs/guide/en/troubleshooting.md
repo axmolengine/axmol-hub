@@ -16,6 +16,19 @@ Use this table to resolve common setup, authentication, and build issues.
 | **Boxes or missing glyphs on minimal Linux** | Hub starts in English by default so the UI stays readable. Install a CJK font package before switching the interface language to **简体中文**. |
 | **Windows path length (`MAX_PATH`) errors creating a project** | Deeply nested iOS/tvOS template assets can exceed Windows' 260-character path limit. Choose a shorter default project directory path (for example `C:\dev\axmol`). |
 
+## Windows installer exit codes { #windows-installer-exit-codes }
+
+The Windows installer (`axmol-hub-<version>-win-<arch>.exe`) supports silent per-user installation (`/S`, `-s`, or `--silent`) and returns the following exit codes:
+
+| Exit code | Meaning | Resolution |
+| --- | --- | --- |
+| `0` | Installation succeeded. | No action needed. |
+| `1` | Installation was canceled by the user. | Re-run the installer when ready. |
+| `2` | Architecture mismatch, cross-directory upgrade mismatch, or invalid/unwritable install directory. | Download the installer matching your CPU architecture (`x64` or `arm64`), upgrade in place (or uninstall the existing copy first), and choose an empty, user-writable local folder outside reserved system or Hub data directories. |
+| `3` | `AxmolHub.exe` in the target folder is still running and locked. | Close Axmol Hub and run the installer again. |
+| `4` | Post-install registration (`--veloapp-install`) could not be started. | Check antivirus exclusions and folder permissions, then re-run the installer. |
+| Other non-zero | Post-install registration returned a non-zero exit code. | Check permissions and local logs, then re-run the installer or report the exit code below. |
+
 ## Reporting an issue
 
 If the problem is not listed above, [open an issue on GitHub](https://github.com/axmolengine/axmol-hub/issues) and include:
