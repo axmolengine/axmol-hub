@@ -706,13 +706,9 @@ jobs:
           PRERELEASE_BUILD: ${{ needs.preflight.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
-          XSTOOLS_PIN: ${{ secrets.WIN_SIGN_PIN }}
           WIN_SIGN_CONTAINER: ${{ vars.WIN_SIGN_CONTAINER || secrets.WIN_SIGN_CONTAINER }}
           WIN_SIGN_THUMBPRINT: ${{ vars.WIN_SIGN_THUMBPRINT || secrets.WIN_SIGN_THUMBPRINT }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:XSTOOLS_PIN)) {
-            Remove-Item Env:\XSTOOLS_PIN -ErrorAction SilentlyContinue
-          }
           $signArgs = @{}
           if (-not [string]::IsNullOrWhiteSpace($env:WIN_SIGN_CONTAINER)) { $signArgs['SigningContainer'] = $env:WIN_SIGN_CONTAINER }
           if (-not [string]::IsNullOrWhiteSpace($env:WIN_SIGN_THUMBPRINT)) { $signArgs['SigningThumbprint'] = $env:WIN_SIGN_THUMBPRINT }

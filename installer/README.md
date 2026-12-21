@@ -150,18 +150,17 @@ Windows 代码签名与验签统一使用 [xstools.exe](../docs/xstools.md)（�
 2. `win-signed` 顺序对 `win-x64`、`win-arm64` 执行 `Publish.ps1 -Stage Build`：`vpk pack` 通过 `--signTemplate` + `--signParallel 1` + `--signExclude` 原生签名每架构 6 个内部 PE（`AxmolHub.exe`、`AxmolHub.dll`、`AxmolHub.Core.dll`、`AxmolHub.Agent.dll`、`Axmol Hub_ExecutionStub.exe`、`Squirrel.exe`，跳过第三方与裁剪后的 .NET BCL DLL）并产出 `full.nupkg` / `delta.nupkg` / `releases.<rid>.json`；NSIS 编译外层安装包后由 `xstools.exe -sign` 签名、写 `.sha256`，并立即以 `Get-AuthenticodeSignature` + `xstools.exe -verify` 校验全部 7 个文件后以 `compression-level: 0` 上传 `win-x64` 与 `win-arm64`。
 3. `dist.yml` 按精确 `run_id` 下载六个平台产物；启用 `WINDOWS_SIGNED_RELEASES=true` 时，在 `ubuntu-24.04` 上通过 .NET `PEReader`/`SignedCms` 再次校验 Windows 安装包与 `full.nupkg` 内 6 个文件均包含嵌入式 Authenticode 签名、时间戳（及可选证书指纹匹配），全部通过后以 draft → 上传回读校验 → 公开的顺序原子发布。
 
-### GitHub 变量与密钥（可配在 `axmolengine` 组织级或仓库级）
+### GitHub 变量配置（可配在 `axmolengine` 组织级或仓库级）
 
 | 类型 | 名称 | 是否必填 | 说明 |
 | --- | --- | --- | --- |
 | Variable（仓库开关） | `WINDOWS_SIGNED_RELEASES` | 切换时设 `true` | 未设置或非 `true` 时（含 fork），走 GitHub 托管无签名构建 |
-| Variable（或 Secret） | `WIN_SIGN_CONTAINER` | 容器模式必填 | `certutil -user -store My` 中的私钥容器名（如 `p11#...`） |
-| Variable（或 Secret） | `WIN_SIGN_THUMBPRINT` | 推荐（指纹模式必填） | 40 位证书 SHA-1 指纹；容器模式下用于双端验签核对，单独配置时切为 `/sha1` 签名 |
-| Secret | `WIN_SIGN_PIN` | 可选 | 默认不存 PIN，发版前在 `simdsoft-win11` 手动解锁 Token 复用会话缓存；仅在需要全无人值守时配置并注入 `XSTOOLS_PIN` |
+| Variable | `WIN_SIGN_CONTAINER` | 容器模式必填 | `certutil -user -store My` 中的私钥容器名（如 `p11#...`） |
+| Variable | `WIN_SIGN_THUMBPRINT` | 推荐（指纹模式必填） | 40 位证书 SHA-1 指纹；容器模式下用于双端验签核对，单独配置时切为 `/sha1` 签名 |
 
 固定约定：`xstools.exe` 直接从 `PATH` 解析，CSP 固定为 `eToken Base Cryptographic Provider`，RFC 3161 时间戳服务器固定为 `http://timestamp.digicert.com`。
 
-发版前先在 `simdsoft-win11` 上确认 Token 已插入并手动解锁（如 `xstools.exe -unlock`）。`win-signed` 设单并发锁、`timeout-minutes: 90`、`compression-level: 0` 且不对失败的 `xstools.exe -sign` 自动重试，避免误触发锁卡或超时中断上传。
+安全策略：GitHub **不存储任何 USB Token PIN**。每次发版前需人工在 `simdsoft-win11` 上确认 Token 已插入并手动解锁（如 `xstools.exe -unlock`）以复用会话缓存。`win-signed` 设单并发锁、`timeout-minutes: 90`、`compression-level: 0` 且不对失败的 `xstools.exe -sign` 自动重试，避免误触发锁卡或超时中断上传。
 
 ### 切换演练
 
