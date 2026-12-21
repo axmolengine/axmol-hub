@@ -17,12 +17,12 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   dist:
     runs-on: ubuntu-24.04
-    # Once the USB Token is accepted, only the local signed publisher may cut a release.
-    if: ${{ vars.WINDOWS_SIGNED_RELEASES != 'true' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -73,14 +73,42 @@ jobs:
           Get-Content -LiteralPath $notesPath
           "notes_file=$notesPath" >> $env:GITHUB_OUTPUT
 
-      - name: Download artifacts
+      - name: Download release artifacts
         if: steps.check_ver.outputs.release_ver != ''
-        uses: dawidd6/action-download-artifact@v11
-        with:
-          workflow: build.yml
-          workflow_conclusion: success
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          path: ./downloaded
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          RELEASE_TARGET: ${{ steps.check_ver.outputs.release_target }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runId = $env:WORKFLOW_RUN_ID
+          if ($env:EVENT_NAME -ne 'workflow_run' -or [string]::IsNullOrWhiteSpace($runId)) {
+            $runsJson = & gh api "repos/$env:REPO/actions/workflows/build.yml/runs?head_sha=$env:RELEASE_TARGET&status=completed&per_page=20"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to query Build workflow runs for $env:RELEASE_TARGET." }
+            $runs = ($runsJson | ConvertFrom-Json).workflow_runs
+            $matched = @($runs | Where-Object { $_.conclusion -eq 'success' } | Sort-Object -Property created_at -Descending | Select-Object -First 1)
+            if ($matched.Count -ne 1) {
+              throw "No successful Build workflow run found for commit $env:RELEASE_TARGET."
+            }
+            $runId = [string]$matched[0].id
+          }
+          Write-Host "Downloading release artifacts from Build run $runId"
+
+          $allowed = @('win-x64', 'win-arm64', 'osx-arm64', 'osx-x64', 'linux-x64', 'linux-arm64')
+          $artifactsJson = & gh api "repos/$env:REPO/actions/runs/$runId/artifacts?per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to list artifacts for Build run $runId." }
+          $available = @(($artifactsJson | ConvertFrom-Json).artifacts | Where-Object { -not $_.expired -and $_.name -in $allowed } | ForEach-Object { $_.name } | Sort-Object -Unique)
+          if ($available.Count -eq 0) {
+            throw "No release platform artifacts found in Build run $runId."
+          }
+          Write-Host "Downloading platform artifacts: $($available -join ', ')"
+          foreach ($name in $available) {
+            & gh run download $runId --repo $env:REPO --dir "./downloaded/$name" --name $name
+            if ($LASTEXITCODE -ne 0) { throw "gh run download failed for $name (exit $LASTEXITCODE)." }
+          }
 
       - name: Publish release
         if: steps.check_ver.outputs.release_ver != ''
@@ -92,7 +120,22 @@ jobs:
           RELEASE_TARGET: ${{ steps.check_ver.outputs.release_target }}
           RELEASE_NOTES_FILE: ${{ steps.release_notes.outputs.notes_file }}
           LINUX_GPG_SIGNED_RELEASES: ${{ vars.LINUX_GPG_SIGNED_RELEASES }}
+          WINDOWS_SIGNED_RELEASES: ${{ vars.WINDOWS_SIGNED_RELEASES }}
+          WIN_SIGN_THUMBPRINT: ${{ vars.WIN_SIGN_THUMBPRINT || secrets.WIN_SIGN_THUMBPRINT }}
         run: |
           $prerelease = $env:RELEASE_PRERELEASE -eq 'true'
           $requireLinuxSig = $env:LINUX_GPG_SIGNED_RELEASES -eq 'true'
-          ./installer/Publish-All.ps1 -Version $env:RELEASE_VERSION -ArtifactDir ./downloaded -TargetCommit $env:RELEASE_TARGET -NotesFile $env:RELEASE_NOTES_FILE -Prerelease:$prerelease -RequireLinuxSignature:$requireLinuxSig
+          $requireWindowsSig = $env:WINDOWS_SIGNED_RELEASES -eq 'true'
+          $publishArgs = @{
+            Version = $env:RELEASE_VERSION
+            ArtifactDir = './downloaded'
+            TargetCommit = $env:RELEASE_TARGET
+            NotesFile = $env:RELEASE_NOTES_FILE
+            Prerelease = $prerelease
+            RequireLinuxSignature = $requireLinuxSig
+            RequireWindowsSignature = $requireWindowsSig
+          }
+          if ($requireWindowsSig -and -not [string]::IsNullOrWhiteSpace($env:WIN_SIGN_THUMBPRINT)) {
+            $publishArgs['ExpectedWindowsThumbprint'] = ($env:WIN_SIGN_THUMBPRINT -replace '\s+', '')
+          }
+          ./installer/Publish-All.ps1 @publishArgs

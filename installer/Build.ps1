@@ -8,12 +8,8 @@
     [string]$PublishDir,
     [switch]$PrereleaseBuild,
     [switch]$ReleaseAssetNames,
-    [ValidatePattern('\A[0-9a-fA-F]{40}\z')]
+    [string]$SigningContainer,
     [string]$SigningThumbprint,
-    [ValidatePattern('\Ahttps?://[a-zA-Z0-9.-]+(?::[0-9]+)?(?:/[a-zA-Z0-9._~/-]*)?\z')]
-    [string]$TimestampUrl,
-    # Optional signtool.exe path for signing the final Windows NSIS installer; defaults to vpk's vendored signtool.exe.
-    [string]$SignToolPath,
     # Optional path to the pinned NSIS bundle archive (forwarded to --prepare-packaging on Windows).
     [string]$NsisArchive,
     # Optional macOS code-signing identity (subject name, SHA-1, 'auto' for the best matching
@@ -53,10 +49,12 @@ if ([string]::IsNullOrWhiteSpace($Runtime)) {
         if ($taskArch -eq [System.Runtime.InteropServices.Architecture]::Arm64) { 'win-arm64' } else { 'win-x64' }
     }
 }
-if ([bool]$SigningThumbprint -ne [bool]$TimestampUrl) { throw 'Signing requires both -SigningThumbprint and -TimestampUrl.' }
-if ($SigningThumbprint -and (-not $IsWindows -or $Runtime -notlike 'win-*')) { throw 'USB Token signing requires a Windows host and target.' }
-if ($SigningThumbprint -and -not (Test-Path -LiteralPath "Cert:\CurrentUser\My\$SigningThumbprint")) {
-    throw "Signing certificate $SigningThumbprint is not in the current user's Personal certificate store."
+. "$PSScriptRoot/AssetNames.ps1"
+. "$PSScriptRoot/LinuxGpgSigning.ps1"
+. "$PSScriptRoot/WindowsSigning.ps1"
+$taskWinSign = Get-WindowsSigningConfig -SigningContainer $SigningContainer -SigningThumbprint $SigningThumbprint
+if ($taskWinSign.Enabled -and (-not $IsWindows -or $Runtime -notlike 'win-*')) {
+    throw 'Windows Authenticode signing requires a Windows host and target (win-*).'
 }
 if (($LinuxGpgKeyId -or $LinuxGpgHomeDir -or $LinuxGpgPassphrase) -and (-not $IsLinux -or $Runtime -notlike 'linux-*')) {
     throw 'Linux GPG signing requires a Linux host and target (linux-*).'
@@ -64,8 +62,6 @@ if (($LinuxGpgKeyId -or $LinuxGpgHomeDir -or $LinuxGpgPassphrase) -and (-not $Is
 if ($LinuxGpgHomeDir -and -not (Test-Path -LiteralPath $LinuxGpgHomeDir -PathType Container)) {
     throw "Linux GPG home directory does not exist: $LinuxGpgHomeDir"
 }
-. "$PSScriptRoot/AssetNames.ps1"
-. "$PSScriptRoot/LinuxGpgSigning.ps1"
 $taskRoot = (Resolve-Path "$PSScriptRoot/..").Path
 $taskManifest = Get-Content -Raw -LiteralPath "$PSScriptRoot/packaging-manifest.json" | ConvertFrom-Json
 $taskPack = $taskManifest.packages[0]
@@ -224,11 +220,14 @@ if ($Runtime -like 'win-*') {
     # folder on first install, while Velopack still owns in-app full/delta updates and Update.exe uninstall.
     # Keep --shortcuts so sq.version preserves shortcutLocations for Update.exe apply/uninstall.
     $taskArguments += @('--noInst', '--shortcuts', 'Desktop,StartMenuRoot')
-    if ($SigningThumbprint) {
-        # vpk signs the staged payload binaries (AxmolHub.exe, ExecutionStub, Squirrel.exe, DLLs) before
-        # packing full.nupkg/delta.nupkg. The final NSIS installer .exe is signed with signtool below.
-        # The token middleware prompts in the release operator's Windows session; no PIN is passed.
-        $taskArguments += @('--signParams', "/sha1 $SigningThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256")
+    if ($taskWinSign.Enabled) {
+        # Sign only executables and AxmolHub*.dll serially (one file per xstools.exe call).
+        # The outer NSIS installer .exe is signed with xstools.exe below.
+        $taskArguments += @(
+            '--signTemplate', (Get-VpkSignTemplate -Config $taskWinSign),
+            '--signParallel', '1',
+            '--signExclude', $script:HubWindowsSignExcludeRegex
+        )
     }
 }
 if ($Runtime -like 'linux-*') {
@@ -368,7 +367,7 @@ if ($Runtime -like 'win-*') {
     try {
         $taskStubEntryName = "${PackTitle}_ExecutionStub.exe"
         $taskNuspecEntry = $null
-        $taskZip = [IO.Compression.ZipFile]::OpenRead($taskFullUpdatePackage)
+        $taskZip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $taskFullUpdatePackage).ProviderPath)
         try {
             foreach ($entry in $taskZip.Entries) {
                 $normalized = $entry.FullName.Replace('\', '/')
@@ -421,9 +420,10 @@ if ($Runtime -like 'win-*') {
 
         & "$PSScriptRoot/Build-Eula.ps1" -SourceDir (Join-Path $PSScriptRoot 'eula') -OutputDir $taskNsisEulaDir
 
-        $taskNsisOutput = Join-Path $taskOutput "$PackId-$Channel-Setup.exe"
+        $taskNsisOutput = [IO.Path]::GetFullPath((Join-Path $taskOutput "$PackId-$Channel-Setup.exe"))
         if (Test-Path -LiteralPath $taskNsisOutput) { Remove-Item -LiteralPath $taskNsisOutput -Force }
         $taskNsiScript = Join-Path $PSScriptRoot 'AxmolHub.nsi'
+        $taskResolvedIcon = (Resolve-Path -LiteralPath $taskIcon).ProviderPath
         $taskNsisArgs = @(
             '/INPUTCHARSET', 'UTF8',
             '/V3',
@@ -437,7 +437,7 @@ if ($Runtime -like 'win-*') {
             "/DMAIN_EXE=$taskMainExe",
             "/DSTAGE_DIR=$taskNsisStage",
             "/DEULA_DIR=$taskNsisEulaDir",
-            "/DAPP_ICON=$taskIcon",
+            "/DAPP_ICON=$taskResolvedIcon",
             "/DOUT_FILE=$taskNsisOutput",
             "/DESTIMATED_SIZE_KB=$taskEstimatedSizeKb",
             "/DINSTALL_DATE=$taskInstallDate",
@@ -448,22 +448,8 @@ if ($Runtime -like 'win-*') {
             throw "NSIS installer build failed (exit $LASTEXITCODE)."
         }
 
-        if ($SigningThumbprint) {
-            $taskResolvedSignTool = $SignToolPath
-            if ([string]::IsNullOrWhiteSpace($taskResolvedSignTool)) {
-                $taskVendoredSignTool = Join-Path $taskRoot "cache/packaging-tools/vpk/.store/vpk/$($taskPack.version)/vpk/$($taskPack.version)/vendor/signing/signtool.exe"
-                if (Test-Path -LiteralPath $taskVendoredSignTool -PathType Leaf) {
-                    $taskResolvedSignTool = $taskVendoredSignTool
-                } else {
-                    $taskSignCmd = Get-Command 'signtool.exe' -CommandType Application -ErrorAction SilentlyContinue
-                    if ($taskSignCmd) { $taskResolvedSignTool = $taskSignCmd.Source }
-                }
-            }
-            if ([string]::IsNullOrWhiteSpace($taskResolvedSignTool) -or -not (Test-Path -LiteralPath $taskResolvedSignTool -PathType Leaf)) {
-                throw 'Could not locate signtool.exe to sign the Windows NSIS installer. Pass -SignToolPath.'
-            }
-            & $taskResolvedSignTool sign /sha1 $SigningThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $taskNsisOutput
-            if ($LASTEXITCODE -ne 0) { throw "SignTool failed to sign Windows NSIS installer (exit $LASTEXITCODE)." }
+        if ($taskWinSign.Enabled) {
+            Invoke-XsToolsSignFile -Config $taskWinSign -FilePath $taskNsisOutput
         }
     }
     finally {
@@ -570,8 +556,13 @@ $taskAssets = @(Get-ChildItem -LiteralPath $taskOutput -File | Where-Object {
 if (-not $taskAssets) { throw "No user-facing release asset was produced in $taskOutput." }
 foreach ($taskAsset in $taskAssets) {
     $taskHash = Get-FileHash -Algorithm SHA256 -LiteralPath $taskAsset.FullName
-    Set-Content -Encoding ASCII -LiteralPath ($taskAsset.FullName + '.sha256') -Value ($taskHash.Hash.ToLowerInvariant() + '  ' + $taskAsset.Name)
+    [IO.File]::WriteAllText(($taskAsset.FullName + '.sha256'), ($taskHash.Hash.ToLowerInvariant() + '  ' + $taskAsset.Name + "`n"), [Text.Encoding]::ASCII)
     $taskHash | Format-List Path, Hash
+}
+
+if ($Runtime -like 'win-*' -and $taskWinSign.Enabled) {
+    Assert-WindowsPackageHasAuthenticode -SetupPath $taskRenamedSetupPath -PackagePath $taskFullUpdatePackage `
+        -ExpectedThumbprint $taskWinSign.Thumbprint -PackTitle $PackTitle -VerifyWithXsTools
 }
 
 if ($Runtime -like 'linux-*') {

@@ -29,7 +29,7 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CONFIGURATION: Release
@@ -619,6 +619,87 @@ jobs:
           $prereleaseBuild = $env:PRERELEASE_BUILD -eq 'true'
           ./installer/Publish.ps1 -Stage Build -Runtime win-arm64 -PrereleaseBuild:$prereleaseBuild
       - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: win-arm64
+          path: |
+            artifacts/releases/win-arm64/axmol-hub-*-win-arm64.exe
+            artifacts/releases/win-arm64/axmol-hub-*-win-arm64.exe.sha256
+            artifacts/releases/win-arm64/*.nupkg
+            artifacts/releases/win-arm64/releases.*.json
+          if-no-files-found: error
+
+  # ── Signed Windows packaging on the self-hosted signing VM (simdsoft-win11).
+  #    Requires pre-installed .NET 10 SDK, PowerShell 7 (pwsh), Git, USB Token driver, and xstools.exe on PATH. ──
+  package-win-signed:
+    name: Package and sign Windows (x64 & arm64)
+    needs: meta
+    if: >-
+      needs.meta.outputs.should_package == 'true' &&
+      vars.WINDOWS_SIGNED_RELEASES == 'true' &&
+      github.event_name != 'pull_request' &&
+      github.repository == 'axmolengine/axmol-hub'
+    runs-on: [self-hosted, simdsoft-win11]
+    concurrency:
+      group: win-token-sign-simdsoft-win11
+      cancel-in-progress: false
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Verify pre-installed tools
+        shell: pwsh
+        run: |
+          $dotnetVer = (& dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "dotnet --version failed (exit $LASTEXITCODE)." }
+          Write-Host "Using .NET SDK $dotnetVer"
+          & xstools.exe -v
+          if ($LASTEXITCODE -ne 0) { throw "xstools.exe -v failed (exit $LASTEXITCODE)." }
+
+      - name: Prepare pinned packaging tools
+        env:
+          HUB_NSIS_ARCHIVE_URL: ${{ vars.NSIS_ARCHIVE_URL }}
+        run: dotnet run --project tests/AxmolHub.Checks -c Release -- cache/packaging-tools --prepare-packaging
+
+      - name: Build, sign, and verify Windows x64 and arm64 packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRERELEASE_BUILD: ${{ needs.meta.outputs.is_prerelease }}
+          ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
+          GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          XSTOOLS_PIN: ${{ secrets.WIN_SIGN_PIN }}
+          WIN_SIGN_CONTAINER: ${{ vars.WIN_SIGN_CONTAINER || secrets.WIN_SIGN_CONTAINER }}
+          WIN_SIGN_THUMBPRINT: ${{ vars.WIN_SIGN_THUMBPRINT || secrets.WIN_SIGN_THUMBPRINT }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:XSTOOLS_PIN)) {
+            Remove-Item Env:\XSTOOLS_PIN -ErrorAction SilentlyContinue
+          }
+          $signArgs = @{}
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_SIGN_CONTAINER)) { $signArgs['SigningContainer'] = $env:WIN_SIGN_CONTAINER }
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_SIGN_THUMBPRINT)) { $signArgs['SigningThumbprint'] = $env:WIN_SIGN_THUMBPRINT }
+          if ($signArgs.Count -eq 0) { throw 'Configure WIN_SIGN_CONTAINER or WIN_SIGN_THUMBPRINT.' }
+
+          $prereleaseBuild = $env:PRERELEASE_BUILD -eq 'true'
+          foreach ($rid in @('win-x64', 'win-arm64')) {
+            $outDir = Join-Path 'artifacts/releases' $rid
+            if (Test-Path -LiteralPath $outDir) { Remove-Item -LiteralPath $outDir -Recurse -Force }
+            ./installer/Publish.ps1 -Stage Build -Runtime $rid -PrereleaseBuild:$prereleaseBuild @signArgs
+          }
+
+      - name: Upload signed Windows x64 release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: win-x64
+          path: |
+            artifacts/releases/win-x64/axmol-hub-*-win-x64.exe
+            artifacts/releases/win-x64/axmol-hub-*-win-x64.exe.sha256
+            artifacts/releases/win-x64/*.nupkg
+            artifacts/releases/win-x64/releases.*.json
+          if-no-files-found: error
+
+      - name: Upload signed Windows arm64 release artifacts
         uses: actions/upload-artifact@v7
         with:
           name: win-arm64

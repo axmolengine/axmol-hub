@@ -8,9 +8,8 @@ param(
     [string]$Version,
     [string]$Channel,
     [string]$OutputDir,
+    [string]$SigningContainer,
     [string]$SigningThumbprint,
-    [string]$TimestampUrl,
-    [string]$SignToolPath,
     [string]$NsisArchive,
     [string]$MacSignIdentity,
     [string]$MacSignInstallIdentity,
@@ -23,12 +22,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $taskSigning = @{}
-if ($SigningThumbprint -or $TimestampUrl) {
-    if ($Stage -ne 'Build' -or -not $IsWindows -or $Runtime -notlike 'win-*' -or -not $SigningThumbprint -or -not $TimestampUrl) {
-        throw 'Pass both signing options with -Stage Build on Windows. Use Publish-All.ps1 -BuildRunId to publish.'
+if ($SigningContainer -or $SigningThumbprint) {
+    if ($Stage -ne 'Build' -or -not $IsWindows -or $Runtime -notlike 'win-*') {
+        throw 'Pass Windows signing options only with -Stage Build on Windows (win-*).'
     }
-    $taskSigning = @{ SigningThumbprint = $SigningThumbprint; TimestampUrl = $TimestampUrl }
-    if (-not [string]::IsNullOrWhiteSpace($SignToolPath)) { $taskSigning['SignToolPath'] = $SignToolPath }
+    if (-not [string]::IsNullOrWhiteSpace($SigningContainer)) { $taskSigning['SigningContainer'] = $SigningContainer }
+    if (-not [string]::IsNullOrWhiteSpace($SigningThumbprint)) { $taskSigning['SigningThumbprint'] = $SigningThumbprint }
 }
 if (-not [string]::IsNullOrWhiteSpace($NsisArchive)) {
     $taskSigning['NsisArchive'] = $NsisArchive

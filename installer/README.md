@@ -103,7 +103,7 @@ Windows 安装时为当前用户注册协议，应用启动时刷新，卸载时
    - `package-*`：各 RID 在原生 runner 上 `Publish.ps1 -Stage Build`（拉上一版 → 打包出 delta → 改名 + sha256），`upload-artifact` 上产物。**只在提交标题为 `ver: x.y.z`、`ver: x.y.z-beta`、`ver: x.y.z (Preview)` 或手动触发时跑**，普通提交跳过打包。工作流按同一规则将预发布构建标记编入安装包。Windows x64 的 `Test.ps1 -Isolated` 默认不跑（包括自动发版）；需要时，在 **Actions → Build → Run workflow** 勾选 `Run Windows x64 install, upgrade, and uninstall acceptance`。勾选后，验收失败会使该次 Build 失败。
 2. **`dist.yml`** —— `on: workflow_run`（监听 build 完成）+ `workflow_dispatch`。以完整 Git 历史检出本次构建提交，解析上述提交标题决定是否发版；`0.y.z`、带 `-beta` 等预发布后缀、或标题以 `(Preview)` 结尾的 release 会在 GitHub 标记为 Pre-release。`(Preview)` 仅为发布标记，不进入产品版本、tag 或产物名。从最近一个可达 tag 到本次提交生成英文逐提交发布日志（每条只取提交标题即信息首行，正文不进日志；**`ver:` 开头且只改 `Directory.Build.props` 的提交不进日志**，夹带其他文件时仍保留并警告；区间内全是纯版本提交时给出英文“无用户可见变更”说明，不回填版本提交），再下载三平台产物，用 `Publish-All.ps1` 合并上传到一个 release。tag 明确创建在本次构建 SHA 上；重跑已有 release 时会刷新同一份发布日志及 Pre-release 状态。
 
-日常发版：只把版本号修改写进 `Directory.Build.props`，提交标题写 `ver: x.y.z`（如 `ver: 0.19.0`），push 到 master。预览版可使用 `ver: x.y.z (Preview)`；`0.y.z` 或 `-beta` 版本也自动作为预发布版。没有上述版本标记的普通提交只验证、不打包、不发布。旧的 `Version ...`、`misc: Version ...` 和 `release: ...` 格式不再触发发版。在启用 `WINDOWS_SIGNED_RELEASES=true` 前，`Dist` 仍自动发布；启用后改由下方的 Windows 签名流程发布。
+日常发版：只把版本号修改写进 `Directory.Build.props`，提交标题写 `ver: x.y.z`（如 `ver: 0.19.0`），push 到 master。预览版可使用 `ver: x.y.z (Preview)`；`0.y.z` 或 `-beta` 版本也自动作为预发布版。没有上述版本标记的普通提交只验证、不打包、不发布。旧的 `Version ...`、`misc: Version ...` 和 `release: ...` 格式不再触发发版。启用 `WINDOWS_SIGNED_RELEASES=true` 后，Windows 产物通过 `simdsoft-win11` 上的 `xstools.exe` 自动签名，`Dist` 仍自动校验六平台产物并发布。
 
 Hub 的默认提交摘要前缀为 `feat:, fix:, docs:, misc:, ver:`；原先的默认四项配置会自动升级，已保存的自定义前缀保持不变。在工作区菜单中打开「Git 更改」，先暂存要提交的内容，再输入标题并提交。手动输入的标题不受前缀限制，只要求单行、不超过 120 字符。提交不会修改 `Directory.Build.props` 或自动推送；需要发布到当前分支的上游时，选择「推送」或「提交并推送」。
 
@@ -113,7 +113,7 @@ Hub 的默认提交摘要前缀为 `feat:, fix:, docs:, misc:, ver:`；原先的
 
 | 平台 | runner | 安装器 | 主程序参数 |
 | --- | --- | --- | --- |
-| Windows x64 / arm64 | `windows-latest` / `windows-11-arm`，签名切换后为本地 Windows 签名机 | `axmol-hub-<v>-win-{x64,arm64}.exe` | `--mainExe` |
+| Windows x64 / arm64 | `windows-latest` / `windows-11-arm`；启用 `WINDOWS_SIGNED_RELEASES=true` 后由自托管 `[self-hosted, simdsoft-win11]` 单 job 完成构建、签名与验签 | `axmol-hub-<v>-win-{x64,arm64}.exe` | `--mainExe` |
 | macOS arm64 / x64 | `macos-15`（按 RID 发布） | `axmol-hub-<v>-osx-{arm64,x64}.pkg` | `--mainExe` |
 | Linux x64 / arm64 | `ubuntu-24.04` / `ubuntu-24.04-arm` | `axmol-hub-linux-{x64,arm64}.AppImage`（**不带版本段**，理由见上） | `--mainExe` |
 
@@ -123,11 +123,10 @@ Linux 那一行有两个只有把 AppImage 解开才看得见的细节（`unsqua
 
 ```powershell
 ./installer/Publish.ps1 -Stage Build -Runtime win-x64     # 拉上一版 + 打包（产出 delta）
-# 签名切换前的单平台上传入口；不要用它发布正式签名版。
 ./installer/Publish.ps1 -Stage Upload -Runtime win-x64
 ```
 
-多平台合并上传由 `Publish-All.ps1` 承担。旧 `Dist` / 单平台上传需要 `GH_TOKEN`（CI 里是 `GITHUB_TOKEN`）；本地签名流程可使用 `gh auth login` 的发布账号。
+多平台合并上传由 `Publish-All.ps1`（由 `dist.yml` 调用）承担，需要 `GH_TOKEN`（CI 里是 `GITHUB_TOKEN`）。
 
 **`releases.<channel>.json` 必须先裁剪再上传。** `GithubSource` 会把最近 10 个 release 各自的 feed 合并，然后到**该 feed 所属的 release** 里按文件名找 nupkg。`vpk download` 会把上一版的条目带进新 feed，但上一版的 nupkg 在旧 release 里 —— 不裁剪，更新检查会直接抛错。裁剪规则是只留 `Version == 当前版本` 的条目。一个 tag 下每个平台一个 channel（= 完整 RID），feed 名 `releases.<rid>.json`（`releases.win-x64.json` / `releases.osx-arm64.json` / `releases.osx-x64.json` / `releases.linux-x64.json`）天然唯一、无需额外后缀；nupkg 名也带 `-<rid>-` 段并与 feed 引用保持同步。
 
@@ -143,31 +142,34 @@ Linux 那一行有两个只有把 AppImage 解开才看得见的细节（`unsqua
 
 macOS 验收：先确认新 release 有该 RID 的 full、delta，且 `releases.<rid>.json` 中两者均指向同一 release 的真实资产。从 `.pkg` 全新安装通常没有本地 full 基包，第一次应用内更新可能全量下载。先完成一次应用内升级，再从有基包的安装升级到下一版；在 Velopack 日志确认请求了 `-delta.nupkg`、没有回退到 full，并重启确认版本与用户数据。
 
-## Windows USB Token 签名发布
+## Windows USB Token 自动化签名发布（`xstools.exe` + `simdsoft-win11`）
 
-**到货前无需改 GitHub 设置。** Windows 开发包仍默认不签名。到货后，在 Windows 交互会话安装厂商中间件和 Windows SDK SignTool，确认代码签名证书在 `Cert:\CurrentUser\My`。先用一次性测试 EXE 验证厂商给出的 RFC 3161 URL、PIN 提示与时间戳；PIN 只在厂商中间件窗口输入，不进入命令行、仓库或 CI。
+Windows 代码签名与验签统一使用 [xstools.exe](../docs/xstools.md)（不依赖 `signtool.exe`）。在 GitHub 仓库变量 `WINDOWS_SIGNED_RELEASES=true` 启用后，`build.yml` 在 `[self-hosted, simdsoft-win11]` 上通过单个 `package-win-signed` job 顺序完成 `win-x64` 与 `win-arm64` 构建、打包、签名与验签，再由 `dist.yml` 跨平台校验并自动发布：
 
-```powershell
-& $signTool sign /sha1 $thumbprint /fd SHA256 /tr $timestampUrl /td SHA256 $testExe
-& $signTool verify /pa /all /tw $testExe
-```
+1. `simdsoft-win11` 预装 `.NET 10 SDK`（不依赖 Visual Studio）、`PowerShell 7 (pwsh)`、`Git`、USB Token 驱动，并将 `xstools.exe` 放在 `PATH`（如 `System32`）；GitHub Actions Runner 需 ≥ `2.327.1`。
+2. `package-win-signed` 顺序对 `win-x64`、`win-arm64` 执行 `Publish.ps1 -Stage Build`：`vpk pack` 通过 `--signTemplate` + `--signParallel 1` + `--signExclude` 原生签名每架构 6 个内部 PE（`AxmolHub.exe`、`AxmolHub.dll`、`AxmolHub.Core.dll`、`AxmolHub.Agent.dll`、`Axmol Hub_ExecutionStub.exe`、`Squirrel.exe`，跳过第三方与裁剪后的 .NET BCL DLL）并产出 `full.nupkg` / `delta.nupkg` / `releases.<rid>.json`；NSIS 编译外层安装包后由 `xstools.exe -sign` 签名、写 `.sha256`，并立即以 `Get-AuthenticodeSignature` + `xstools.exe -verify` 校验全部 7 个文件后上传 `win-x64` 与 `win-arm64`。
+3. `dist.yml` 按精确 `run_id` 下载六个平台产物；启用 `WINDOWS_SIGNED_RELEASES=true` 时，在 `ubuntu-24.04` 上通过 .NET `PEReader`/`SignedCms` 再次校验 Windows 安装包与 `full.nupkg` 内 6 个文件均包含嵌入式 Authenticode 签名、时间戳（及可选证书指纹匹配），全部通过后以 draft → 上传回读校验 → 公开的顺序原子发布。
 
-在不上传的情况下，从同一提交试打两个 RID：先按上文准备固定版 `vpk`，再对 `win-x64`、`win-arm64` 分别执行 `Build.ps1 -Runtime <RID> -SigningThumbprint $thumbprint -TimestampUrl $timestampUrl -OutputDir <test-dir>`。用 `Test-WindowsReleaseSignature.ps1 -SetupPath <exe> -PackagePath <full.nupkg> -Thumbprint $thumbprint -SignToolPath $signTool` 验证安装器和包内主程序、启动器、更新器。分别在对应架构的 Windows 上，从已经安装的无签名版本原位升级，检查应用能够启动且设置和数据未被覆盖。有效 Authenticode 签名不保证 SmartScreen 立即放行。
+### GitHub 变量与密钥（可配在 `axmolengine` 组织级或仓库级）
 
-**实机验收完成后才切换**：确认没有旧 `Dist` 正在上传，在 GitHub Actions 仓库变量中设置 `WINDOWS_SIGNED_RELEASES=true`，然后再推下一条 `ver:` 提交。此后 GitHub runner 保留常规验证，Windows x64 隔离安装检查只在手动勾选时运行。只有 macOS/Linux 的四个 RID 上传发布产物；`Dist` 不再公开发布。
+| 类型 | 名称 | 是否必填 | 说明 |
+| --- | --- | --- | --- |
+| Variable（仓库开关） | `WINDOWS_SIGNED_RELEASES` | 切换时设 `true` | 未设置或非 `true` 时（含 fork），走 GitHub 托管无签名构建 |
+| Variable（或 Secret） | `WIN_SIGN_CONTAINER` | 容器模式必填 | `certutil -user -store My` 中的私钥容器名（如 `p11#...`） |
+| Variable（或 Secret） | `WIN_SIGN_THUMBPRINT` | 推荐（指纹模式必填） | 40 位证书 SHA-1 指纹；容器模式下用于双端验签核对，单独配置时切为 `/sha1` 签名 |
+| Secret | `WIN_SIGN_PIN` | 可选 | 默认不存 PIN，发版前在 `simdsoft-win11` 手动解锁 Token 复用会话缓存；仅在需要全无人值守时配置并注入 `XSTOOLS_PIN` |
 
-在 Windows 签名机检出该 Build run 的完整 SHA，保持工作区干净，准备 `ORCAROUTER_APP_ID` 和 `GH_OAUTH_CLIENT_ID`（与 CI 一致）和有发布权限的 `gh` 登录。选择这个 SHA 对应的成功 Build run ID 后执行：
+固定约定：`xstools.exe` 直接从 `PATH` 解析，CSP 固定为 `eToken Base Cryptographic Provider`，RFC 3161 时间戳服务器固定为 `http://timestamp.digicert.com`。
 
-```powershell
-./installer/Publish-All.ps1 -BuildRunId $buildRunId -Commit $commitSha `
-    -SigningThumbprint $thumbprint -TimestampUrl $timestampUrl -SignToolPath $signTool
-```
+发版前先在 `simdsoft-win11` 上确认 Token 已插入并手动解锁（如 `xstools.exe -unlock`）。`package-win-signed` 设单并发锁、`timeout-minutes: 30` 且不对失败的 `xstools.exe -sign` 自动重试，避免误触发锁卡。
 
-脚本只从指定 run 下载四个非 Windows RID，直接在同一提交本机打包两个 Windows RID。Velopack（`--noInst`）在写入更新包时签内部二进制与 `Update.exe`、`Axmol Hub.exe` 启动器，NSIS 编译出安装器后由 `signtool` 签外层 `.exe`；脚本最后写 `.sha256`。两个 Windows RID 任一验签或时间戳失败、六个 RID 任一缺件、tag/SHA 不匹配，都会阻止公开。已公开的 release 不覆盖；上传失败保留 draft。不要在流程运行期间手动编辑或公开同一个 draft。
+### 切换演练
+
+**干跑验收**：配置好上述变量并设 `WINDOWS_SIGNED_RELEASES=true` 后，在非 `ver:` 提交上手动触发 **Actions → Build → Run workflow**。确认 `package-win-signed` 绿灯、`dist.yml` 因非版本提交跳过发布，下载产物核对数字签名与时间戳并在真机覆盖安装旧无签名版确认升级正常，再推下一条 `ver:` 提交自动正式发版。
 
 ## Linux GPG 签名发布
 
-Linux 发布产物（`axmol-hub-linux-x64.AppImage` / `axmol-hub-linux-arm64.AppImage`）支持生成分离式 ASCII-armored GPG 签名（`*.AppImage.asc`），在 `build.yml` 的 `package-linux-*` 中随包生成并立即验签，随 Release 一并上传；无论走 `dist.yml` 还是本机 `Publish-All.ps1 -BuildRunId` 都会自动带上。
+Linux 发布产物（`axmol-hub-linux-x64.AppImage` / `axmol-hub-linux-arm64.AppImage`）支持生成分离式 ASCII-armored GPG 签名（`*.AppImage.asc`），在 `build.yml` 的 `package-linux-*` 中随包生成并立即验签，随 Release 一并上传；`dist.yml` 会自动带上并校验。
 
 1. **生成专用发布密钥**（写入 `/tmp/axmol-hub-gpg`，不触碰本机 `~/.gnupg` 或仓库）：
 
