@@ -1,6 +1,6 @@
 # Build, verify, and package in single-layer platform jobs:
-#   - meta: parses the commit title for "ver: x.y.z" and runs release metadata unit tests to decide
-#     whether this run should package (ordinary commits verify only, never package).
+#   - preflight: parses the commit title for "ver: x.y.z" and runs release metadata unit tests to
+#     decide whether this run should package (ordinary commits verify only, never package).
 #   - linux / osx-arm64 / windows: always run build + behavior verification on GitHub-hosted runners;
 #     when should_package is true, continue in the same runner to package and upload release artifacts.
 #   - osx-x64: release-only macOS x64 packaging job (skipped on ordinary commits).
@@ -38,10 +38,10 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
-  # ── Metadata & tests: parse the commit title and run release-metadata tests. Ordinary commits verify
+  # ── Preflight: parse the commit title and run release-metadata tests. Ordinary commits verify
   #    only; only a release-marker commit or manual dispatch enables packaging steps downstream. ──
-  meta:
-    name: Meta
+  preflight:
+    name: Preflight
     runs-on: ubuntu-24.04
     outputs:
       should_package: ${{ steps.decide.outputs.should_package }}
@@ -67,7 +67,7 @@ jobs:
           # A manual trigger counts as a release (mirroring the manual version input dist's workflow_dispatch allows).
           $isDispatch = '${{ github.event_name }}' -eq 'workflow_dispatch'
           $should = ($isDispatch -or $release.IsVersionCommit) -and '${{ github.event_name }}' -ne 'pull_request'
-          # Emit lowercase true/false, aligned with the condition needs.meta.outputs.should_package == 'true'.
+          # Emit lowercase true/false, aligned with the condition needs.preflight.outputs.should_package == 'true'.
           $flag = if ($should) { 'true' } else { 'false' }
           $prereleaseFlag = if ($release.IsPrerelease) { 'true' } else { 'false' }
           "should_package=$flag" >> $env:GITHUB_OUTPUT
@@ -79,7 +79,7 @@ jobs:
   #    Artifact names must match the platform directory names (linux-x64, linux-arm64) expected by dist.yml. ──
   linux:
     name: Linux (${{ matrix.arch }})
-    needs: meta
+    needs: preflight
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -187,12 +187,12 @@ jobs:
           "$exe" targets | tr -d '\r' | head -3
 
       - name: Prepare pinned Velopack CLI
-        if: needs.meta.outputs.should_package == 'true'
+        if: needs.preflight.outputs.should_package == 'true'
         run: dotnet run --project tests/AxmolHub.Checks -c Release -- cache/packaging-tools --prepare-packaging
 
       - name: Import Linux GPG signing key
         id: import_gpg
-        if: needs.meta.outputs.should_package == 'true'
+        if: needs.preflight.outputs.should_package == 'true'
         shell: pwsh
         env:
           LINUX_GPG_PRIVATE_KEY_BASE64: ${{ secrets.LINUX_GPG_PRIVATE_KEY_BASE64 }}
@@ -204,11 +204,11 @@ jobs:
           ./installer/Import-LinuxSigningKey.ps1 -RequireKey:$requireKey
 
       - name: Build release packages
-        if: needs.meta.outputs.should_package == 'true'
+        if: needs.preflight.outputs.should_package == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRERELEASE_BUILD: ${{ needs.meta.outputs.is_prerelease }}
+          PRERELEASE_BUILD: ${{ needs.preflight.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
           LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
@@ -228,7 +228,7 @@ jobs:
         run: ./installer/Import-LinuxSigningKey.ps1 -Cleanup
 
       - name: Upload release artifacts
-        if: needs.meta.outputs.should_package == 'true'
+        if: needs.preflight.outputs.should_package == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.rid }}
@@ -244,7 +244,7 @@ jobs:
   # ── macOS (arm64): verify on every run, then package + sign/notarize in the same runner on release. ──
   osx-arm64:
     name: macOS (arm64)
-    needs: meta
+    needs: preflight
     runs-on: macos-15
     steps:
       - name: Check out
@@ -338,12 +338,12 @@ jobs:
           "$exe" targets | tr -d '\r' | head -3
 
       - name: Prepare pinned Velopack CLI
-        if: needs.meta.outputs.should_package == 'true'
+        if: needs.preflight.outputs.should_package == 'true'
         run: dotnet run --project tests/AxmolHub.Checks -c Release -- cache/packaging-tools --prepare-packaging
 
       - name: Import macOS code-signing certificate
         id: import_mac_cert
-        if: needs.meta.outputs.should_package == 'true'
+        if: needs.preflight.outputs.should_package == 'true'
         shell: pwsh
         env:
           MAC_SIGN_P12_BASE64: ${{ secrets.MAC_SIGN_P12_BASE64 }}
@@ -359,11 +359,11 @@ jobs:
         run: ./installer/Import-MacSigningCert.ps1
 
       - name: Build release packages
-        if: needs.meta.outputs.should_package == 'true'
+        if: needs.preflight.outputs.should_package == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRERELEASE_BUILD: ${{ needs.meta.outputs.is_prerelease }}
+          PRERELEASE_BUILD: ${{ needs.preflight.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
         run: |
@@ -381,7 +381,7 @@ jobs:
         run: ./installer/Import-MacSigningCert.ps1 -Cleanup
 
       - name: Upload release artifacts
-        if: needs.meta.outputs.should_package == 'true'
+        if: needs.preflight.outputs.should_package == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: osx-arm64
@@ -396,8 +396,8 @@ jobs:
   # ── macOS (x64): release-only packaging job (ordinary commits already verify on osx-arm64). ──
   osx-x64:
     name: macOS (x64)
-    needs: meta
-    if: needs.meta.outputs.should_package == 'true'
+    needs: preflight
+    if: needs.preflight.outputs.should_package == 'true'
     runs-on: macos-15
     steps:
       - name: Check out
@@ -438,7 +438,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRERELEASE_BUILD: ${{ needs.meta.outputs.is_prerelease }}
+          PRERELEASE_BUILD: ${{ needs.preflight.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
         run: |
@@ -472,7 +472,7 @@ jobs:
   #    After cutover, signed release packaging moves to win-signed while x64 keeps optional acceptance. ──
   windows:
     name: Windows (${{ matrix.arch }})
-    needs: meta
+    needs: preflight
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -595,18 +595,18 @@ jobs:
 
       - name: Prepare pinned packaging tools
         if: >-
-          needs.meta.outputs.should_package == 'true' &&
+          needs.preflight.outputs.should_package == 'true' &&
           (vars.WINDOWS_SIGNED_RELEASES != 'true' || (matrix.rid == 'win-x64' && github.event_name == 'workflow_dispatch' && inputs.windows_install_acceptance))
         env:
           HUB_NSIS_ARCHIVE_URL: ${{ vars.NSIS_ARCHIVE_URL }}
         run: dotnet run --project tests/AxmolHub.Checks -c Release -- cache/packaging-tools --prepare-packaging
 
       - name: Build unsigned release packages before signing cutover
-        if: needs.meta.outputs.should_package == 'true' && vars.WINDOWS_SIGNED_RELEASES != 'true'
+        if: needs.preflight.outputs.should_package == 'true' && vars.WINDOWS_SIGNED_RELEASES != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRERELEASE_BUILD: ${{ needs.meta.outputs.is_prerelease }}
+          PRERELEASE_BUILD: ${{ needs.preflight.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
         run: |
@@ -614,7 +614,7 @@ jobs:
           ./installer/Publish.ps1 -Stage Build -Runtime ${{ matrix.rid }} -PrereleaseBuild:$prereleaseBuild
 
       - name: Isolated install acceptance
-        if: needs.meta.outputs.should_package == 'true' && matrix.rid == 'win-x64' && github.event_name == 'workflow_dispatch' && inputs.windows_install_acceptance
+        if: needs.preflight.outputs.should_package == 'true' && matrix.rid == 'win-x64' && github.event_name == 'workflow_dispatch' && inputs.windows_install_acceptance
         shell: pwsh
         env:
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
@@ -622,7 +622,7 @@ jobs:
         run: ./installer/Test.ps1 -Isolated
 
       - name: Upload release artifacts
-        if: needs.meta.outputs.should_package == 'true' && vars.WINDOWS_SIGNED_RELEASES != 'true'
+        if: needs.preflight.outputs.should_package == 'true' && vars.WINDOWS_SIGNED_RELEASES != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.rid }}
@@ -638,9 +638,9 @@ jobs:
   #    Requires pre-installed .NET 10 SDK, PowerShell 7 (pwsh), Git, USB Token driver, and xstools.exe on PATH. ──
   win-signed:
     name: Windows (signed)
-    needs: meta
+    needs: preflight
     if: >-
-      needs.meta.outputs.should_package == 'true' &&
+      needs.preflight.outputs.should_package == 'true' &&
       vars.WINDOWS_SIGNED_RELEASES == 'true' &&
       github.event_name != 'pull_request' &&
       github.repository == 'axmolengine/axmol-hub'
@@ -663,15 +663,47 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "xstools.exe -v failed (exit $LASTEXITCODE)." }
 
       - name: Prepare pinned packaging tools
+        shell: pwsh
         env:
+          HUB_PACKAGING_TOOLS_DIR: ${{ runner.tool_cache }}/axmol-hub/packaging-tools
           HUB_NSIS_ARCHIVE_URL: ${{ vars.NSIS_ARCHIVE_URL }}
-        run: dotnet run --project tests/AxmolHub.Checks -c Release -- cache/packaging-tools --prepare-packaging
+        run: |
+          $toolsDir = [IO.Path]::GetFullPath($env:HUB_PACKAGING_TOOLS_DIR)
+          $manifest = Get-Content -Raw -LiteralPath ./installer/packaging-manifest.json | ConvertFrom-Json
+          $vpk = $manifest.packages | Where-Object { $_.id -ieq 'vpk' } | Select-Object -First 1
+          $nsis = $manifest.nsis
+
+          function Test-ToolReceipt([string]$dir, [string]$verifyFile, $entry) {
+            $bin = Join-Path $dir $verifyFile
+            $receiptPath = Join-Path $dir '.hub-install.json'
+            if (-not (Test-Path -LiteralPath $bin -PathType Leaf) -or -not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) {
+              return $false
+            }
+            try {
+              $r = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
+              return ($r.Id -ieq $entry.id) -and ($r.Version -eq $entry.version) -and ($r.Sha256 -ieq $entry.sha256)
+            } catch {
+              return $false
+            }
+          }
+
+          $vpkReady = Test-ToolReceipt (Join-Path $toolsDir 'vpk') 'vpk.exe' $vpk
+          $nsisReady = Test-ToolReceipt (Join-Path $toolsDir 'nsis') $nsis.verifyFile $nsis
+          if ($vpkReady -and $nsisReady) {
+            Write-Host "Reusing cached packaging tools in $toolsDir (vpk $($vpk.version), nsis $($nsis.version))."
+          } else {
+            Write-Host "Preparing pinned packaging tools in $toolsDir..."
+            New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+            & dotnet run --project tests/AxmolHub.Checks -c Release -- $toolsDir --prepare-packaging
+            if ($LASTEXITCODE -ne 0) { throw "Prepare pinned packaging tools failed (exit $LASTEXITCODE)." }
+          }
 
       - name: Build, sign, and verify Windows x64 and arm64 packages
         shell: pwsh
         env:
+          HUB_PACKAGING_TOOLS_DIR: ${{ runner.tool_cache }}/axmol-hub/packaging-tools
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRERELEASE_BUILD: ${{ needs.meta.outputs.is_prerelease }}
+          PRERELEASE_BUILD: ${{ needs.preflight.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
           XSTOOLS_PIN: ${{ secrets.WIN_SIGN_PIN }}

@@ -208,14 +208,14 @@ CI 固定 `10.0.x`（`build.yml` 的 `DOTNET_SDK_VERSION`，`setup-dotnet` 解�
 
 **`build.yml`**（`on: push` master + `pull_request` + `workflow_dispatch`）—— 单层平台 job（借鉴 1kiss 的单层思路，验证与打包复用同一台 runner）：
 
-- `meta`（`Meta`）：用 `Get-ReleaseMetadata` 解析提交标题是否为 `ver: x.y.z` 并跑元数据单测，输出 `should_package` 与 `is_prerelease`（普通提交只验证、不打包）。
-- `linux`（`Linux (x64)` / `Linux (arm64)`）、`osx-arm64`（`macOS (arm64)`）、`windows`（`Windows (x64)` / `Windows (arm64)`）：`needs: meta`，任何提交都先执行本平台构建与行为校验（§2）；当 `should_package == 'true'` 时，在同一 runner 上继续执行打包与上传，不再重复拉代码、装 SDK 和编项目：
-  1. `--prepare-packaging`：按 `installer/packaging-manifest.json` 准备固定版 Velopack CLI 与（Windows）NSIS 3.13 到 `cache/packaging-tools/`，**不修改 PATH**。
+- `preflight`（`Preflight`）：用 `Get-ReleaseMetadata` 解析提交标题是否为 `ver: x.y.z` 并跑元数据单测，输出 `should_package` 与 `is_prerelease`（普通提交只验证、不打包）。
+- `linux`（`Linux (x64)` / `Linux (arm64)`）、`osx-arm64`（`macOS (arm64)`）、`windows`（`Windows (x64)` / `Windows (arm64)`）：`needs: preflight`，任何提交都先执行本平台构建与行为校验（§2）；当 `should_package == 'true'` 时，在同一 runner 上继续执行打包与上传，不再重复拉代码、装 SDK 和编项目：
+  1. `--prepare-packaging`：按 `installer/packaging-manifest.json` 准备固定版 Velopack CLI 与（Windows）NSIS 3.13 到 `cache/packaging-tools/`（支持经 `HUB_PACKAGING_TOOLS_DIR` 指向持久缓存目录），**不修改 PATH**。
   2. `installer/Publish.ps1 -Stage Build -Runtime <rid>`：`vpk download github` 拉回上一版（供 delta）→ `installer/Build.ps1 -NoClean` 发布自包含 App 并 `vpk pack`，产出安装器 / `.nupkg` / `releases.<channel>.json`，安装包改名为 `axmol-hub-<version>-<runtime>.<ext>` 并写 `.sha256`。版本号读自仓库根的 `Directory.Build.props`，脚本里没有第二份副本。
   3. Windows x64 的 `installer/Test.ps1 -Isolated` 默认跳过，包括自动 `ver:` 发版。需要时在 **Actions → Build → Run workflow** 勾选 `Run Windows x64 install, upgrade, and uninstall acceptance`（`windows_install_acceptance`）。它用一次性身份和相邻版本验证安装、升级、卸载及数据保留；勾选后，验收失败会使该次 Build 失败。
   4. `upload-artifact` 以 `compression-level: 0`（安装包与 `.nupkg` 本身已压缩）上传产物，artifact 名 = 平台目录名（`win-x64` 等），供 dist 的 `Publish-All.ps1` 按目录定位。
 - `osx-x64`（`macOS (x64)`）：仅 `should_package == 'true'` 时运行，负责打包 macOS x64（普通提交已由 `osx-arm64` 覆盖 macOS 验证）。
-- `win-signed`（`Windows (signed)`）：启用 `WINDOWS_SIGNED_RELEASES=true` 后，GitHub 托管的 `windows` job 仅保留验证与可选的 `x64` 安装验收；正式 Windows 双架构包由 `[self-hosted, simdsoft-win11]` 上的 `win-signed` 顺序构建、通过 `xstools.exe` 签名并验签上传（对 PR 与 fork 隔离）。
+- `win-signed`（`Windows (signed)`）：启用 `WINDOWS_SIGNED_RELEASES=true` 后，GitHub 托管的 `windows` job 仅保留验证与可选的 `x64` 安装验收；正式 Windows 双架构包由 `[self-hosted, simdsoft-win11]` 上的 `win-signed` 顺序构建、通过 `xstools.exe` 签名并验签上传（对 PR 与 fork 隔离），并通过 `HUB_PACKAGING_TOOLS_DIR` 将固定版打包工具持久缓存在 `${{ runner.tool_cache }}/axmol-hub/packaging-tools`（版本或 SHA-256 变更时自动刷新）。
 - 并发与超时保护：顶层 `cancel-in-progress` 仅对 `pull_request` 开启，避免 `master` 连续推送打断正在签名中的发版任务；`win-signed` 额外配置 `win-token-sign-simdsoft-win11` 单并发锁与 `timeout-minutes: 90`。
 
 **`dist.yml`**（`on: workflow_run` 监听 build + `workflow_dispatch`）：

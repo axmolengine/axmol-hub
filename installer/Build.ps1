@@ -94,17 +94,23 @@ if (-not $Channel) {
     $Channel = $Runtime
 }
 
-# Pinned packager tools, installed inside the workspace: does not touch PATH, and does not reuse any tool on the system.
-$taskVpk = Join-Path $taskRoot 'cache/packaging-tools/vpk/vpk.exe'
-if (-not (Test-Path -LiteralPath $taskVpk)) { $taskVpk = Join-Path $taskRoot 'cache/packaging-tools/vpk/vpk' }
+# Pinned packager tools (workspace cache by default, or HUB_PACKAGING_TOOLS_DIR for a persistent runner cache):
+# does not touch PATH, and does not reuse any tool on the system.
+$taskToolsDir = if (-not [string]::IsNullOrWhiteSpace($env:HUB_PACKAGING_TOOLS_DIR)) {
+    [IO.Path]::GetFullPath($env:HUB_PACKAGING_TOOLS_DIR)
+} else {
+    Join-Path $taskRoot 'cache/packaging-tools'
+}
+$taskVpk = Join-Path $taskToolsDir 'vpk/vpk.exe'
+if (-not (Test-Path -LiteralPath $taskVpk)) { $taskVpk = Join-Path $taskToolsDir 'vpk/vpk' }
 $taskVpkExpected = [regex]::Escape("Velopack CLI $($taskPack.version)")
 $taskNeedVpk = (-not (Test-Path -LiteralPath $taskVpk)) -or ((& $taskVpk --help 2>&1 | Out-String) -notmatch $taskVpkExpected)
-$taskMakeNsis = Join-Path $taskRoot 'cache/packaging-tools/nsis/makensis.exe'
+$taskMakeNsis = Join-Path $taskToolsDir 'nsis/makensis.exe'
 $taskNeedNsis = $false
 if ($Runtime -like 'win-*') {
     $taskNsisManifest = $taskManifest.nsis
     if (-not $taskNsisManifest) { throw 'Missing nsis tool entry in installer/packaging-manifest.json.' }
-    $taskNsisReceiptPath = Join-Path $taskRoot 'cache/packaging-tools/nsis/.hub-install.json'
+    $taskNsisReceiptPath = Join-Path $taskToolsDir 'nsis/.hub-install.json'
     $taskNeedNsis = $true
     if ((Test-Path -LiteralPath $taskMakeNsis -PathType Leaf) -and (Test-Path -LiteralPath $taskNsisReceiptPath -PathType Leaf)) {
         try {
@@ -121,9 +127,10 @@ if ($Runtime -like 'win-*') {
 }
 if ($taskNeedVpk -or $taskNeedNsis) {
     Write-Host "Preparing pinned packaging tools (vpk $($taskPack.version))..."
+    New-Item -ItemType Directory -Force -Path $taskToolsDir | Out-Null
     Push-Location -LiteralPath $taskRoot
     try {
-        $taskPrepArgs = @('run', '--project', (Join-Path $taskRoot 'tests/AxmolHub.Checks'), '-c', 'Release', '--', (Join-Path $taskRoot 'cache/packaging-tools'), '--prepare-packaging')
+        $taskPrepArgs = @('run', '--project', (Join-Path $taskRoot 'tests/AxmolHub.Checks'), '-c', 'Release', '--', $taskToolsDir, '--prepare-packaging')
         if (-not [string]::IsNullOrWhiteSpace($NsisArchive)) {
             $taskPrepArgs += @('--nsis-archive', $NsisArchive)
         }
@@ -133,13 +140,13 @@ if ($taskNeedVpk -or $taskNeedNsis) {
     finally {
         Pop-Location
     }
-    $taskVpk = Join-Path $taskRoot 'cache/packaging-tools/vpk/vpk.exe'
-    if (-not (Test-Path -LiteralPath $taskVpk)) { $taskVpk = Join-Path $taskRoot 'cache/packaging-tools/vpk/vpk' }
+    $taskVpk = Join-Path $taskToolsDir 'vpk/vpk.exe'
+    if (-not (Test-Path -LiteralPath $taskVpk)) { $taskVpk = Join-Path $taskToolsDir 'vpk/vpk' }
 }
-if (-not (Test-Path -LiteralPath $taskVpk)) { throw "Prepare the pinned Velopack CLI $($taskPack.version) first: dotnet run --project tests/AxmolHub.Checks -- cache/packaging-tools --prepare-packaging" }
+if (-not (Test-Path -LiteralPath $taskVpk)) { throw "Prepare the pinned Velopack CLI $($taskPack.version) first: dotnet run --project tests/AxmolHub.Checks -- $taskToolsDir --prepare-packaging" }
 if ((& $taskVpk --help 2>&1 | Out-String) -notmatch $taskVpkExpected) { throw "The workspace Velopack CLI is not the pinned $($taskPack.version)." }
 if ($Runtime -like 'win-*' -and -not (Test-Path -LiteralPath $taskMakeNsis -PathType Leaf)) {
-    throw "Prepare the pinned NSIS $($taskManifest.nsis.version) tool first: dotnet run --project tests/AxmolHub.Checks -- cache/packaging-tools --prepare-packaging"
+    throw "Prepare the pinned NSIS $($taskManifest.nsis.version) tool first: dotnet run --project tests/AxmolHub.Checks -- $taskToolsDir --prepare-packaging"
 }
 
 # All three platforms run `vpk pack` on their native runner: Windows yields Setup.exe, macOS yields .pkg,
