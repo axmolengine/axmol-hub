@@ -169,6 +169,9 @@
   <!-- An information circle for About, square-bounded (4..20) like the other menu glyphs. -->
   <StreamGeometry x:Key="Hub.Icon.Info">M12 4A8 8 0 1 0 12 20A8 8 0 1 0 12 4Z M12 11.2V16 M12 8.2V8.3</StreamGeometry>
 
+  <!-- An open book for the user guide, square-bounded (4..20) like the other menu glyphs. -->
+  <StreamGeometry x:Key="Hub.Icon.Guide">M4 5.5Q4 4 7 4H12V18.5H7Q4 18.5 4 20Z M12 4H17Q20 4 20 5.5V20Q20 18.5 17 18.5H12</StreamGeometry>
+
   <!-- A rounded open door and outward arrow for Exit, square-bounded (4..20) like the other menu glyphs. -->
   <StreamGeometry x:Key="Hub.Icon.Exit">M10 20H6A2 2 0 0 1 4 18V6A2 2 0 0 1 6 4H10 M15.5 16.5L20 12L15.5 7.5 M20 12H9.5</StreamGeometry>
 

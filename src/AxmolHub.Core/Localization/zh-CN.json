@@ -1519,6 +1519,7 @@
   "NavigateForwardTip": "前进 ({0})",
   "ConversationLoadFailed": "无法打开此会话：会话文件已损坏或不可读。",
   "LogDiagnosticFileNotFound": "无法从日志打开文件：磁盘上找不到 {0}。",
+  "UserGuideMenu": "使用手册",
   "AboutMenu": "关于",
   "AboutAppMenu": "关于 Axmol Hub…",
   "AboutTitle": "关于 Axmol Hub",

@@ -77,6 +77,7 @@ Built with C# and Avalonia, targeting `net8.0` with support for newer runtimes. 
 
 ## Documentation and feedback
 
+- [User guide](https://axmol.dev/hub/docs/)
 - [CLI JSON contract](docs/cli-json-contract.md)
 - [Toolchain and build delegation](docs/adr/0002-toolchain-and-build-delegated-to-engine-cmdline.md)
 - [CI and SDK/runtime policy](docs/ci.md)

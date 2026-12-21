@@ -1519,6 +1519,7 @@
   "NavigateForwardTip": "Go Forward ({0})",
   "ConversationLoadFailed": "Could not open this session because its file is corrupted or unreadable.",
   "LogDiagnosticFileNotFound": "Cannot open file from log: {0} was not found on disk.",
+  "UserGuideMenu": "User guide",
   "AboutMenu": "About",
   "AboutAppMenu": "About Axmol Hub…",
   "AboutTitle": "About Axmol Hub",

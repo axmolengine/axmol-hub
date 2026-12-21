@@ -2146,6 +2146,18 @@ public partial class MainWindow : Window
         };
         menu.Items.Add(checkForUpdates);
 
+        var userGuide = new MenuItem
+        {
+            Header = MenuRow.Build("Hub.Icon.Guide", HubStrings.Get("UserGuideMenu"), current: false),
+            Tag = MenuRowTag.UserGuide,
+        };
+        userGuide.Click += (_, _) =>
+        {
+            menu.Hide();
+            OpenUserGuide();
+        };
+        menu.Items.Add(userGuide);
+
         var about = new MenuItem
         {
             Header = MenuRow.Build("Hub.Icon.Info", HubStrings.Get("AboutMenu"), current: false),
@@ -2208,6 +2220,15 @@ public partial class MainWindow : Window
         ShowFeedback(feedback);
     }
 
+    private void OpenUserGuide()
+    {
+        var url = App.UserGuideUrl;
+        if (!UrlLauncher.TryOpen(url))
+        {
+            ShowFeedback(UserFeedback.Info(HubStrings.Get("AuthNoBrowserLink") + url, "user-guide-link"));
+        }
+    }
+
     /// <summary>The <c>Tag</c>s the bottom menu's own rows carry, so the self-check finds a question by what it
     /// is rather than by where it happens to sit. Kept distinct from the leaf tags — a theme value and a
     /// language tag are data, and a parent row answering to one of them would be found twice.</summary>
@@ -2217,6 +2238,7 @@ public partial class MainWindow : Window
         internal const string Language = "menu:language";
         internal const string Theme = "menu:theme";
         internal const string CheckForUpdates = "menu:check-for-updates";
+        internal const string UserGuide = "menu:user-guide";
         internal const string About = "menu:about";
         internal const string Exit = "menu:exit";
     }

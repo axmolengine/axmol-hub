@@ -163,6 +163,11 @@ public partial class App : Application
             ? "https://axmol.dev/zh/hub"
             : "https://axmol.dev/hub";
 
+    internal static string UserGuideUrl =>
+        HubStrings.Language == HubTexts.ChineseLanguage
+            ? "https://axmol.dev/zh/hub/docs/"
+            : "https://axmol.dev/hub/docs/";
+
     /// <summary>Refreshes the native application menu's About item after language changes (a
     /// <see cref="NativeMenuItem"/> is outside the visual tree so it cannot use <c>{DynamicResource}</c>).</summary>
     internal void RefreshNativeMenuLanguage()

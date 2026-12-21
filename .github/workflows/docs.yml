@@ -1,0 +1,58 @@
+name: Docs
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'docs/guide/**'
+      - 'docs/images/**'
+      - '.github/workflows/docs.yml'
+  pull_request:
+    paths:
+      - 'docs/guide/**'
+      - 'docs/images/**'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install Zensical
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/docs-venv"
+          "$RUNNER_TEMP/docs-venv/bin/pip" install -r docs/guide/requirements.txt
+
+      - name: Build bilingual user guide (strict)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'docs-site'
+          $zensical = Join-Path $env:RUNNER_TEMP 'docs-venv/bin/zensical'
+          ./docs/guide/build.ps1 -Out $out -Zensical $zensical
+
+          foreach ($rel in @('hub/docs/index.html', 'zh/hub/docs/index.html')) {
+            $entry = Join-Path $out $rel
+            if (!(Test-Path -LiteralPath $entry -PathType Leaf)) {
+              throw "Missing built entry page: $entry"
+            }
+          }
+
+          # Guard against tokens rejected by axmol.dev's site verification step.
+          foreach ($file in (Get-ChildItem -LiteralPath $out -Filter '*.html' -Recurse)) {
+            $content = Get-Content -LiteralPath $file.FullName -Raw
+            if ($content.Contains('{version}') -or $content -match '\{\{release:') {
+              throw "$($file.FullName) contains forbidden template token"
+            }
+          }

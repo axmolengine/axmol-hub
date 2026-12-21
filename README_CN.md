@@ -77,6 +77,7 @@ Hub 使用 C# 和 Avalonia 开发，目标框架为 `net8.0`，也支持更新�
 
 ## 文档与反馈
 
+- [使用手册](https://axmol.dev/zh/hub/docs/)
 - [CLI JSON 契约](docs/cli-json-contract.md)
 - [由 Axmol CLI 管理工具链和构建](docs/adr/0002-toolchain-and-build-delegated-to-engine-cmdline.md)
 - [CI 与 SDK / 运行时策略](docs/ci.md)
