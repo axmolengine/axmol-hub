@@ -21,6 +21,7 @@ permissions:
 
 jobs:
   dist:
+    name: Publish
     runs-on: ubuntu-24.04
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     steps:
@@ -110,7 +111,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "gh run download failed for $name (exit $LASTEXITCODE)." }
           }
 
-      - name: Publish release
+      - name: Publish
         if: steps.check_ver.outputs.release_ver != ''
         shell: pwsh
         env:
