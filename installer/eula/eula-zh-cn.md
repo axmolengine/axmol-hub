@@ -12,7 +12,7 @@ Axmol Hub 本体代码采用 MIT 许可协议开源。特此免费授予任何�
 
 本软件随附的第三方库与运行时仍受其各自开源许可及声明约束（详见安装目录中的 THIRD_PARTY_NOTICES.md 与 licenses 目录）。
 
-宿主系统提供的组件（如 Microsoft Edge WebView2）以及通过 Axmol Hub 下载或管理的外部引擎、SDK 与工具链（包括 Axmol 引擎、MSVC、Windows/Android SDK、OpenJDK、Gradle 等）均为独立软件，适用其各自的许可条款，本软件的 MIT 许可不改变上述组件的原有授权。
+宿主系统提供的组件（如 Microsoft Edge WebView2）以及通过 Axmol Hub 下载或管理的外部引擎、SDK 与工具链（包括 Axmol、MSVC、Windows/Android SDK、OpenJDK、Gradle 等）均为独立软件，适用其各自的许可条款，本软件的 MIT 许可不改变上述组件的原有授权。
 
 ## 3. 官方发布与数字签名
 

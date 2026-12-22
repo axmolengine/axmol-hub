@@ -12,7 +12,7 @@ Axmol Hub's own code is licensed under the MIT License. Permission is hereby gra
 
 Bundled third-party libraries and runtimes remain subject to their respective open-source licenses and notices (see THIRD_PARTY_NOTICES.md and the licenses folder installed with the Software).
 
-Host-provided runtimes (such as Microsoft Edge WebView2) and external engines, SDKs, or toolchains downloaded or managed through Axmol Hub (including Axmol Engine, MSVC, Windows/Android SDKs, OpenJDK, and Gradle) are separate software governed by their own licenses. Axmol Hub's MIT License does not relicense them.
+Host-provided runtimes (such as Microsoft Edge WebView2) and external engines, SDKs, or toolchains downloaded or managed through Axmol Hub (including Axmol, MSVC, Windows/Android SDKs, OpenJDK, and Gradle) are separate software governed by their own licenses. Axmol Hub's MIT License does not relicense them.
 
 ## 3. Official Distribution and Digital Signatures
 
