@@ -73,6 +73,7 @@ Var HeaderHalftoneBmp
 !insertmacro MUI_PAGE_INSTFILES
 
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${PACK_TITLE}.exe"
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchInstalledApp
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW PageFinishShow
 !insertmacro MUI_PAGE_FINISH
 
@@ -762,6 +763,114 @@ Function PageFinishShow
     ${EndIf}
     StrCpy $mui.FinishPage.Image.Bitmap $0
   ${EndIf}
+FunctionEnd
+
+; Launch the installed app without inheriting elevation when setup was started by an elevated
+; parent (such as an app store client or an administrator shell). Launching via explorer.exe's
+; primary token keeps Hub at the desktop user's integrity level so single-instance relaunch,
+; drag-and-drop, and child processes behave normally. Falls back to Exec if not elevated or
+; if token-based launch is unavailable.
+Function LaunchInstalledApp
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  Push $8
+  Push $9
+
+  ; Check whether this installer process is elevated (TokenElevation = 20).
+  StrCpy $0 0
+  System::Call 'kernel32::GetCurrentProcess() p .r1'
+  System::Call 'advapi32::OpenProcessToken(p r1, i 0x0008, *p .r2) i .r3'
+  ${If} $3 != 0
+    System::Call '*(i 0) p .r4'
+    System::Call 'advapi32::GetTokenInformation(p r2, i 20, p r4, i 4, *i .r5) i .r3'
+    ${If} $3 != 0
+      System::Call '*$4(i .r0)'
+    ${EndIf}
+    System::Free $4
+    System::Call 'kernel32::CloseHandle(p r2)'
+  ${EndIf}
+
+  ${If} $0 == 0
+    Goto fallback_exec
+  ${EndIf}
+
+  ; Elevated: duplicate explorer.exe's desktop shell token and launch Hub with it.
+  System::Call 'user32::GetShellWindow() p .r1'
+  ${If} $1 == 0
+    Goto fallback_exec
+  ${EndIf}
+  StrCpy $2 0
+  System::Call 'user32::GetWindowThreadProcessId(p r1, *i .r2)'
+  ${If} $2 == 0
+    Goto fallback_exec
+  ${EndIf}
+
+  ; PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+  System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r2) p .r3'
+  ${If} $3 == 0
+    Goto fallback_exec
+  ${EndIf}
+
+  ; TOKEN_DUPLICATE = 0x0002
+  StrCpy $4 0
+  System::Call 'advapi32::OpenProcessToken(p r3, i 0x0002, *p .r4) i .r5'
+  System::Call 'kernel32::CloseHandle(p r3)'
+  ${If} $5 == 0
+  ${OrIf} $4 == 0
+    Goto fallback_exec
+  ${EndIf}
+
+  ; TOKEN_ASSIGN_PRIMARY|TOKEN_DUPLICATE|TOKEN_QUERY|TOKEN_ADJUST_DEFAULT|TOKEN_ADJUST_SESSIONID = 0x018B
+  ; SecurityImpersonation = 2, TokenPrimary = 1
+  StrCpy $6 0
+  System::Call 'advapi32::DuplicateTokenEx(p r4, i 0x018B, p 0, i 2, i 1, *p .r6) i .r5'
+  System::Call 'kernel32::CloseHandle(p r4)'
+  ${If} $5 == 0
+  ${OrIf} $6 == 0
+    Goto fallback_exec
+  ${EndIf}
+
+  ; Allocate STARTUPINFOW (68 bytes on x86, cb=68) and PROCESS_INFORMATION (16 bytes on x86).
+  System::Call '*(i 68, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0) p .r7'
+  System::Call '*(i 0, i 0, i 0, i 0) p .r8'
+  StrCpy $9 '"$INSTDIR\${PACK_TITLE}.exe"'
+  System::Call 'advapi32::CreateProcessWithTokenW(p r6, i 0, w "$INSTDIR\${PACK_TITLE}.exe", w r9, i 0, p 0, w "$INSTDIR\current", p r7, p r8) i .r5'
+  ${If} $5 != 0
+    System::Call '*$8(p .r0, p .r1)'
+    ${If} $0 != 0
+      System::Call 'kernel32::CloseHandle(p r0)'
+    ${EndIf}
+    ${If} $1 != 0
+      System::Call 'kernel32::CloseHandle(p r1)'
+    ${EndIf}
+  ${EndIf}
+  System::Free $7
+  System::Free $8
+  System::Call 'kernel32::CloseHandle(p r6)'
+  ${If} $5 != 0
+    Goto done
+  ${EndIf}
+
+fallback_exec:
+  Exec '"$INSTDIR\${PACK_TITLE}.exe"'
+
+done:
+  Pop $9
+  Pop $8
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
 FunctionEnd
 
 Function PageDirectoryPre
