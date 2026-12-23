@@ -82,7 +82,7 @@ Open **Settings → Model providers** to manage endpoints and API keys. Clicking
 | **Antigravity CLI (ACP)** | Local CLI (no Hub key required) |
 | **Ollama (local)** | Local endpoint (no key required) |
 
-You can also add custom OpenAI-compatible providers. Each session chooses its own model independently from the composer chip; the model's context window is shown and used for automatic compaction.
+You can also add a custom provider: enter its base URL, pick the **Wire API** its endpoint supports (**OpenAI Chat Completions**, **OpenAI Responses**, **Anthropic Messages**, or **Google Gemini**), and add an API key if needed (leave blank when no auth is required). Each session chooses its own model independently from the composer chip; the model's context window is shown and used for automatic compaction.
 
 - **Routing** — defaults to **Manual** (Hub uses the model and reasoning tier you picked). Switching a session to **Auto** lets Hub choose per request within the **Max auto effort** ceiling configured in Settings.
 - **Speed tier** — set a default (**Default**, **Flex**, **Fast**, or **Ultrafast**) in **Settings → Tool permission → Default speed tier** or override it per session in the composer. **Fast** and **Ultrafast** carry higher cost; subtasks do not inherit **Ultrafast**.

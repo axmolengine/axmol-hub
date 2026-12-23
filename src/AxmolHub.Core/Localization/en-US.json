@@ -1304,7 +1304,7 @@
   "ProviderSearchHint": "Search providers",
   "ProviderSearchNoMatch": "No matching provider. Try a shorter term, or choose \"Custom endpoint\".",
   "ProviderCustomRow": "Custom endpoint",
-  "ProviderCustomRowHint": "Enter an OpenAI-compatible base URL and model by hand — for a self-hosted gateway or a local model on another machine.",
+  "ProviderCustomRowHint": "Enter a base URL and choose its wire API — for a self-hosted gateway, a relay, or a local model on another machine.",
   "ProviderAlreadyAdded": "That provider is already in the list.",
   "ProviderDisabledTag": "Disabled",
   "ProviderKeylessReady": "No key needed",

@@ -52,7 +52,7 @@
 2. 点击侧边栏齿轮按钮或左下角菜单打开**设置**：
    - **设置 → 外观**：选择 **简体中文** 或 **English**，主题可选**跟随系统**、**浅色**或**深色**。
    - **设置 → 存储与项目**：确认 **Hub 数据目录**（全新安装默认 `~/.axmolhub`）与**默认项目目录**。凭据和登记信息始终放在各平台固定的用户目录中，详见[设置与数据](settings.md#storage-layout)。
-   - **设置 → 模型提供商** *（可选）*：如需使用 AI 助手，从内置预设添加（如 OrcaRouter、OpenAI、Anthropic、OpenRouter、Google Gemini、DeepSeek、GitHub Copilot 或 Ollama），或添加自定义 OpenAI 兼容端点，然后登录或填入 API 密钥。
+   - **设置 → 模型提供商** *（可选）*：如需使用 AI 助手，从内置预设添加（如 OrcaRouter、OpenAI、Anthropic、OpenRouter、Google Gemini、DeepSeek、GitHub Copilot 或 Ollama），或添加自定义端点并选择其 **API 协议**，然后登录或填入 API 密钥。
 
 ## 安装引擎与准备工具链
 

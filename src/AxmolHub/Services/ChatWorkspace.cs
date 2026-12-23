@@ -600,7 +600,8 @@ public sealed partial class ChatWorkspace : IDisposable
     /// <summary>The live "can I save yet" rule for the add/edit draft, on the fields collected so far.</summary>
     public static string? ValidateDraft(string name, string baseUrl, string? headersJson = null) => ChatProviderCoordinator.ValidateDraft(name, baseUrl, headersJson);
     /// <summary>
-    /// Adds a custom provider (a user-supplied OpenAI-compatible endpoint — the path to a local model) and
+    /// Adds a custom provider (a user-supplied endpoint on any of the supported wire APIs — the path to a
+    /// local model or a self-hosted gateway) and
     /// returns it, or <c>null</c> when it was refused. The new provider becomes active: adding one is
     /// almost always followed by using it.
     /// </summary>

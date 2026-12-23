@@ -21,7 +21,7 @@ namespace AxmolHub;
 /// same <c>manifests/ai-providers.json</c> that ships the endpoints. Adding a provider is a data change.
 ///
 /// The escape hatch is preserved: the last row is always "Custom endpoint…", which closes the picker and opens
-/// the settings page's own add draft (名称 / 接口地址 / 模型, in place in the provider list) for an endpoint
+/// the settings page's own add draft (name / base URL / wire API / key / headers, in place in the provider list) for an endpoint
 /// nobody ships a preset for — a company gateway, a self-hosted model, an Ollama box on another machine.
 /// Without it the search dialog would be a regression for exactly the users the old form served.
 /// </summary>

@@ -52,7 +52,7 @@ Download the installer for your platform from [axmol.dev](https://axmol.dev/hub/
 2. Open **Settings** from the sidebar gear button or the bottom menu:
    - **Settings → Appearance** — choose **English** or **简体中文**, and select **Follow system**, **Light**, or **Dark** theme.
    - **Settings → Storage and projects** — confirm **Hub data directory** (new installs default to `~/.axmolhub`) and **Default project directory**. Credentials and registrations stay in your platform user directory; see [Settings & data](settings.md#storage-layout).
-   - **Settings → Model providers** *(optional)* — to use the AI assistant, pick a built-in preset (such as OrcaRouter, OpenAI, Anthropic, OpenRouter, Google Gemini, DeepSeek, GitHub Copilot, or Ollama) or add a custom OpenAI-compatible endpoint, then sign in or paste an API key.
+   - **Settings → Model providers** *(optional)* — to use the AI assistant, pick a built-in preset (such as OrcaRouter, OpenAI, Anthropic, OpenRouter, Google Gemini, DeepSeek, GitHub Copilot, or Ollama) or add a custom endpoint and choose its **Wire API**, then sign in or paste an API key.
 
 ## Install an engine and prepare tools
 
