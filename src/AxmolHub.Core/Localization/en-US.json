@@ -1417,6 +1417,8 @@
   "MaximizeWindow": "Maximize",
   "RestoreWindow": "Restore",
   "CloseWindow": "Close",
+  "AdminBadgeTip": "Running as administrator — commands and child processes inherit elevated privileges.",
+  "RootBadgeTip": "Running as root — commands and child processes inherit elevated privileges.",
   "TrayToolTip": "Axmol Hub",
   "TrayShowWindow": "Show main window",
   "TrayExit": "Exit",

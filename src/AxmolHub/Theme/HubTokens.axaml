@@ -88,6 +88,11 @@
       <SolidColorBrush x:Key="Hub.PreviewBadgeBackground" Color="#2E2614" />
       <SolidColorBrush x:Key="Hub.PreviewBadgeForeground" Color="#F5D076" />
       <SolidColorBrush x:Key="Hub.PreviewBadgeBorder" Color="#59471E" />
+      <SolidColorBrush x:Key="Hub.AdminBadgeBackground" Color="#242933" />
+      <SolidColorBrush x:Key="Hub.AdminBadgeHoverBackground" Color="#2E3441" />
+      <SolidColorBrush x:Key="Hub.AdminBadgeForeground" Color="#E5E9F0" />
+      <SolidColorBrush x:Key="Hub.AdminBadgeBorder" Color="#3E4656" />
+      <SolidColorBrush x:Key="Hub.AdminBadgeShield" Color="#E8B85C" />
       <SolidColorBrush x:Key="Hub.Danger" Color="#F28B9E" />
       <!-- Solid fill for destructive confirmation buttons (white text clears AA >5.5:1 without neon pink glare). -->
       <SolidColorBrush x:Key="Hub.DangerFill" Color="#B4374C" />
@@ -259,6 +264,11 @@
       <SolidColorBrush x:Key="Hub.PreviewBadgeBackground" Color="#FEF3C7" />
       <SolidColorBrush x:Key="Hub.PreviewBadgeForeground" Color="#78490A" />
       <SolidColorBrush x:Key="Hub.PreviewBadgeBorder" Color="#E6C46A" />
+      <SolidColorBrush x:Key="Hub.AdminBadgeBackground" Color="#EEF1F6" />
+      <SolidColorBrush x:Key="Hub.AdminBadgeHoverBackground" Color="#E3E7F0" />
+      <SolidColorBrush x:Key="Hub.AdminBadgeForeground" Color="#1E2430" />
+      <SolidColorBrush x:Key="Hub.AdminBadgeBorder" Color="#C8D0DD" />
+      <SolidColorBrush x:Key="Hub.AdminBadgeShield" Color="#B4690E" />
       <SolidColorBrush x:Key="Hub.Danger" Color="#C63A55" />
       <SolidColorBrush x:Key="Hub.DangerFill" Color="#C4344C" />
       <SolidColorBrush x:Key="Hub.DangerFillBorder" Color="#A3283D" />

@@ -1417,6 +1417,8 @@
   "MaximizeWindow": "最大化",
   "RestoreWindow": "向下还原",
   "CloseWindow": "关闭",
+  "AdminBadgeTip": "当前以管理员身份运行 — 应用内命令与子进程将继承管理员权限。",
+  "RootBadgeTip": "当前以 root 身份运行 — 应用内命令与子进程将继承提升权限。",
   "TrayToolTip": "Axmol Hub",
   "TrayShowWindow": "显示主窗口",
   "TrayExit": "退出",

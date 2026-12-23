@@ -2801,6 +2801,7 @@ public partial class MainWindow : Window
         // window drag, and the moves and the release are delivered to the layer that owns them.
         ConversationTitle.PointerPressed += OnTitleBarPressed;
 
+        AdminBadge.Click += (_, _) => _ = App.ShowAboutAsync(this);
         MinimizeButton.Click += (_, _) => WindowState = WindowState.Minimized;
         MaximizeButton.Click += (_, _) => ToggleMaximized();
         CloseButton.Click += (_, _) => Close();
@@ -3471,6 +3472,9 @@ public partial class MainWindow : Window
         var version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
         BrandVersion.Text = "v" + version;
         PreviewBadge.IsVisible = HubReleaseInfo.IsPrereleaseBuild;
+        AdminBadge.IsVisible = Environment.IsPrivilegedProcess && !App.Options.IsAutomation;
+        AdminBadgeLabel.Text = OperatingSystem.IsWindows() ? "ADMIN" : "ROOT";
+        ToolTip.SetTip(AdminBadge, HubStrings.Get(OperatingSystem.IsWindows() ? "AdminBadgeTip" : "RootBadgeTip"));
         Title = "Axmol Hub " + BrandVersion.Text;
 
         // The settings gear is icon-only, so its tooltip is the only place the name "Settings" appears for it.
