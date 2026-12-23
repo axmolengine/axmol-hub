@@ -56,11 +56,11 @@ public partial class LicenseWindow : Window
         LicenseCloseButton.Click += (_, _) => Close();
     }
 
-    internal static Task ShowAsync(Window owner) => ShowDocumentAsync(owner, DocumentKind.ThirdPartyNotices);
+    internal static Task ShowAsync(Window? owner) => ShowDocumentAsync(owner, DocumentKind.ThirdPartyNotices);
 
-    internal static Task ShowEulaAsync(Window owner) => ShowDocumentAsync(owner, DocumentKind.EndUserLicenseAgreement);
+    internal static Task ShowEulaAsync(Window? owner) => ShowDocumentAsync(owner, DocumentKind.EndUserLicenseAgreement);
 
-    private static Task ShowDocumentAsync(Window owner, DocumentKind kind)
+    private static Task ShowDocumentAsync(Window? owner, DocumentKind kind)
     {
         var dialog = new LicenseWindow(kind);
         if (owner is { IsVisible: true })

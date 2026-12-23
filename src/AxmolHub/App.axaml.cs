@@ -193,10 +193,11 @@ public partial class App : Application
     /// window wears, read once and kept: a box the user can open all day must not reload it on every open, and a
     /// missing icon file is an appearance problem rather than a reason for the dialog to fail.</para>
     /// </summary>
-    internal static Task<HubDialogResult> ShowAboutAsync(Window? owner)
+    internal static async Task<HubDialogResult> ShowAboutAsync(Window? owner)
     {
         var website = AboutWebsite;
-        return HubDialog.ShowAsync(
+        Func<Window?, Task>? followUp = null;
+        var result = await HubDialog.ShowAsync(
             owner,
             HubStrings.Get("AboutTitle"),
             HubStrings.Get("AboutTagline"),
@@ -214,10 +215,14 @@ public partial class App : Application
             ],
             footerLinks:
             [
-                new(HubStrings.Get("AboutLicenseNotices"), OnClick: dialog => _ = LicenseWindow.ShowAsync(dialog)),
-                new(HubStrings.Get("AboutEula"), OnClick: dialog => _ = LicenseWindow.ShowEulaAsync(dialog)),
+                new(HubStrings.Get("AboutLicenseNotices"), OnClick: dialog => { followUp ??= LicenseWindow.ShowAsync; dialog.Close(); }),
+                new(HubStrings.Get("AboutEula"), OnClick: dialog => { followUp ??= LicenseWindow.ShowEulaAsync; dialog.Close(); }),
             ],
             centerBody: true);
+
+        // Open after About finishes closing so owner's modal state is restored cleanly first.
+        if (followUp is not null) await followUp(owner);
+        return result;
     }
 
     private static Bitmap? _aboutPicture;
