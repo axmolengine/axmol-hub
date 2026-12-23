@@ -419,7 +419,6 @@ if ($Runtime -like 'win-*') {
 
         $taskStageBytes = (Get-ChildItem -LiteralPath $taskNsisStage -Recurse -File | Measure-Object -Property Length -Sum).Sum
         $taskEstimatedSizeKb = [Math]::Max(1, [int][Math]::Ceiling([double]$taskStageBytes / 1024.0))
-        $taskInstallDate = (Get-Date).ToString('yyyyMMdd')
         $taskNumericVersion = ($Version -split '-', 2)[0]
         $taskVersionParts = @($taskNumericVersion.Split('.') | Where-Object { $_ -match '^\d+$' })
         while ($taskVersionParts.Count -lt 4) { $taskVersionParts += '0' }
@@ -447,7 +446,6 @@ if ($Runtime -like 'win-*') {
             "/DAPP_ICON=$taskResolvedIcon",
             "/DOUT_FILE=$taskNsisOutput",
             "/DESTIMATED_SIZE_KB=$taskEstimatedSizeKb",
-            "/DINSTALL_DATE=$taskInstallDate",
             $taskNsiScript
         )
         & $taskMakeNsis @taskNsisArgs

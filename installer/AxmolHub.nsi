@@ -807,7 +807,10 @@ Section "Install"
   WriteRegStr HKCU "${UNINST_REG_KEY}" "Publisher" "${PACK_AUTHORS}"
   WriteRegStr HKCU "${UNINST_REG_KEY}" "DisplayIcon" "$INSTDIR\current\${MAIN_EXE}"
   WriteRegStr HKCU "${UNINST_REG_KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINST_REG_KEY}" "InstallDate" "${INSTALL_DATE}"
+  ; Omit InstallDate so Windows derives the installed date from this Uninstall key's LastWriteTime.
+  ; Clear any stale value left by older installers or Velopack in-app updates.
+  DeleteRegValue HKCU "${UNINST_REG_KEY}" "InstallDate"
+  ClearErrors
   WriteRegDWORD HKCU "${UNINST_REG_KEY}" "EstimatedSize" ${ESTIMATED_SIZE_KB}
   WriteRegDWORD HKCU "${UNINST_REG_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_REG_KEY}" "NoRepair" 1
