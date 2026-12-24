@@ -137,8 +137,11 @@ are separate OS permissions; granting them does not replay an interrupted action
 
 ## Host requirements
 
-- **Windows:** GDI PrintWindow and SendInput. UIPI can block input to elevated applications.
-  Unsupported, protected or blank captures are refused. Pointer hit tests require the exact target
+- **Windows:** GDI PrintWindow (cropped to visible DWM frame bounds) and SendInput. UIPI can block
+  input and off-screen PrintWindow for elevated applications; when PrintWindow fails or returns blank,
+  Hub falls back to an unoccluded desktop crop of the target's visible frame (handing foreground only
+  from Hub or the authorized executable when occluded, never stealing focus from or capturing a covering
+  third-party window). Unsupported, occluded, protected or blank captures are refused. Pointer hit tests require the exact target
   root window and PID, including every bounded drag segment. Input checks live permission,
   process incarnation, foreground window and unchanged geometry; typing/shortcuts also stop on
   pointer movement. Keys/buttons already held before delivery cause refusal. Focus handoff is

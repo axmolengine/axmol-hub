@@ -114,7 +114,7 @@ internal static partial class WindowsComputerUse
         if (request.RepeatPoint is not { } point || point.X < window.Left || point.Y < window.Top
             || point.X >= (long)window.Left + window.Width || point.Y >= (long)window.Top + window.Height)
             return "Stopped: the observed move point is missing or outside the window.";
-        var screenPoint = new Point { X = point.X, Y = point.Y };
+        var screenPoint = new NativePoint(point.X, point.Y);
         if (!PointerAt(screenPoint)) return "Stopped: the cursor moved away from the observed move point.";
         if (!OwnsPoint(window, screenPoint)) return "Stopped: the cursor no longer hits the observed window.";
         return null;
@@ -175,7 +175,8 @@ internal static partial class WindowsComputerUse
     private static bool WindowMatches(CapturableWindow window, ComputerUseTarget target)
     {
         if (!IsWindow(window.Handle) || !IsWindowVisible(window.Handle) || IsIconic(window.Handle)
-            || !GetWindowRect(window.Handle, out var rect) || rect.Left != window.Left || rect.Top != window.Top
+            || IsWindowCloaked(window.Handle)
+            || !TryGetVisibleWindowRect(window.Handle, out var rect) || rect.Left != window.Left || rect.Top != window.Top
             || rect.Right - rect.Left != window.Width || rect.Bottom - rect.Top != window.Height) return false;
         GetWindowThreadProcessId(window.Handle, out var pid);
         var owner = DesktopApplicationIdentity.Resolve(pid);
@@ -268,13 +269,13 @@ internal static partial class WindowsComputerUse
     private static string? Deliver(CapturableWindow window, ComputerActionRequest r, Func<bool> authorized)
     {
         bool Inside(int x, int y) => x >= 0 && y >= 0 && x < window.Width && y < window.Height;
-        Point At(int x, int y) => new() { X = window.Left + x, Y = window.Top + y };
+        NativePoint At(int x, int y) => new(window.Left + x, window.Top + y);
         bool Wait(int ms)
         {
             if (r.Cancellation.WaitHandle.WaitOne(ms)) r.Cancellation.ThrowIfCancellationRequested();
             return authorized();
         }
-        bool Move(Point point)
+        bool Move(NativePoint point)
         {
             if (!authorized() || !OwnsPoint(window, point)) return false;
             if (!SetCursorPos(point.X, point.Y)) return false;
@@ -446,14 +447,14 @@ internal static partial class WindowsComputerUse
         return null;
     }
 
-    private static bool OwnsPoint(CapturableWindow window, Point point)
+    private static bool OwnsPoint(CapturableWindow window, NativePoint point)
     {
         var hit = WindowFromPoint(point);
         GetWindowThreadProcessId(hit, out var pid);
         return pid == window.ProcessId && GetAncestor(hit, 2) == window.Handle;
     }
 
-    private static bool PointerAt(Point point) => GetCursorPos(out var current) && current.X == point.X && current.Y == point.Y;
+    private static bool PointerAt(NativePoint point) => GetCursorPos(out var current) && current.X == point.X && current.Y == point.Y;
 
     private static bool SendMouse(ComputerActionRequest request, uint flags, int data = 0)
         => Send([new Input { Type = 0, Data = new InputUnion { Mouse = new MouseInput { Flags = flags, MouseData = unchecked((uint)data) } } }], request);
@@ -503,7 +504,6 @@ internal static partial class WindowsComputerUse
     private static string InputRefusal()
         => "Refused: Windows did not deliver all input or key/button releases. SendInput may be blocked by UIPI for elevated apps. Use the same privilege level and observe before any retry; never replay partially delivered input.";
 
-    [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] private struct Input { public uint Type; public InputUnion Data; }
     [StructLayout(LayoutKind.Explicit)] private struct InputUnion
     {
@@ -516,11 +516,7 @@ internal static partial class WindowsComputerUse
     { public ushort VirtualKey, ScanCode; public uint Flags, Time; public nuint ExtraInfo; }
 
     [DllImport("user32.dll")] private static extern bool IsWindow(nint window);
-    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
-    [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);
-    [DllImport("user32.dll")] private static extern nint GetAncestor(nint window, uint flags);
-    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern uint GetDoubleClickTime();
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);

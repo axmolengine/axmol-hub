@@ -1134,8 +1134,8 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         }
         if (frame is null)
             return $"Refused: the {backend.Label} capture of {Described(window, false)} returned no frame. The "
-                   + "window may have closed, or the display may be locked; ask the user before capturing anything "
-                   + "else.";
+                   + "window may have closed, be occluded, or the display may be locked; ask the user before "
+                   + "capturing anything else.";
 
         // The blank check has to come before the store: a black frame is a valid PNG with a plausible byte count,
         // so every later step — admission, the file on disk, the wire — reads it as a capture that worked, and the
