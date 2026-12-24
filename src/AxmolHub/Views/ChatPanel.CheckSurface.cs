@@ -1150,6 +1150,9 @@ public partial class ChatPanel : UserControl
     /// <summary>What the <c>+</c> menu offers right now, read from the menu that is actually built on click. A
     /// menu item that exists only in a screenshot is not a feature.</summary>
     internal string[] ComposerMenuHeadersForCheck => BuildComposerMenu().Items.OfType<MenuItem>().Select(item => item.Header?.ToString() ?? "").ToArray();
+    internal string[] ComposerCaptureMenuHeadersForCheck => BuildComposerMenu().Items.OfType<MenuItem>()
+        .FirstOrDefault(item => item.Header?.ToString() == HubStrings.Get("ChatCaptureMenu"))?
+        .Items.OfType<MenuItem>().Select(item => item.Header?.ToString() ?? "").ToArray() ?? [];
     internal bool ModeIndicatorVisibleForCheck => ModeIndicatorButton.IsVisible;
     internal string ModeIndicatorLabelForCheck => ModeIndicatorLabel.Text ?? "";
     internal int GoalMessageCardCountForCheck => MessageRows.SelectMany(row => new ILogical[] { row }.Concat(row.GetLogicalDescendants())).OfType<Border>().Count(border => border.Classes.Contains("goal-message-card"));

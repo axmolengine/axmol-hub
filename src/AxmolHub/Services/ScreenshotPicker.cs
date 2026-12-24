@@ -13,11 +13,12 @@ internal static class ScreenshotPicker
     private static int _picking;
     internal static bool IsPicking => Volatile.Read(ref _picking) != 0;
 
-    internal static async Task<ScreenshotPick> PickAsync(Window owner, ScreenshotKind kind, CancellationToken ct)
+    internal static async Task<ScreenshotPick> PickAsync(Window owner, ScreenshotKind kind, CancellationToken ct, bool hideWindow = false)
     {
         if (Interlocked.CompareExchange(ref _picking, 1, 0) != 0) return new();
         var directory = Path.Combine(Path.GetTempPath(), "axmolhub-capture-" + Guid.NewGuid().ToString("N"));
         var wasVisible = owner.IsVisible;
+        var didHide = false;
         try
         {
             Directory.CreateDirectory(directory);
@@ -30,9 +31,18 @@ internal static class ScreenshotPicker
                 && (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) || CommandShells.Resolve("maim") is null))
                 return new(ErrorKey: "ChatCaptureUnavailable");
 
-            owner.Hide();
-            // Let the desktop remove Hub and its menu before the system selector starts.
-            await Task.Delay(200, ct);
+            if (hideWindow && wasVisible)
+            {
+                owner.Hide();
+                didHide = true;
+                // Let the desktop remove Hub and its menu before the system selector starts.
+                await Task.Delay(200, ct);
+            }
+            else
+            {
+                // Let the composer menu close before the selector captures the screen.
+                await Task.Delay(100, ct);
+            }
             if (OperatingSystem.IsWindows())
                 return await WindowsScreenshotPicker.PickAsync(owner, kind, ct);
 
@@ -81,7 +91,7 @@ internal static class ScreenshotPicker
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             if (wasVisible && !ct.IsCancellationRequested)
             {
-                owner.Show();
+                if (didHide) owner.Show();
                 owner.Activate();
             }
             Volatile.Write(ref _picking, 0);

@@ -982,10 +982,12 @@ internal sealed class ShellTranscriptChecks
         chat.ClientOverride = (_, _) => new ScriptedChatClient(["看懂了这张截图"]);
         panel.Reload();
         Dispatcher.UIThread.RunJobs();
-        Check(new[] { "ChatAddImage", "ChatCaptureRegion", "ChatCaptureWindow" }
+        Check(new[] { "ChatAddImage", "ChatCaptureMenu" }
                   .All(key => panel.ComposerMenuHeadersForCheck.Contains(HubStrings.Get(key)))
+              && new[] { "ChatCaptureRegion", "ChatCaptureWindow", "ChatCaptureHideWindow" }
+                  .All(key => panel.ComposerCaptureMenuHeadersForCheck.Contains(HubStrings.Get(key)))
               && panel.ComposerAcceptsDropForCheck,
-            "「+」菜单提供图片、区域截图和窗口截图，输入框也接得住拖进来的文件");
+            "「+」菜单提供图片和截图子菜单（区域截图、窗口截图、截图时隐藏主窗口），输入框也接得住拖进来的文件");
 
         // A selector can finish after a deep link switches sessions. Exercise the actual async consumer
         // with offline PNG bytes; no desktop pixels or system clipboard enter the fixture.

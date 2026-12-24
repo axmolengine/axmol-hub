@@ -6,7 +6,8 @@ namespace AxmolHub;
 public partial class ChatPanel
 {
     private Task AddScreenshotAsync(ScreenshotKind kind, ComposerTarget? target = null)
-        => AddScreenshotAsync(kind, ScreenshotPicker.PickAsync, target);
+        => AddScreenshotAsync(kind, (owner, captureKind, ct)
+            => ScreenshotPicker.PickAsync(owner, captureKind, ct, _chat.HideWindowOnScreenshot), target);
 
     private async Task AddScreenshotAsync(ScreenshotKind kind,
         Func<Window, ScreenshotKind, CancellationToken, Task<ScreenshotPick>> pick,

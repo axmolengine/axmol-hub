@@ -244,6 +244,9 @@ public sealed class HubPreferences
     /// withholds it is rejected outright. Turning the switch off hides the words, not the cost.</para>
     /// </summary>
     public bool ShowThinking { get; set; } = true;
+
+    /// <summary>Whether to hide the main window before launching the composer screenshot picker. Off by default.</summary>
+    public bool HideWindowOnScreenshot { get; set; }
 }
 
 public sealed class PreferencesStore(string path)

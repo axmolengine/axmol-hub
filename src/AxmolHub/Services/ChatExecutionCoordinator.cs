@@ -1927,6 +1927,17 @@ internal sealed partial class ChatExecutionCoordinator
     internal bool ShowThinking
         => PreferencesProvider?.Invoke() is not { } preferences || preferences.ShowThinking;
 
+    internal bool HideWindowOnScreenshot
+        => PreferencesProvider?.Invoke()?.HideWindowOnScreenshot == true;
+
+    internal bool SetHideWindowOnScreenshot(bool hide)
+        => UpdatePreferences(preferences =>
+        {
+            if (preferences.HideWindowOnScreenshot == hide) return false;
+            preferences.HideWindowOnScreenshot = hide;
+            return true;
+        });
+
     internal void NotifyAppSettingsChanged() => Changed?.Invoke();
     internal string ApprovalModeFor(string conversationId)
     {

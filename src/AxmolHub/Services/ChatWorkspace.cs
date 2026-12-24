@@ -919,6 +919,8 @@ public sealed partial class ChatWorkspace : IDisposable
     /// a bare harness — and that reads as the shipped default rather than as off, so a check that never set the
     /// subject still sees what a person gets out of the box.</summary>
     public bool ShowThinking { get => _execution.ShowThinking; }
+    public bool HideWindowOnScreenshot { get => _execution.HideWindowOnScreenshot; }
+    public bool SetHideWindowOnScreenshot(bool hide) => _execution.SetHideWindowOnScreenshot(hide);
 
     /// <summary>Tells the shell that an app-wide setting the assistant reads has moved. The assistant page is
     /// cached and navigation does not reload it, so without this a surface showing the effective permission

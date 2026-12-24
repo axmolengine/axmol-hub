@@ -2035,6 +2035,7 @@ public partial class ChatPanel : UserControl
         addPicture.Click += async (_, _) => await AddLocalPictureAsync(t);
         menu.Items.Add(addPicture);
 
+        var captureMenu = new MenuItem { Header = HubStrings.Get("ChatCaptureMenu") };
         foreach (var kind in new[] { ScreenshotKind.Region, ScreenshotKind.Window })
         {
             var capture = new MenuItem
@@ -2047,8 +2048,23 @@ public partial class ChatPanel : UserControl
                 menu.Hide();
                 await AddScreenshotAsync(kind, t);
             };
-            menu.Items.Add(capture);
+            captureMenu.Items.Add(capture);
         }
+        captureMenu.Items.Add(new Separator());
+        var hideWindowItem = new MenuItem
+        {
+            Header = HubStrings.Get("ChatCaptureHideWindow"),
+            ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = _chat.HideWindowOnScreenshot,
+            StaysOpenOnClick = true,
+        };
+        hideWindowItem.Click += (_, _) =>
+        {
+            _chat.SetHideWindowOnScreenshot(!_chat.HideWindowOnScreenshot);
+            hideWindowItem.IsChecked = _chat.HideWindowOnScreenshot;
+        };
+        captureMenu.Items.Add(hideWindowItem);
+        menu.Items.Add(captureMenu);
 
         var projects = _chat.HubSnapshotProvider?.Invoke()?.Projects ?? [];
         var addProject = new MenuItem
