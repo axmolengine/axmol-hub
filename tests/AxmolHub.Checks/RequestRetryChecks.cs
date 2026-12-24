@@ -33,13 +33,27 @@ internal static class RequestRetryChecks
             throw new Exception("Request recovery replayed a tool, leaked a failed call, or failed to reset backoff.");
 
         foreach (var code in new[] { "insufficient_quota", "subscription_sharing_usage_limit_exceeded",
-            "invalid_api_key", "invalid_request_error", "model_not_found" })
+            "credit_balance_exhausted", "invalid_api_key", "invalid_request_error", "model_not_found" })
         {
             var refused = new SequenceClient(_ => [Error(code)]);
             try { await Drain(refused, retry); throw new Exception("Permanent error returned success."); }
             catch (ProviderResponseException) { }
             if (refused.Requests != 1) throw new Exception("A permanent failure was retried.");
         }
+        // Preserve error.type beside a provider-specific subcode so permanent categories stop immediately.
+        var typedRefusal = new SequenceClient(_ => [new(ChatRole.Assistant, new List<AIContent>
+        {
+            new ErrorContent("You have no credits remaining.")
+            {
+                ErrorCode = "new_billing_subcode",
+                AdditionalProperties = new() { ["type"] = "insufficient_quota" },
+            },
+        })]);
+        try { await Drain(typedRefusal, retry); throw new Exception("Typed quota refusal returned success."); }
+        catch (ProviderResponseException ex) when (ProviderFailure.QuotaExhausted(ex) && ex.ErrorType == "insufficient_quota") { }
+        if (typedRefusal.Requests != 1) throw new Exception("A permanent SSE error category was retried.");
+        if (ProviderFailure.Recoverable(new ProviderResponseException("bad input", "custom_subcode", errorType: "invalid_request_error")))
+            throw new Exception("A permanent error type with an unknown subcode was treated as retryable.");
         var unknownProviderError = new SequenceClient(n => n == 1 ? [Error("gateway_unexpected_fault")]
             : [new(ChatRole.Assistant, "recovered")]);
         await Drain(unknownProviderError, retry);

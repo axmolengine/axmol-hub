@@ -569,10 +569,7 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
                     // should check the model configuration. Only while nothing has been spoken or thought: a
                     // provider that reports a soft error after answering still owes its answer, and a failure
                     // notice is not worth losing text that is already in hand.
-                    var failedSaid = failure.Message;
-                    throw new ProviderResponseException(string.IsNullOrWhiteSpace(failedSaid)
-                        ? "The provider failed the response without saying why."
-                        : failedSaid, failure.ErrorCode);
+                    throw ProviderFailure.FromStream(failure);
                 }
                 else if (content is WebSearchToolCallContent searched)
                 {
@@ -779,7 +776,7 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
         if (status == 401) return false;
         if (status is 400 or 403 or 429)
             return ContainsAny(message, SpeedTierFallbackHttpNeedles, StringComparison.OrdinalIgnoreCase);
-        return ProviderFailure.QuotaExhausted(message)
+        return ProviderFailure.QuotaExhausted(exception)
                || ContainsAny(message, SpeedTierFallbackGeneralNeedles, StringComparison.OrdinalIgnoreCase);
     }
 

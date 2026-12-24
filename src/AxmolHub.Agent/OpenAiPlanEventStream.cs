@@ -88,14 +88,16 @@ internal sealed class OpenAiPlanEventStream(Stream inner, HttpContent owner, Act
     {
         static string? String(JsonElement item, string key) => item.ValueKind == JsonValueKind.Object
             && item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-        var code = String(error, "code") ?? String(error, "type");
-        var message = String(error, "message") ?? (ProviderFailure.QuotaExhausted(code)
+        var type = ProviderFailure.NormalizeErrorType(String(error, "type"));
+        var code = String(error, "code") ?? type;
+        var message = String(error, "message") ?? (ProviderFailure.QuotaExhausted(code) || ProviderFailure.QuotaExhausted(type)
             ? "ChatGPT plan usage limit reached. Manage usage in ChatGPT settings, then resume plan requests in provider settings."
             : "The ChatGPT plan response failed.");
-        if (ProviderFailure.QuotaExhausted(code) || ProviderFailure.QuotaExhausted(message)) onUsageLimit?.Invoke();
+        if (ProviderFailure.QuotaExhausted(code) || ProviderFailure.QuotaExhausted(type) || ProviderFailure.QuotaExhausted(message))
+            onUsageLimit?.Invoke();
         // An error event can precede response.failed or be the only terminal event. Preserve the provider's
         // classification here: a generic IOException makes a spent allowance look like a broken connection.
-        throw new ProviderResponseException(message, code, ProviderFailure.ReadRetryAfter(envelope));
+        throw new ProviderResponseException(message, code, ProviderFailure.ReadRetryAfter(envelope), type);
     }
 
     protected override void Dispose(bool disposing)

@@ -3625,8 +3625,7 @@ internal sealed partial class ChatExecutionCoordinator
             RaiseSpeedTierFallback(previousTier, request.Value.ModelName, isModelSwitch: false);
             return await RetryWithoutRecoveryAsync().ConfigureAwait(false);
         }
-        catch (Exception ex) when (ChatPipeline.UsageExhausted(ex.Message)
-            || ex is ProviderResponseException streamError && ProviderFailure.QuotaExhausted(streamError.ErrorCode))
+        catch (Exception ex) when (ProviderFailure.QuotaExhausted(ex))
         {
             Audit(run.ConversationId, "Usage allowance exhausted; transport retries were not attempted");
             return (RunResult.Failed, "ChatUsageExhausted", true, ex.Message);

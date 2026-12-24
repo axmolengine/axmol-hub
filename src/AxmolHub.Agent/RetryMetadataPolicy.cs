@@ -77,9 +77,12 @@ internal sealed class RetryMetadataPolicy : PipelinePolicy
         {
             static string? String(JsonElement item, string key) => item.TryGetProperty(key, out var field)
                 && field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+            var code = String(error, "code") ?? String(error, "status");
+            var type = ProviderFailure.NormalizeErrorType(String(error, "type"));
             scope.StreamFailure = new ProviderResponseException(String(error, "message") ?? "The endpoint failed the response.",
-                String(error, "code") ?? String(error, "type") ?? String(error, "status"),
-                ProviderFailure.ReadRetryAfter(envelope) ?? scope.StreamFailure?.RetryDelay ?? scope.TransportDelay);
+                code ?? type,
+                ProviderFailure.ReadRetryAfter(envelope) ?? scope.StreamFailure?.RetryDelay ?? scope.TransportDelay,
+                type);
         }
 
         public override int Read(byte[] buffer, int offset, int count)

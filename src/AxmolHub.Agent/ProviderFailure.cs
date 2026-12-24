@@ -6,27 +6,48 @@ namespace AxmolHub.Agent;
 /// <summary>Provider error classification shared by retry and run endings, not a second retry loop.</summary>
 public static class ProviderFailure
 {
+    private static readonly string[] QuotaCodes =
+    [
+        "insufficient_quota", "usage_limit_reached", "quota_exceeded",
+        "billing_hard_limit_reached", "subscription_sharing_usage_limit_exceeded",
+        "credit_balance_exhausted", "insufficient_credits", "insufficient_balance",
+        "billing_not_active", "billing_error", "payment_required",
+    ];
+
+    private static readonly string[] QuotaMessageNeedles =
+    [
+        "usage limit has been reached", "no credits remaining",
+        "credit balance is too low", "insufficient credits", "out of credits",
+    ];
+
     public static bool QuotaExhausted(string? body)
     {
-        if (body is null) return false;
+        if (string.IsNullOrEmpty(body)) return false;
         try
         {
             using var json = JsonDocument.Parse(body);
             var error = json.RootElement.ValueKind == JsonValueKind.Object
                 && json.RootElement.TryGetProperty("error", out var nested) ? nested : json.RootElement;
             foreach (var key in new[] { "type", "code" })
-                if (error.ValueKind == JsonValueKind.Object && error.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
-                    && value.GetString() is "insufficient_quota" or "usage_limit_reached" or "quota_exceeded"
-                        or "billing_hard_limit_reached" or "subscription_sharing_usage_limit_exceeded") return true;
+                if (error.ValueKind == JsonValueKind.Object && error.TryGetProperty(key, out var value)
+                    && value.ValueKind == JsonValueKind.String && IsQuotaCode(value.GetString()))
+                    return true;
         }
         catch (JsonException) { }
-        return body.Contains("insufficient_quota", StringComparison.OrdinalIgnoreCase)
-            || body.Contains("usage_limit_reached", StringComparison.OrdinalIgnoreCase)
-            || body.Contains("quota_exceeded", StringComparison.OrdinalIgnoreCase)
-            || body.Contains("billing_hard_limit_reached", StringComparison.OrdinalIgnoreCase)
-            || body.Contains("subscription_sharing_usage_limit_exceeded", StringComparison.OrdinalIgnoreCase)
-            || body.Contains("usage limit has been reached", StringComparison.OrdinalIgnoreCase);
+        foreach (var code in QuotaCodes)
+            if (body.Contains(code, StringComparison.OrdinalIgnoreCase)) return true;
+        foreach (var needle in QuotaMessageNeedles)
+            if (body.Contains(needle, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
+
+    public static bool QuotaExhausted(Exception exception)
+        => QuotaExhausted(exception.Message)
+           || exception is ProviderResponseException stream
+              && (QuotaExhausted(stream.ErrorCode) || QuotaExhausted(stream.ErrorType));
+
+    private static bool IsQuotaCode(string? value)
+        => value is { Length: > 0 } && QuotaCodes.Contains(value, StringComparer.OrdinalIgnoreCase);
 
     public static int? StatusOf(Exception exception)
     {
@@ -49,9 +70,23 @@ public static class ProviderFailure
 
     public static bool AuthenticationFailed(Exception exception)
         => StatusOf(exception) is 401 or 403
-           || exception is ProviderResponseException { ErrorCode: "invalid_api_key" or "authentication_error"
-               or "permission_denied" or "unauthorized" or "forbidden" or "UNAUTHENTICATED" or "PERMISSION_DENIED" }
+           || exception is ProviderResponseException stream
+              && (IsAuthCode(stream.ErrorCode) || IsAuthCode(stream.ErrorType))
            || IsGoogleApiKeyRejected(exception);
+
+    private static bool IsAuthCode(string? code)
+        => code is { Length: > 0 } && code.ToLowerInvariant() is
+            "invalid_api_key" or "authentication_error" or "permission_denied" or "permission_error"
+            or "unauthorized" or "forbidden" or "account_deactivated" or "unauthenticated";
+
+    private static bool IsPermanentStreamCode(string? code)
+        => IsAuthCode(code) || (code is { Length: > 0 } && code.ToLowerInvariant() is
+            "invalid_request_error" or "model_not_found" or "not_found" or "not_found_error"
+            or "content_filter" or "context_length_exceeded"
+            or "invalid_argument" or "failed_precondition"
+            or "request_too_large" or "bad_request" or "invalid_prompt" or "invalid_value" or "invalid_parameter"
+            or "unsupported_country_region_territory" or "policy_violation" or "safety_violation"
+            or "moderation_blocked" or "string_above_max_length" or "max_tokens_exceeded" or "response_cancelled");
 
     private static bool IsGoogleApiKeyRejected(Exception exception)
     {
@@ -70,8 +105,7 @@ public static class ProviderFailure
     /// exceptions are not provider failures and must not be silently retried.</summary>
     public static bool ProviderRefused(Exception exception)
     {
-        if (AuthenticationFailed(exception) || QuotaExhausted(exception.Message)
-            || exception is ProviderResponseException stream && QuotaExhausted(stream.ErrorCode)) return false;
+        if (AuthenticationFailed(exception) || QuotaExhausted(exception)) return false;
         return StatusOf(exception) is >= 400 || exception is ProviderResponseException;
     }
 
@@ -95,20 +129,16 @@ public static class ProviderFailure
         if (exception is AggregateException aggregate)
             return aggregate.InnerExceptions.Count > 0 && aggregate.InnerExceptions.All(Recoverable);
         if (exception is OperationCanceledException or RequestRetryException
-            || AuthenticationFailed(exception) || QuotaExhausted(exception.Message)
-            || exception is ProviderResponseException coded && QuotaExhausted(coded.ErrorCode)
+            || AuthenticationFailed(exception) || QuotaExhausted(exception)
             || Core.ContextOverflow.IsContextOverflow(exception.Message)
             || ChatPipeline.DeclinedStreamUsage(exception.Message)
             || ChatPipeline.DeclinedSpeedTier(exception.Message)
             || Core.ModelCatalog.DeclinedThinking(exception.Message)) return false;
         if (StatusOf(exception) is { } status) return RetryableStatus(status);
         if (exception is ProviderResponseException stream)
-            // An endpoint error without an HTTP status is transient unless it explicitly identifies a
-            // permanent refusal. Unknown local exceptions are never treated as provider errors.
-            return stream.ErrorCode is not ("invalid_request_error" or "invalid_api_key" or "authentication_error"
-                or "permission_denied" or "unauthorized" or "forbidden" or "model_not_found" or "not_found"
-                or "content_filter" or "context_length_exceeded"
-                or "INVALID_ARGUMENT" or "NOT_FOUND" or "FAILED_PRECONDITION" or "UNAUTHENTICATED" or "PERMISSION_DENIED");
+            // An endpoint error without an HTTP status is transient unless either its specific code or its
+            // provider error category identifies a permanent refusal. Unknown local exceptions are never retried.
+            return !IsPermanentStreamCode(stream.ErrorCode) && !IsPermanentStreamCode(stream.ErrorType);
         return exception is System.Net.Http.HttpRequestException or IOException or TimeoutException
             or Anthropic.Exceptions.AnthropicIOException;
     }
@@ -131,15 +161,40 @@ public static class ProviderFailure
     public static ProviderResponseException FromStream(Microsoft.Extensions.AI.ErrorContent error)
     {
         TimeSpan? delay = null;
+        string? errorType = null;
         // Adapters may preserve the provider's error envelope as raw data or as additional properties.
         foreach (var value in new object?[] { error.RawRepresentation, error.AdditionalProperties })
         {
             if (value is null) continue;
-            try { delay ??= ReadRetryAfter(JsonSerializer.SerializeToElement(value)); }
+            try
+            {
+                var element = JsonSerializer.SerializeToElement(value);
+                delay ??= ReadRetryAfter(element);
+                errorType ??= ReadErrorType(element);
+            }
             catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException) { }
         }
         return new ProviderResponseException(string.IsNullOrWhiteSpace(error.Message)
-            ? "The provider failed the response without saying why." : error.Message, error.ErrorCode, delay);
+            ? "The provider failed the response without saying why." : error.Message, error.ErrorCode, delay, errorType);
+    }
+
+    internal static string? NormalizeErrorType(string? type)
+        => type is { Length: > 0 }
+           && !string.Equals(type, "error", StringComparison.OrdinalIgnoreCase)
+           && !type.StartsWith("response.", StringComparison.OrdinalIgnoreCase)
+            ? type
+            : null;
+
+    private static string? ReadErrorType(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object) return null;
+        if (element.TryGetProperty("error", out var nested) && ReadErrorType(nested) is { } nestedType)
+            return nestedType;
+        if (element.TryGetProperty("response", out var response) && ReadErrorType(response) is { } responseType)
+            return responseType;
+        return element.TryGetProperty("type", out var value) && value.ValueKind == JsonValueKind.String
+            ? NormalizeErrorType(value.GetString())
+            : null;
     }
 
     internal static TimeSpan? ReadRetryAfter(JsonElement element)
@@ -173,10 +228,15 @@ public static class ProviderFailure
 }
 
 /// <summary>A failure explicitly emitted by the model endpoint, not a local execution exception.
-/// Keeping the code separate from the display message prevents stream-level failures from bypassing retry.</summary>
-public sealed class ProviderResponseException(string message, string? errorCode = null, TimeSpan? retryDelay = null) : InvalidOperationException(message)
+/// Keeping code and category separate from the display message prevents permanent stream refusals from retrying.</summary>
+public sealed class ProviderResponseException(
+    string message,
+    string? errorCode = null,
+    TimeSpan? retryDelay = null,
+    string? errorType = null) : InvalidOperationException(message)
 {
     public string? ErrorCode { get; } = errorCode;
+    public string? ErrorType { get; } = errorType;
     public TimeSpan? RetryDelay { get; } = retryDelay;
 }
 
