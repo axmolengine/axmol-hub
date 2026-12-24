@@ -754,6 +754,7 @@ internal static class AiSessionsChecks
         }
         Console.WriteLine("PASS: OpenAI sends Max on both wires, and custom gateway efforts pass through unchanged.");
         var declined = AiProviderManifest.CreateBuiltIn("openai")!;
+        declined.Protocol = ModelProtocols.Chat;
         declined.ExtraOptions[ModelProvider.StreamUsageOption] = "false";
         var declinedClient = new FakeChatClient(["ok"]);
         await foreach (var _ in new ChatPipeline(declinedClient).SendAsync(declined, [ChatTurn.User("hi")], reasoningEffort: ChatReasoningEfforts.Max, modelName: "gpt-6.1-sol"))
