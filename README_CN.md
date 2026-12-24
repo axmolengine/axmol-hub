@@ -7,6 +7,8 @@
 Axmol Hub 是一款支持 Windows、Linux 和 macOS 的桌面应用。你可以用内置的通用 AI 编程助手查看和修改代码、执行命令，也可以管理 Axmol 引擎、项目和工具链，构建 C++ 和 Lua 游戏与应用。
 
 [![Powered by OrcaRouter](https://img.shields.io/badge/Powered_by-OrcaRouter-2563eb)](https://www.orcarouter.ai/ref/ref_e3b6a1445aa97ab3c359)
+[![微软应用商店](https://img.shields.io/badge/%E5%BE%AE%E8%BD%AF%E5%BA%94%E7%94%A8%E5%95%86%E5%BA%97-Windows-0078d4)](https://apps.microsoft.com/store/detail/XP88J29CRL4W7G)
+[![联想应用商店](https://img.shields.io/badge/%E8%81%94%E6%83%B3%E5%BA%94%E7%94%A8%E5%95%86%E5%BA%97-Windows-e2231a)](https://lestore.lenovo.com/detail/L123606)
 
 ![项目列表](docs/images/proj-list.png)
 
@@ -56,7 +58,7 @@ Axmol Hub 是一款支持 Windows、Linux 和 macOS 的桌面应用。你可以�
 
 ## 快速开始
 
-前往 [Releases](https://github.com/axmolengine/axmol-hub/releases) 页面下载所需版本。Windows 安装包自带 .NET 运行时，引擎和开发工具按需下载。
+前往 [Releases](https://github.com/axmolengine/axmol-hub/releases) 页面下载所需版本，Windows 用户也可直接从[微软应用商店](https://apps.microsoft.com/store/detail/XP88J29CRL4W7G)或[联想应用商店](https://lestore.lenovo.com/detail/L123606)安装。Windows 安装包自带 .NET 运行时，引擎和开发工具按需下载。
 
 1. 在**设置**中选择数据目录、项目目录和语言。如果要使用 AI 助手，请先配置模型提供商。
 2. 安装引擎，并在**工具链**页面准备开发工具。

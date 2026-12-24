@@ -7,6 +7,8 @@
 Axmol Hub is a desktop app for general-purpose AI-assisted programming and Axmol engine, project, and toolchain management. Read and edit code, run commands, or build C++ and Lua games and apps in one place — on Windows, Linux, and macOS.
 
 [![Powered by OrcaRouter](https://img.shields.io/badge/Powered_by-OrcaRouter-2563eb)](https://www.orcarouter.ai/ref/ref_e3b6a1445aa97ab3c359)
+[![Microsoft Store](https://img.shields.io/badge/Microsoft_Store-Windows-0078d4)](https://apps.microsoft.com/store/detail/XP88J29CRL4W7G)
+[![Lenovo App Store](https://img.shields.io/badge/Lenovo_App_Store-Windows-e2231a)](https://lestore.lenovo.com/detail/L123606)
 
 ![Project list](docs/images/proj-list.png)
 
@@ -56,7 +58,7 @@ Build targets include desktop, Android, WebAssembly, and Apple mobile platforms,
 
 ## Quick start
 
-Download a build from [Releases](https://github.com/axmolengine/axmol-hub/releases). The Windows installer bundles the .NET runtime; engines and development tools are downloaded as needed.
+Download a build from [Releases](https://github.com/axmolengine/axmol-hub/releases), or install on Windows via the [Microsoft Store](https://apps.microsoft.com/store/detail/XP88J29CRL4W7G) or [Lenovo App Store](https://lestore.lenovo.com/detail/L123606). The Windows installer bundles the .NET runtime; engines and development tools are downloaded as needed.
 
 1. Choose your data directory, project directory, and language in **Settings**, and configure an AI provider to use the assistant.
 2. Install an engine and prepare its tools on the **Toolchains** page.
