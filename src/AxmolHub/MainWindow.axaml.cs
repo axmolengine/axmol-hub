@@ -555,7 +555,6 @@ public partial class MainWindow : Window
         // The tool trust list is the one app-wide setting the assistant itself writes, so it writes through the
         // same store the settings page uses rather than opening a second one on the same file.
         _chat.PreferencesPersist = _preferencesStore.Save;
-        _chat.AuditWrite = _workspace.Log.Write;
         _chat.LogProvider = () => _workspace.Log;
         _chat.BeginGitStatus = _workspace.BeginGitStatus;
         _chat.EnginesProvider = () => _workspace.State.Engines;

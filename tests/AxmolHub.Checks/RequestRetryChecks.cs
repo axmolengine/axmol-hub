@@ -11,8 +11,10 @@ internal static class RequestRetryChecks
     {
         var provider = new ModelProvider { IsCustom = true, Name = "retry fixture", BaseUrl = "https://fixture.test/v1", Model = "m" };
         var waits = new List<TimeSpan>();
-        var retry = new RequestRetryOptions { MaxRetries = 2, Delay = (delay, token) =>
-        { token.ThrowIfCancellationRequested(); waits.Add(delay); return Task.CompletedTask; } };
+        var notices = new List<string>();
+        var retry = new RequestRetryOptions { MaxRetries = 2,
+            OnRetry = (a, m, d, r) => notices.Add($"{a}/{m}:{d.TotalSeconds:0}s:{r}"),
+            Delay = (delay, token) => { token.ThrowIfCancellationRequested(); waits.Add(delay); return Task.CompletedTask; } };
         var executions = 0;
         var tool = AIFunctionFactory.Create((Func<string>)(() => { executions++; return "read"; }),
             new AIFunctionFactoryOptions { Name = "probe" });
@@ -31,6 +33,10 @@ internal static class RequestRetryChecks
         if (executions != 1 || sequence.Requests != 5 || answer.ToString() != "done"
             || !waits.SequenceEqual(new[] { TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5) }))
             throw new Exception("Request recovery replayed a tool, leaked a failed call, or failed to reset backoff.");
+        if (notices.Count != 3 || !notices[0].StartsWith("1/3:5s:rate_limit_exceeded:")
+            || !notices[1].StartsWith("2/3:10s:rate_limit_exceeded:") || !notices[2].StartsWith("1/3:5s:HttpIOException:"))
+            throw new Exception($"Request retry notices drifted: {string.Join(" | ", notices)}.");
+        notices.Clear();
 
         foreach (var code in new[] { "insufficient_quota", "subscription_sharing_usage_limit_exceeded",
             "credit_balance_exhausted", "invalid_api_key", "invalid_request_error", "model_not_found" })
@@ -52,6 +58,7 @@ internal static class RequestRetryChecks
         try { await Drain(typedRefusal, retry); throw new Exception("Typed quota refusal returned success."); }
         catch (ProviderResponseException ex) when (ProviderFailure.QuotaExhausted(ex) && ex.ErrorType == "insufficient_quota") { }
         if (typedRefusal.Requests != 1) throw new Exception("A permanent SSE error category was retried.");
+        if (notices.Count != 0) throw new Exception("A permanent refusal emitted a retry notice.");
         if (ProviderFailure.Recoverable(new ProviderResponseException("bad input", "custom_subcode", errorType: "invalid_request_error")))
             throw new Exception("A permanent error type with an unknown subcode was treated as retryable.");
         var unknownProviderError = new SequenceClient(n => n == 1 ? [Error("gateway_unexpected_fault")]
@@ -106,6 +113,7 @@ internal static class RequestRetryChecks
             provider.Model = "deepseek-flash";
             var wire = new MixedWire();
             waits.Clear();
+            notices.Clear();
             var reasoning = new ReasoningTable();
             const string sessionId = "0123456789abcdef0123456789abcdef";
             using var client = ChatClientFactory.Create(provider, provider.Model, reasoning,
@@ -154,6 +162,9 @@ internal static class RequestRetryChecks
             }
             if (wire.Attempts != 3 || !waits.SequenceEqual(new[] { TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(7) }))
                 throw new Exception($"HTTP/SSE budget or Retry-After drifted ({protocol}): {wire.Attempts}, {string.Join(',', waits)}.");
+            if (notices.Count != 2 || !notices[0].StartsWith("1/3:1s:HTTP 429:") || !notices[0].Contains("rate_limit_exceeded")
+                || !notices[1].StartsWith("2/3:7s:rate_limit_exceeded:") || !notices[1].Contains("token rate limit"))
+                throw new Exception($"HTTP/SSE retry notices drifted ({protocol}): {string.Join(" | ", notices)}.");
         }
         // A rebuilt reasoning-only segment must not buy a fresh HTTP/SSE allowance. The same client resets
         // that allowance only for the next model request after a successful tool-call response.

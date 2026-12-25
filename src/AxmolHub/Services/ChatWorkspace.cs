@@ -997,6 +997,7 @@ public sealed partial class ChatWorkspace : IDisposable
     /// outlives the window (a parked call answered after a restart) has to leave a trace behind, or the audit
     /// trail for "who let this run" is whatever the transcript happens to say.</summary>
     internal Action<string>? AuditWrite { get => _execution.AuditWrite; set => _execution.AuditWrite = value; }
+    internal void WriteAudit(string line) => _execution.WriteAudit(line);
 
     /// <summary>
     /// Answers a call that is waiting. Approving runs it here rather than asking the model again — a second ask

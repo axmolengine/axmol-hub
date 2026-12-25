@@ -11,6 +11,7 @@ public sealed class RequestRetryOptions
 {
     public int MaxRetries { get; init; } = ProviderRetryDefaults.MaxRetries;
     public Action<int, TimeSpan>? OnWait { get; init; }
+    public Action<int, int, TimeSpan, string>? OnRetry { get; init; }
     public bool RetryEmpty { get; init; } = true;
     // Only the first request of a rebuilt segment resumes the prior failed request's allowance.
     internal int RetriesUsed { get; init; }
@@ -29,6 +30,7 @@ internal sealed class RequestRetryScope(RequestRetryOptions options, int retries
         Math.Clamp(options.MaxRetries, 0, ProviderRetryDefaults.MaxRetriesLimit));
     public TimeSpan? TransportDelay { get; set; }
     public ProviderResponseException? StreamFailure { get; set; }
+    public string? FailureReason { get; set; }
     public TimeSpan Waited { get; private set; }
     public bool CanRetry => Retries < Maximum;
     internal Task ValidateSelectionAsync() => options.ValidateSelection?.Invoke() ?? Task.CompletedTask;
@@ -45,6 +47,10 @@ internal sealed class RequestRetryScope(RequestRetryOptions options, int retries
         var started = System.Diagnostics.Stopwatch.StartNew();
         try
         {
+            var reason = FailureReason;
+            FailureReason = null;
+            if (reason is { Length: > 0 })
+                options.OnRetry?.Invoke(Retries, Maximum + 1, delay, reason);
             options.OnWait?.Invoke(Retries + 1, delay);
             await options.Delay(delay, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
@@ -90,6 +96,7 @@ internal sealed class RequestRetryClient(IChatClient inner, RequestRetryOptions 
                 await scope.ValidateSelectionAsync().ConfigureAwait(false);
                 scope.TransportDelay = null;
                 scope.StreamFailure = null;
+                scope.FailureReason = null;
                 var pending = new List<ChatResponseUpdate>();
                 var exposed = false;
                 var answered = false;
@@ -144,6 +151,7 @@ internal sealed class RequestRetryClient(IChatClient inner, RequestRetryOptions 
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
                 if (exposed || !scope.CanRetry)
                     throw new RequestRetryException(failure, scope.Retries, scope.Waited, exposed);
+                scope.FailureReason = ProviderFailure.DescribeRetryFailure(failure);
                 await scope.WaitAsync(scope.Reserve(ProviderFailure.WaitFor(failure) ?? scope.TransportDelay), cancellationToken).ConfigureAwait(false);
             }
         }

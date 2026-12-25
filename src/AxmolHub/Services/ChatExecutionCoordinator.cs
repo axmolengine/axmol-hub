@@ -159,6 +159,9 @@ internal sealed partial class ChatExecutionCoordinator
                 {
                     if (RunFor(conversationId) is { } run) NoteRetryWait(run, attempt, delay);
                 },
+                OnRetry = (attempt, max, delay, reason) => AuditRetry(conversationId,
+                    request.Value.Provider.Name, request.Value.ModelName, attempt, max, delay, reason,
+                    request.Value.SensitiveValues, compaction: true),
                 // An empty summary is a refused compaction, not a transient endpoint failure.
                 RetryEmpty = false,
                 ValidateSelection = () => ValidateRequestSelectionAsync(conversationId, request.Value.Provider.Id, request.Value.ModelName),
@@ -275,11 +278,12 @@ internal sealed partial class ChatExecutionCoordinator
         var fold = previousSummary.Length == 0 || ContextCompression.ExceedsCeiling(previousSummary, ceiling);
         var systemPrompt = CompressionSystemPrompt(previousSummary, fold);
 
+        var scope = ScopeFor(conversationId);
         return new ContextCompressionRequest(
             choice.Provider,
             choice.ModelName,
             systemPrompt,
-            ChatTools.CreateFor(NormalizeMode(conversation.Mode), ScopeFor(conversationId)),
+            ChatTools.CreateFor(NormalizeMode(conversation.Mode), scope),
             archived,
             end,
             start,
@@ -287,7 +291,8 @@ internal sealed partial class ChatExecutionCoordinator
             ContextBudget.SummaryOutputTokens(window.Tokens),
             ceiling,
             fold,
-            previousSummary);
+            previousSummary,
+            scope.Workspace.SensitiveValues);
     }
 
     private ContextPrompt BuildContextPrompt(Conversation? conversation, ChatMember? activeMember = null)
@@ -688,7 +693,7 @@ internal sealed partial class ChatExecutionCoordinator
     internal bool TryResolveStall(string conversationId, StalledProcessFate fate)
     {
         if (!_stalls.TryGetValue(conversationId, out var question) || !question.TryResolve(fate)) return false;
-        AuditWrite?.Invoke($"Stall answered: {fate} · {question.Command}");
+        WriteAudit($"Stall answered: {fate} · {question.Command}");
         return true;
     }
 
@@ -1895,7 +1900,7 @@ internal sealed partial class ChatExecutionCoordinator
         var preferences = PreferencesProvider?.Invoke();
         if (preferences is null || !edit(preferences)) return false;
         PersistPreferences(preferences);
-        if (auditLine is not null) AuditWrite?.Invoke(auditLine);
+        if (auditLine is not null) WriteAudit(auditLine);
         NotifyAppSettingsChanged();
         return true;
     }
@@ -2277,12 +2282,18 @@ internal sealed partial class ChatExecutionCoordinator
 
     private void AuditApproval(string conversationId, string toolName, string verdict)
         => Audit(conversationId, $"Tool approval: {verdict} {toolName}");
-    internal void Audit(string conversationId, string message)
+    internal void WriteAudit(string line, HubLog.Level level = HubLog.Level.Info)
     {
-        if (AuditWrite is not { } write) return;
+        if (AuditWrite is { } write) write(line);
+        else LogProvider?.Invoke()?.Write(line, level);
+    }
+
+    internal void Audit(string conversationId, string message, HubLog.Level level = HubLog.Level.Info)
+    {
+        if (AuditWrite is null && LogProvider?.Invoke() is null) return;
         var conversation = Sessions.Registry.Peek(conversationId) ?? Sessions.Registry.Load(conversationId);
         var title = conversation?.Title is { Length: > 0 } named ? named : conversationId;
-        write($"{message} in \"{title}\"");
+        WriteAudit($"{message} in \"{title}\"", level);
     }
 
     internal bool TryResolveApproval(
@@ -4043,6 +4054,24 @@ internal sealed partial class ChatExecutionCoordinator
         RaiseOnUi(() => RetryWaitChanged?.Invoke(run.ConversationId, attempt != 0));
     }
 
+    private void AuditRetry(string conversationId, string providerName, string modelName,
+        int failedAttempt, int maxAttempts, TimeSpan delay, string reason,
+        IReadOnlyList<string> secrets, bool compaction = false)
+    {
+        try
+        {
+            Audit(conversationId,
+                $"{(compaction ? "Compaction request" : "Model request")} failed on {modelName} ({providerName}) "
+                + $"(attempt {failedAttempt}/{maxAttempts}): {ModelCatalogFailure.Clean(reason, secrets)}; "
+                + $"retrying after {delay.TotalSeconds:0.#}s",
+                HubLog.Level.Warning);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A log write failure must never abort retry recovery.
+        }
+    }
+
     private async Task ValidateRequestSelectionAsync(string conversationId, string providerId, string modelName)
     {
         // Group runs validate against the speaking member's configured model rather than the session default.
@@ -4083,6 +4112,9 @@ internal sealed partial class ChatExecutionCoordinator
         {
             MaxRetries = PreferencesProvider?.Invoke().ProviderMaxRetries ?? ProviderRetryDefaults.MaxRetries,
             OnWait = (attempt, delay) => NoteRetryWait(run, attempt, delay),
+            OnRetry = (attempt, max, delay, reason) => AuditRetry(run.ConversationId,
+                request.Provider.Name, request.ModelName, attempt, max, delay, reason,
+                request.Scope.Workspace.SensitiveValues),
             RetriesUsed = run.RequestRetriesUsed,
             OnRequestEnded = used => run.RequestRetriesUsed = used,
             ValidateSelection = () => ValidateRequestSelectionAsync(run.ConversationId, request.Provider.Id, request.ModelName),
@@ -5043,7 +5075,7 @@ internal sealed partial class ChatExecutionCoordinator
     // The text is held here rather than re-read at store time because the turns it describes are gone from the
     // comparison by then, and a summary appended to a summary that changed underneath it would claim coverage of
     // turns it never saw.
-    bool Fold, string PreviousSummary);
+    bool Fold, string PreviousSummary, IReadOnlyList<string> SensitiveValues);
 
     internal int PendingBackgroundApprovalCount(string? visibleConversationId) => Sessions.Registry.List().Count(summary => summary.PendingApprovals > 0 && summary.Id != visibleConversationId);
     internal bool TryEnqueueSend(string conversationId, string text, string? attachedContext, out string? refusalKey) => TryEnqueueSend(conversationId, text, attachedContext, null, false, out refusalKey);

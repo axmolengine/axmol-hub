@@ -20,6 +20,21 @@ public static class ProviderFailure
         "credit balance is too low", "insufficient credits", "out of credits",
     ];
 
+    internal static string DescribeRetryFailure(int status, string? body)
+        => body is { Length: > 0 and <= 8192 } && !string.IsNullOrWhiteSpace(body)
+            ? $"HTTP {status}: {body}"
+            : $"HTTP {status}";
+
+    internal static string DescribeRetryFailure(Exception exception)
+    {
+        while (exception is AggregateException { InnerExceptions.Count: 1 } single)
+            exception = single.InnerExceptions[0];
+        return exception is ProviderResponseException stream
+            && (string.IsNullOrWhiteSpace(stream.ErrorCode) ? stream.ErrorType : stream.ErrorCode) is { Length: > 0 } code
+            ? $"{code}: {stream.Message}"
+            : $"{exception.GetType().Name}: {exception.Message}";
+    }
+
     public static bool QuotaExhausted(string? body)
     {
         if (string.IsNullOrEmpty(body)) return false;

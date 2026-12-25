@@ -85,7 +85,7 @@ public partial class ChatPanel
 
     private void ReportComposerSendChanged(string? conversationId, ComposerDraft draft, string key)
     {
-        _chat.AuditWrite?.Invoke($"Composer send refused: {key}; source={conversationId ?? "unbound"}; "
+        _chat.WriteAudit($"Composer send refused: {key}; source={conversationId ?? "unbound"}; "
             + $"current={_chat.ViewedConversationId ?? "unbound"}; expected-plan={draft.PlanTarget?.Token ?? "none"}; "
             + $"current-plan={ChatWorkspace.PendingPlanToken(_chat.ActiveConversation) ?? "none"}");
         var ownTurns = _chat.ViewedConversationId == conversationId

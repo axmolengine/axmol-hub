@@ -85,6 +85,7 @@ public static class ModelCatalogFailure
 
     private static string CleanPrepared(string text, IReadOnlyList<string> secrets)
     {
+        if (text.Length > MaxErrorBytes) text = text[..MaxErrorBytes];
         text = SecretRedaction.RedactPrepared(text, secrets);
         text = CredentialText.Replace(text, SecretRedaction.Marker);
         return OneLine(UrlText.Replace(text, "[URL omitted]"));

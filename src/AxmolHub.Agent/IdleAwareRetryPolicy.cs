@@ -30,20 +30,29 @@ public sealed class IdleAwareRetryPolicy(int maxRetries, Action<int, TimeSpan>? 
     {
         if (message.CancellationToken.IsCancellationRequested || exception is OperationCanceledException or ModelSelectionChangedException
             || RequestRetryScope.Current.Value is { CanRetry: false }) return false;
+        string? errorBody = null;
         if (message.Response is { Status: >= 400 } response)
         {
             response.BufferContent(message.CancellationToken);
-            if (ProviderFailure.QuotaExhausted(response.Content.ToString())) return false;
+            errorBody = response.Content.ToString();
+            if (ProviderFailure.QuotaExhausted(errorBody)) return false;
             if (!ProviderFailure.RetryableStatus(response.Status)) return false;
         }
         // The SDK's classifier omits some transient 5xx (for example 507). Its retry-count check lives
         // inside base.ShouldRetry, so extending the classifier must enforce that same bound explicitly.
         // GetNextDelay records the count on this message; an AsyncLocal would leak it between requests.
-        if (base.ShouldRetry(message, exception)) return true;
         var retries = message.TryGetProperty(typeof(RetryCountMarker), out var count) && count is int used
             ? used : 0;
-        return message.Response is { Status: >= 500 }
-            && retries < Math.Clamp(maxRetries, 0, ProviderRetryDefaults.MaxRetriesLimit);
+        var shouldRetry = base.ShouldRetry(message, exception)
+            || message.Response is { Status: >= 500 }
+               && retries < Math.Clamp(maxRetries, 0, ProviderRetryDefaults.MaxRetriesLimit);
+        if (shouldRetry && RequestRetryScope.Current.Value is { } scope)
+            scope.FailureReason = exception is not null
+                ? ProviderFailure.DescribeRetryFailure(exception)
+                : message.Response is { } failed
+                    ? ProviderFailure.DescribeRetryFailure(failed.Status, errorBody)
+                    : "transient transport failure";
+        return shouldRetry;
     }
 
     protected override async ValueTask<bool> ShouldRetryAsync(PipelineMessage message, Exception? exception)

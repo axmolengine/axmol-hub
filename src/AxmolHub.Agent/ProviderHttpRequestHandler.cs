@@ -58,6 +58,7 @@ internal sealed class ProviderHttpRequestHandler(
             {
                 var wait = scope.Reserve(null);
                 if (maxInlineWait is { } ceiling && wait > ceiling) throw new ProviderCooldownException(wait);
+                scope.FailureReason = ProviderFailure.DescribeRetryFailure(ex);
                 await scope.WaitAsync(wait, token).ConfigureAwait(false);
                 continue;
             }
@@ -78,6 +79,7 @@ internal sealed class ProviderHttpRequestHandler(
                     && !ProviderFailure.QuotaExhausted(error))
                 {
                     var wait = scope.Reserve(scope.TransportDelay);
+                    scope.FailureReason = ProviderFailure.DescribeRetryFailure((int)response.StatusCode, error);
                     response.Dispose();
                     if (maxInlineWait is { } ceiling && wait > ceiling) throw new ProviderCooldownException(wait);
                     await scope.WaitAsync(wait, token).ConfigureAwait(false);
