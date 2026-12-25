@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="AxmolHub.DeleteConfirmation">
-  <Border Classes="settings-card" HorizontalAlignment="Center" VerticalAlignment="Center"
+  <Border Classes="settings-card" HorizontalAlignment="Stretch" VerticalAlignment="Center"
           MaxWidth="560" Margin="24" Padding="0" ClipToBounds="True">
     <Grid RowDefinitions="Auto,*,Auto">
       <Grid ColumnDefinitions="*,Auto" Margin="24,12,16,12">
@@ -15,7 +15,11 @@
           <TextBlock x:Name="ObjectName" FontWeight="SemiBold" TextWrapping="Wrap" />
           <TextBlock x:Name="ObjectPath" Classes="muted" TextWrapping="Wrap" />
           <CheckBox x:Name="UseRecycleBin" Content="{DynamicResource UseRecycleBinIfPossible}" IsChecked="True" />
-          <TextBlock x:Name="PolicyMessage" Classes="muted" TextWrapping="Wrap" />
+          <Grid>
+            <TextBlock x:Name="PolicyMessageSizer" Classes="muted" TextWrapping="Wrap"
+                       Opacity="0" IsHitTestVisible="False" />
+            <TextBlock x:Name="PolicyMessage" Classes="muted" TextWrapping="Wrap" VerticalAlignment="Top" />
+          </Grid>
         </StackPanel>
       </ScrollViewer>
       <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="24,0,24,20">

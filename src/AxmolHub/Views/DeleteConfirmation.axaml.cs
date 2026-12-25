@@ -20,8 +20,12 @@ public partial class DeleteConfirmation : UserControl
         UpdatePolicy();
     }
 
-    private void UpdatePolicy() => PolicyMessage.Text = HubStrings.Get(
-        UseRecycleBin.IsChecked == true ? "RecycleBinPolicy" : "PermanentDeletePolicy");
+    private void UpdatePolicy()
+    {
+        var useRecycleBin = UseRecycleBin.IsChecked == true;
+        PolicyMessage.Text = HubStrings.Get(useRecycleBin ? "RecycleBinPolicy" : "PermanentDeletePolicy");
+        PolicyMessageSizer.Text = HubStrings.Get(useRecycleBin ? "PermanentDeletePolicy" : "RecycleBinPolicy");
+    }
 
     internal static string FailureReason(FileOperationResult result) => result.Kind == FileOperationResultKind.Unsupported
         ? HubStrings.Get("RecycleBinUnavailable") + "\n" + result.Error

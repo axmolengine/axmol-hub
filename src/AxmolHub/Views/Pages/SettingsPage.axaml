@@ -656,15 +656,15 @@
               </Style>
             </Button.Styles>
 
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+            <Grid ColumnDefinitions="Auto,*,Auto">
               <Path x:Name="ArchivedScopeIcon" Grid.Column="0"
                     Data="{StaticResource Hub.Icon.Folder}" Width="13" Height="13" Stretch="Uniform"
                     Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
                     StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
-                    VerticalAlignment="Center" IsVisible="False" />
+                    Margin="0,0,8,0" VerticalAlignment="Center" IsVisible="False" />
               <TextBlock x:Name="ArchivedScopeLabel" Grid.Column="1"
                          TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-              <Path Grid.Column="2" Classes="dropdown-caret" />
+              <Path Grid.Column="2" Classes="dropdown-caret" Margin="8,0,0,0" />
             </Grid>
           </Button>
         </Grid>
