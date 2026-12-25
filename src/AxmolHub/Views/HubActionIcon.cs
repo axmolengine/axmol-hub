@@ -88,7 +88,14 @@ internal static class HubActionIcon
         {
             if (Avalonia.Application.Current?.TryGetResource(geometryKey, null, out var resource) == true
                 && resource is Geometry geometry)
+            {
                 icon.Data = geometry;
+                // Avalonia's Path with Stretch.Uniform top-left aligns non-square geometries inside a square box.
+                // Fit Height for wide glyphs (e.g. Hub.Icon.Folder) so buttons and menus center the actual ink
+                // vertically while keeping the horizontal icon slot width unchanged.
+                if (height is null && geometry.Bounds is { Width: > 0, Height: > 0 } bounds && bounds.Width > bounds.Height)
+                    icon.Height = (size - strokeThickness) * (bounds.Height / bounds.Width) + strokeThickness;
+            }
             else
                 icon.Bind(Path.DataProperty, new DynamicResourceExtension(geometryKey));
         }

@@ -439,7 +439,7 @@
               <Button x:Name="OpenSkillsFolderButton" Classes="quiet icon-square" Margin="0"
                       VerticalAlignment="Center" ToolTip.Tip="{DynamicResource OpenFolder}"
                       AutomationProperties.Name="{DynamicResource OpenFolder}">
-                <Path Data="{StaticResource Hub.Icon.Folder}" Width="14" Height="14" Stretch="Uniform"
+                <Path Data="{StaticResource Hub.Icon.Folder}" Width="14" Height="11" Stretch="Uniform"
                       Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
                       StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" />
               </Button>
