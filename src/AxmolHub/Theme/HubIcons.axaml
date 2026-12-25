@@ -210,7 +210,8 @@
 
   <!-- A plus = new / zoom in; a minus = zoom out; a compose square-pen = new chat. Stroked. -->
   <StreamGeometry x:Key="Hub.Icon.Plus">M12 5.5V18.5 M5.5 12H18.5</StreamGeometry>
-  <StreamGeometry x:Key="Hub.Icon.Minus">M5.5 12H18.5</StreamGeometry>
+  <!-- Drawn 1:1 in a 12x12 box for Stretch="None": a zero-height horizontal path degenerates to a dot under Stretch="Uniform". -->
+  <StreamGeometry x:Key="Hub.Icon.Minus">M1 6H11</StreamGeometry>
   <StreamGeometry x:Key="Hub.Icon.NewChat">M12 4.5H6.5A2 2 0 0 0 4.5 6.5V17.5A2 2 0 0 0 6.5 19.5H17.5A2 2 0 0 0 19.5 17.5V12 M18.2 4.2A1.7 1.7 0 0 1 20.6 6.6L12.4 14.8L9.2 15.6L10 12.4Z</StreamGeometry>
 
   <!-- A four-point sparkle = neutral notice (e.g. model changed). Filled. -->

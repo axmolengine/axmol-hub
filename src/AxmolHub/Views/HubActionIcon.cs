@@ -37,6 +37,10 @@ internal static class HubActionIcon
         return square;
     }
 
+    /// <summary>A 1:1 horizontal bar backed by <c>Hub.Icon.Minus</c> with <see cref="Stretch.None"/>.</summary>
+    internal static Path Minus(double thickness = 1.1)
+        => Create("Hub.Icon.Minus", size: 12, strokeThickness: thickness, stretch: Stretch.None);
+
     internal static Avalonia.Controls.Control Unsaved()
     {
         var dot = new Avalonia.Controls.Shapes.Ellipse
@@ -67,13 +71,14 @@ internal static class HubActionIcon
         double strokeThickness = 1.1,
         string? strokeKey = "Hub.TextSecondary",
         double? height = null,
-        bool hitTestVisible = false)
+        bool hitTestVisible = false,
+        Stretch stretch = Stretch.Uniform)
     {
         var icon = new Path
         {
             Width = size,
             Height = height ?? size,
-            Stretch = Stretch.Uniform,
+            Stretch = stretch,
             Fill = Brushes.Transparent,
             StrokeThickness = strokeThickness,
             StrokeLineCap = PenLineCap.Round,
@@ -93,7 +98,7 @@ internal static class HubActionIcon
                 // Avalonia's Path with Stretch.Uniform top-left aligns non-square geometries inside a square box.
                 // Fit Height for wide glyphs (e.g. Hub.Icon.Folder) so buttons and menus center the actual ink
                 // vertically while keeping the horizontal icon slot width unchanged.
-                if (height is null && geometry.Bounds is { Width: > 0, Height: > 0 } bounds && bounds.Width > bounds.Height)
+                if (stretch == Stretch.Uniform && height is null && geometry.Bounds is { Width: > 0, Height: > 0 } bounds && bounds.Width > bounds.Height)
                     icon.Height = (size - strokeThickness) * (bounds.Height / bounds.Width) + strokeThickness;
             }
             else

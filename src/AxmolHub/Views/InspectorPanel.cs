@@ -1781,7 +1781,7 @@ internal sealed partial class InspectorPanel : UserControl
                 Add(HubActionIcon.Create("Hub.Icon.Plus"), "GitStageFile", "GitStageFile",
                     () => RequestGit(state, WorkspaceGitAction.Stage, entry));
             if (canUnstage)
-                Add(HubActionIcon.Create("Hub.Icon.Minus"), "GitUnstageFile", "GitUnstageFile",
+                Add(HubActionIcon.Minus(), "GitUnstageFile", "GitUnstageFile",
                     () => RequestGit(state, WorkspaceGitAction.Unstage, entry));
             if (actions.Children.Count > 0)
             {
