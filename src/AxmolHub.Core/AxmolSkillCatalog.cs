@@ -31,11 +31,4 @@ public static class AxmolSkillCatalog
         content = TextEol.ToLf(reader.ReadToEnd());
         return true;
     }
-
-    public static string FormatList()
-        => "Available Axmol skills (pass exact ID to axmol_skill_read):\n"
-           + string.Join('\n', All.Select(entry => $"- {entry.Id}: {entry.Summary}"));
-
-    public static string DigestList()
-        => string.Join(", ", All.Select(entry => entry.Id));
 }

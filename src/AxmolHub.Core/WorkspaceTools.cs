@@ -87,6 +87,8 @@ public sealed record WorkspaceToolScope(
     // window exists (the MCP catalog) or with nothing behind it (a check). Null reads as "this build has no Hub
     // snapshot", which the tool bodies refuse in words rather than guessing at an empty list.
     internal Func<HubReadOnlySnapshot?>? Snapshot { get; init; }
+    /// <summary>Reads skill IDs disabled by the user on each call so Settings toggles take effect immediately.</summary>
+    public Func<IReadOnlyList<string>>? DisabledSkills { get; init; }
     /// <summary>Optional on-demand loader for SHA-256 verified official release API indexes (used only as a
     /// clearly labeled reference fallback when local engine source is absent or an explicit version is requested).</summary>
     internal Func<string, CancellationToken, Task<AxmolOfficialIndexResult>>? FetchOfficialApiIndex { get; init; }
@@ -219,16 +221,38 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
     public const int MaxListedEntries = 300;
     public const int MaxFoundFiles = 500;
 
-    [Description("Read a built-in Axmol v2/v3 workflow skill with the current workspace's engine version and core directory if identifiable. "
-                 + "Pass an exact skill ID (axmol-v3-migration, axmol-sprite-shader, axmol-lua-input, axmol-build-cmake) or 'list'. Does not grant access.")]
-    public string ReadAxmolSkill([Description("Exact skill ID (axmol-v3-migration, axmol-sprite-shader, axmol-lua-input, axmol-build-cmake) or 'list' (not a path).")] string id)
+    [Description("Read an enabled skill's instructions (SKILL.md) or a supporting text file inside that skill directory. "
+                 + "Pass an exact skill ID from Available skills, or 'list' to list all enabled skills. "
+                 + "For built-in Axmol skills, also reports the current workspace's matched engine version and core directory if identifiable. Does not grant filesystem access.")]
+    public string ReadSkill(
+        [Description("Exact skill ID (e.g. 'axmol-build-cmake' or an installed skill ID) or 'list' (not a filesystem path).")]
+        string id,
+        [Description("Optional relative text file path inside the skill directory (for example 'references/guide.md'). Omit to read SKILL.md.")]
+        string? path = null,
+        [Description("First line to return, counting from 1.")] int offset = 1,
+        [Description("Maximum lines to return (up to 2000).")] int limit = DefaultReadLimit)
     {
         var trimmed = (id ?? "").Trim();
+        var axmolResolution = AxmolSkillEngine.Resolve(context);
+        var includeAxmol = AxmolProjectDigest.IsAxmolWorkspace(axmolResolution);
         if (string.Equals(trimmed, "list", StringComparison.OrdinalIgnoreCase))
-            return AxmolSkillEngine.Describe(context) + "\n\n" + AxmolSkillCatalog.FormatList();
-        if (!AxmolSkillCatalog.TryRead(trimmed, out var body))
-            return "Unknown Axmol skill.\n" + AxmolSkillCatalog.FormatList();
-        return AxmolSkillEngine.Describe(context) + "\n\nBuilt-in workflow (not a source citation):\n" + body;
+        {
+            var list = SkillStore.FormatList(SkillStore.DiscoverEffective(context, includeAxmol));
+            return includeAxmol ? axmolResolution.Message + "\n\n" + list : list;
+        }
+
+        if (!SkillStore.TryRead(context, includeAxmol, trimmed, path, out var skill, out var body, out var error, out var available))
+            return available is not null ? error + "\n" + SkillStore.FormatList(available) : error;
+
+        var count = Math.Clamp(limit, 1, MaxReadLimit);
+        var paged = SliceLines(body, offset, count);
+        var useWindow = offset > 1 || paged.Total > count;
+        var windowSuffix = useWindow ? $" — lines {paged.From}-{paged.Last} of {paged.Total}" : "";
+        var pagedBody = useWindow ? paged.Text : body;
+
+        if (skill!.Source == SkillSource.BuiltIn)
+            return axmolResolution.Message + $"\n\nBuilt-in workflow (not a source citation){windowSuffix}:\n" + pagedBody;
+        return $"Global skill ({skill.Id}{windowSuffix}):\n{pagedBody}";
     }
 
     [Description("Query the versioned C++ headers and Lua bindings of the current project's authorized Axmol engine (v2 LTS or v3), "
@@ -289,19 +313,23 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
 
         if (ReadAll(resolved.Full) is not { } text) return NotText(resolved.Display);
 
+        var paged = SliceLines(text, offset, limit);
+        var header = $"{resolved.Display} — lines {paged.From}-{paged.Last} of {paged.Total} (UTF-8)";
+        return header + Lf + paged.Text;
+    }
+
+    private static (string Text, int From, int Last, int Total) SliceLines(string text, int offset, int limit)
+    {
         var lines = SplitLines(text);
         var from = Math.Clamp(offset, 1, Math.Max(1, lines.Count));
         var count = Math.Clamp(limit, 1, MaxReadLimit);
         var window = lines.Skip(from - 1).Take(count).ToList();
         var last = from - 1 + window.Count;
-        var header = $"{resolved.Display} — lines {from}-{last} of {lines.Count} (UTF-8)";
-        if (window.Count == 0) return $"{header}{Lf}(that window is empty)";
-
-        var builder = new StringBuilder(header);
-        foreach (var line in window) builder.Append('\n').Append(line);
+        if (window.Count == 0) return ("(that window is empty)", from, last, lines.Count);
+        var body = string.Join('\n', window);
         if (last < lines.Count)
-            builder.Append($"\n… ({lines.Count - last} more lines; read again with offset={last + 1})");
-        return builder.ToString();
+            body += $"\n… ({lines.Count - last} more lines; read again with offset={last + 1})";
+        return (body, from, last, lines.Count);
     }
 
     [Description("Edit or create one text file in the session workspace, in a directory the user granted this "

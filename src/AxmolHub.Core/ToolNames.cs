@@ -50,6 +50,9 @@ public static class ToolNames
 
     public const string EngineList = "engine_list";
 
+    public const string SkillRead = "skill_read";
+
+    /// <summary>Legacy tool name retained only for rendering and risk-grading historical session transcripts.</summary>
     public const string AxmolSkillRead = "axmol_skill_read";
 
     public const string AxmolApiQuery = "axmol_api_query";

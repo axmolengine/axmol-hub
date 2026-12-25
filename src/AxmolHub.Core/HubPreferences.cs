@@ -247,6 +247,9 @@ public sealed class HubPreferences
 
     /// <summary>Whether to hide the main window before launching the composer screenshot picker. Off by default.</summary>
     public bool HideWindowOnScreenshot { get; set; }
+
+    /// <summary>Skill IDs disabled by the user (opt-out list applied across built-in, global, and workspace skills).</summary>
+    public List<string> DisabledSkills { get; set; } = [];
 }
 
 public sealed class PreferencesStore(string path)
@@ -289,6 +292,7 @@ public sealed class PreferencesStore(string path)
             ? [.. WebDomainAllowlist.DefaultDomains]
             : WebDomainAllowlist.Normalize(preferences.WebAllowedDomains);
         preferences.TrustedComputerApps = ComputerUseGrants.Normalize(preferences.TrustedComputerApps);
+        preferences.DisabledSkills = SkillStore.NormalizeDisabledIds(preferences.DisabledSkills);
         // The routing ceiling is a cost guard: a value this build cannot read falls back to the shipped ceiling
         // rather than to "no ceiling", which is the one way a hand-edited settings file could spend past the
         // strongest tier anyone agreed to.

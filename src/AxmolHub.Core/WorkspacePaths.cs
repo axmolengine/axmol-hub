@@ -843,7 +843,7 @@ public static class WorkspacePaths
     /// Ancestors that do not exist are stepped over: asking a directory that is not there for its attributes
     /// answers with an error value whose bits include the reparse flag, and "create this new file in a folder the
     /// project has not grown yet" is the ordinary case for a write, not a link.</summary>
-    private static bool ContainsReparsePoint(string path, string stopAt)
+    internal static bool ContainsReparsePoint(string path, string stopAt)
     {
         var stop = Path.GetFullPath(stopAt).TrimEnd(Path.DirectorySeparatorChar);
         var directory = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path).Directory;

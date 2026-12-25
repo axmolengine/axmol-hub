@@ -67,17 +67,17 @@ internal static class AiWorkspaceChecks
         const string skill = "axmol-sprite-shader";
         var revoked = new WorkspaceTools(scope);
         var granted = new WorkspaceTools(scope with { Sandbox = other });
-        var shaderSkill = granted.ReadAxmolSkill(skill);
-        var migrationSkill = granted.ReadAxmolSkill("axmol-v3-migration");
+        var shaderSkill = granted.ReadSkill(skill);
+        var migrationSkill = granted.ReadSkill("axmol-v3-migration");
         if (!shaderSkill.StartsWith("Matched registered")
             || !shaderSkill.Contains("docs/hlsl-spec.md")
             || !shaderSkill.Contains("docs/hlsl-faq.md")
             || !migrationSkill.Contains("PointerEventListener")
             || !migrationSkill.Contains("docs/hlsl-spec.md")
             || !migrationSkill.Contains("docs/hlsl-faq.md")
-            || !granted.ReadAxmolSkill("axmol-build-cmake").Contains("-forceConfig")
-            || !granted.ReadAxmolSkill("list").Contains("axmol-v3-migration")
-            || !revoked.ReadAxmolSkill(skill).StartsWith("Not authorized")
+            || !granted.ReadSkill("axmol-build-cmake").Contains("-forceConfig")
+            || !granted.ReadSkill("list").Contains("axmol-v3-migration")
+            || !revoked.ReadSkill(skill).StartsWith("Not authorized")
             || !revoked.QueryAxmolApi("Sprite").StartsWith("Not authorized")
             || revoked.SearchText("Local source", "axmol.h").Contains(":1: // Local source"))
             throw new Exception("The engine query, API index and parent search did not respect the session's current grant.");
@@ -204,6 +204,191 @@ internal static class AiWorkspaceChecks
             throw new Exception("Official API index mirror rewriting mishandled AtomGit or custom mirror rules.");
 
         Console.WriteLine("PASS: Axmol engine digest, skill catalog, local API index, and Phase 3 official index cache enforce grants, SHA-256, and provenance.");
+    }
+
+    private static async Task CheckPluggableSkillsAsync(string root)
+    {
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        var dataRoot = Path.Combine(root, "data");
+        var wsRoot = Path.Combine(root, "workspace");
+        Directory.CreateDirectory(dataRoot);
+        Directory.CreateDirectory(wsRoot);
+
+        // 1. Frontmatter parsing: multiline folded/literal, empty frontmatter (no crash), and paragraph fallback.
+        var folded = SkillStore.ParseSkillMarkdown("---\nname: demo-skill\ndescription: >-\n  First line\n  second line\n---\n\n# Demo Title\nBody text.");
+        var literal = SkillStore.ParseSkillMarkdown("---\ndescription: |\n  Alpha\n  Beta\n---\n\nBody.");
+        var emptyFm = SkillStore.ParseSkillMarkdown("---\n---\n# My Skill\n\nEmpty frontmatter paragraph.");
+        var plain = SkillStore.ParseSkillMarkdown("# Plain Heading\n\nPlain first paragraph.\nContinued line.\n\nSecond paragraph.");
+        if (folded.Name != "demo-skill" || folded.Description != "First line second line"
+            || literal.Description != "Alpha Beta"
+            || emptyFm.Description != "Empty frontmatter paragraph."
+            || plain.Description != "Plain first paragraph. Continued line."
+            || SkillStore.IsValidSkillId("list"))
+            throw new Exception("SkillStore frontmatter parsing or reserved ID validation failed.");
+
+        // 2. Two-tier precedence (Global > BuiltIn), disabled filter, long description truncation, pagination, and Refused semantics.
+        var globalSkill = Path.Combine(SkillStore.GlobalRoot(dataRoot)!, "my-skill");
+        var emptyFmSkill = Path.Combine(SkillStore.GlobalRoot(dataRoot)!, "empty-fm");
+        var overrideBuiltIn = Path.Combine(SkillStore.GlobalRoot(dataRoot)!, "axmol-build-cmake");
+        Directory.CreateDirectory(Path.Combine(globalSkill, "references"));
+        Directory.CreateDirectory(emptyFmSkill);
+        Directory.CreateDirectory(overrideBuiltIn);
+        var longDesc = new string('d', 300);
+        File.WriteAllText(Path.Combine(globalSkill, "SKILL.md"), $"---\nname: my-skill\ndescription: {longDesc}\n---\nGLOBAL_BODY");
+        File.WriteAllText(Path.Combine(globalSkill, "references", "guide.md"), "LINE1\nLINE2\nLINE3\nLINE4");
+        File.WriteAllText(Path.Combine(globalSkill, "references", "bin.dat"), "BINARY_EXT");
+        File.WriteAllText(Path.Combine(globalSkill, "references", "huge.md"), new string('x', SkillStore.MaxReadFileBytes + 10));
+        File.WriteAllText(Path.Combine(emptyFmSkill, "SKILL.md"), "---\n---\n# Empty\n\nSafe sibling.");
+        File.WriteAllText(Path.Combine(overrideBuiltIn, "SKILL.md"), "---\nname: axmol-build-cmake\ndescription: Custom build override\n---\nOVERRIDE_BODY");
+
+        var guards = new WorkspaceGuards(dataRoot, []);
+        var disabled = new List<string>();
+        var scope = new WorkspaceToolScope(wsRoot, guards, dataRoot, "s", [], null)
+        {
+            Sandbox = WorkspaceSandbox.For(wsRoot),
+            DisabledSkills = () => disabled,
+        };
+        var tools = new WorkspaceTools(scope);
+        var promptNonAxmol = SkillStore.BuildPromptSection(scope, includeAxmolBuiltIns: false);
+        var promptAxmol = SkillStore.BuildPromptSection(scope, includeAxmolBuiltIns: true);
+        if (!promptNonAxmol.Contains("my-skill (global): " + new string('d', 239) + "…")
+            || !promptNonAxmol.Contains("empty-fm (global): Safe sibling.")
+            || promptNonAxmol.Contains(longDesc)
+            || promptNonAxmol.Contains("axmol-sprite-shader")
+            || !promptAxmol.Contains("axmol-build-cmake (global): Custom build override")
+            || !promptAxmol.Contains("axmol-sprite-shader (built-in)"))
+            throw new Exception("Skill prompt section violated precedence, description truncation, or non-Axmol built-in gating.");
+
+        var readMain = tools.ReadSkill("my-skill");
+        var readRefPaged = tools.ReadSkill("my-skill", "references/guide.md", offset: 2, limit: 2);
+        var readEscape = tools.ReadSkill("my-skill", "../SKILL.md");
+        var readBinary = tools.ReadSkill("my-skill", "references/bin.dat");
+        var readHuge = tools.ReadSkill("my-skill", "references/huge.md");
+        var readMissing = tools.ReadSkill("my-skill", "references/missing.md");
+        var readUnknown = tools.ReadSkill("does-not-exist");
+        if (!readMain.Contains("Global skill (my-skill):") || !readMain.Contains("GLOBAL_BODY") || !readMain.Contains("references/guide.md")
+            || !readRefPaged.Contains("lines 2-3 of 4") || !readRefPaged.Contains("LINE2\nLINE3") || !readRefPaged.Contains("offset=4")
+            || !GoalProgress.Failed(readEscape) || !GoalProgress.Failed(readBinary) || !GoalProgress.Failed(readHuge)
+            || !GoalProgress.Failed(readMissing) || readMissing.Contains("Available skills")
+            || !GoalProgress.Failed(readUnknown) || !readUnknown.Contains("Available skills"))
+            throw new Exception("skill_read did not enforce provenance, pagination, or Refused failure semantics.");
+
+        // Disabling hides the skill immediately, keeps shadowed built-in locked, omits axmol-build-cmake hint from digest, and management view keeps full description.
+        var scannedGlobal = SkillStore.ScanGlobal(dataRoot, includeResources: true);
+        var mgmt = SkillStore.ApplyState(scannedGlobal, includeAxmolBuiltIns: true, []);
+        var mgmtGlobal = mgmt.FirstOrDefault(e => e.Id == "my-skill" && e.Source == SkillSource.Global);
+        if (mgmtGlobal is null || mgmtGlobal.Description != longDesc || !mgmtGlobal.ResourceFiles.Contains("references/guide.md")
+            || !mgmt.Any(e => e.Id == "axmol-build-cmake" && e.Source == SkillSource.BuiltIn && e.Shadowed))
+            throw new Exception("SkillStore management discovery missed full description, resources, or shadowed built-in entry.");
+        disabled.AddRange(["my-skill", "empty-fm", "axmol-build-cmake"]);
+        var mgmtDisabled = SkillStore.ApplyState(scannedGlobal, includeAxmolBuiltIns: true, disabled);
+        var readDisabled = tools.ReadSkill("my-skill");
+        var syntheticAxmol = new AxmolEngineResolution(AxmolEngineStatus.MatchedEngineCheckout, "ok", wsRoot, "axmol", "3.0.0", 3, null, "engine");
+        if (SkillStore.BuildPromptSection(scope, includeAxmolBuiltIns: false).Length != 0
+            || !mgmtDisabled.Any(e => e.Id == "axmol-build-cmake" && e.Source == SkillSource.BuiltIn && e.Shadowed)
+            || !GoalProgress.Failed(readDisabled) || !readDisabled.Contains("disabled in Settings")
+            || AxmolProjectDigest.Build(syntheticAxmol, buildSkillEnabled: false).Contains("axmol-build-cmake"))
+            throw new Exception("Disabled skill was not filtered immediately, unshadowed built-in, or digest still recommended disabled build skill.");
+        disabled.Clear();
+
+        // 3. Symlink rejection (best-effort when host allows creating symbolic links).
+        var linkTarget = Path.Combine(root, "outside.md");
+        File.WriteAllText(linkTarget, "OUTSIDE_SECRET");
+        var linkPath = Path.Combine(globalSkill, "references", "link.md");
+        var symlinkCreated = false;
+        try { File.CreateSymbolicLink(linkPath, linkTarget); symlinkCreated = true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException) { }
+        if (symlinkCreated && !GoalProgress.Failed(tools.ReadSkill("my-skill", "references/link.md")))
+            throw new Exception("skill_read did not refuse symlinked supporting file.");
+
+        // 4. ImportFolder: nested unwrap, bound expectedOverwriteId, same-dir refusal, and UTF-16 expansion over 128 KiB refusal.
+        var importSrc = Path.Combine(root, "import-src");
+        var nested = Path.Combine(importSrc, "wrapped-skill");
+        Directory.CreateDirectory(Path.Combine(nested, "references"));
+        File.WriteAllText(Path.Combine(nested, "SKILL.md"), "---\nname: imported-skill\ndescription: v1\n---\r\nV1");
+        File.WriteAllText(Path.Combine(nested, "references", "note.md"), "NOTE");
+        var first = SkillStore.ImportFolder(dataRoot, importSrc);
+        var conflict = SkillStore.ImportFolder(dataRoot, importSrc);
+        var wrongOverwrite = SkillStore.ImportFolder(dataRoot, importSrc, expectedOverwriteId: "other-skill");
+        File.WriteAllText(Path.Combine(nested, "SKILL.md"), "---\nname: imported-skill\ndescription: v2\n---\nV2");
+        var replaced = SkillStore.ImportFolder(dataRoot, importSrc, expectedOverwriteId: "imported-skill");
+        var installedPath = Path.Combine(SkillStore.GlobalRoot(dataRoot)!, "imported-skill");
+        var selfImport = SkillStore.ImportFolder(dataRoot, installedPath, expectedOverwriteId: "imported-skill");
+        var nestedUnderInstalled = Path.Combine(installedPath, "nested-self");
+        Directory.CreateDirectory(nestedUnderInstalled);
+        File.WriteAllText(Path.Combine(nestedUnderInstalled, "SKILL.md"), "---\nname: imported-skill\ndescription: nested\n---\nNESTED");
+        var nestedSelfImport = SkillStore.ImportFolder(dataRoot, nestedUnderInstalled, expectedOverwriteId: "imported-skill");
+        var caseVariantImport = OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()
+            ? SkillStore.ImportFolder(dataRoot, Path.Combine(SkillStore.GlobalRoot(dataRoot)!, "IMPORTED-SKILL"), expectedOverwriteId: "imported-skill")
+            : new SkillImportResult(false, "imported-skill", "n/a");
+        // Symlinked parent alias to ai/skills/ must still be recognized as the same physical target directory.
+        var parentAlias = Path.Combine(root, "skills-parent-link");
+        var parentAliasCreated = false;
+        try { Directory.CreateSymbolicLink(parentAlias, SkillStore.GlobalRoot(dataRoot)!); parentAliasCreated = true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException) { }
+        var aliasSelfImport = parentAliasCreated
+            ? SkillStore.ImportFolder(dataRoot, Path.Combine(parentAlias, "imported-skill"), expectedOverwriteId: "imported-skill")
+            : new SkillImportResult(false, "imported-skill", "n/a");
+        if (parentAliasCreated) Directory.Delete(parentAlias);
+        // A ZIP located inside the skill directory being overwritten must be refused so the archive itself is not deleted.
+        var zipInsideInstalled = Path.Combine(installedPath, "self.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(zipInsideInstalled, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var e1 = zip.CreateEntry("SKILL.md");
+            using (var w = new StreamWriter(e1.Open())) w.Write("---\nname: imported-skill\ndescription: zip self\n---\nZIP_SELF");
+        }
+        var zipSelfImport = SkillStore.ImportZip(dataRoot, zipInsideInstalled, expectedOverwriteId: "imported-skill");
+        var utf16Src = Path.Combine(root, "utf16-skill");
+        Directory.CreateDirectory(utf16Src);
+        // 50,000 CJK chars: ~100 KiB in UTF-16 LE with BOM, ~150 KiB (> 128 KiB) once converted to UTF-8.
+        File.WriteAllText(Path.Combine(utf16Src, "SKILL.md"), new string('中', 50_000), new System.Text.UnicodeEncoding(false, true));
+        var utf16Rejected = SkillStore.ImportFolder(dataRoot, utf16Src);
+        if (!first.Imported || first.SkillId != "imported-skill" || !conflict.AlreadyExists
+            || wrongOverwrite.Imported || !replaced.Imported || selfImport.Imported || nestedSelfImport.Imported
+            || caseVariantImport.Imported || aliasSelfImport.Imported || zipSelfImport.Imported || !File.Exists(zipInsideInstalled)
+            || utf16Rejected.Imported
+            || !File.ReadAllText(Path.Combine(installedPath, "SKILL.md")).Contains("V2"))
+            throw new Exception("SkillStore.ImportFolder failed unwrap, bound overwrite, same/nested/alias/zip-self guard, or UTF-8 size check.");
+
+        // 5. ImportZip: nested + .git exclusion (verified BEFORE delete!), flat zip filename fallback, zip slip, and delete.
+        var zipPath = Path.Combine(root, "zip-skill.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            zip.CreateEntry("zip-skill/");
+            var e1 = zip.CreateEntry("zip-skill/SKILL.md");
+            using (var w = new StreamWriter(e1.Open())) w.Write("---\nname: zip-skill\ndescription: from zip\n---\nZIP_BODY");
+            var e2 = zip.CreateEntry("__MACOSX/._SKILL.md");
+            using (var w = new StreamWriter(e2.Open())) w.Write("junk");
+            var e3 = zip.CreateEntry("zip-skill/.git/config");
+            using (var w = new StreamWriter(e3.Open())) w.Write("git-config");
+        }
+        var zipOk = SkillStore.ImportZip(dataRoot, zipPath);
+        var gitFilteredBeforeDelete = !Directory.Exists(Path.Combine(SkillStore.GlobalRoot(dataRoot)!, "zip-skill", ".git"));
+
+        var flatZipPath = Path.Combine(root, "flat-demo.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(flatZipPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var e1 = zip.CreateEntry("SKILL.md");
+            using (var w = new StreamWriter(e1.Open())) w.Write("# Flat\n\nNo frontmatter name.");
+        }
+        var flatZipOk = SkillStore.ImportZip(dataRoot, flatZipPath);
+
+        var badZipPath = Path.Combine(root, "slip.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(badZipPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var bad = zip.CreateEntry("../escape/SKILL.md");
+            using (var w = new StreamWriter(bad.Open())) w.Write("BAD");
+        }
+        var zipBad = SkillStore.ImportZip(dataRoot, badZipPath);
+        var deleted = await SkillStore.DeleteGlobalAsync(dataRoot, "zip-skill", useRecycleBin: false);
+        if (!zipOk.Imported || zipOk.SkillId != "zip-skill" || !gitFilteredBeforeDelete
+            || !flatZipOk.Imported || flatZipOk.SkillId != "flat-demo"
+            || zipBad.Imported
+            || deleted.Kind != FileOperationResultKind.Succeeded
+            || Directory.Exists(Path.Combine(SkillStore.GlobalRoot(dataRoot)!, "zip-skill")))
+            throw new Exception("SkillStore.ImportZip or DeleteGlobalAsync failed safety/lifecycle checks.");
+
+        Console.WriteLine("PASS: pluggable Agent Skills enforce frontmatter safety, bound overwrites, UTF-8 limits, Refused semantics, pagination, and zip filtering.");
     }
 
     internal static async Task RunAsync(string root, string[] args)
@@ -388,6 +573,7 @@ internal static class AiWorkspaceChecks
 
         Console.WriteLine("PASS: workspace paths stay inside the sandbox and refuse protected roots.");
         CheckLocalEngineWorkspace(workspace, hubData);
+        await CheckPluggableSkillsAsync(Path.Combine(root, "pluggable-skills"));
         if (OperatingSystem.IsWindows())
         {
             var outside = Path.Combine(guardRoot, "outside");

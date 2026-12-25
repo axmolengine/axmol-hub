@@ -41,8 +41,6 @@ public static class AxmolSkillEngine
     private const string DeniedMessage = "Not authorized: the project or its engine source is outside the readable scope or linked. "
         + "Use the session's directory grant for the intended tree. Registration is not read permission.";
 
-    public static string Describe(WorkspaceToolScope scope) => Resolve(scope).Message;
-
     /// <summary>Returns the matched Axmol engine root for a workspace, or null when the workspace is not bound to one.</summary>
     public static string? ResolveEngineRoot(WorkspaceToolScope? scope)
     {
@@ -232,23 +230,23 @@ public static class AxmolSkillEngine
 /// the active workspace is a recognized Axmol project or engine checkout.</summary>
 public static class AxmolProjectDigest
 {
-    public static string Build(WorkspaceToolScope scope)
-    {
-        var resolution = AxmolSkillEngine.Resolve(scope);
-        if (resolution.Status is AxmolEngineStatus.NoWorkspace
+    public static bool IsAxmolWorkspace(AxmolEngineResolution resolution)
+        => resolution.Status is not (AxmolEngineStatus.NoWorkspace
             or AxmolEngineStatus.NotAxmolWorkspace
-            or AxmolEngineStatus.InvalidMetadata)
-            return "";
+            or AxmolEngineStatus.InvalidMetadata);
 
-        const string header = "\n\n# Axmol workspace context\n"
+    public static string Build(WorkspaceToolScope scope) => Build(AxmolSkillEngine.Resolve(scope));
+
+    public static string Build(AxmolEngineResolution resolution, bool buildSkillEnabled = true)
+    {
+        if (!IsAxmolWorkspace(resolution)) return "";
+
+        var skillHint = buildSkillEnabled ? "read `axmol-build-cmake` via `skill_read` first. " : "";
+        var header = "\n\n# Axmol workspace context\n"
             + "- Cross-platform Axmol code: Axmol is a cross-platform engine. Keep application logic, scenes, input, rendering, and asset loading in shared C++/Lua using the project's Axmol APIs. A build target alone does not justify platform-specific code in shared logic. For a genuinely platform-specific need, check existing engine and project support first, then isolate any necessary glue in the platform entry point or an adapter. Verify behavior through real input and rendered output, not a test-only platform bridge.\n"
-            + "- Project builds: read `axmol-build-cmake` via `axmol_skill_read` first. Use `axmol -v` as the only CLI availability check; confirm the project's engine before building with `axmol` and let 1kiss provision managed dependencies instead of probing individual tools on PATH.\n";
+            + $"- Project builds: {skillHint}Use `axmol -v` as the only CLI availability check; confirm the project's engine before building with `axmol` and let 1kiss provision managed dependencies instead of probing individual tools on PATH.\n";
 
-        if (!resolution.IsMatched)
-        {
-            return header + resolution.Message + "\n"
-                + $"Built-in Axmol workflows (call axmol_skill_read with exact ID): {AxmolSkillCatalog.DigestList()}.";
-        }
+        if (!resolution.IsMatched) return header + resolution.Message;
 
         var series = resolution.MajorVersion switch
         {
@@ -271,7 +269,6 @@ public static class AxmolProjectDigest
             + $"- Engine: Axmol {resolution.Version}{rev} — {series}; project: {resolution.ProjectType}{target}.{warning}\n"
             + "- Project assets: Axmol v2/v3 projects store source resources/assets in Content/ (not Resources/; Resources/ only appears in packaged build outputs).\n"
             + "- Version rule: always cite the version from <core>/axmolver.h.in above, never the top heading of CHANGELOG.md. For Axmol projects, still confirm CMakeLists.txt / AXGameEngineSetup.cmake selects this tree.\n"
-            + $"- Workflows: call axmol_skill_read with one of [{AxmolSkillCatalog.DigestList()}] for task-specific v2/v3 rules.\n"
             + "- Fast lookup: call axmol_api_query BEFORE broad fs_grep/fs_find sweeps to locate C++ declarations and Lua bindings with exact file:line, then verify only the short needed windows with fs_read.";
     }
 }

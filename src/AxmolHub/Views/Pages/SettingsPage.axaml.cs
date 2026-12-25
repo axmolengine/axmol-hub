@@ -220,6 +220,7 @@ public partial class SettingsPage : UserControl
         WireMacSystemPermissions();
         WireProviders();
         WireArchivedSessions();
+        WireSkills();
         InitializeCategories();
 
         // The update card is a *view* of the shared UpdateService, so a check started elsewhere (the shell's
@@ -237,12 +238,15 @@ public partial class SettingsPage : UserControl
             _chat.Changed += RebuildArchivedSessionsIfVisible;
             RefreshGitHubPushSignIn();
             RebuildArchivedSessionsIfVisible();
+            EnsureSkillsLoadedIfVisible();
         };
         DetachedFromVisualTree += (_, _) =>
         {
             FinalizeDownloadSourceDraft();
             OnWebAllowedDomainsChanged();
             _archivedScopeMenu?.Hide();
+            _skillsImportMenu?.Hide();
+            _skillsDirty = true;
             _chat.GitHubPushSignInChanged -= RefreshGitHubPushSignIn;
             _chat.Changed -= RebuildArchivedSessionsIfVisible;
             UnhookUpdateService();
@@ -263,7 +267,7 @@ public partial class SettingsPage : UserControl
     /// <summary>Every category the rail can land on, in rail order. The shell holds the deep-link string, so
     /// this is the one list both sides agree on — a key that is not here is not a category.</summary>
     internal static readonly string[] CategoryKeys =
-        ["appearance", "providers", "permission", "archived", "engine", "storage", "updates", "editors"];
+        ["appearance", "updates", "providers", "permission", "skills", "archived", "engine", "storage", "editors"];
 
     internal static bool IsCategory(string? key)
         => key is { Length: > 0 } && Array.IndexOf(CategoryKeys, key) >= 0;
@@ -279,12 +283,13 @@ public partial class SettingsPage : UserControl
         _categories =
         [
             ("appearance", CatAppearance, PaneAppearance),
+            ("updates", CatUpdates, PaneUpdates),
             ("providers", CatProviders, PaneProviders),
             ("permission", CatPermission, PanePermission),
+            ("skills", CatSkills, PaneSkills),
             ("archived", CatArchived, PaneArchived),
             ("engine", CatEngine, PaneEngine),
             ("storage", CatStorage, PaneStorage),
-            ("updates", CatUpdates, PaneUpdates),
             ("editors", CatEditors, PaneEditors),
         ];
 
@@ -315,6 +320,10 @@ public partial class SettingsPage : UserControl
         {
             _archivedScopeMenu?.Hide();
         }
+        if (_selectedCategory == "skills" && key != "skills")
+        {
+            _skillsImportMenu?.Hide();
+        }
 
         _selectedCategory = key;
         if (_categories.Length == 0)
@@ -339,6 +348,10 @@ public partial class SettingsPage : UserControl
         else if (key == "providers")
         {
             StartAcpProbes();
+        }
+        else if (key == "skills")
+        {
+            EnsureSkillsLoadedIfVisible();
         }
         else if (key == "archived")
         {
@@ -396,6 +409,7 @@ public partial class SettingsPage : UserControl
     /// behind it.</summary>
     internal bool HasOpenDropDown
         => _archivedScopeMenu?.IsOpen == true
+           || _skillsImportMenu?.IsOpen == true
            || this.GetLogicalDescendants().OfType<ComboBox>().Any(box => box.IsDropDownOpen);
 
     /// <summary>The currently selected language tag. Unknown/none fall back to the default language (same rule as <see cref="HubTexts.Normalize"/>).</summary>
@@ -487,6 +501,7 @@ public partial class SettingsPage : UserControl
             RenderUpdateState();
             ReloadProviders();
             RebuildArchivedSessionsIfVisible();
+            EnsureSkillsLoadedIfVisible();
         }
         finally
         {

@@ -210,16 +210,21 @@ public sealed class PackageInstaller(DownloadManager downloads, string root, Act
         if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Package path escapes installation directory.");
         return path;
     }
-    public static void ExtractSafely(string archive, string root, CancellationToken cancellation = default)
+    public static void ExtractSafely(
+        string archive,
+        string root,
+        CancellationToken cancellation = default,
+        long maxExpandedBytes = 8L * 1024 * 1024 * 1024,
+        int maxEntries = int.MaxValue,
+        Func<string, bool>? skipEntry = null)
     {
         using var zip = ZipFile.OpenRead(archive);
         long expanded = 0;
+        var entries = 0;
         foreach (var entry in zip.Entries)
         {
             cancellation.ThrowIfCancellationRequested();
             if ((entry.ExternalAttributes >> 16 & 0xF000) == 0xA000) throw new InvalidDataException("Archive symlinks are not supported.");
-            expanded = checked(expanded + entry.Length);
-            if (expanded > 8L * 1024 * 1024 * 1024) throw new InvalidDataException("Archive exceeds extraction limit (8 GiB).");
             // The ZIP specification says '/', but an archive built on Windows may store '\' — the official
             // axmol-2.x release assets do, all 9198 entries of them. On Windows the two happen to be the same
             // separator, so an unnormalized name still lands in a directory there; on Linux '\' is an ordinary
@@ -228,6 +233,10 @@ public sealed class PackageInstaller(DownloadManager downloads, string root, Act
             // (v2)" and nothing on disk explains why. Normalize before SafePath resolves the path, so the
             // traversal check also sees the real components instead of a harmless-looking single file name.
             var name = entry.FullName.Replace('\\', '/');
+            if (skipEntry?.Invoke(name) == true) continue;
+            if (!name.EndsWith('/') && ++entries > maxEntries) throw new InvalidDataException($"Archive exceeds entry limit ({maxEntries}).");
+            expanded = checked(expanded + entry.Length);
+            if (expanded > maxExpandedBytes) throw new InvalidDataException($"Archive exceeds extraction limit ({maxExpandedBytes / (1024 * 1024)} MiB).");
             var path = SafePath(root, name);
             if (name.EndsWith('/')) Directory.CreateDirectory(path);
             else

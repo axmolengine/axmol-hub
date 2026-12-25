@@ -295,7 +295,11 @@ internal sealed partial class ChatExecutionCoordinator
             scope.Workspace.SensitiveValues);
     }
 
-    private ContextPrompt BuildContextPrompt(Conversation? conversation, ChatMember? activeMember = null)
+    private IReadOnlyList<SkillEntry>? _cachedGlobalSkills;
+
+    internal void InvalidateSkillsCache() => _cachedGlobalSkills = null;
+
+    private ContextPrompt BuildContextPrompt(Conversation? conversation, ChatMember? activeMember = null, bool refreshSkills = false)
     {
         var isSpawned = conversation?.SpawnedBy is not null;
         var isGroup = conversation?.IsGroup == true && activeMember is not null;
@@ -324,7 +328,7 @@ internal sealed partial class ChatExecutionCoordinator
               + "technical keywords."
             : "";
         mode += "\n\n" + host + codingStyle + networkHygiene;
-        var axmol = AxmolWorkspaceSection(conversation, normalizedMode);
+        var (axmol, skills) = BuildWorkspaceAndSkillsSections(conversation, normalizedMode, refreshSkills);
         var charter = ProjectCharterSection(conversation?.WorkspaceRoot);
         var summary = "";
         if (conversation?.ContextSummary is { Length: > 0 } stored)
@@ -373,25 +377,43 @@ internal sealed partial class ChatExecutionCoordinator
                 + $"\nReported tokens: {conversation.GoalReportedTokens}; estimated tokens without usage: {conversation.GoalEstimatedTokens}."
                 + (conversation.GoalWaitingFor.Count > 0 ? "\nPending dependencies: " + string.Join(", ", conversation.GoalWaitingFor)
                     + ". Their results arrive as notifications; do not poll or spend requests waiting." : "");
-        return new ContextPrompt(mode + axmol + goal + charter + summary + memory + groupSection + commit, mode + axmol + goal + commit,
-            charter, summary, memory + groupSection, host + codingStyle + networkHygiene + (normalizedMode == ChatModes.Ask ? summary : axmol + charter + summary + memory) + groupSection);
+        return new ContextPrompt(mode + axmol + skills + goal + charter + summary + memory + groupSection + commit, mode + axmol + skills + goal + commit,
+            charter, summary, memory + groupSection, host + codingStyle + networkHygiene + (normalizedMode == ChatModes.Ask ? summary : axmol + skills + charter + summary + memory) + groupSection);
     }
 
     private static readonly System.Net.Http.HttpClient OfficialIndexHttpClient = new() { Timeout = TimeSpan.FromSeconds(45) };
 
-    private string AxmolWorkspaceSection(Conversation? conversation, string normalizedMode)
+    private (string Axmol, string Skills) BuildWorkspaceAndSkillsSections(Conversation? conversation, string normalizedMode, bool refreshSkills)
     {
-        // Ask mode never inspects local workspace/engine files; generic non-Axmol folders return empty string.
-        if (normalizedMode == ChatModes.Ask || conversation?.WorkspaceRoot is not { Length: > 0 } root)
-            return "";
-        var engines = EnginesProvider?.Invoke().ToArray() ?? [];
-        var guards = WorkspacePaths.GuardsForWorkspace(_dataRoot, engines, AuthRoot);
-        var scope = new WorkspaceToolScope(root, guards, _dataRoot, conversation.Id, [], null)
+        // Ask mode never inspects local workspace, engine, or skill files.
+        if (normalizedMode == ChatModes.Ask) return ("", "");
+
+        var disabled = PreferencesProvider?.Invoke().DisabledSkills ?? [];
+        var root = conversation?.WorkspaceRoot;
+        var hasRoot = !string.IsNullOrEmpty(root);
+        var axmol = "";
+        var includeAxmol = false;
+        if (hasRoot)
         {
-            Sandbox = SandboxOf(conversation, root, guards),
-            Engines = engines,
-        };
-        return AxmolProjectDigest.Build(scope);
+            var engines = EnginesProvider?.Invoke().ToArray() ?? [];
+            var guards = WorkspacePaths.GuardsForWorkspace(_dataRoot, engines, AuthRoot);
+            var scope = new WorkspaceToolScope(root, guards, _dataRoot, conversation?.Id ?? "", [], null)
+            {
+                Sandbox = conversation is not null ? SandboxOf(conversation, root!, guards) : WorkspaceSandbox.Empty,
+                Engines = engines,
+            };
+            var resolution = AxmolSkillEngine.Resolve(scope);
+            includeAxmol = AxmolProjectDigest.IsAxmolWorkspace(resolution);
+            var buildSkillEnabled = !disabled.Any(id => string.Equals(id, "axmol-build-cmake", StringComparison.OrdinalIgnoreCase));
+            axmol = AxmolProjectDigest.Build(resolution, buildSkillEnabled);
+        }
+
+        // Context metering reuses the cached global skill scan so typing in the composer never hits disk;
+        // actual sends pass refreshSkills=true to pick up manual edits under ai/skills/.
+        var globalSkills = refreshSkills || _cachedGlobalSkills is null
+            ? (_cachedGlobalSkills = SkillStore.ScanGlobal(_dataRoot))
+            : _cachedGlobalSkills;
+        return (axmol, SkillStore.BuildPromptSection(globalSkills, includeAxmol, disabled));
     }
 
     private string MemoryIndexSection(string? workspaceRoot)
@@ -498,6 +520,7 @@ internal sealed partial class ChatExecutionCoordinator
                     _localWebSearchRouter),
                 RequireNetworkApproval = () => PreferencesProvider?.Invoke().RequireNetworkApproval == true,
                 WebAllowedDomains = () => PreferencesProvider?.Invoke().WebAllowedDomains ?? WebDomainAllowlist.DefaultDomains,
+                DisabledSkills = () => PreferencesProvider?.Invoke().DisabledSkills ?? [],
                 RecordSearchProvider = providerName =>
                 {
                     if (searchProviders is not null && ToolInvocation.CallId is { Length: > 0 } callId)
@@ -3982,7 +4005,7 @@ internal sealed partial class ChatExecutionCoordinator
         // prompt: it belongs to one run and one message, it must not be counted as the mode's own cost by the
         // meter, and a request assembled without a live run — a compaction, a question about the same session from
         // another window — must never carry it.
-        var contextPrompt = BuildContextPrompt(conversation, activeMember);
+        var contextPrompt = BuildContextPrompt(conversation, activeMember, refreshSkills: true);
         var systemPrompt = contextPrompt.SystemPrompt;
         if (tools.Any(tool => tool is HostedWebSearchTool))
             systemPrompt += "\n\nThe provider may run its hosted web search when current or external information would materially "

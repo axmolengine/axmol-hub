@@ -181,6 +181,9 @@ internal static class GlobalSearchCatalog
             ["macos", "screen", "recording", "accessibility", "notification", "tcc", "屏幕录制", "辅助功能", "通知", "系统权限"],
             MacOsOnly: true),
 
+        new("setting:skills", "skills", "SettingsCatSkills", "SettingsCatSkills", "SkillSearchBox", "Hub.Icon.Assistant",
+            ["skills", "skill", "plugin", "ai/skills", "技能", "插件"]),
+
         new("setting:archived", "archived", "ArchivedSessionsTitle", "ArchivedSessionsTitle", "ArchivedSearchBox", "Hub.Icon.Changes",
             ["archived", "archive", "history", "restore", "归档", "历史", "恢复"]),
 

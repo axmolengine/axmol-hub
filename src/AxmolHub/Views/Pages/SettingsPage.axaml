@@ -28,6 +28,18 @@
       <Setter Property="Margin" Value="11,0,0,0" />
       <Setter Property="IsHitTestVisible" Value="False" />
     </Style>
+    <Style Selector="Border.skill-row StackPanel.skill-row-actions">
+      <Setter Property="Opacity" Value="0" />
+    </Style>
+    <Style Selector="Border.skill-row:pointerover StackPanel.skill-row-actions, Border.skill-row:focus-within StackPanel.skill-row-actions">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="TextBlock.settings-group-label">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
+      <Setter Property="Margin" Value="10,12,0,3" />
+    </Style>
   </UserControl.Styles>
 
   <!-- The settings card's content. It lives on the shell's own overlay layer (MainWindow.Settings.cs), which is
@@ -52,20 +64,30 @@
          Text-only, and the selected row is the shell's own `Hub.SurfaceSelected` plate rather than an accent
          bar: this rail sits inside a card, and an accent stripe is the spine's language, not a panel's. -->
     <StackPanel Grid.Column="0" Spacing="2" Margin="14,16,10,14">
+      <TextBlock Classes="settings-group-label" Margin="10,0,0,3"
+                 Text="{DynamicResource SettingsGroupGeneral}" />
       <RadioButton x:Name="CatAppearance" Classes="settings-cat" GroupName="SettingsCat"
                    Content="{DynamicResource SettingsCatAppearance}" />
+      <RadioButton x:Name="CatUpdates" Classes="settings-cat" GroupName="SettingsCat"
+                   Content="{DynamicResource Updates}" />
+
+      <TextBlock Classes="settings-group-label"
+                 Text="{DynamicResource SettingsGroupAssistant}" />
       <RadioButton x:Name="CatProviders" Classes="settings-cat" GroupName="SettingsCat"
                    Content="{DynamicResource ModelProviders}" />
       <RadioButton x:Name="CatPermission" Classes="settings-cat" GroupName="SettingsCat"
                    Content="{DynamicResource ToolPermission}" />
+      <RadioButton x:Name="CatSkills" Classes="settings-cat" GroupName="SettingsCat"
+                   Content="{DynamicResource SettingsCatSkills}" />
       <RadioButton x:Name="CatArchived" Classes="settings-cat" GroupName="SettingsCat"
                    Content="{DynamicResource ArchivedSessionsTitle}" />
+
+      <TextBlock Classes="settings-group-label"
+                 Text="{DynamicResource SettingsGroupWorkbench}" />
       <RadioButton x:Name="CatEngine" Classes="settings-cat" GroupName="SettingsCat"
                    Content="{DynamicResource DownloadSource}" />
       <RadioButton x:Name="CatStorage" Classes="settings-cat" GroupName="SettingsCat"
                    Content="{DynamicResource Storage}" />
-      <RadioButton x:Name="CatUpdates" Classes="settings-cat" GroupName="SettingsCat"
-                   Content="{DynamicResource Updates}" />
       <RadioButton x:Name="CatEditors" Classes="settings-cat" GroupName="SettingsCat"
                    Content="{DynamicResource Editors}" />
     </StackPanel>
@@ -393,6 +415,46 @@
 
             <TextBlock x:Name="MacPermissionsStatusLine" Classes="muted" TextWrapping="Wrap" IsVisible="False" />
           </StackPanel>
+        </StackPanel>
+
+        <!-- ─────────────── Agent skills ─────────────── -->
+        <StackPanel x:Name="PaneSkills" Spacing="12" IsVisible="False">
+          <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource SkillsHint}" />
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <Grid>
+              <TextBox x:Name="SkillSearchBox" Classes="settings-search"
+                       PlaceholderText="{DynamicResource SearchSkills}"
+                       AutomationProperties.Name="{DynamicResource SearchSkills}" />
+              <Path Classes="settings-search-glyph" />
+            </Grid>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Button x:Name="ImportSkillButton" Classes="compact" Margin="0"
+                      VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Text="{DynamicResource SkillsImport}" VerticalAlignment="Center" />
+                  <Path Classes="dropdown-caret" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <Button x:Name="OpenSkillsFolderButton" Classes="quiet icon-square" Margin="0"
+                      VerticalAlignment="Center" ToolTip.Tip="{DynamicResource OpenFolder}"
+                      AutomationProperties.Name="{DynamicResource OpenFolder}">
+                <Path Data="{StaticResource Hub.Icon.Folder}" Width="14" Height="14" Stretch="Uniform"
+                      Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
+                      StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Button>
+              <Button x:Name="RefreshSkillsButton" Classes="quiet icon-square" Margin="0"
+                      VerticalAlignment="Center" ToolTip.Tip="{DynamicResource WorkspaceRefreshFolder}"
+                      AutomationProperties.Name="{DynamicResource WorkspaceRefreshFolder}">
+                <Path Data="{StaticResource Hub.Icon.Refresh}" Width="14" Height="14" Stretch="Uniform"
+                      Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
+                      StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Button>
+            </StackPanel>
+          </Grid>
+
+          <TextBlock x:Name="SkillsEmptyText" Classes="muted" TextWrapping="Wrap" IsVisible="False" />
+          <StackPanel x:Name="SkillsListHost" Spacing="14" />
         </StackPanel>
 
         <!-- ─────────────── Engine download source ───────────────

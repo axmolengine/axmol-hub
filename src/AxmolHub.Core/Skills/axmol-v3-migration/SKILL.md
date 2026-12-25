@@ -31,7 +31,7 @@ Keep lookups narrow and index-first. Call `axmol_api_query` first to locate exac
 
 ## Workflow
 
-1. Confirm engine version and `core/` vs `axmol/` from the workspace digest or `axmol_skill_read`.
+1. Confirm engine version and `core/` vs `axmol/` from the workspace digest or `skill_read`.
 2. For each symbol being migrated or used, query `axmol_api_query` (set `language: "cpp"` or `"lua"` as needed). Check absence in the target version as well as the replacement signature.
 3. Read only the exact `file:line` windows returned by `axmol_api_query` (and `extensions/scripting/lua-bindings/MIGRATION.md` when migrating Lua). When writing or migrating v3 shaders, `fs_read` both `<engine>/docs/hlsl-spec.md` and `<engine>/docs/hlsl-faq.md` before editing shader code.
 4. Cite exact target-version `file:line` evidence and produce the minimal, idiomatic patch for the target version.

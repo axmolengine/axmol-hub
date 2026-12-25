@@ -462,7 +462,6 @@ public partial class ChatPanel : UserControl
                 if (!_recalling) _recallIndex = 0;
                 ComposerTextChanged();
                 UpdateSendState();
-                UpdateContextRing();
             }
             else if (e.Property == TextBox.CaretIndexProperty && !_restoringComposer)
             {
@@ -4481,6 +4480,10 @@ public partial class ChatPanel : UserControl
             ToolNames.BrowserScreenshot => HubStrings.Get("ActivityRowBrowserScreenshot"),
             ToolNames.BrowserAct => string.Format(culture, HubStrings.Get("ActivityRowBrowserAct"),
                 ArgField(args, "action") ?? ""),
+            ToolNames.SkillRead or ToolNames.AxmolSkillRead => string.Format(culture, HubStrings.Get("ActivityRowReadSkill"),
+                ArgField(args, "path") is { Length: > 0 } skillPath
+                    ? $"{ArgField(args, "id") ?? ""} · {skillPath}"
+                    : ArgField(args, "id") ?? ""),
             _ => string.Format(culture, HubStrings.Get("ActivityRowGeneric"), name),
         };
     }

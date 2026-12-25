@@ -43,6 +43,8 @@ public sealed partial class ChatWorkspace : IDisposable
     /// the shell because it owns the engine list; the data root needs no seam, it is what this workspace was
     /// constructed with.</summary>
     internal Func<IReadOnlyList<EngineEntry>>? EnginesProvider { get => _execution.EnginesProvider; set => _execution.EnginesProvider = value; }
+
+    internal void InvalidateSkillsCache() => _execution.InvalidateSkillsCache();
     /// <summary>Hub's activity log. Command output goes through it in full, so a result truncated for the model
     /// can still name a file where nothing was lost.</summary>
     internal Func<HubLog?>? LogProvider

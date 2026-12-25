@@ -38,6 +38,9 @@ public static class ToolPreviews
             ToolNames.SpawnSession => SpawnPreview(arguments, scope),
             ToolNames.MemoryWrite => MemoryPreview(arguments),
             ToolNames.MemoryRead => $"memory_read · {Text(arguments, "scope")} · {Text(arguments, "name")}",
+            ToolNames.SkillRead => Text(arguments, "path") is { Length: > 0 } relPath
+                ? $"skill_read · {Text(arguments, "id")} · {relPath}"
+                : $"skill_read · {Text(arguments, "id")}",
             ToolNames.AxmolSkillRead => $"axmol_skill_read · {Text(arguments, "id")}",
             ToolNames.AxmolApiQuery => $"axmol_api_query · {Text(arguments, "query")}"
                                        + (Text(arguments, "language") is { Length: > 0 } lang && lang != "all" ? $" · {lang}" : "")
