@@ -92,6 +92,10 @@ public static class WebSearchHosted
     /// </summary>
     public static WebSearchHostedDecision DecideForProvider(ModelProvider provider, string? protocol, bool searchAllowed)
     {
+        if (provider.IsGoogleOAuth)
+            return new WebSearchHostedDecision(WebSearchHostedVerdict.NotDeclared, "",
+                "Google OAuth does not support Gemini hosted web search");
+
         var declaresSearch = ProviderServerTools.DeclaresWebSearch(provider.ServerTools)
             || (provider.IsOpenAiOAuth
                 && string.Equals(protocol, ModelProtocols.Responses, StringComparison.OrdinalIgnoreCase));

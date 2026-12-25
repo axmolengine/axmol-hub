@@ -267,6 +267,7 @@ internal sealed partial class ChatProviderCoordinator
                 ? owned.FirstOrDefault(credential => credential.Id == selected)
                 : owned.OrderBy(credential => credential.CreatedAt).FirstOrDefault();
             BindOpenAiTokens(provider);
+            BindGoogleTokens(provider);
         }
     }
 
@@ -335,6 +336,7 @@ internal sealed partial class ChatProviderCoordinator
                 existing.Source = source;
                 if (explicitLabel.Length > 0) existing.Label = explicitLabel;
                 BindOpenAiTokens(provider);
+                BindGoogleTokens(provider);
                 SaveCredentials(writeSecrets: false);
             }
             Execution.Changed?.Invoke();
@@ -359,6 +361,7 @@ internal sealed partial class ChatProviderCoordinator
         provider.Credential = credential;
         provider.SelectedCredentialId = credential.Id;
         BindOpenAiTokens(provider);
+        BindGoogleTokens(provider);
         _providers.Save(_providerList);
         Execution.Changed?.Invoke();
         return credential;
@@ -391,6 +394,13 @@ internal sealed partial class ChatProviderCoordinator
             : null;
     }
 
+    private void BindGoogleTokens(ModelProvider provider)
+    {
+        provider.GoogleTokenProvider = provider.IsGoogleOAuth && provider.Credential is { } credential && _secrets is not null
+            ? new GoogleOAuthTokenSession(provider, credential, _secrets, _oauthHttp).GetAsync
+            : null;
+    }
+
     private string ModelCacheId(string providerId)
         => _providerList.FirstOrDefault(provider => provider.Id == providerId) is { } provider
             ? provider.IsOpenAiPlan ? providerId + ":plan:" + provider.Credential!.Id
@@ -420,8 +430,11 @@ internal sealed partial class ChatProviderCoordinator
         var credential = _credentialList.FirstOrDefault(candidate => candidate.Id == credentialId);
         if (credential is null || IsPlanCredential(credential)) return false;
 
+        GoogleOAuthTokens? googleTokensToRevoke = null;
         lock (credential)
         {
+            if (string.Equals(credential.AuthKind, GoogleOAuthTokens.AuthKind, StringComparison.Ordinal))
+                GoogleOAuthTokens.TryDecode(credential.Secret, out googleTokensToRevoke);
             _credentials.DeleteSecret(credential.Id);
             _credentialList.Remove(credential);
             credential.Secret = null;
@@ -432,12 +445,15 @@ internal sealed partial class ChatProviderCoordinator
                 // An empty selection deliberately prevents old saved accounts from being auto-selected on restart.
                 provider.SelectedCredentialId = "";
                 provider.OpenAiTokenProvider = null;
+                provider.GoogleTokenProvider = null;
                 _providers.Save(_providerList);
             }
         }
 
         _credentials.Save(_credentialList, writeSecrets: false);
         Execution.Changed?.Invoke();
+        if (googleTokensToRevoke is not null)
+            _ = TryRevokeGoogleAsync(googleTokensToRevoke, CancellationToken.None);
         return true;
     }
 
@@ -641,7 +657,11 @@ internal sealed partial class ChatProviderCoordinator
                 if (credential.Secret is null) credential.Secret = _secrets.Read(credential.Id);
             }
         }
-        foreach (var provider in _providerList) BindOpenAiTokens(provider);
+        foreach (var provider in _providerList)
+        {
+            BindOpenAiTokens(provider);
+            BindGoogleTokens(provider);
+        }
         Execution.Changed?.Invoke();
     }
 
@@ -767,6 +787,31 @@ internal sealed partial class ChatProviderCoordinator
                 var saved = await SavePlanCredentialAsync(provider, selected, previous, observedSecret, tokens, cancellationToken);
                 return new OAuthSignInOutcome(Credential: saved);
             }
+            if (oauth.EffectiveFlow == ProviderOAuthFlows.GooglePkce)
+            {
+                var selected = provider.Credential;
+                var observedSecret = selected?.Secret;
+                var observedAuthKind = selected?.AuthKind;
+                var timeout = OAuthTimeout == BrowserKeyOAuthFlow.DefaultTimeout
+                    ? GoogleOAuthLogin.DefaultTimeout
+                    : OAuthTimeout;
+                var tokens = await new GoogleOAuthLogin(http, OpenOrReport, timeout)
+                    .SignInAsync(oauth, cancellationToken);
+                if (!_providerList.Contains(provider)
+                    || !ReferenceEquals(provider.Credential, selected)
+                    || selected?.Secret != observedSecret
+                    || selected?.AuthKind != observedAuthKind)
+                    return new OAuthSignInOutcome(Error: "The provider credential changed during sign-in. Retry the request.");
+                var googleCredential = AddOAuthCredential(
+                    providerId,
+                    tokens.Email ?? tokens.Subject,
+                    tokens.Scope,
+                    tokens.Encode(),
+                    authKind: GoogleOAuthTokens.AuthKind);
+                return googleCredential is null
+                    ? new OAuthSignInOutcome(Error: "The credential could not be stored.")
+                    : new OAuthSignInOutcome(Credential: googleCredential);
+            }
             var result = oauth.EffectiveFlow == ProviderOAuthFlows.DeviceCode
                 ? await new DeviceCodeOAuthFlow(http, OpenOrReport, DeviceCodeWait)
                     .SignInAsync(oauth, deviceProgress, cancellationToken)
@@ -784,7 +829,7 @@ internal sealed partial class ChatProviderCoordinator
         {
             return new OAuthSignInOutcome(Cancelled: true);
         }
-        catch (InvalidOperationException exception) when (exception.Message.Contains("scope", StringComparison.OrdinalIgnoreCase))
+        catch (InvalidOperationException exception) when (exception.Message.Contains("granted scope '", StringComparison.OrdinalIgnoreCase))
         {
             // The scope check is the one failure the user can actually act on (re-run the flow and grant less),
             // so it is distinguished from a generic transport error.
@@ -866,7 +911,15 @@ internal sealed partial class ChatProviderCoordinator
         // one handler across a dozen fetches, and disposing it here would make every fetch after the first
         // fail with ObjectDisposedException, which surfaces as "the endpoint is unavailable" and reads like a
         // product bug. A client built here is ours, so only that one is disposed.
-        using var owned = _modelListHttp is null ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) } : null;
+        HttpMessageHandler? ownedHandler = null;
+        if (_modelListHttp is null)
+        {
+            var baseHandler = new HttpClientHandler { AllowAutoRedirect = false };
+            ownedHandler = provider.IsGoogleOAuth && provider.GoogleTokenProvider is { } googleTokens
+                ? new GoogleOAuthHttpHandler(googleTokens, baseHandler, disposeInnerHandler: true)
+                : baseHandler;
+        }
+        using var owned = ownedHandler is null ? null : new HttpClient(ownedHandler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(20) };
         var client = _modelListHttp ?? owned!;
         // No ConfigureAwait(false) here: the continuation below ends in SaveProviders() → Changed, which is
         // consumed by ChatPanel.Reload — code that mutates Avalonia controls. It must resume on the captured
@@ -1190,6 +1243,7 @@ internal sealed partial class ChatProviderCoordinator
 
         var locks = new List<FileStream>();
         var revoke = new List<OpenAiTokens>();
+        var revokeGoogle = new List<GoogleOAuthTokens>();
         var erased = false;
         var removed = false;
         var retained = false;
@@ -1210,7 +1264,7 @@ internal sealed partial class ChatProviderCoordinator
 
                 // Preflight all accounts before the first delete. File-backed stores can erase an individual
                 // unreadable blob; a damaged shared bundle must stay untouched, including its other entries.
-                var cleanup = new List<(ProviderCredential Credential, bool Erase, OpenAiTokens? Tokens)>();
+                var cleanup = new List<(ProviderCredential Credential, bool Erase, OpenAiTokens? Tokens, GoogleOAuthTokens? GoogleTokens)>();
                 foreach (var (credential, observed, plan) in accounts)
                 {
                     if (observed != credential.Secret) return ProviderRemoval.CredentialsChanged;
@@ -1219,19 +1273,23 @@ internal sealed partial class ChatProviderCoordinator
                     retained |= !erase;
                     var tokens = plan ? PlanTokensForSignOut(credential, persisted) : null;
                     if (plan && (!readable || (persisted is not null && tokens is null))) revoked = false;
-                    cleanup.Add((credential, erase, tokens));
+                    GoogleOAuthTokens? googleTokens = null;
+                    if (string.Equals(credential.AuthKind, GoogleOAuthTokens.AuthKind, StringComparison.Ordinal))
+                        GoogleOAuthTokens.TryDecode(persisted, out googleTokens);
+                    cleanup.Add((credential, erase, tokens, googleTokens));
                 }
 
                 // Non-secret cache writes can fail without costing the user an account. Keep metadata until
                 // its secrets are gone and update each in-memory list only after its corresponding save.
                 _modelLists.RemoveProvider(providerId);
-                foreach (var (credential, erase, tokens) in cleanup)
+                foreach (var (credential, erase, tokens, googleTokens) in cleanup)
                 {
                     if (!erase) continue;
                     _credentials.DeleteSecret(credential.Id);
                     credential.Secret = null;
                     erased = true;
                     if (tokens is not null) revoke.Add(tokens);
+                    if (googleTokens is not null) revokeGoogle.Add(googleTokens);
                 }
                 if (accounts.Length != 0)
                 {
@@ -1239,6 +1297,7 @@ internal sealed partial class ChatProviderCoordinator
                     _credentialList.RemoveAll(c => c.ProviderId == providerId);
                     provider.Credential = null;
                     provider.OpenAiTokenProvider = null;
+                    provider.GoogleTokenProvider = null;
                 }
                 _providers.Remove(providerId);
                 _providerList.Remove(provider);
@@ -1259,6 +1318,7 @@ internal sealed partial class ChatProviderCoordinator
             {
                 // Only revoke tokens actually erased, even if a later local write or notification failed.
                 foreach (var tokens in revoke) revoked &= await TryRevokePlanAsync(tokens, default);
+                foreach (var tokens in revokeGoogle) await TryRevokeGoogleAsync(tokens, default);
             }
         }
         return retained ? ProviderRemoval.RemovedWithStoredCredentials : revoked ? ProviderRemoval.Removed : ProviderRemoval.RemovedLocally;
@@ -1319,6 +1379,21 @@ internal sealed partial class ChatProviderCoordinator
         }
     }
 
+    private async Task<bool> TryRevokeGoogleAsync(GoogleOAuthTokens tokens, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var owned = _oauthHttp is null
+                ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(10) }
+                : null;
+            return await GoogleOAuthLogin.RevokeAsync(_oauthHttp ?? owned!, tokens, cancellationToken);
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
     internal bool DisconnectProvider(string providerId)
     {
         var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
@@ -1349,10 +1424,22 @@ internal sealed partial class ChatProviderCoordinator
     internal void DeleteWebSearchApiKey(string providerId) => _webSearchCredentials.DeleteApiKey(providerId);
 
     internal IReadOnlyList<string> SensitiveValues()
-        => [
-            .. _credentialList.Select(credential => credential.Secret).Where(secret => secret is { Length: > 0 })!,
-            .. _webSearchCredentials.SensitiveValues(),
-        ];
+    {
+        var values = new List<string>();
+        foreach (var credential in _credentialList)
+        {
+            if (credential.Secret is not { Length: > 0 } secret) continue;
+            values.Add(secret);
+            if (string.Equals(credential.AuthKind, GoogleOAuthTokens.AuthKind, StringComparison.Ordinal)
+                && GoogleOAuthTokens.TryDecode(secret, out var tokens))
+            {
+                if (tokens.AccessToken is { Length: > 0 } access) values.Add(access);
+                if (tokens.RefreshToken is { Length: > 0 } refresh) values.Add(refresh);
+            }
+        }
+        values.AddRange(_webSearchCredentials.SensitiveValues());
+        return values;
+    }
 
     internal async Task<bool> ForgoStreamUsageAsync(string conversationId, ModelProvider provider)
     {

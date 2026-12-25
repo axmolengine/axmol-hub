@@ -50,6 +50,18 @@ public static class OAuthPkce
     /// removed. Padding in particular is not cosmetic — a <c>=</c> reaching a query string or a form body gets
     /// percent-encoded by some clients and not others, which is the classic source of PKCE mismatches.
     /// </summary>
-    private static string Base64Url(byte[] bytes)
+    internal static string Base64Url(byte[] bytes)
         => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    internal static byte[] FromBase64Url(string value)
+    {
+        var padded = value.Replace('-', '+').Replace('_', '/');
+        padded = (padded.Length % 4) switch
+        {
+            2 => padded + "==",
+            3 => padded + "=",
+            _ => padded,
+        };
+        return Convert.FromBase64String(padded);
+    }
 }

@@ -323,10 +323,19 @@ public sealed class ModelProvider
     [JsonIgnore]
     public string? ApiKey => IsOpenAiOAuth
         ? Credential?.HasSecret == true ? OpenAiTokens.Decode(Credential.Secret!).AccessToken : null
-        : Credential?.Secret;
+        : IsGoogleOAuth
+            ? GoogleOAuthTokens.TryDecode(Credential?.Secret, out var google) ? google.AccessToken : null
+            : Credential?.Secret;
 
     [JsonIgnore]
     public bool IsOpenAiOAuth => Id == "openai" && Credential?.AuthKind == "openaiOAuth";
+
+    [JsonIgnore]
+    public bool IsGoogleOAuth => Id == "google-gemini" && Credential?.AuthKind == GoogleOAuthTokens.AuthKind;
+
+    /// <summary>Supplied by the credential owner; all Google OAuth callers share token refresh and persistence.</summary>
+    [JsonIgnore]
+    public Func<bool, CancellationToken, Task<GoogleOAuthTokens>>? GoogleTokenProvider { get; set; }
 
     /// <summary>Whether the selected OAuth credential is a dynamically registered ChatGPT plan session.</summary>
     [JsonIgnore]

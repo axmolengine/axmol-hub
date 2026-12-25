@@ -52,6 +52,9 @@ public static class ProviderOAuthFlows
     /// <summary>Codex-compatible OpenAI authorization code flow.</summary>
     public const string OpenAi = "openaiPkce";
 
+    /// <summary>Google OAuth 2.0 authorization code + PKCE (with optional DPoP) flow, gated by <see cref="GoogleOAuthFeature"/>.</summary>
+    public const string GooglePkce = "googlePkce";
+
     /// <summary>RFC 8628 device code: the provider issues a short code and the client polls until it is approved.</summary>
     public const string DeviceCode = "deviceCode";
 }
@@ -137,6 +140,9 @@ public sealed class AiProviderOAuth
     /// <summary>Where to exchange an authorization code for a key, or poll for a device token.</summary>
     public string? TokenUrl { get; set; }
 
+    /// <summary>Whether to bind OAuth refresh tokens with RFC 9449 DPoP proof JWTs (ES256).</summary>
+    public bool UseDpop { get; set; }
+
     /// <summary>
     /// The floor for the polling interval, in seconds. The provider's own <c>interval</c> wins whenever it is
     /// larger — this only stops a manifest (or a mocked response) from asking for a sub-second poll, which is
@@ -148,7 +154,7 @@ public sealed class AiProviderOAuth
     /// entry written before device sign-in existed is describing.</summary>
     [JsonIgnore]
     public string EffectiveFlow
-        => Flow is ProviderOAuthFlows.DeviceCode or ProviderOAuthFlows.OpenAi or ProviderOAuthFlows.OpenRouter
+        => Flow is ProviderOAuthFlows.DeviceCode or ProviderOAuthFlows.OpenAi or ProviderOAuthFlows.OpenRouter or ProviderOAuthFlows.GooglePkce
             ? Flow : ProviderOAuthFlows.Discovery;
 
     /// <summary>
@@ -165,6 +171,9 @@ public sealed class AiProviderOAuth
     public bool IsUsableFlow => EffectiveFlow switch
     {
         ProviderOAuthFlows.OpenAi => true,
+        ProviderOAuthFlows.GooglePkce => GoogleOAuthFeature.IsEnabled
+                                         && IsSafeEndpoint(AuthorizationUrl)
+                                         && IsSafeEndpoint(TokenUrl),
         ProviderOAuthFlows.OpenRouter => IsSafeEndpoint(AuthorizationUrl) && IsSafeEndpoint(TokenUrl),
         ProviderOAuthFlows.DeviceCode => ClientId is { Length: > 0 }
                                          && IsSafeEndpoint(DeviceAuthorizationUrl)
@@ -659,6 +668,7 @@ public static class AiProviderManifest
                         DeviceAuthorizationUrl = oauth.DeviceAuthorizationUrl,
                         AuthorizationUrl = oauth.AuthorizationUrl,
                         TokenUrl = oauth.TokenUrl,
+                        UseDpop = oauth.UseDpop,
                         MinIntervalSeconds = oauth.MinIntervalSeconds,
                     }
                     : null,

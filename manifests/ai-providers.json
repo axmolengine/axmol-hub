@@ -92,7 +92,15 @@
       "protocol": "gemini",
       "serverTools": ["web_search"],
       "capabilitySource": "gemini-models",
-      "authMethods": ["apiKey"],
+      "authMethods": ["apiKey", "oauth"],
+      "oauth": {
+        "flow": "googlePkce",
+        "authorizationUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+        "tokenUrl": "https://oauth2.googleapis.com/token",
+        "scope": "openid email",
+        "useDpop": true,
+        "appName": "Axmol Hub"
+      },
       "keyValidation": { "type": "geminiModels" }
     },
     {

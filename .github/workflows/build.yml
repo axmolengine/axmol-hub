@@ -211,6 +211,9 @@ jobs:
           PRERELEASE_BUILD: ${{ needs.preflight.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_ENABLED: ${{ vars.GOOGLE_OAUTH_ENABLED }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
           LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
         run: |
           $prereleaseBuild = $env:PRERELEASE_BUILD -eq 'true'
@@ -366,6 +369,9 @@ jobs:
           PRERELEASE_BUILD: ${{ needs.preflight.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_ENABLED: ${{ vars.GOOGLE_OAUTH_ENABLED }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
         run: |
           $prereleaseBuild = $env:PRERELEASE_BUILD -eq 'true'
           $signArgs = @{}
@@ -441,6 +447,9 @@ jobs:
           PRERELEASE_BUILD: ${{ needs.preflight.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_ENABLED: ${{ vars.GOOGLE_OAUTH_ENABLED }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
         run: |
           $prereleaseBuild = $env:PRERELEASE_BUILD -eq 'true'
           $signArgs = @{}
@@ -609,6 +618,9 @@ jobs:
           PRERELEASE_BUILD: ${{ needs.preflight.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_ENABLED: ${{ vars.GOOGLE_OAUTH_ENABLED }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
         run: |
           $prereleaseBuild = $env:PRERELEASE_BUILD -eq 'true'
           ./installer/Publish.ps1 -Stage Build -Runtime ${{ matrix.rid }} -PrereleaseBuild:$prereleaseBuild
@@ -619,6 +631,9 @@ jobs:
         env:
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_ENABLED: ${{ vars.GOOGLE_OAUTH_ENABLED }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
         run: ./installer/Test.ps1 -Isolated
 
       - name: Upload release artifacts
@@ -706,6 +721,9 @@ jobs:
           PRERELEASE_BUILD: ${{ needs.preflight.outputs.is_prerelease }}
           ORCAROUTER_APP_ID: ${{ secrets.ORCAROUTER_APP_ID }}
           GH_OAUTH_CLIENT_ID: ${{ secrets.GH_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_ENABLED: ${{ vars.GOOGLE_OAUTH_ENABLED }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
           WIN_SIGN_CONTAINER: ${{ vars.WIN_SIGN_CONTAINER || secrets.WIN_SIGN_CONTAINER }}
           WIN_SIGN_THUMBPRINT: ${{ vars.WIN_SIGN_THUMBPRINT || secrets.WIN_SIGN_THUMBPRINT }}
         run: |

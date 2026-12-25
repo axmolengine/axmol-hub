@@ -166,7 +166,7 @@ public sealed class BrowserKeyOAuthFlow
         var state = OAuthPkce.NewState();
 
         using var listener = new HttpListener();
-        var port = FreeLoopbackPort();
+        var port = LoopbackCallback.FreePort();
         var callbackUrl = $"http://127.0.0.1:{port}/";
         listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         listener.Start();
@@ -400,24 +400,6 @@ public sealed class BrowserKeyOAuthFlow
     /// </summary>
     internal static bool ScopeMatches(string requested, string granted)
         => string.Equals(requested.Trim(), granted.Trim(), StringComparison.Ordinal);
-
-    /// <summary>
-    /// Asks the OS for a free loopback port by binding one and releasing it.
-    ///
-    /// There is an unavoidable race between releasing the port and <see cref="HttpListener"/> claiming it. That
-    /// is accepted deliberately: the callback URL has to be known <b>before</b> the browser is opened (it is a
-    /// parameter of the authorization request), so the listener cannot simply be constructed on port 0 and
-    /// asked afterwards. The window is a few milliseconds on a loopback interface, and the failure mode is a
-    /// clear bind error rather than a silent misroute.
-    /// </summary>
-    private static int FreeLoopbackPort()
-    {
-        var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
-        return port;
-    }
 
     private sealed record DiscoveryDocument(
         [property: JsonPropertyName("authorization_endpoint")] string? AuthorizationEndpoint,

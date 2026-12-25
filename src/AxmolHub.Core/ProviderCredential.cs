@@ -85,9 +85,14 @@ public sealed class ProviderCredential
         get
         {
             if (string.IsNullOrEmpty(Secret)) return false;
-            if (AuthKind != "openaiOAuth") return true;
-            try { _ = OpenAiTokens.Decode(Secret); return true; }
-            catch (InvalidOperationException) { return false; }
+            if (AuthKind == "openaiOAuth")
+            {
+                try { _ = OpenAiTokens.Decode(Secret); return true; }
+                catch (InvalidOperationException) { return false; }
+            }
+            if (AuthKind == GoogleOAuthTokens.AuthKind)
+                return GoogleOAuthTokens.TryDecode(Secret, out _);
+            return true;
         }
     }
 

@@ -30,7 +30,7 @@ public sealed class GeminiModelsSource : IModelCapabilitySource
         return (trimmed, DefaultApiVersion);
     }
 
-    public static HttpRequestMessage CreateRequest(ModelProvider provider, string? apiKey, string? pageToken = null)
+    public static HttpRequestMessage CreateRequest(ModelProvider provider, string? apiKey, string? pageToken = null, bool useBearer = false)
     {
         var query = $"?pageSize={ModelList.MaxModels}";
         if (pageToken is not null) query += "&pageToken=" + Uri.EscapeDataString(pageToken);
@@ -46,9 +46,12 @@ public sealed class GeminiModelsSource : IModelCapabilitySource
         ProviderStaticHeaders.ApplyTo(request, provider.Headers);
         if (apiKey is { Length: > 0 })
         {
-            // Put the credential in a header, not in a URL that can be recorded in diagnostics or access logs.
             request.Headers.Remove("x-goog-api-key");
-            request.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
+            if (useBearer)
+                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
+            else
+                // Put the credential in a header, not in a URL that can be recorded in diagnostics or access logs.
+                request.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
         }
         return request;
     }
@@ -97,7 +100,7 @@ public sealed class GeminiModelsSource : IModelCapabilitySource
         {
             for (var page = 0; page < ModelList.MaxModels; page++)
             {
-                using var request = CreateRequest(provider, apiKey, pageToken);
+                using var request = CreateRequest(provider, apiKey, pageToken, useBearer: provider.IsGoogleOAuth);
                 using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                     .ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
@@ -156,9 +159,11 @@ public sealed class GeminiModelsSource : IModelCapabilitySource
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException
                                    or InvalidOperationException or FormatException)
         {
-            return ModelCapabilityBatch.Unreachable(cancellationToken.IsCancellationRequested
-                ? "The model list request was cancelled."
-                : "The Gemini model catalog is unavailable.");
+            if (cancellationToken.IsCancellationRequested)
+                return ModelCapabilityBatch.Unreachable("The model list request was cancelled.");
+            if (ex is InvalidOperationException && provider.IsGoogleOAuth && !provider.IsCallReady)
+                return ModelCapabilityBatch.Unreachable(ex.Message);
+            return ModelCapabilityBatch.Unreachable("The Gemini model catalog is unavailable.");
         }
     }
 }

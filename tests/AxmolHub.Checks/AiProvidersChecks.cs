@@ -95,11 +95,17 @@ internal static class AiProvidersChecks
             // and asserting one existed would reject exactly the flow that does not need it.
             // Packaging injects github-copilot's device-code clientId (installer/Set-ProviderAppIds.ps1), so the
             // checked-in manifest omits it deliberately; verify its endpoints are still valid here.
+            // google-gemini OAuth is gated behind GoogleOAuthFeature build-time configuration by default, so
+            // IsUsableFlow stays false unless enabled; still validate its declared endpoints here.
             var hasUsableOAuth = entry.OAuth is { IsUsableFlow: true }
                 || (entry.Id == "github-copilot"
                     && entry.OAuth is { EffectiveFlow: ProviderOAuthFlows.DeviceCode } deviceOAuth
                     && AiProviderOAuth.IsSafeEndpoint(deviceOAuth.DeviceAuthorizationUrl)
-                    && AiProviderOAuth.IsSafeEndpoint(deviceOAuth.TokenUrl));
+                    && AiProviderOAuth.IsSafeEndpoint(deviceOAuth.TokenUrl))
+                || (entry.Id == "google-gemini"
+                    && entry.OAuth is { EffectiveFlow: ProviderOAuthFlows.GooglePkce } googleOAuth
+                    && AiProviderOAuth.IsSafeEndpoint(googleOAuth.AuthorizationUrl)
+                    && AiProviderOAuth.IsSafeEndpoint(googleOAuth.TokenUrl));
             if (entry.AuthMethods.Contains(ProviderAuthMethods.OAuth) && !hasUsableOAuth)
                 throw new Exception($"Preset '{entry.Id}' declares browser sign-in but carries no usable flow configuration.");
         }
@@ -1042,6 +1048,7 @@ internal static class AiProvidersChecks
                && provider.BaseUrl == "https://generativelanguage.googleapis.com/v1beta"
                && ProviderServerTools.DeclaresWebSearch(provider.ServerTools)
                && ModelCapabilitySources.For(provider) is GeminiModelsSource
+               && provider.SupportsOAuth == GoogleOAuthFeature.IsEnabled
                && provider.Models.Count == 0,
             "the official Google Gemini preset uses native gemini protocol, v1beta endpoint, hosted web_search, and GeminiModelsSource");
 

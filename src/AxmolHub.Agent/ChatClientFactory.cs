@@ -173,16 +173,24 @@ public static class ChatClientFactory
             int? timeoutMs = effectiveTimeout > TimeSpan.Zero && effectiveTimeout != Timeout.InfiniteTimeSpan
                 ? (int)Math.Min(int.MaxValue, effectiveTimeout.TotalMilliseconds)
                 : null;
+            var innerTransport = transport ?? new System.Net.Http.HttpClientHandler();
+            System.Net.Http.HttpMessageHandler requestInner = provider.IsGoogleOAuth
+                ? new GoogleOAuthHttpHandler(
+                    provider.GoogleTokenProvider
+                    ?? throw new InvalidOperationException("Google OAuth token provider is unavailable."),
+                    innerTransport,
+                    disposeInnerHandler: transport is null)
+                : innerTransport;
             var handler = new ProviderHttpRequestHandler(
                 provider.Headers, provider.RequestSemantics, interactionId, maxRetries,
                 onRetryWait, maxInlineRetryWait, protectedCredentialHeader: "x-goog-api-key",
-                retryEmptyTypeBadRequest: false, disposeInnerHandler: transport is null)
+                retryEmptyTypeBadRequest: false, disposeInnerHandler: provider.IsGoogleOAuth || transport is null)
             {
-                InnerHandler = transport ?? new System.Net.Http.HttpClientHandler(),
+                InnerHandler = requestInner,
             };
             var google = new Google.GenAI.Client(
                 enterprise: false,
-                apiKey: provider.ApiKey ?? "not-needed",
+                apiKey: provider.IsGoogleOAuth ? "oauth-placeholder" : provider.ApiKey ?? "not-needed",
                 httpOptions: new Google.GenAI.Types.HttpOptions
                 {
                     BaseUrl = baseRoot,

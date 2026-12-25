@@ -3484,7 +3484,8 @@ public partial class SettingsPage : UserControl
 
         using var openAiCancellation = new CancellationTokenSource();
         void Detached(object? sender, VisualTreeAttachmentEventArgs args) => openAiCancellation.Cancel();
-        if (provider.OAuth?.EffectiveFlow == ProviderOAuthFlows.OpenAi) DetachedFromVisualTree += Detached;
+        if (provider.OAuth?.EffectiveFlow is ProviderOAuthFlows.OpenAi or ProviderOAuthFlows.GooglePkce)
+            DetachedFromVisualTree += Detached;
         try
         {
             var result = await _chat.SignInWithOAuthAsync(provider.Id, url =>

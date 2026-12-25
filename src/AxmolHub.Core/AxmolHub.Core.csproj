@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="$(MSBuildThisFileDirectory)../../Directory.Build.props.user" Condition="Exists('$(MSBuildThisFileDirectory)../../Directory.Build.props.user')" />
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -12,6 +13,20 @@
          **When this project gains its first PackageReference, delete the line below.** -->
     <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
   </PropertyGroup>
+  <PropertyGroup>
+    <_GoogleOAuthEnabled>$(GoogleOAuthEnabled)</_GoogleOAuthEnabled>
+    <_GoogleOAuthEnabled Condition="'$(_GoogleOAuthEnabled)' == ''">$(GOOGLE_OAUTH_ENABLED)</_GoogleOAuthEnabled>
+    <_GoogleOAuthActive Condition="'$(_GoogleOAuthEnabled)' == '1' or '$(_GoogleOAuthEnabled)' == 'true' or '$(_GoogleOAuthEnabled)' == 'TRUE' or '$(_GoogleOAuthEnabled)' == 'yes' or '$(_GoogleOAuthEnabled)' == 'YES'">true</_GoogleOAuthActive>
+    <_GoogleOAuthClientId>$(GoogleOAuthClientId)</_GoogleOAuthClientId>
+    <_GoogleOAuthClientId Condition="'$(_GoogleOAuthClientId)' == ''">$(GOOGLE_OAUTH_CLIENT_ID)</_GoogleOAuthClientId>
+    <_GoogleOAuthClientSecret>$(GoogleOAuthClientSecret)</_GoogleOAuthClientSecret>
+    <_GoogleOAuthClientSecret Condition="'$(_GoogleOAuthClientSecret)' == ''">$(GOOGLE_OAUTH_CLIENT_SECRET)</_GoogleOAuthClientSecret>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_GoogleOAuthActive)' == 'true' and '$(_GoogleOAuthClientId)' != ''">
+    <AssemblyMetadata Include="AxmolHub.GoogleOAuth.Enabled" Value="1" />
+    <AssemblyMetadata Include="AxmolHub.GoogleOAuth.ClientId" Value="$(_GoogleOAuthClientId)" />
+    <AssemblyMetadata Include="AxmolHub.GoogleOAuth.ClientSecret" Value="$(_GoogleOAuthClientSecret)" Condition="'$(_GoogleOAuthClientSecret)' != ''" />
+  </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Localization/*.json" LogicalName="Localization/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Skills/axmol-v3-migration/SKILL.md" LogicalName="axmol-v3-migration" />

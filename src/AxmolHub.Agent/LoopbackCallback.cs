@@ -14,6 +14,16 @@ namespace AxmolHub.Agent;
 internal static class LoopbackCallback
 {
     internal const string ReturnToHubLink = "axmolhub://activate";
+
+    /// <summary>Asks the OS for a free loopback port by binding one and releasing it.</summary>
+    internal static int FreePort()
+    {
+        using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        return port;
+    }
     /// <summary>
     /// The one request this callback answers. Requests are served in turn, so a browser's favicon probe arrives
     /// as its own context and rejecting it is the caller's decision.
