@@ -127,6 +127,11 @@
        curve lands exactly on the trunk node's right edge so the three strokes read as one connected mark. -->
   <StreamGeometry x:Key="Hub.Icon.Branch">M6.5 4.5V15.3M6.5 15.3A2.2 2.2 0 1 0 6.5 19.7A2.2 2.2 0 1 0 6.5 15.3M17.5 4.3A2.2 2.2 0 1 0 17.5 8.7A2.2 2.2 0 1 0 17.5 4.3M17.5 8.7A8.8 8.8 0 0 1 8.7 17.5</StreamGeometry>
 
+  <!-- A summary page with two lines and a forward exit arrow = summarize and hand off into a new session.
+       Stroked, exact 15x15 square bounding box (4.5..19.5 on both axes, centred on 12,12) so Stretch="Uniform"
+       keeps it centred in its square action slot and visually distinct from Branch, NewChat and Send. -->
+  <StreamGeometry x:Key="Hub.Icon.Handoff">M16.5 10.2V6A1.5 1.5 0 0 0 15 4.5H6A1.5 1.5 0 0 0 4.5 6V18A1.5 1.5 0 0 0 6 19.5H10.5 M7.5 8.5H13.5 M7.5 12H11.5 M12.5 16.2H19.5 M16.4 13.1L19.5 16.2L16.4 19.3</StreamGeometry>
+
   <!-- Discard working-tree changes: counter-clockwise undo arrow, square-bounded on the 24 grid. -->
   <StreamGeometry x:Key="Hub.Icon.Discard">M8.5 13L4.5 9L8.5 5 M4.5 9H14A5.25 5.25 0 1 1 14 19.5H10.5</StreamGeometry>
 

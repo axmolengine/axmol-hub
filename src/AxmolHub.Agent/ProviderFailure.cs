@@ -20,6 +20,17 @@ public static class ProviderFailure
         "credit balance is too low", "insufficient credits", "out of credits",
     ];
 
+    private static readonly string[] TurnLimitCodes =
+    [
+        "session_turn_limit_exceeded", "turn_limit_exceeded",
+        "conversation_turn_limit_exceeded", "max_turns_exceeded",
+    ];
+
+    private static readonly string[] TurnLimitMessageNeedles =
+    [
+        "turn limit exceeded", "maximum number of turns", "max turns exceeded",
+    ];
+
     internal static string DescribeRetryFailure(int status, string? body)
         => body is { Length: > 0 and <= 8192 } && !string.IsNullOrWhiteSpace(body)
             ? $"HTTP {status}: {body}"
@@ -36,6 +47,18 @@ public static class ProviderFailure
     }
 
     public static bool QuotaExhausted(string? body)
+        => MatchesErrorBody(body, QuotaCodes, QuotaMessageNeedles);
+
+    public static bool QuotaExhausted(Exception exception)
+        => MatchesErrorException(exception, QuotaCodes, QuotaMessageNeedles);
+
+    public static bool TurnLimitExceeded(string? body)
+        => MatchesErrorBody(body, TurnLimitCodes, TurnLimitMessageNeedles);
+
+    public static bool TurnLimitExceeded(Exception exception)
+        => MatchesErrorException(exception, TurnLimitCodes, TurnLimitMessageNeedles);
+
+    private static bool MatchesErrorBody(string? body, string[] codes, string[] needles)
     {
         if (string.IsNullOrEmpty(body)) return false;
         try
@@ -43,26 +66,53 @@ public static class ProviderFailure
             using var json = JsonDocument.Parse(body);
             var error = json.RootElement.ValueKind == JsonValueKind.Object
                 && json.RootElement.TryGetProperty("error", out var nested) ? nested : json.RootElement;
-            foreach (var key in new[] { "type", "code" })
-                if (error.ValueKind == JsonValueKind.Object && error.TryGetProperty(key, out var value)
-                    && value.ValueKind == JsonValueKind.String && IsQuotaCode(value.GetString()))
+            if (error.ValueKind == JsonValueKind.Object)
+            {
+                var hasCode = false;
+                foreach (var key in new[] { "type", "code" })
+                    if (error.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
+                        && v.GetString() is { Length: > 0 } str)
+                    {
+                        hasCode = true;
+                        if (codes.Contains(str, StringComparer.OrdinalIgnoreCase)) return true;
+                    }
+                if (error.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String
+                    && msg.GetString() is { Length: > 0 } text
+                    && (codes.Any(c => ContainsCodeToken(text, c))
+                        || needles.Any(n => text.Contains(n, StringComparison.OrdinalIgnoreCase))))
                     return true;
+                // Structured error envelope already inspected; avoid loose raw-body substring false positives.
+                if (hasCode) return false;
+            }
         }
         catch (JsonException) { }
-        foreach (var code in QuotaCodes)
-            if (body.Contains(code, StringComparison.OrdinalIgnoreCase)) return true;
-        foreach (var needle in QuotaMessageNeedles)
-            if (body.Contains(needle, StringComparison.OrdinalIgnoreCase)) return true;
+        return codes.Any(c => ContainsCodeToken(body, c))
+            || needles.Any(n => body.Contains(n, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool ContainsCodeToken(string text, string code)
+    {
+        for (var at = 0; (at = text.IndexOf(code, at, StringComparison.OrdinalIgnoreCase)) >= 0; at += code.Length)
+        {
+            var end = at + code.Length;
+            if ((at == 0 || !IsCodeChar(text[at - 1])) && (end >= text.Length || !IsCodeChar(text[end])))
+                return true;
+        }
         return false;
     }
 
-    public static bool QuotaExhausted(Exception exception)
-        => QuotaExhausted(exception.Message)
-           || exception is ProviderResponseException stream
-              && (QuotaExhausted(stream.ErrorCode) || QuotaExhausted(stream.ErrorType));
+    private static bool IsCodeChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
-    private static bool IsQuotaCode(string? value)
-        => value is { Length: > 0 } && QuotaCodes.Contains(value, StringComparer.OrdinalIgnoreCase);
+    private static bool MatchesErrorException(Exception exception, string[] codes, string[] needles)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+            if (MatchesErrorBody(current.Message, codes, needles)
+                || current is ProviderResponseException stream
+                    && (MatchesErrorBody(stream.ErrorCode, codes, needles)
+                        || MatchesErrorBody(stream.ErrorType, codes, needles)))
+                return true;
+        return false;
+    }
 
     public static int? StatusOf(Exception exception)
     {
@@ -120,7 +170,7 @@ public static class ProviderFailure
     /// exceptions are not provider failures and must not be silently retried.</summary>
     public static bool ProviderRefused(Exception exception)
     {
-        if (AuthenticationFailed(exception) || QuotaExhausted(exception)) return false;
+        if (AuthenticationFailed(exception) || QuotaExhausted(exception) || TurnLimitExceeded(exception)) return false;
         return StatusOf(exception) is >= 400 || exception is ProviderResponseException;
     }
 
@@ -144,7 +194,7 @@ public static class ProviderFailure
         if (exception is AggregateException aggregate)
             return aggregate.InnerExceptions.Count > 0 && aggregate.InnerExceptions.All(Recoverable);
         if (exception is OperationCanceledException or RequestRetryException
-            || AuthenticationFailed(exception) || QuotaExhausted(exception)
+            || AuthenticationFailed(exception) || QuotaExhausted(exception) || TurnLimitExceeded(exception)
             || Core.ContextOverflow.IsContextOverflow(exception.Message)
             || ChatPipeline.DeclinedStreamUsage(exception.Message)
             || ChatPipeline.DeclinedSpeedTier(exception.Message)

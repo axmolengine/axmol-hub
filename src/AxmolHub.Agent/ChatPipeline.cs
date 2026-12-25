@@ -769,9 +769,10 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
         if (ChatSpeedTiers.Normalize(requestedSpeedTier) == ChatSpeedTiers.Default) return false;
         var message = exception.Message;
         if (string.IsNullOrWhiteSpace(message)) return false;
+        // Do not mask invalid API keys, context-length or turn-limit failures as speed-tier rejections.
+        if (ContextOverflow.IsContextOverflow(message) || DeclinedStreamUsage(message)
+            || ProviderFailure.TurnLimitExceeded(exception)) return false;
         if (DeclinedSpeedTier(message)) return true;
-        // Do not mask invalid API keys or context-length failures as speed-tier rejections.
-        if (ContextOverflow.IsContextOverflow(message) || DeclinedStreamUsage(message)) return false;
         var status = ProviderFailure.StatusOf(exception);
         if (status == 401) return false;
         if (status is 400 or 403 or 429)

@@ -35,7 +35,7 @@ public sealed class IdleAwareRetryPolicy(int maxRetries, Action<int, TimeSpan>? 
         {
             response.BufferContent(message.CancellationToken);
             errorBody = response.Content.ToString();
-            if (ProviderFailure.QuotaExhausted(errorBody)) return false;
+            if (ProviderFailure.QuotaExhausted(errorBody) || ProviderFailure.TurnLimitExceeded(errorBody)) return false;
             if (!ProviderFailure.RetryableStatus(response.Status)) return false;
         }
         // The SDK's classifier omits some transient 5xx (for example 507). Its retry-count check lives

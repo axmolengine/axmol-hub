@@ -65,6 +65,7 @@ public partial class ChatSidebar : UserControl
     /// </summary>
     internal Action<UserFeedback>? StatusReporter { get; init; }
     internal Action<string>? FindRequested { get; init; }
+    internal Func<string, System.Threading.Tasks.Task>? HandoffRequested { get; init; }
     internal Action? OpenFolderRequested { get; init; }
     internal Action? CloneRepositoryRequested { get; init; }
     internal Action? WorkspaceProjectsRequested { get; set; }
@@ -111,6 +112,7 @@ public partial class ChatSidebar : UserControl
         ConversationScrollViewer.ScrollChanged += (_, _) => UpdateIdleScrollThumb();
         _chat.Changed += Reload;
         _chat.RunsChanged += _ => RefreshRunDots();
+        _chat.HandoffChanged += (_, _) => RefreshRunDots();
 
         Reload();
     }
@@ -140,8 +142,8 @@ public partial class ChatSidebar : UserControl
 
     private string RunSignature(IReadOnlyList<ConversationSummary>? conversations = null)
         => string.Join(",", (conversations ?? _chat.Conversations)
-            .Where(summary => _chat.IsRunning(summary.Id) || _chat.IsWakeQueued(summary.Id))
-            .Select(summary => summary.Id + ":" + (_chat.IsRunning(summary.Id) ? "running" : "queued")));
+            .Where(summary => _chat.IsSessionActive(summary.Id) || _chat.IsWakeQueued(summary.Id))
+            .Select(summary => summary.Id + ":" + (_chat.IsSessionActive(summary.Id) ? "running" : "queued")));
 
     /// <summary>
     /// One group of the list. <c>WorkspaceRoot</c> is the directory the group is made of, and the only thing that
@@ -383,7 +385,7 @@ public partial class ChatSidebar : UserControl
             foreach (var session in collapsedScope)
             {
                 if (session.PendingApprovals > 0) { hasApproval = true; break; }
-                if (_chat.IsRunning(session.Id)) hasRunning = true;
+                if (_chat.IsSessionActive(session.Id)) hasRunning = true;
             }
             if (hasApproval || hasRunning)
             {
@@ -863,7 +865,7 @@ public partial class ChatSidebar : UserControl
         // the old shield badge lost its place. The order is the whole scheme: a decision owed outranks a reply
         // arriving, which outranks a session waiting for an answer slot; an idle row carries nothing at all.
         if (summary.PendingApprovals > 0) layout.Children.Add(BuildApprovalDot(summary));
-        else if (_chat.IsRunning(summary.Id)) layout.Children.Add(BuildThinkingGlyph());
+        else if (_chat.IsSessionActive(summary.Id)) layout.Children.Add(BuildThinkingGlyph());
         else if (_chat.IsWakeQueued(summary.Id)) layout.Children.Add(BuildQueuedDot());
         else if (summary.SpawnedState is { } spawnedState)
             if (BuildSpawnStateGlyph(spawnedState) is { } spawnedGlyph) layout.Children.Add(spawnedGlyph);
@@ -911,6 +913,19 @@ public partial class ChatSidebar : UserControl
             findItem.Click += (_, _) => find(summary.Id);
             menu.Items.Add(findItem);
         }
+
+        var handoffRefusal = _chat.QuickHandoffRefusalKey(summary);
+        var handoffItem = new MenuItem
+        {
+            Header = HubStrings.Get("HandoffConversation"),
+            IsEnabled = handoffRefusal is null,
+        };
+        if (handoffRefusal is not null)
+            ToolTip.SetTip(handoffItem, HubStrings.Get(handoffRefusal));
+        handoffItem.Click += (_, _) => _ = (HandoffRequested is { } handoff
+            ? handoff(summary.Id)
+            : _chat.HandoffSessionAsync(summary.Id));
+        menu.Items.Add(handoffItem);
 
         ConversationRowActions.AddCopyAndDeleteItems(menu, summary, _chat, CopySidebarTextAsync, ConfirmDeleteConversationAsync);
         return menu;

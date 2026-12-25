@@ -334,6 +334,12 @@ public partial class ChatPanel : UserControl
                     : live.ShowedText ? HubStrings.Get("ChatGenerating") : HubStrings.Get("ChatPreparing");
             }
             RenderNotice();
+            if (conversationId == _chat.ViewedConversationId) UpdateScrollAffordance();
+        };
+        _chat.HandoffChanged += (conversationId, _) =>
+        {
+            RenderNotice();
+            if (conversationId == _chat.ViewedConversationId) UpdateScrollAffordance();
         };
         _chat.RunsChanged += conversationId =>
         {
@@ -692,16 +698,18 @@ public partial class ChatPanel : UserControl
     /// </summary>
     private void UpdateForkNotice()
     {
-        var source = _chat.ActiveConversation?.BranchSourceId is { Length: > 0 } sourceId
+        var active = _chat.ActiveConversation;
+        var source = active?.BranchSourceId is { Length: > 0 } sourceId
             ? _chat.Conversations.FirstOrDefault(summary => summary.Id == sourceId)
             : null;
 
         ForkNotice.IsVisible = source is not null;
         if (source is null) return;
 
+        var labelKey = active?.BranchSourceIndex is null ? "ContinuedFrom" : "ForkedFrom";
         ForkNotice.Tag = source.Id;
         ForkNotice.Content = string.Format(
-            System.Globalization.CultureInfo.CurrentCulture, HubStrings.Get("ForkedFrom"), source.Title);
+            System.Globalization.CultureInfo.CurrentCulture, HubStrings.Get(labelKey), source.Title);
     }
 
     private void UpdateSpawnedParentNotice()
@@ -4926,7 +4934,7 @@ public partial class ChatPanel : UserControl
     /// hover, three pixels from a notice that is not part of the transcript.</para>
     /// </summary>
     private readonly Dictionary<string, (string Text, bool Danger, int OwnTurns, bool Retryable, bool Continuable,
-        bool FromRun, ConversationRun? Run)> _notices = new(StringComparer.Ordinal);
+        bool Handoffable, bool FromRun, ConversationRun? Run)> _notices = new(StringComparer.Ordinal);
 
     private void AppendNotice(string text, bool danger)
     {
@@ -4940,8 +4948,9 @@ public partial class ChatPanel : UserControl
     /// <summary>Files what a run or an action had to say for one conversation. The line reaches the screen through
     /// <see cref="RenderNotice"/>, which paints only the conversation being looked at.</summary>
     private void RememberNotice(string conversationId, string text, bool danger, int ownTurns,
-        bool retryable = false, bool continuable = false, bool fromRun = false, ConversationRun? run = null)
-        => _notices[conversationId] = (text, danger, ownTurns, retryable, continuable, fromRun, run);
+        bool retryable = false, bool continuable = false, bool handoffable = false,
+        bool fromRun = false, ConversationRun? run = null)
+        => _notices[conversationId] = (text, danger, ownTurns, retryable, continuable, handoffable, fromRun, run);
 
     /// <summary>Which endings are worth asking for again. Everything on this list is a round that never got an
     /// answer through no fault of the question: a window ran out, the stream stopped, the connection or the limit
@@ -4955,6 +4964,8 @@ public partial class ChatPanel : UserControl
             or "ChatFailed" or "ChatNoResponse" or "ChatReasoningOnly" or "ChatUndeclaredTool";
 
     private static bool NoticeIsContinuable(string key) => key == "ChatResponseTruncated";
+
+    private static bool NoticeIsHandoffable(string key) => key == "ChatTurnLimitExceeded";
 
     /// <summary>What the strip below the transcript says. Two painters rather than one, because the stored notice
     /// can decline to speak — it ages out — while a compaction is only ever happening or over.</summary>
@@ -4972,12 +4983,16 @@ public partial class ChatPanel : UserControl
     private void RenderCompactingRow()
     {
         var conversationId = _chat.ActiveConversation?.Id;
-        if (conversationId is null || !_chat.IsCompressingContext(conversationId)) return;
+        if (conversationId is null) return;
+        if (_chat.IsHandingOff(conversationId))
+            NoticeHost.Children.Add(BuildNoticeRow(HubStrings.Get("ChatHandingOffSession"), danger: false,
+                actionName: null, actionIcon: null, action: null, active: true));
+        if (!_chat.IsCompressingContext(conversationId)) return;
         // A run on this same session already says it on its own status line; a bubble belonging to another
         // session is not this session's news, and must not silence the strip.
         if (_live?.Run.ConversationId == conversationId) return;
         NoticeHost.Children.Add(BuildNoticeRow(HubStrings.Get("ChatCompactingContext"), danger: false,
-            actionName: null, actionIcon: null, action: null));
+            actionName: null, actionIcon: null, action: null, active: true));
     }
 
     /// <summary>Paints the stored notice, if it still is news: same conversation, nothing of the person's said
@@ -4987,6 +5002,8 @@ public partial class ChatPanel : UserControl
     /// replaces it.</summary>
     private void RenderStoredNotice()
     {
+        foreach (var glyph in NoticeHost.GetLogicalDescendants().OfType<ActivityGlyph>())
+            glyph.ApplyPhase(ActivityPhase.ShowingText);
         NoticeHost.Children.Clear();
         var viewed = _chat.ActiveConversation;
         var conversationId = viewed?.Id ?? "";
@@ -5010,7 +5027,7 @@ public partial class ChatPanel : UserControl
             if (viewed?.LastNotice is not { } stored || _chat.RunFor(conversationId) is not null
                 || ownTurns != stored.UserTurns) return;
             notice = (HubStrings.Get(stored.Key) + (stored.Detail ?? ""), stored.Danger, stored.UserTurns,
-                NoticeIsRetryable(stored.Key), NoticeIsContinuable(stored.Key), false, null);
+                NoticeIsRetryable(stored.Key), NoticeIsContinuable(stored.Key), NoticeIsHandoffable(stored.Key), false, null);
         }
         else if (notice.FromRun && _chat.RunFor(conversationId) is { } current
                  && !ReferenceEquals(current, notice.Run))
@@ -5030,13 +5047,21 @@ public partial class ChatPanel : UserControl
             return;
         }
 
-        var actionName = notice.Continuable ? "ContinueTruncated" : notice.Retryable ? "RetryMessage" : null;
-        var actionIcon = notice.Continuable ? "Hub.Icon.Send" : notice.Retryable ? "Hub.Icon.Refresh" : null;
-        Action? action = notice.Continuable ? ContinueTruncatedAsync : notice.Retryable ? RegenerateAsync : null;
+        var handoffable = notice.Handoffable && !_chat.IsHandingOff(conversationId);
+        var actionName = handoffable ? "HandoffConversationAction"
+            : notice.Continuable ? "ContinueTruncated"
+            : notice.Retryable ? "RetryMessage" : null;
+        var actionIcon = handoffable ? "Hub.Icon.Handoff"
+            : notice.Continuable ? "Hub.Icon.Send"
+            : notice.Retryable ? "Hub.Icon.Refresh" : null;
+        Action? action = handoffable ? () => _ = HandoffConversationAsync(conversationId)
+            : notice.Continuable ? ContinueTruncatedAsync
+            : notice.Retryable ? RegenerateAsync : null;
         NoticeHost.Children.Add(BuildNoticeRow(notice.Text, notice.Danger, actionName, actionIcon, action));
     }
 
-    private static Grid BuildNoticeRow(string text, bool danger, string? actionName, string? actionIcon, Action? action)
+    private static Grid BuildNoticeRow(string text, bool danger, string? actionName, string? actionIcon, Action? action,
+        bool active = false)
     {
         // The look is set here rather than through `Grid.notice` styles in XAML. This row is a tail: the transcript
         // builds it while its strip is parked, then mounts, unmounts and mounts it again as the reader scrolls, and
@@ -5053,15 +5078,28 @@ public partial class ChatPanel : UserControl
         };
         row.Classes.Add("notice");
 
-        var icon = new Avalonia.Controls.Shapes.Path
+        Control icon;
+        if (active)
         {
-            Width = 13,
-            Height = 13,
-            Stretch = Stretch.Uniform,
-            Data = ThemeGeometry("Hub.Icon.Notice"),
-        };
-        icon.Bind(Avalonia.Controls.Shapes.Shape.FillProperty,
-            new DynamicResourceExtension(danger ? "Hub.DangerText" : "Hub.TextTertiary"));
+            var glyph = new ActivityGlyph { Width = 14, Height = 12, VerticalAlignment = VerticalAlignment.Center };
+            glyph.Bind(ActivityGlyph.TrackBrushProperty, new DynamicResourceExtension("Hub.Border"));
+            glyph.Bind(ActivityGlyph.DotBrushProperty, new DynamicResourceExtension("Hub.Accent"));
+            glyph.ApplyPhase(ActivityPhase.WaitingFirstToken);
+            icon = glyph;
+        }
+        else
+        {
+            var path = new Avalonia.Controls.Shapes.Path
+            {
+                Width = 13,
+                Height = 13,
+                Stretch = Stretch.Uniform,
+                Data = ThemeGeometry("Hub.Icon.Notice"),
+            };
+            path.Bind(Avalonia.Controls.Shapes.Shape.FillProperty,
+                new DynamicResourceExtension(danger ? "Hub.DangerText" : "Hub.TextTertiary"));
+            icon = path;
+        }
         // The row declares "Auto,*", and a child without an explicit column lands in column 0 — both of
         // them there meant the text sat on top of the icon, which in a real run read like "the tip is
         // smudged over something". Icon owns column 0, text column 1.
@@ -5428,6 +5466,37 @@ public partial class ChatPanel : UserControl
         }
 
         ForgetNotice(conversation.Id);
+    }
+
+    internal async Task HandoffConversationAsync(string conversationId)
+    {
+        var outcome = await _chat.HandoffSessionAsync(conversationId);
+        if (outcome.Conversation is not null)
+        {
+            if (outcome.Conversation.Id == _chat.ViewedConversationId && InputBox.IsEffectivelyVisible)
+                InputBox.Focus();
+            StatusMessage?.Invoke(UserFeedback.Success(HubStrings.Get("ChatHandoffSucceeded"), "session-handoff"));
+            return;
+        }
+        if (outcome.NoticeKey is { } key)
+        {
+            var text = HubStrings.Get(key) + (outcome.Detail ?? "");
+            if (_chat.ViewedConversationId == conversationId && InputBox.IsEffectivelyVisible)
+            {
+                var ownTurns = _chat.ActiveConversation?.Messages.Count(turn => turn.Role == ChatRoles.User) ?? 0;
+                var retryableHandoff = key is "ChatHandoffFailed" or "ChatHandoffNoSummary";
+                RememberNotice(conversationId, text, danger: outcome.Danger, ownTurns: ownTurns,
+                    handoffable: retryableHandoff);
+                RenderNotice();
+                ScrollToEnd();
+            }
+            else
+            {
+                StatusMessage?.Invoke(outcome.Danger
+                    ? UserFeedback.Warning(text, "session-handoff")
+                    : UserFeedback.Info(text, "session-handoff"));
+            }
+        }
     }
 
     /// <summary>Turns an explicit continuation click into a user turn, so the model is told to continue the
@@ -5809,6 +5878,7 @@ public partial class ChatPanel : UserControl
         if (outcome.NoticeKey is { } key)
             RememberNotice(conversationId, HubStrings.Get(key) + (outcome.Detail ?? ""),
                 outcome.NoticeDanger, outcome.UserTurns, NoticeIsRetryable(key), NoticeIsContinuable(key),
+                NoticeIsHandoffable(key),
                 // The run that just ended has already left the registry, so this reads null: the line belongs to a
                 // round that is over, and the next one to appear retires it however that round began.
                 fromRun: true, run: _chat.RunFor(conversationId));
@@ -5850,7 +5920,10 @@ public partial class ChatPanel : UserControl
         // change is interpreted by the ScrollChanged handler above.
         var scrollable = TranscriptActuallyScrollable();
         ScrollToBottomButton.IsVisible = scrollable && !atBottom;
-        ScrollAttentionMarquee.IsActive = scrollable && !atBottom && IsViewedStreaming;
+        var viewedId = _chat.ViewedConversationId;
+        var viewedActive = IsViewedStreaming
+            || (viewedId is not null && (_chat.IsHandingOff(viewedId) || _chat.IsCompressingContext(viewedId)));
+        ScrollAttentionMarquee.IsActive = scrollable && !atBottom && viewedActive;
         // The band's height is reserved by whether the transcript <i>can</i> scroll, never by where the reading
         // position happens to have stopped. The plate inside it does appear and disappear with the reading position,
         // and measured without the reservation the row grows from 22 to 28 as it rises — retaking from the

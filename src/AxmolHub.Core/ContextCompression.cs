@@ -52,4 +52,141 @@ public static class ContextCompression
         // already reports; this keeps the invariant visible at the boundary itself.
         return messages[cut].Role == ChatRoles.Tool;
     }
+
+    /// <summary>
+    /// Flattens a session's stored summary, metadata and turns into a single plain-text transcript for a
+    /// stateless one-turn handoff summary request. Flattening keeps the summarizing call at exactly one user
+    /// turn so a relay's per-session turn limit cannot refuse the summary that is meant to escape it.
+    /// Returns an empty string when there is no conversational content to hand off.
+    /// </summary>
+    public static string BuildHandoffTranscript(
+        IReadOnlyList<ChatTurn> turns,
+        string? previousSummary,
+        int summaryStart,
+        string? goal,
+        string? goalState,
+        IReadOnlyList<ChangedFile>? changedFiles,
+        int inputBudgetTokens)
+    {
+        var start = Math.Clamp(summaryStart, 0, turns.Count);
+        var toolNames = TranscriptProjection.CallNames(turns);
+        var byId = new Dictionary<string, ChatTurn>(StringComparer.Ordinal);
+        foreach (var t in turns)
+            if (t.Id is { Length: > 0 } tid) byId[tid] = t;
+
+        var blocks = new List<string>();
+        var latestUserBlockIndex = -1;
+        for (var i = start; i < turns.Count; i++)
+        {
+            var turn = turns[i];
+            if (FormatHandoffTurn(turn, byId, toolNames) is not { } block) continue;
+            if (turn.Role == ChatRoles.User && turn.InjectedFrom is null
+                && (!string.IsNullOrWhiteSpace(turn.Text) || !string.IsNullOrWhiteSpace(turn.AttachedContext)))
+                latestUserBlockIndex = blocks.Count;
+            blocks.Add(block);
+        }
+
+        if (blocks.Count == 0 && string.IsNullOrWhiteSpace(previousSummary))
+            return "";
+
+        var budget = Math.Max(512, inputBudgetTokens);
+        var headerBudget = budget / 2;
+        var headerParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(previousSummary))
+            headerParts.Add("[Earlier summary]\n" + Cap(previousSummary.Trim(), Math.Max(192, budget / 3)));
+        if (!string.IsNullOrWhiteSpace(goal))
+            headerParts.Add($"[Active goal{(string.IsNullOrWhiteSpace(goalState) ? "" : $" ({goalState})")}]\n"
+                + Cap(goal.Trim(), Math.Min(512, headerBudget / 2)));
+        if (changedFiles is { Count: > 0 })
+        {
+            var modified = changedFiles
+                .Where(f => f.Verdict is ChangeVerdict.Created or ChangeVerdict.Edited
+                    or ChangeVerdict.Deleted or ChangeVerdict.Moved)
+                .Select(f => $"- {f.Verdict}: {f.RelativePath}")
+                .Distinct(StringComparer.Ordinal)
+                .Take(40)
+                .ToList();
+            if (modified.Count > 0)
+                headerParts.Add("[Modified files]\n" + string.Join('\n', modified));
+        }
+
+        var header = headerParts.Count > 0 ? Cap(string.Join("\n\n", headerParts), headerBudget) : "";
+        var remaining = Math.Max(128, budget - (header.Length > 0 ? ContextTrimmer.EstimateTokens(header) : 0) - 64);
+        var kept = new List<string>();
+        var keptLatestUser = false;
+        var omitted = false;
+        for (var i = blocks.Count - 1; i >= 0; i--)
+        {
+            var tokens = ContextTrimmer.EstimateTokens(blocks[i]);
+            if (tokens <= remaining)
+            {
+                kept.Add(blocks[i]);
+                keptLatestUser |= i == latestUserBlockIndex;
+                remaining -= tokens;
+            }
+            else
+            {
+                if (kept.Count == 0)
+                {
+                    kept.Add(Cap(blocks[i], remaining));
+                    keptLatestUser = i == latestUserBlockIndex;
+                    omitted = i > 0;
+                }
+                else omitted = true;
+                break;
+            }
+        }
+        kept.Reverse();
+
+        // Reserve room for the latest real user request if a long trailing tool chain would otherwise crowd it out.
+        var sections = new List<string>();
+        if (header.Length > 0) sections.Add(header);
+        if (!keptLatestUser && latestUserBlockIndex >= 0)
+            sections.Add("[Latest user request]\n" + Cap(blocks[latestUserBlockIndex], Math.Min(400, budget / 4)));
+        if (omitted) sections.Add("[... earlier turns omitted to fit budget ...]");
+        if (kept.Count > 0) sections.Add("[Conversation transcript]\n" + string.Join("\n\n", kept));
+        return TextEol.ToLf(string.Join("\n\n", sections));
+    }
+
+    private static string? FormatHandoffTurn(
+        ChatTurn turn, Dictionary<string, ChatTurn> byId, Dictionary<string, string> toolNames)
+    {
+        if (turn.Role == ChatRoles.User)
+        {
+            var parts = new List<string>();
+            if (turn.ReplyToId is { Length: > 0 } replyId && byId.TryGetValue(replyId, out var cited)
+                && !string.IsNullOrWhiteSpace(cited.Text))
+                parts.Add("[Replying to] " + Cap(cited.Text.Trim(), 200));
+            if (!string.IsNullOrWhiteSpace(turn.Text)) parts.Add(turn.Text.Trim());
+            if (turn.Images.Count > 0) parts.Add($"[{turn.Images.Count} image(s) attached]");
+            if (!string.IsNullOrWhiteSpace(turn.AttachedContext))
+                parts.Add("[Attached context]\n" + Cap(turn.AttachedContext.Trim(), 600));
+            if (parts.Count == 0) return null;
+            var label = turn.InjectedFrom is { Length: > 0 } ? "[Message from another session]" : "[User]";
+            return label + "\n" + Cap(string.Join('\n', parts), 2000);
+        }
+        if (turn.Role == ChatRoles.Assistant)
+        {
+            if (turn.ToolCallId is { Length: > 0 })
+            {
+                var name = string.IsNullOrWhiteSpace(turn.ToolName) ? "tool" : turn.ToolName;
+                var args = string.IsNullOrWhiteSpace(turn.ToolArguments) ? "" : " " + Cap(turn.ToolArguments.Trim(), 300);
+                var narration = turn.Text.Trim();
+                var callLine = $"[Tool call: {name}]{args}";
+                return narration.Length > 0 ? "[Assistant]\n" + Cap(narration, 800) + "\n" + callLine : callLine;
+            }
+            return string.IsNullOrWhiteSpace(turn.Text) ? null : "[Assistant]\n" + Cap(turn.Text.Trim(), 2000);
+        }
+        if (turn.Role == ChatRoles.Tool)
+        {
+            var name = turn.ToolCallId is { Length: > 0 } id && toolNames.TryGetValue(id, out var mapped) ? mapped : "tool";
+            var status = turn.ToolFailed ? ", failed" : "";
+            if (ContextElider.IsCleared(turn)) return $"[Tool result ({name}{status}): cleared]";
+            var output = turn.Text.Trim();
+            return output.Length == 0 ? null : $"[Tool result ({name}{status})]\n" + Cap(output, turn.ToolFailed ? 600 : 400);
+        }
+        return null;
+    }
+
+    private static string Cap(string text, int maxTokens) => ToolResultCap.ApplyTokenBudget(text, maxTokens);
 }

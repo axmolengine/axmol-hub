@@ -98,6 +98,8 @@ public sealed partial class ChatWorkspace : IDisposable
     /// button path too, where no bubble exists and the strip below the transcript carries the fact instead. The
     /// bool is the bracket: true while the summarizer works, false when it is done.</summary>
     internal event Action<string, bool>? CompactionChanged { add => _execution.CompactionChanged += value; remove => _execution.CompactionChanged -= value; }
+    /// <summary>This session started or finished summarizing into a new handoff session.</summary>
+    internal event Action<string, bool>? HandoffChanged { add => _execution.HandoffChanged += value; remove => _execution.HandoffChanged -= value; }
 
     /// <summary>Whether API keys and OAuth tokens can be persisted on this platform.</summary>
     public bool CanStoreSecrets { get => _providers.CanStoreSecrets; }
@@ -187,6 +189,17 @@ public sealed partial class ChatWorkspace : IDisposable
     /// of the archived prefix.</summary>
     public Task<ContextCompressionOutcome> CompressContextAsync(string conversationId, CancellationToken cancellationToken = default)
         => _execution.CompressContextAsync(conversationId, cancellationToken);
+
+    public string? QuickHandoffRefusalKey(ConversationSummary summary) => _execution.QuickHandoffRefusalKey(summary);
+    public bool IsHandingOff(string conversationId) => _execution.IsHandingOff(conversationId);
+    public bool IsSessionActive(string conversationId) => _execution.IsSessionActive(conversationId);
+    internal int ActiveSessionCount => _execution.ActiveSessionCount;
+    internal bool HasActiveWork => _execution.HasActiveWork;
+    public readonly record struct SessionHandoffOutcome(Conversation? Conversation, string? NoticeKey = null, bool Danger = false, string? Detail = null);
+    /// <summary>Summarizes a conversation via a stateless one-turn request and creates a fresh session carrying
+    /// that summary so work can continue from turn 1 without replaying earlier turns.</summary>
+    public Task<SessionHandoffOutcome> HandoffSessionAsync(string conversationId, CancellationToken cancellationToken = default)
+        => _execution.HandoffSessionAsync(conversationId, cancellationToken);
 
     /// <summary>Raised whenever a conversation gains, loses or changes a stall question, in the shape every other
     /// decision event uses: the conversation id, and the panel decides whether it is the one being looked at.</summary>

@@ -1390,6 +1390,39 @@ internal static class AiContextChecks
         if (failedExecutions != ToolSpinGuard.FailureLimit || failingSpinner.CallCount != 5
             || failureFlags.Count != 5 || failureFlags.Any(failed => !failed))
             throw new Exception("Explicit tool refusals lost their failure fact or retried without a bound.");
+
+        // Handoff flattening keeps summary, goal, peer labels, and latest user request past long tool tails.
+        var peerTurns = new List<ChatTurn>
+        {
+            ChatTurn.Notice("model switched"),
+            ChatTurn.User("peer finding", injectedFrom: "peer-123"),
+            ChatTurn.User("follow up question"),
+        };
+        var peerFlattened = ContextCompression.BuildHandoffTranscript(
+            peerTurns, "## Task\nprior summary", 0, "ship feature", ChatGoalStates.Active, null, 1200);
+        if (!peerFlattened.Contains("prior summary", StringComparison.Ordinal)
+            || !peerFlattened.Contains("ship feature", StringComparison.Ordinal)
+            || !peerFlattened.Contains("[Message from another session]\npeer finding", StringComparison.Ordinal)
+            || peerFlattened.Contains("model switched", StringComparison.Ordinal))
+            throw new Exception("Handoff transcript flattening mislabeled peer messages or leaked notices.");
+
+        var tailTurns = new List<ChatTurn>
+        {
+            ChatTurn.User("earlier question " + new string('x', 3000)),
+            ChatTurn.User("final pending review"),
+        };
+        for (var step = 0; step < 8; step++)
+        {
+            tailTurns.Add(ChatTurn.FunctionCall($"h{step}", "run_command", "{\"command\":\"git diff\"}"));
+            tailTurns.Add(ChatTurn.FunctionResult($"h{step}", new string('o', 1200)));
+        }
+        var flattened = ContextCompression.BuildHandoffTranscript(
+            tailTurns, "## Task\nprior summary", 0, "ship feature", ChatGoalStates.Active, null, 1200);
+        if (!flattened.Contains("[Latest user request]", StringComparison.Ordinal)
+            || !flattened.Contains("final pending review", StringComparison.Ordinal)
+            || ContextTrimmer.EstimateTokens(flattened) > 1600)
+            throw new Exception("Handoff transcript flattening dropped the latest user request or blew its budget.");
+        Console.WriteLine("PASS: handoff flattening keeps summary, goal, peer labels, and latest user request within budget.");
         return;
     }
 }

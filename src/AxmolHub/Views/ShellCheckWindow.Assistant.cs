@@ -2331,6 +2331,84 @@ internal sealed class ShellAssistantChecks
                   !forks.Any(fork => fork.Id == summary.Id)),
             "自检清理：分叉出的会话全部移除");
 
+        // Turn-limit refusal surfaces a one-click handoff action; stateless handoff creates a fresh 0-wire-turn session.
+        var savedHandoffRetries = shell.Chat.PreferencesProvider!()!.ProviderMaxRetries;
+        shell.Chat.PreferencesProvider!()!.ProviderMaxRetries = 0;
+        var handoffSource = shell.Chat.StartConversation();
+        handoffSource.ApprovalMode = ToolApprovalModes.Auto;
+        handoffSource.AutoApprovedTools = ["run_command"];
+        panel.Reload();
+        try
+        {
+            var branchIsolation = shell.Chat.BranchFrom(handoffSource.Id, 0);
+            // BranchFrom returns null when Messages is empty; re-check after sending a message below.
+            shell.Chat.ClientOverride = (_, _) => new ScriptedChatClient([],
+                exception: new AxmolHub.Agent.ProviderResponseException("reached 105 turns", "session_turn_limit_exceeded"));
+            await panel.SendForCheckAsync("触发轮次上限");
+            branchIsolation = shell.Chat.BranchFrom(handoffSource.Id, 0);
+            Check(branchIsolation is not null
+                  && branchIsolation.ApprovalMode is null
+                  && branchIsolation.AutoApprovedTools.Count == 0,
+                "普通分支不继承源会话的审批模式或本地工具授权");
+            if (branchIsolation is not null) await shell.Chat.DeleteConversationAsync(branchIsolation.Id, useRecycleBin: false);
+            shell.Chat.OpenConversation(handoffSource.Id);
+            panel.Reload();
+            Check(panel.LastNoticeTextForCheck?.StartsWith(HubStrings.Get("ChatTurnLimitExceeded"), StringComparison.Ordinal) == true
+                  && panel.NoticeActionNameForCheck == "HandoffConversationAction"
+                  && sidebar.SessionMenuTitlesForCheck(handoffSource.Id).Contains(HubStrings.Get("HandoffConversation"), StringComparer.Ordinal),
+                "命中轮次上限后提示行提供一键摘要续建动作，侧栏会话菜单也包含摘要续建（实际动作「" + panel.NoticeActionNameForCheck + "」）");
+
+            ScriptedChatClient? handoffClient = null;
+            var handoffGate = PeerGate();
+            shell.Chat.ClientOverride = (_, _) => handoffClient = new ScriptedChatClient(["## Task\n继续审查当前改动"], gate: handoffGate.Task);
+            var clicked = panel.ClickNoticeActionForCheck();
+            var activeRunning = clicked && await WaitForConditionAsync(() => shell.Chat.IsHandingOff(handoffSource.Id)
+                && panel.LastNoticeTextForCheck == HubStrings.Get("ChatHandingOffSession")
+                && panel.NoticeActivityTickingForCheck
+                && sidebar.SidebarGlyphTickingForCheck(handoffSource.Id)
+                && shell.ChatRunsVisibleForCheck);
+            Check(activeRunning,
+                "点击提示行一键续建后，侧栏行、消息区提示行和底部状态条同步展示运行态动画");
+            handoffGate.SetResult(true);
+            var finished = await WaitForConditionAsync(() =>
+                !shell.Chat.IsHandingOff(handoffSource.Id)
+                && shell.Chat.ActiveConversation?.BranchSourceId == handoffSource.Id);
+            var handoffSession = finished ? shell.Chat.ActiveConversation : null;
+            FlushLayout(shell);
+            Check(handoffSession is not null && handoffSession.Id != handoffSource.Id
+                  && handoffSession.ApprovalMode is null
+                  && handoffSession.AutoApprovedTools.Count == 0
+                  && !shell.Chat.IsHandingOff(handoffSource.Id)
+                  && !sidebar.SidebarGlyphTickingForCheck(handoffSource.Id)
+                  && !shell.ChatRunsVisibleForCheck
+                  && handoffClient?.LastMessages?.Count(m => m.Role == Microsoft.Extensions.AI.ChatRole.User) == 1
+                  && handoffClient.LastMessages.All(m => m.Role != Microsoft.Extensions.AI.ChatRole.Assistant)
+                  && handoffClient.LastOptions?.ToolMode == Microsoft.Extensions.AI.ChatToolMode.None
+                  && handoffSession.Messages.Count == 1 && handoffSession.Messages[0].Role == ChatRoles.Notice
+                  && handoffSession.ContextSummary == "## Task\n继续审查当前改动"
+                  && handoffSession.ContextSummaryThroughMessageCount == 1
+                  && handoffSession.BranchSourceId == handoffSource.Id && handoffSession.BranchSourceIndex is null,
+                "摘要续建以单轮无工具请求提炼前情，结束后运行态熄灭，不继承会话级授权，并创建零对话轮次新会话");
+            var storedHandoff = handoffSession is null ? null : shell.Chat.StoredCopyForCheck(handoffSession.Id);
+            Check(handoffSession is not null
+                  && panel.ForkNoticeVisibleForCheck
+                  && panel.ForkNoticeTextForCheck == string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                      HubStrings.Get("ContinuedFrom"), handoffSource.Title)
+                  && shell.Chat.PruneEmptyConversations() == 0
+                  && storedHandoff?.ContextSummary == "## Task\n继续审查当前改动",
+                "续建会话顶部显示续接来源、不被当成空会话清理，磁盘落盘摘要一致（实际「" + panel.ForkNoticeTextForCheck + "」）");
+
+            if (handoffSession is not null) await shell.Chat.DeleteConversationAsync(handoffSession.Id, useRecycleBin: false);
+        }
+        finally
+        {
+            shell.Chat.ClientOverride = null;
+            shell.Chat.PreferencesProvider!()!.ProviderMaxRetries = savedHandoffRetries;
+            await shell.Chat.DeleteConversationAsync(handoffSource.Id, useRecycleBin: false);
+            shell.Chat.OpenConversation(branchSourceId);
+            panel.Reload();
+        }
+
         // Session management: rename, pin (its own group header), and pruning abandoned empty sessions.
         Check(shell.Chat.RenameConversation(opsConversation.Id, "重命名标题")
               && shell.Chat.ActiveConversation!.Title == "重命名标题",

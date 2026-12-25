@@ -982,56 +982,96 @@ internal sealed partial class ChatSessionCoordinator
         var source = _sessions.Peek(conversationId) ?? _sessions.Load(conversationId);
         if (source is null) return null;
 
-        var title = NextBranchTitle(source.Title);
         // The cut point is decided with the source locked: the branch must not capture a turn that arrived
         // after the click, and the list a running session is growing must not be enumerated unlocked.
         var prefix = _sessions.Snapshot(source.Id, index + 1);
         if (prefix is null) return null;
 
-        var branch = new Conversation
+        var summaryCount = SummaryMessageCount(source);
+        var keepSummary = prefix.Count >= summaryCount;
+        return CreateDerivedConversation(
+            source,
+            prefix,
+            keepSummary ? source.ContextSummary : "",
+            keepSummary ? summaryCount : 0,
+            branchSourceIndex: index,
+            TurnChangeIds(prefix));
+    }
+
+    internal Conversation? CreateHandoff(
+        string sourceConversationId,
+        string summary,
+        string noticeText,
+        bool activate = true)
+    {
+        var source = _sessions.Peek(sourceConversationId) ?? _sessions.Load(sourceConversationId);
+        if (source is null) return null;
+
+        // Record a non-wire notice turn so the handoff session lists immediately, is never pruned as an
+        // empty draft, and starts at zero wire turns while keeping the summary boundary past turn 0.
+        return CreateDerivedConversation(
+            source,
+            [ChatTurn.Notice(noticeText)],
+            summary,
+            summaryThrough: 1,
+            branchSourceIndex: null,
+            TurnChangeIds(source.Messages),
+            activate);
+    }
+
+    private static IEnumerable<string?> TurnChangeIds(IEnumerable<ChatTurn> turns)
+        => turns.SelectMany(turn => new[] { turn.ChangeId, turn.UndoRevisionId });
+
+    private Conversation CreateDerivedConversation(
+        Conversation source,
+        List<ChatTurn> messages,
+        string summary,
+        int summaryThrough,
+        int? branchSourceIndex,
+        IEnumerable<string?> turnChangeIds,
+        bool activate = true)
+    {
+        var now = DateTimeOffset.Now;
+        var derived = new Conversation
         {
             Id = Guid.NewGuid().ToString("N"),
-            Title = title,
+            Title = NextBranchTitle(source.Title),
             ProviderId = source.ProviderId,
             ModelName = source.ModelName,
             Mode = source.Mode,
             ReasoningEffort = source.ReasoningEffort,
-            // A fork continues the same task, so it continues in the same directory. Copied rather than left to be
-            // picked again: the person asked for the same tree, not for the same question a second time.
+            // A derived session continues the same task, so it keeps the source's workspace and grants,
+            // but deliberately does not inherit session-local approval mode or auto-approved tool grants.
             WorkspaceRoot = source.WorkspaceRoot,
-            // And the directories granted to it, for the same reason: a fork that kept the workspace but dropped
-            // the grant would be a copy of the task that has to ask the same question again, and the copy is the
-            // one the person already answered. The single files travel with them — one file is a grant like any
-            // other, and the folder a fork works in has nothing to do with which files were opened by name.
             GrantedRoots = [.. source.GrantedRoots],
             ReadOnlyRoots = [.. source.ReadOnlyRoots],
             FileGrants = [.. source.FileGrants],
-            Messages = prefix,
+            Messages = messages,
             ChangeHistoryIds = [.. source.ChangeHistoryIds
-                .Concat(prefix.SelectMany(turn => new[] { turn.ChangeId, turn.UndoRevisionId }))
+                .Concat(turnChangeIds)
                 .Where(id => id is { Length: > 0 })
                 .Select(id => id!)
                 .Distinct(StringComparer.Ordinal)],
-            ContextSummary = prefix.Count >= SummaryMessageCount(source) ? source.ContextSummary : "",
-            ContextSummaryThroughMessageCount = prefix.Count >= SummaryMessageCount(source)
-                ? SummaryMessageCount(source)
-                : 0,
-            CreatedAt = DateTimeOffset.Now,
-            UpdatedAt = DateTimeOffset.Now,
-            // A fork is the person starting a conversation, so it sorts by the fork moment, not by the
-            // inherited prefix's last turn.
-            EngagedAt = DateTimeOffset.Now,
+            ContextSummary = summary,
+            ContextSummaryThroughMessageCount = summaryThrough,
+            CreatedAt = now,
+            UpdatedAt = now,
+            // Sort by the fork/handoff moment rather than the inherited prefix's last turn.
+            EngagedAt = now,
             BranchSourceId = source.Id,
-            BranchSourceIndex = index,
+            BranchSourceIndex = branchSourceIndex,
         };
 
-        _sessions.Adopt(branch);
-        _active = branch;
-        _selectedMode = NormalizeMode(branch.Mode);
-        NormalizeSessionReasoningEffort(branch);
-        _selectedRouting = ChatRouting.Normalize(branch.Routing);
+        _sessions.Adopt(derived);
+        if (activate)
+        {
+            _active = derived;
+            _selectedMode = NormalizeMode(derived.Mode);
+            NormalizeSessionReasoningEffort(derived);
+            _selectedRouting = ChatRouting.Normalize(derived.Routing);
+        }
         Execution.Changed?.Invoke();
-        return branch;
+        return derived;
     }
 
     private string NextBranchTitle(string sourceTitle)

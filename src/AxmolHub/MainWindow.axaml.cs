@@ -736,6 +736,7 @@ public partial class MainWindow : Window
     private void WireChatRuns()
     {
         _chat.RunsChanged += _ => UpdateChatRunsStatus();
+        _chat.HandoffChanged += (_, _) => UpdateChatRunsStatus();
         _chat.Changed += SyncApprovalBadge;
         // The top-bar page title is the active conversation's title, and opening another session or renaming the
         // open one raises nothing but Changed - so the refresh belongs here too. Same contract as
@@ -905,9 +906,9 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(UpdateChatRunsStatus);
             return;
         }
-        _taskbarProgress?.SetInProgress(_chat.HasExecutingRuns);
+        _taskbarProgress?.SetInProgress(_chat.HasActiveWork);
         if (ChatRuns is null) return;
-        var running = _chat.RunningCount;
+        var running = _chat.ActiveSessionCount;
         ChatRuns.IsVisible = running > 0;
         ChatRuns.Text = running > 0 ? string.Format(HubStrings.Get("RunningSessionsFormat"), running) : "";
     }
@@ -1647,7 +1648,7 @@ public partial class MainWindow : Window
         // Switching is forbidden while an operation is running: the operation holds the old root's
         // downloader, log, and toolchain directories, and switching mid-run would make it write into
         // a directory that no longer belongs to the current session.
-        if (_workspace.IsBusy || _chat.RunningCount > 0 || _chat.QueuedWakeCount > 0
+        if (_workspace.IsBusy || _chat.ActiveSessionCount > 0 || _chat.QueuedWakeCount > 0
             || TaskQueue.Instance.ActiveCount > 0)
         {
             throw new InvalidOperationException(HubStrings.Get("WaitForOperation"));
@@ -2641,7 +2642,7 @@ public partial class MainWindow : Window
         ToolTip.AddToolTipOpeningHandler(StatusProgress, (_, _) => UpdateTaskSlot());
         // What a restart would cut short: a Hub operation, or replies still being written in the
         // background. Both are the user's work, and neither gets destroyed by one stray click.
-        RestartInterruptsWork = () => _workspace.IsBusy || _chat.RunningCount > 0;
+        RestartInterruptsWork = () => _workspace.IsBusy || _chat.ActiveSessionCount > 0;
         TaskSlot.Click += (_, _) => OnTaskSlotClicked();
         UpdateTaskSlot();
 
@@ -2742,6 +2743,7 @@ public partial class MainWindow : Window
                 else RevealAssistantChat();
                 if (_chat.ActiveConversation?.Id == id) _chatPanel?.OpenFind();
             },
+            HandoffRequested = id => (_chatPanel ??= CreateChatPanel()).HandoffConversationAsync(id),
         };
 
     /// <summary>

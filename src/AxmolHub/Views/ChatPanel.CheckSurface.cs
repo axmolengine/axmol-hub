@@ -926,6 +926,7 @@ public partial class ChatPanel : UserControl
     /// there" is the claim a timeout line has to answer: a retryable ending and a plain sentence look identical
     /// until something asks which one was drawn.</summary>
     internal bool NoticeRetryVisibleForCheck => CurrentNoticeRow?.Children.OfType<Button>().Any() == true;
+    internal bool NoticeActivityTickingForCheck => CurrentNoticeRow?.Children.OfType<ActivityGlyph>().Any(glyph => glyph.IsTickingForCheck) == true;
     internal string? NoticeActionNameForCheck => CurrentNoticeRow?.Children.OfType<Button>().FirstOrDefault()?.Tag as string;
     /// <summary>Identity of the painted notice row. A repaint makes a new one, so two different tokens across a
     /// rebuild say the strip was cleared and filled again — which is the only way to tell "it survived" apart

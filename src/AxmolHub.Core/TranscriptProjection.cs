@@ -84,10 +84,12 @@ public static class TranscriptProjection
                                                         && (turn.ManagementBatchId is null || turn.UndoConsumed);
 
     /// <summary>The conversation-wide tool name a result prints, first named call wins. See the class remarks.</summary>
-    public static Dictionary<string, string> CallNames(Conversation conversation)
+    public static Dictionary<string, string> CallNames(Conversation conversation) => CallNames(conversation.Messages);
+
+    public static Dictionary<string, string> CallNames(IReadOnlyList<ChatTurn> messages)
     {
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var turn in conversation.Messages)
+        foreach (var turn in messages)
         {
             if (turn.Role != ChatRoles.Assistant || turn.ToolCallId is not { Length: > 0 } id) continue;
             if (turn.ToolName is { } named && !names.ContainsKey(id)) names[id] = named;

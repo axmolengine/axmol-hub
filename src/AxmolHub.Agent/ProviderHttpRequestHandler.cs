@@ -76,7 +76,7 @@ internal sealed class ProviderHttpRequestHandler(
                 var transient = retryEmptyTypeBadRequest && (int)response.StatusCode == 400
                     && scope.Retries < 2 && ProviderFailure.TransientRefusalWithoutType(error);
                 if (scope.CanRetry && (transient || ProviderFailure.RetryableStatus((int)response.StatusCode))
-                    && !ProviderFailure.QuotaExhausted(error))
+                    && !ProviderFailure.QuotaExhausted(error) && !ProviderFailure.TurnLimitExceeded(error))
                 {
                     var wait = scope.Reserve(scope.TransportDelay);
                     scope.FailureReason = ProviderFailure.DescribeRetryFailure((int)response.StatusCode, error);

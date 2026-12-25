@@ -39,13 +39,28 @@ internal static class RequestRetryChecks
         notices.Clear();
 
         foreach (var code in new[] { "insufficient_quota", "subscription_sharing_usage_limit_exceeded",
-            "credit_balance_exhausted", "invalid_api_key", "invalid_request_error", "model_not_found" })
+            "credit_balance_exhausted", "session_turn_limit_exceeded", "invalid_api_key",
+            "invalid_request_error", "model_not_found" })
         {
             var refused = new SequenceClient(_ => [Error(code)]);
             try { await Drain(refused, retry); throw new Exception("Permanent error returned success."); }
-            catch (ProviderResponseException) { }
+            catch (ProviderResponseException ex)
+            {
+                if (code == "session_turn_limit_exceeded"
+                    && (!ProviderFailure.TurnLimitExceeded(ex) || ChatPipeline.ShouldFallbackSpeedTier(ex, ChatSpeedTiers.Fast)))
+                    throw new Exception("Turn-limit refusal was not classified or leaked into speed-tier fallback.");
+            }
             if (refused.Requests != 1) throw new Exception("A permanent failure was retried.");
         }
+        if (ProviderFailure.TurnLimitExceeded("{\"error\":{\"code\":\"per_turn_limit_exceeded\",\"message\":\"too many calls in one step\"}}"))
+            throw new Exception("Structured unrelated error code matched turn-limit via substring.");
+        if (!ProviderFailure.TurnLimitExceeded("{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"session_turn_limit_exceeded: max 100 turns\"}}")
+            || !ProviderFailure.QuotaExhausted("{\"error\":{\"type\":\"api_error\",\"message\":\"insufficient_quota\"}}"))
+            throw new Exception("Structured error envelope with code token inside message was missed.");
+        if (ChatPipeline.ShouldFallbackSpeedTier(
+                new ProviderResponseException("session_turn_limit_exceeded for service_tier fast", "session_turn_limit_exceeded"),
+                ChatSpeedTiers.Fast))
+            throw new Exception("A turn-limit error mentioning service_tier downgraded speed tier.");
         // Preserve error.type beside a provider-specific subcode so permanent categories stop immediately.
         var typedRefusal = new SequenceClient(_ => [new(ChatRole.Assistant, new List<AIContent>
         {
