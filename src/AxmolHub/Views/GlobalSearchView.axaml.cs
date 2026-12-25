@@ -19,6 +19,12 @@ internal sealed record GlobalSearchAsyncResult(
     IReadOnlyList<GlobalSearchGroup> FileGroups,
     string? FooterHint = null);
 
+internal sealed record PalettePickerOptions(
+    string Placeholder,
+    Func<string, GlobalSearchSyncResult> QuerySync,
+    Func<string, CancellationToken, Task<GlobalSearchAsyncResult>>? QueryAsync = null,
+    Func<string, bool>? HandleBackspaceWhenEmpty = null);
+
 /// <summary>
 /// Floating command palette and universal search surface with scope pill switching (All / Files / Chats / Settings)
 /// and two-phase progressive results (instant metadata + debounced background content/file search).
@@ -27,14 +33,16 @@ public partial class GlobalSearchView : UserControl
 {
     private const int AsyncDebounceMs = 75;
 
-    private readonly Func<GlobalSearchScope, string, int, GlobalSearchSyncResult> _syncQueryProvider;
-    private readonly Func<GlobalSearchScope, string, GlobalSearchSyncResult, int, Action, Action, CancellationToken, Task<GlobalSearchAsyncResult>> _asyncQueryProvider;
-    private readonly Func<string?> _activeWorkspaceProvider;
+    private readonly Func<GlobalSearchScope, string, int, GlobalSearchSyncResult>? _syncQueryProvider;
+    private readonly Func<GlobalSearchScope, string, GlobalSearchSyncResult, int, Action, Action, CancellationToken, Task<GlobalSearchAsyncResult>>? _asyncQueryProvider;
+    private readonly Func<string?>? _activeWorkspaceProvider;
     private readonly Action _closeRequested;
     private readonly Action<Action> _executeAction;
 
     private readonly List<GlobalSearchItem> _flatItems = [];
     private readonly List<Button> _rowButtons = [];
+    private PalettePickerOptions? _picker;
+    private bool _suppressTextRefresh;
     private GlobalSearchScope _scope = GlobalSearchScope.All;
     private int _fileExpansionLevel;
     private int _selectedIndex = -1;
@@ -46,9 +54,6 @@ public partial class GlobalSearchView : UserControl
 
     public GlobalSearchView()
     {
-        _syncQueryProvider = (_, _, _) => new GlobalSearchSyncResult([], new HashSet<string>(), false, false, null, null);
-        _asyncQueryProvider = (_, _, _, _, _, _, _) => Task.FromResult(new GlobalSearchAsyncResult(null, []));
-        _activeWorkspaceProvider = () => null;
         _closeRequested = () => { };
         _executeAction = action => action();
         InitializeComponent();
@@ -72,22 +77,39 @@ public partial class GlobalSearchView : UserControl
 
         ScopePillButton.Click += (_, _) => OpenScopeMenu();
         ToolTip.SetTip(ScopePillButton, HubStrings.Get("GlobalSearchScopeTip"));
+        WireSearchInput();
+        Refresh();
+    }
 
+    internal GlobalSearchView(PalettePickerOptions picker, Action closeRequested, Action<Action> executeAction)
+    {
+        _picker = picker;
+        _closeRequested = closeRequested;
+        _executeAction = executeAction;
+        InitializeComponent();
+
+        ScopePillButton.IsVisible = false;
+        SearchBox.Margin = new Thickness(4, 0, 0, 0);
+        WireSearchInput();
+        Refresh();
+    }
+
+    private void WireSearchInput()
+    {
         // Listen on the Text property rather than TextChanged so programmatic assignments in tests
         // trigger the exact same refresh path as live typing.
         SearchBox.PropertyChanged += (_, e) =>
         {
-            if (e.Property == TextBox.TextProperty)
+            if (e.Property == TextBox.TextProperty && !_suppressTextRefresh)
             {
                 _fileExpansionLevel = 0;
                 Refresh();
             }
         };
         SearchBox.AddHandler(KeyDownEvent, OnSearchKeyDown, RoutingStrategies.Tunnel);
-
-        Refresh();
     }
 
+    internal bool IsPickerMode => _picker is not null;
     internal GlobalSearchScope Scope => _scope;
     internal bool HasOpenDropDown => _scopeMenuOpen;
     internal IReadOnlyList<GlobalSearchItem> VisibleItems => _flatItems;
@@ -116,9 +138,29 @@ public partial class GlobalSearchView : UserControl
         FocusInput();
     }
 
+    internal void SetPicker(PalettePickerOptions picker, string initialQuery = "")
+    {
+        _picker = picker;
+        ScopePillButton.IsVisible = false;
+        SearchBox.Margin = new Thickness(4, 0, 0, 0);
+        _suppressTextRefresh = true;
+        try
+        {
+            SearchBox.Text = initialQuery;
+        }
+        finally
+        {
+            _suppressTextRefresh = false;
+        }
+        _fileExpansionLevel = 0;
+        Refresh();
+        FocusInput();
+    }
+
     internal void CycleScope(int delta)
     {
-        var hasWorkspace = !string.IsNullOrWhiteSpace(_activeWorkspaceProvider());
+        if (_picker is not null) return;
+        var hasWorkspace = !string.IsNullOrWhiteSpace(_activeWorkspaceProvider?.Invoke());
         GlobalSearchScope[] order = hasWorkspace
             ? [GlobalSearchScope.All, GlobalSearchScope.Files, GlobalSearchScope.Chats, GlobalSearchScope.Settings]
             : [GlobalSearchScope.All, GlobalSearchScope.Chats, GlobalSearchScope.Settings];
@@ -156,14 +198,25 @@ public partial class GlobalSearchView : UserControl
         _asyncCts?.Dispose();
         _asyncCts = null;
 
-        var activeWorkspace = _activeWorkspaceProvider();
-        ScopePillLabel.Text = GlobalSearchCatalog.ScopeLabel(_scope);
-        ToolTip.SetTip(ScopePillButton, HubStrings.Get("GlobalSearchScopeTip"));
-        SearchBox.PlaceholderText = GlobalSearchCatalog.PlaceholderFor(_scope, activeWorkspace);
-
+        var activeWorkspace = _activeWorkspaceProvider?.Invoke();
         var query = SearchBox.Text ?? "";
-        var syncResult = _syncQueryProvider(_scope, query, _fileExpansionLevel);
-        var needsAsync = syncResult.NeedsContentSearch || syncResult.NeedsFileSearch;
+        GlobalSearchSyncResult syncResult;
+        if (_picker is { } picker)
+        {
+            ScopePillButton.IsVisible = false;
+            SearchBox.PlaceholderText = picker.Placeholder;
+            syncResult = picker.QuerySync(query);
+        }
+        else
+        {
+            ScopePillLabel.Text = GlobalSearchCatalog.ScopeLabel(_scope);
+            ToolTip.SetTip(ScopePillButton, HubStrings.Get("GlobalSearchScopeTip"));
+            SearchBox.PlaceholderText = GlobalSearchCatalog.PlaceholderFor(_scope, activeWorkspace);
+            syncResult = _syncQueryProvider!(_scope, query, _fileExpansionLevel);
+        }
+        var needsAsync = _picker is { QueryAsync: not null }
+            ? syncResult.NeedsContentSearch || syncResult.NeedsFileSearch
+            : _picker is null && (syncResult.NeedsContentSearch || syncResult.NeedsFileSearch);
 
         RenderGroups(
             syncResult.Groups,
@@ -203,21 +256,25 @@ public partial class GlobalSearchView : UserControl
                 await Task.Delay(debounceMs, cancellationToken);
             }
 
-            var asyncResult = await _asyncQueryProvider(
-                scope,
-                query,
-                syncResult,
-                fileExpansionLevel,
-                ExpandFilesInPlace,
-                SwitchToFilesScopeInPlace,
-                cancellationToken);
+            var asyncResult = _picker is { QueryAsync: { } pickerAsync }
+                ? await pickerAsync(query, cancellationToken)
+                : await _asyncQueryProvider!(
+                    scope,
+                    query,
+                    syncResult,
+                    fileExpansionLevel,
+                    ExpandFilesInPlace,
+                    SwitchToFilesScopeInPlace,
+                    cancellationToken);
 
             if (cancellationToken.IsCancellationRequested || version != _searchVersion) return;
 
-            var merged = GlobalSearchCatalog.MergeGroups(
-                syncResult.Groups,
-                asyncResult.ContentGroup,
-                asyncResult.FileGroups);
+            var merged = _picker is not null
+                ? asyncResult.FileGroups
+                : GlobalSearchCatalog.MergeGroups(
+                    syncResult.Groups,
+                    asyncResult.ContentGroup,
+                    asyncResult.FileGroups);
 
             var keepSelectedId = SelectedItem?.Id;
             RenderGroups(
@@ -353,7 +410,7 @@ public partial class GlobalSearchView : UserControl
             return;
         }
 
-        var hasWorkspace = !string.IsNullOrWhiteSpace(_activeWorkspaceProvider());
+        var hasWorkspace = !string.IsNullOrWhiteSpace(_activeWorkspaceProvider?.Invoke());
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
         menu.Opened += (_, _) => _scopeMenuOpen = true;
         menu.Closed += (_, _) =>
@@ -456,13 +513,23 @@ public partial class GlobalSearchView : UserControl
                 e.Handled = true;
                 break;
             case Key.Tab:
-                // Cycle scopes while keeping keyboard focus locked inside the palette search box.
-                CycleScope(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : +1);
-                e.Handled = true;
+                if (_picker is null)
+                {
+                    // Cycle scopes while keeping keyboard focus locked inside the palette search box.
+                    CycleScope(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : +1);
+                    e.Handled = true;
+                }
                 break;
-            case Key.Back when string.IsNullOrEmpty(SearchBox.Text) && _scope != GlobalSearchScope.All:
-                SetScope(GlobalSearchScope.All);
-                e.Handled = true;
+            case Key.Back when string.IsNullOrEmpty(SearchBox.Text):
+                if (_picker is { HandleBackspaceWhenEmpty: { } onBack } && onBack(""))
+                {
+                    e.Handled = true;
+                }
+                else if (_picker is null && _scope != GlobalSearchScope.All)
+                {
+                    SetScope(GlobalSearchScope.All);
+                    e.Handled = true;
+                }
                 break;
             case Key.Enter:
                 if (ExecuteSelected()) e.Handled = true;

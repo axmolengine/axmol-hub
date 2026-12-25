@@ -1328,8 +1328,13 @@ internal sealed partial class InspectorPanel : UserControl
     /// other side of it, not the five scopes again.</summary>
     private void ShowDetailMenu()
     {
+        if (_scope == GitReviewScope.Branch)
+        {
+            OpenCompareBranchPalette();
+            return;
+        }
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
-        foreach (var item in _scope == GitReviewScope.Branch ? BranchChoices() : CommitChoices()) menu.Items.Add(item);
+        foreach (var item in CommitChoices()) menu.Items.Add(item);
         menu.ShowAt(_scopeDetailButton);
     }
 
@@ -1493,41 +1498,6 @@ internal sealed partial class InspectorPanel : UserControl
         }
     }
 
-    private IReadOnlyList<MenuItem> BranchChoices()
-    {
-        if (_branches.Count == 0) return [Hint("InspectorBranchesReading")];
-        var list = new List<MenuItem>(_branches.Count + 1);
-        // Put the current upstream first, then the other local and remote branches without a duplicate.
-        var upstream = _branches.FirstOrDefault(branch => branch.IsCurrent)?.Upstream;
-        if (upstream is { Length: > 0 })
-            list.Add(BranchChoice(upstream));
-        foreach (var branch in _branches)
-        {
-            if (branch.IsCurrent || string.Equals(branch.Name, upstream, StringComparison.Ordinal)) continue;
-            list.Add(BranchChoice(branch.Name));
-        }
-        return list.Count == 0 ? [Hint("InspectorBranchesNone")] : list;
-    }
-
-    /// <summary>One row of the branch picker: the ref, ticked when it is the side being compared, and a click that
-    /// moves the comparison there without changing the scope.</summary>
-    private MenuItem BranchChoice(string name)
-    {
-        var item = new MenuItem
-        {
-            Header = MenuRow.Build("Hub.Icon.Branch", name, string.Equals(name, _base, StringComparison.Ordinal), iconSize: 12),
-            Tag = name,
-        };
-        item.Click += (_, _) =>
-        {
-            _base = name;
-            _branchPaths = GitChangedPaths.Stopped(GitCommitListOutcome.Ok);
-            _pathsFor = null;
-            SetScope(GitReviewScope.Branch);
-        };
-        return item;
-    }
-
     /// <summary>A commit row: the subject, then the time with the gap the reference client did not leave. The
     /// subject takes the room that is left and the time keeps its width, so a long message truncates instead of
     /// running into the timestamp.</summary>
@@ -1630,7 +1600,7 @@ internal sealed partial class InspectorPanel : UserControl
         }
         _gitBranch.Text = text.ToString();
         ToolTip.SetTip(_gitBranch, state?.Root);
-        _gitButton.IsVisible = GitRequested is not null;
+        SyncGitHeaderInteractive(state);
     }
 
     private Control BuildRepositoryRow(GitStatusEntry entry, GitRepositoryState state)
@@ -1773,17 +1743,23 @@ internal sealed partial class InspectorPanel : UserControl
         repositoryRow.Children.Add(repositoryFileActions);
         if (GitRequested is not null)
         {
+            var canDiscard = _scope != GitReviewScope.Staged && (entry.Untracked || entry.WorktreeState != " ");
+            var canStage = _scope != GitReviewScope.Staged && entry.WorktreeState != " ";
+            var canUnstage = _scope != GitReviewScope.Unstaged && entry.IndexState is not (" " or "?");
+            var discardKey = entry.Untracked ? "GitDiscardUntrackedFile" : "GitDiscardFile";
+
             var actions = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 0,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            void Add(Control glyph, string label, WorkspaceGitAction action)
+            Button Add(Control glyph, string label, string tag, Action click)
             {
                 var button = new Button
                 {
                     Content = glyph,
+                    Tag = tag,
                     Classes = { "inspector-file-menu", "git-row-action" },
                     Width = 26,
                     Height = 26,
@@ -1794,13 +1770,19 @@ internal sealed partial class InspectorPanel : UserControl
                 };
                 ToolTip.SetTip(button, HubStrings.Get(label));
                 Avalonia.Automation.AutomationProperties.SetName(button, HubStrings.Get(label));
-                button.Click += (_, _) => RequestGit(state, action, entry);
+                button.Click += (_, _) => click();
                 actions.Children.Add(button);
+                return button;
             }
-            if (_scope != GitReviewScope.Staged && entry.WorktreeState != " ")
-                Add(HubActionIcon.Create("Hub.Icon.Plus"), "GitStageFile", WorkspaceGitAction.Stage);
-            if (_scope != GitReviewScope.Unstaged && entry.IndexState is not (" " or "?"))
-                Add(Themed(new TextBlock { Text = "−", FontSize = 16 }, "Hub.TextSecondary"), "GitUnstageFile", WorkspaceGitAction.Unstage);
+            if (canDiscard)
+                Add(HubActionIcon.Create("Hub.Icon.Discard"), discardKey, "GitDiscardFile",
+                    () => _ = ConfirmDiscardFileAsync(state, entry));
+            if (canStage)
+                Add(HubActionIcon.Create("Hub.Icon.Plus"), "GitStageFile", "GitStageFile",
+                    () => RequestGit(state, WorkspaceGitAction.Stage, entry));
+            if (canUnstage)
+                Add(HubActionIcon.Create("Hub.Icon.Minus"), "GitUnstageFile", "GitUnstageFile",
+                    () => RequestGit(state, WorkspaceGitAction.Unstage, entry));
             if (actions.Children.Count > 0)
             {
                 var fade = new Border
@@ -1827,6 +1809,36 @@ internal sealed partial class InspectorPanel : UserControl
                 Grid.SetColumnSpan(overlay, 2);
                 repositoryRow.Children.Add(overlay);
             }
+
+            var context = new RowMenuFlyout();
+            var fullPath = state.Root is { Length: > 0 } rootPath
+                ? System.IO.Path.Combine(rootPath, entry.RelativePath) : entry.RelativePath;
+            var openItem = new MenuItem { Header = HubStrings.Get("InspectorOpenFile") };
+            openItem.Click += (_, _) => OpenFileRequested?.Invoke(fullPath);
+            context.Items.Add(openItem);
+            if (canStage)
+            {
+                var stageItem = new MenuItem { Header = HubStrings.Get("GitStageFile") };
+                stageItem.Click += (_, _) => RequestGit(state, WorkspaceGitAction.Stage, entry);
+                context.Items.Add(stageItem);
+            }
+            if (canUnstage)
+            {
+                var unstageItem = new MenuItem { Header = HubStrings.Get("GitUnstageFile") };
+                unstageItem.Click += (_, _) => RequestGit(state, WorkspaceGitAction.Unstage, entry);
+                context.Items.Add(unstageItem);
+            }
+            if (canDiscard)
+            {
+                var discardItem = new MenuItem { Header = HubStrings.Get(discardKey) + "…" };
+                discardItem.Click += (_, _) => _ = ConfirmDiscardFileAsync(state, entry);
+                context.Items.Add(discardItem);
+            }
+            context.Items.Add(new Separator());
+            var copyPathItem = new MenuItem { Header = HubStrings.Get("GitCopyRelativePath") };
+            copyPathItem.Click += async (_, _) => await CopyToClipboardAsync(entry.RelativePath, HubStrings.Get("GitCopiedRelativePath"), "git-path-copied");
+            context.Items.Add(copyPathItem);
+            repositoryRow.ContextFlyout = context;
         }
         container.Children.Add(repositoryRow);
         container.Children.Add(detail);

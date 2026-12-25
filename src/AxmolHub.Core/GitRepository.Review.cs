@@ -62,6 +62,23 @@ public sealed record GitChangedPaths(GitCommitListOutcome Outcome, string? Detai
 /// <summary>One local or remote branch and whether it is the branch currently checked out.</summary>
 public sealed record GitBranchInfo(string Name, string? Upstream, bool IsCurrent);
 
+public enum GitRefKind { LocalBranch, RemoteBranch, Tag }
+
+/// <summary>One branch or tag with commit metadata for checkout and comparison palettes.</summary>
+public sealed record GitRefInfo(
+    string Name,
+    string FullName,
+    GitRefKind Kind,
+    bool IsCurrent,
+    string? Upstream,
+    string ShortOid,
+    DateTimeOffset? CommittedAt,
+    string? Author,
+    string? Subject);
+
+/// <summary>One configured remote with a sanitized copy URL and optional browser URL.</summary>
+public sealed record GitRemoteInfo(string Name, string FetchUrl, string? WebUrl);
+
 /// <summary>
 /// Which comparison the Changes pane is showing. The order is the menu's order, and it is the only place the
 /// scopes are enumerated — a second list in the view would be a second answer to "what can I look at here".
@@ -207,7 +224,8 @@ public static partial class GitRepository
         try
         {
             var name = localOnly ? "%(refname:lstrip=2)" : "%(refname:short)";
-            var args = new List<string> { "for-each-ref", "--format=" + name + FieldSeparator + "%(upstream:short)" + FieldSeparator
+            var args = new List<string> { "for-each-ref", "--sort=-committerdate",
+                "--format=" + name + FieldSeparator + "%(upstream:short)" + FieldSeparator
                 + "%(HEAD)" + FieldSeparator + "%(symref)", "refs/heads" };
             if (!localOnly) args.Add("refs/remotes");
             var result = await runner.RunAsync(git, args,
@@ -224,6 +242,143 @@ public static partial class GitRepository
                     string.Equals(fields[2].Trim(), "*", StringComparison.Ordinal)));
             }
             return branches;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Read local branches, remote branches, and optionally tags sorted by most recent creator date.</summary>
+    public static async Task<IReadOnlyList<GitRefInfo>> ReadRefsAsync(string repositoryRoot, ProcessRunner runner,
+        IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default, bool includeTags = true)
+    {
+        if (CommandShells.Resolve("git") is not { } git) return [];
+        try
+        {
+            var format = string.Join(FieldSeparator,
+                "%(refname)", "%(refname:short)", "%(upstream:short)", "%(HEAD)", "%(symref)",
+                "%(objectname:short)", "%(creatordate:unix)",
+                "%(if)%(authorname)%(then)%(authorname)%(else)%(taggername)%(end)",
+                "%(contents:subject)");
+            var args = new List<string>(BaseArguments) { "for-each-ref", "--sort=-creatordate", "--format=" + format, "refs/heads", "refs/remotes" };
+            if (includeTags) args.Add("refs/tags");
+            var result = await runner.RunAsync(git, args,
+                Path.GetFullPath(repositoryRoot), timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues,
+                cancellation: cancellation).ConfigureAwait(false);
+            if (result.ExitCode != 0) return [];
+            var refs = new List<GitRefInfo>();
+            foreach (var line in result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var fields = line.Trim('\r').Split(FieldSeparator);
+                if (fields.Length < 9 || fields[0].Length == 0 || fields[4].Length > 0) continue;
+                var fullName = fields[0];
+                var (kind, prefix) = fullName.StartsWith("refs/heads/", StringComparison.Ordinal) ? ((GitRefKind?)GitRefKind.LocalBranch, "refs/heads/")
+                    : fullName.StartsWith("refs/remotes/", StringComparison.Ordinal) ? (GitRefKind.RemoteBranch, "refs/remotes/")
+                    : fullName.StartsWith("refs/tags/", StringComparison.Ordinal) ? (GitRefKind.Tag, "refs/tags/")
+                    : (null, "");
+                if (kind is null) continue;
+                var name = fullName[prefix.Length..];
+                if (name.Length == 0) continue;
+                DateTimeOffset? committedAt = long.TryParse(fields[6], System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out var seconds)
+                    ? DateTimeOffset.FromUnixTimeSeconds(seconds).ToLocalTime() : null;
+                refs.Add(new GitRefInfo(name, fullName, kind.Value,
+                    string.Equals(fields[3].Trim(), "*", StringComparison.Ordinal),
+                    fields[2].Length == 0 ? null : fields[2], fields[5], committedAt,
+                    fields[7].Length == 0 ? null : fields[7],
+                    fields[8].Length == 0 ? null : fields[8]));
+            }
+            return refs;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
+    }
+
+    /// <summary>Remove embedded credentials from HTTP(S) or SSH remote URLs before displaying or copying.</summary>
+    public static string SanitizeRemoteUrl(string rawUrl)
+    {
+        var trimmed = (rawUrl ?? "").Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)) return trimmed;
+        static string Format(UriBuilder builder, string original)
+            => original.EndsWith('/') ? builder.Uri.AbsoluteUri : builder.Uri.AbsoluteUri.TrimEnd('/');
+        if (uri.Scheme is "http" or "https" && !string.IsNullOrEmpty(uri.UserInfo))
+            return Format(new UriBuilder(uri) { UserName = "", Password = "" }, trimmed);
+        if (uri.Scheme == "ssh" && uri.UserInfo.Contains(':', StringComparison.Ordinal))
+            return Format(new UriBuilder(uri) { UserName = uri.UserInfo.Split(':', 2)[0], Password = "" }, trimmed);
+        return trimmed;
+    }
+
+    /// <summary>Convert an HTTP(S), SCP-style, or default-port SSH remote URL to a browsable web URL.</summary>
+    public static bool TryToWebUrl(string rawUrl, out string webUrl)
+    {
+        webUrl = "";
+        var trimmed = (rawUrl ?? "").Trim();
+        if (trimmed.Length == 0) return false;
+        static bool TryBuildHttps(string host, string rawPath, out string url)
+        {
+            url = "";
+            var path = rawPath.Trim('/').TrimEnd('/');
+            if (path.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) path = path[..^4];
+            if (host.Length == 0 || path.Length == 0) return false;
+            var candidate = $"https://{host}/{path}";
+            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var parsed) || parsed.Scheme != Uri.UriSchemeHttps) return false;
+            url = candidate;
+            return true;
+        }
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            if (uri.Scheme is "http" or "https")
+            {
+                if (string.IsNullOrWhiteSpace(uri.Host)) return false;
+                var clean = SanitizeRemoteUrl(trimmed).TrimEnd('/');
+                if (clean.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) clean = clean[..^4];
+                if (!Uri.TryCreate(clean, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("http" or "https")) return false;
+                webUrl = clean;
+                return true;
+            }
+            return uri.Scheme == "ssh" && !string.IsNullOrWhiteSpace(uri.Host) && uri.IsDefaultPort
+                && TryBuildHttps(uri.Host, uri.AbsolutePath, out webUrl);
+        }
+        if (!ScpPushUrl.IsMatch(trimmed)) return false;
+        var colon = trimmed.IndexOf(':');
+        if (colon <= 0 || colon >= trimmed.Length - 1) return false;
+        var hostPart = trimmed[..colon];
+        var at = hostPart.LastIndexOf('@');
+        var host = at >= 0 ? hostPart[(at + 1)..] : hostPart;
+        return !(host.Length == 1 && char.IsAsciiLetter(host[0]))
+            && TryBuildHttps(host, trimmed[(colon + 1)..], out webUrl);
+    }
+
+    /// <summary>List configured remotes with origin first, exposing sanitized fetch URLs and optional browser URLs.</summary>
+    public static async Task<IReadOnlyList<GitRemoteInfo>> ReadRemotesAsync(string repositoryRoot, ProcessRunner runner,
+        IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default)
+    {
+        if (CommandShells.Resolve("git") is not { } git) return [];
+        try
+        {
+            var root = Path.GetFullPath(repositoryRoot);
+            var list = await runner.RunAsync(git, ["--no-pager", "remote"], root,
+                timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+            if (list.ExitCode != 0) return [];
+            var names = list.Output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Distinct(StringComparer.Ordinal)
+                .OrderByDescending(n => string.Equals(n, "origin", StringComparison.Ordinal))
+                .ThenBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .Take(20)
+                .ToArray();
+            var remotes = new List<GitRemoteInfo>(names.Length);
+            foreach (var name in names)
+            {
+                var urlResult = await runner.RunAsync(git, ["--no-pager", "remote", "get-url", "--", name], root,
+                    timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+                if (urlResult.ExitCode != 0) continue;
+                var raw = urlResult.Output.Trim();
+                if (raw.Length == 0) continue;
+                var sanitized = SanitizeRemoteUrl(raw);
+                var webUrl = TryToWebUrl(raw, out var browser) ? browser : null;
+                remotes.Add(new GitRemoteInfo(name, sanitized, webUrl));
+            }
+            return remotes;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

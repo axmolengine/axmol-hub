@@ -37,6 +37,7 @@ internal sealed class ShellGitWorkflowChecks(CheckReport report, Action<bool, st
             await Git("init", "--bare", bare);
             await Git("remote", "add", "origin", bare);
             await Git("push", "-u", "origin", "main");
+            await Git("remote", "add", "web", "git@github.com:axmolengine/axmol-hub.git");
             await Git("config", "remote.origin.pushurl", Path.Combine(root, "missing.git"));
             var path = Path.Combine(repo, "sample.txt");
             var shell = fixture.OpenShell(Path.Combine(root, "hub"));
@@ -66,40 +67,99 @@ internal sealed class ShellGitWorkflowChecks(CheckReport report, Action<bool, st
                 choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             }
+
+            // Verify Remote submenu exposes Copy/Open with correct web-URL gating and old branch entries are gone.
+            anchor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var inspectMenu = (MenuFlyout)Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(anchor)!;
+            var hasRemovedItems = inspectMenu.Items.OfType<MenuItem>()
+                .Any(m => Equals(m.Tag, "GitCreateBranch") || Equals(m.Tag, "GitSwitchBranch") || Equals(m.Tag, "GitDiscardAll"));
+            var remoteMenu = inspectMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Tag, "GitRemoteMenu"));
+            await WaitForConditionAsync(() => remoteMenu.IsEnabled);
+            var fetchItem = remoteMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Tag, "GitFetch"));
+            var originCopy = remoteMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Tag, "GitRemoteCopy:origin"));
+            var originOpen = remoteMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Tag, "GitRemoteOpen:origin"));
+            var webOpen = remoteMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Tag, "GitRemoteOpen:web"));
+            check(!hasRemovedItems && fetchItem.IsEnabled && originCopy.IsEnabled && !originOpen.IsEnabled && webOpen.IsEnabled,
+                "Git 菜单已收口为检出到入口且移除全部放弃，Remote 子菜单正确区分可打开的网页远端与本地远端");
+            inspectMenu.Hide();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
             Click("GitStageAll");
             await WaitForConditionAsync(() => chat.RepositoryFor(repo)?.State.Entries.Single().IndexState == "A");
+            Click("GitUnstageAll");
+            await WaitForConditionAsync(() => chat.RepositoryFor(repo)?.State.Entries.Single().IndexState == "?");
+            Click("GitStageAll");
+            await WaitForConditionAsync(() => chat.RepositoryFor(repo)?.State.Entries.Single().IndexState == "A");
+            await File.AppendAllTextAsync(path, "not selected\n");
+            inspector.ClickRepoRefreshForCheck();
+            await WaitForConditionAsync(() => chat.RepositoryFor(repo)?.State.Entries.Single().WorktreeState == "M");
+
+            // Verify file-level discard button exists on unstaged/dirty row.
+            await WaitForConditionAsync(() => inspector.FirstRepoRowForCheck?.GetLogicalDescendants()
+                .OfType<Button>().Any(b => Equals(b.Tag, "GitDiscardFile")) == true);
+            var discardButton = inspector.FirstRepoRowForCheck!.GetLogicalDescendants()
+                .OfType<Button>().Single(b => Equals(b.Tag, "GitDiscardFile"));
+            discardButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForConditionAsync(() => shell.OwnedWindows.OfType<HubDialog>().Any());
+            var discardDialog = shell.OwnedWindows.OfType<HubDialog>().Single();
+            var confirmDiscard = discardDialog.GetLogicalDescendants().OfType<Button>()
+                .Single(b => b.Classes.Contains("primary"));
+            confirmDiscard.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForConditionAsync(() => TaskQueue.Instance.ActiveMutating is not null || File.ReadAllText(path).Trim() == "selected");
+            if (TaskQueue.Instance.ActiveMutating is { } discardTask) await discardTask.Completion;
+            await WaitForConditionAsync(() => File.ReadAllText(path).Trim() == "selected");
+            await WaitForConditionAsync(() => chat.RepositoryFor(repo)?.State.Entries.Single().WorktreeState == " ");
+            check((await File.ReadAllTextAsync(path)).Trim() == "selected"
+                && (await Git("show", ":sample.txt")).Trim() == "selected",
+                "文件行撤销修改经确认弹窗还原工作区且保留已暂存内容");
+
             await File.AppendAllTextAsync(path, "not selected\n");
             var hook = Path.Combine(hooks, "pre-commit");
             await File.WriteAllTextAsync(hook, "#!/bin/sh\nsleep 1\n");
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             var flyout = inspector.GitTitleFlyoutForCheck;
-            TextBox Title() => ((Grid)flyout.Content!).Children.OfType<TextBox>().Single();
+            TextBox Title() => ((Control)flyout.Content!).GetLogicalDescendants().OfType<TextBox>()
+                .Single(t => t.Name == "GitCommitTitleBox");
             void Key(Avalonia.Input.Key key) => Title().RaiseEvent(new Avalonia.Input.KeyEventArgs
                 { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = key });
             Click("CommitSummaryAction");
+            await WaitForConditionAsync(() => flyout.IsOpen && flyout.Content is Control);
             Title().Text = "Commit selection";
             Key(Avalonia.Input.Key.Escape);
             if (flyout.IsOpen) throw new Exception("Escape did not dismiss the commit editor.");
-            Click("GitCreateBranch");
-            if (Title().Text != "") throw new Exception("Branch editor reused the commit draft.");
-            Title().Text = "topic";
-            Key(Avalonia.Input.Key.Enter);
+
+            // Open VS Code-style Checkout palette reusing GlobalSearchOverlayHost and create "topic".
+            Click("GitCheckoutTo");
+            await WaitForConditionAsync(() => shell.GlobalSearchOverlayVisibleForCheck && shell.GlobalSearchViewForCheck is { IsPickerMode: true });
+            var palette = shell.GlobalSearchViewForCheck!;
+            await palette.PendingAsyncSearchForCheck;
+            if (palette.VisibleItems.Count(i => i.Id == "git:new-branch") != 1)
+                throw new Exception("Checkout palette duplicated GitActions rows after async load.");
+            if (!palette.ExecuteById("git:new-branch")) throw new Exception("Create new branch action missing in checkout palette.");
+            palette.SetQuery("topic");
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            if (!palette.ExecuteById("git:create-confirm")) throw new Exception("Create branch confirmation missing.");
             await (TaskQueue.Instance.ActiveMutating ?? throw new Exception("No branch creation task")).Completion;
             await WaitForConditionAsync(() => chat.RepositoryFor(repo)?.State.Branch == "topic");
-            anchor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var branchMenu = (MenuFlyout)Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(anchor)!;
-            var switcher = branchMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Tag, "GitSwitchBranch"));
-            await WaitForConditionAsync(() => switcher.IsEnabled);
-            var main = switcher.Items.OfType<MenuItem>().Single(m => MainWindow.MenuRowShapeForCheck(m).Title == "main");
-            if (!main.IsEnabled
-                || MainWindow.MenuRowShapeForCheck(main).Ticked
-                || !switcher.Items.OfType<MenuItem>().Any(m => MainWindow.MenuRowShapeForCheck(m).Title == "topic"
-                    && m.IsChecked && MainWindow.MenuRowShapeForCheck(m).Ticked && !m.IsEnabled)
-                || switcher.Items.Count != 2) throw new Exception("Switch submenu did not list only local branches with the current branch checked.");
-            main.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+            // Reopen via clickable header branch button, filter "main", verify snippet metadata, and switch back.
+            var branchButton = inspector.GetLogicalDescendants().OfType<Button>().Single(b => b.Name == "GitBranchButton");
+            branchButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForConditionAsync(() => shell.GlobalSearchOverlayVisibleForCheck && shell.GlobalSearchViewForCheck is { IsPickerMode: true });
+            var switchPalette = shell.GlobalSearchViewForCheck!;
+            await switchPalette.PendingAsyncSearchForCheck;
+            switchPalette.SetQuery("main");
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var mainItem = switchPalette.VisibleItems.Single(i => i.Id == "git:ref:refs/heads/main");
+            check(mainItem.Snippet?.Contains("baseline", StringComparison.Ordinal) == true && switchPalette.IsPickerMode,
+                "检出浮窗复用全局搜索覆盖层，支持搜索过滤并显示分支最近提交摘要");
+            if (!switchPalette.ExecuteById(mainItem.Id)) throw new Exception("Could not execute switch to main.");
             await (TaskQueue.Instance.ActiveMutating ?? throw new Exception("No branch switch task")).Completion;
             await WaitForConditionAsync(() => chat.RepositoryFor(repo)?.State.Branch == "main");
+
             Click("CommitPushSummaryAction");
+            await WaitForConditionAsync(() => flyout.IsOpen && flyout.Content is Control);
             if (Title().Text != "Commit selection") throw new Exception("Draft lost between commit commands.");
             Key(Avalonia.Input.Key.ImeProcessed);
             if (!flyout.IsOpen || TaskQueue.Instance.ActiveMutating is not null) throw new Exception("Candidate confirmation submitted the draft.");

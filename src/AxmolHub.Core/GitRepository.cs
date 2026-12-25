@@ -552,46 +552,136 @@ public static partial class GitRepository
         return expectedBranch is not null && expectedBranch != state.Branch ? "workspace-changed" : null;
     }
 
-    /// <summary>Change the index only for the exact status entry selected, or explicitly stage the entire repository.</summary>
+    private static async Task<(GitRepositoryState? State, string? Git, GitCommitResult? Failure)> PrepareWriteAsync(
+        string workspace, string root, string? branch, bool allowDetached, ProcessRunner runner,
+        IReadOnlyList<string>? sensitiveValues, CancellationToken cancellation)
+    {
+        var state = await ReadAsync(workspace, runner, sensitiveValues, cancellation, includeDiffs: false).ConfigureAwait(false);
+        if (TargetFailure(state, root, branch, allowDetached) is { } failure) return (null, null, new(false, failure, state.Detail));
+        if (CommandShells.Resolve("git") is not { } git) return (null, null, new(false, "git-missing", null));
+        return (state, git, null);
+    }
+
+    /// <summary>Change the index only for the exact status entry selected, stage all, or unstage all.</summary>
     public static async Task<GitCommitResult> ChangeIndexAsync(string workspace, string root, string branch,
         GitStatusEntry? entry, bool unstage, ProcessRunner runner, IReadOnlyList<string>? sensitiveValues = null,
         CancellationToken cancellation = default)
     {
-        var state = await ReadAsync(workspace, runner, sensitiveValues, cancellation, includeDiffs: false).ConfigureAwait(false);
-        if (TargetFailure(state, root, branch) is { } failure) return new(false, failure, state.Detail);
-        if (CommandShells.Resolve("git") is not { } git) return new(false, "git-missing", null);
-        if (entry is null && unstage || entry is not null && !state.Entries.Contains(entry)) return new(false, "workspace-changed", null);
+        var (state, git, fail) = await PrepareWriteAsync(workspace, root, branch, allowDetached: false, runner, sensitiveValues, cancellation).ConfigureAwait(false);
+        if (fail is not null) return fail;
+        if (entry is not null && !state!.Entries.Contains(entry)) return new(false, "workspace-changed", null);
+        if (entry is null && unstage)
+        {
+            var head = await runner.RunAsync(git!, ["rev-parse", "--verify", "--quiet", "HEAD"], root,
+                timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+            string[] unstageAllArgs = head.ExitCode == 0
+                ? ["--literal-pathspecs", "reset", "--quiet", "--"]
+                : ["--literal-pathspecs", "rm", "--cached", "-r", "--quiet", "--", "."];
+            var cleared = await runner.RunAsync(git!, unstageAllArgs, root, timeout: ReadIdleTimeout,
+                sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+            return new(cleared.ExitCode == 0, cleared.ExitCode == 0 ? null : "stage-failed", FirstText(cleared.Error, cleared.Output));
+        }
         var args = new List<string> { "--literal-pathspecs" };
         // reset with a pathspec also works before the first commit and leaves the worktree alone.
         args.AddRange(unstage ? new[] { "reset", "--quiet", "--" } : new[] { "add", "-A", "--" });
         args.Add(entry?.RelativePath ?? ".");
         if (entry?.OriginalPath is { } source && (unstage ? entry.IndexState : entry.WorktreeState) == "R") args.Add(source);
-        var result = await runner.RunAsync(git, args, root, timeout: ReadIdleTimeout,
+        var result = await runner.RunAsync(git!, args, root, timeout: ReadIdleTimeout,
             sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
         return new(result.ExitCode == 0, result.ExitCode == 0 ? null : "stage-failed", FirstText(result.Error, result.Output));
     }
 
-    public static async Task<GitCommitResult> ChangeBranchAsync(string workspace, string root, string expectedBranch,
-        string name, bool create, ProcessRunner runner, IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default)
+    private static bool IsConflictEntry(GitStatusEntry entry)
+        => entry.Mark is "DD" or "AU" or "UD" or "UA" or "DU" or "AA" or "UU";
+
+    /// <summary>Discard unstaged working-tree edits for one tracked file or delete one untracked file.</summary>
+    public static async Task<GitCommitResult> DiscardFileAsync(string workspace, string root, string branch,
+        GitStatusEntry entry, bool useRecycleBin, ProcessRunner runner, IReadOnlyList<string>? sensitiveValues = null,
+        CancellationToken cancellation = default)
     {
-        var state = await ReadAsync(workspace, runner, sensitiveValues, cancellation, includeDiffs: false).ConfigureAwait(false);
-        if (TargetFailure(state, root, expectedBranch, allowDetached: true) is { } failure) return new(false, failure, state.Detail);
-        if (CommandShells.Resolve("git") is not { } git) return new(false, "git-missing", null);
+        var (state, git, fail) = await PrepareWriteAsync(workspace, root, branch, allowDetached: true, runner, sensitiveValues, cancellation).ConfigureAwait(false);
+        if (fail is not null) return fail;
+        if (!state!.Entries.Contains(entry)) return new(false, "workspace-changed", null);
+        if (IsConflictEntry(entry)) return new(false, "conflict", null);
+        var fullRoot = Path.GetFullPath(state.Root!);
+        var full = FullPathInside(fullRoot, entry.RelativePath);
+        if (full is null || GitHunkOperations.HasReparseComponent(fullRoot, full))
+            return new(false, "discard-invalid-path", null);
+        if (entry.Untracked)
+        {
+            var deleted = await FileOperation.DeleteAsync(full, useRecycleBin, cancellation).ConfigureAwait(false);
+            return deleted.Kind == FileOperationResultKind.Succeeded
+                ? new(true, null, null)
+                : new(false, deleted.Kind == FileOperationResultKind.Unsupported ? "discard-recycle-unsupported" : "discard-failed", deleted.Error);
+        }
+        if (entry.WorktreeState == " ") return new(false, "workspace-changed", null);
+        var args = new List<string> { "--literal-pathspecs", "restore", "--worktree", "--", entry.RelativePath };
+        if (entry.OriginalPath is { Length: > 0 } origin && entry.WorktreeState == "R" && FullPathInside(fullRoot, origin) is not null)
+            args.Add(origin);
+        var result = await runner.RunAsync(git!, args, fullRoot, timeout: ReadIdleTimeout,
+            sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+        return new(result.ExitCode == 0, result.ExitCode == 0 ? null : "discard-failed", FirstText(result.Error, result.Output));
+    }
+
+    private static async Task<GitCommitResult> SwitchBranchCoreAsync(string git, string root, string name, bool create,
+        string? startPoint, ProcessRunner runner, IReadOnlyList<string>? sensitiveValues, CancellationToken cancellation)
+    {
         Task<ProcessResult> Run(params string[] args) => runner.RunAsync(git, args, root, timeout: ReadIdleTimeout,
             sensitiveValues: sensitiveValues, cancellation: cancellation);
         var valid = await Run("check-ref-format", "--branch", name).ConfigureAwait(false);
         if (valid.ExitCode != 0 || valid.Output.TrimEnd('\r', '\n') != name || name == "-")
             return new(false, "invalid-branch", FirstText(valid.Error));
-        var result = create ? await Run("switch", "--no-track", "--create", name, "--", "HEAD").ConfigureAwait(false)
+        var targetBase = string.IsNullOrWhiteSpace(startPoint) ? "HEAD" : startPoint.Trim();
+        if (create && !string.IsNullOrWhiteSpace(startPoint))
+        {
+            var verifyBase = await Run("rev-parse", "--verify", "--quiet", "--end-of-options", targetBase + "^{commit}").ConfigureAwait(false);
+            if (verifyBase.ExitCode != 0) return new(false, "invalid-ref", FirstText(verifyBase.Error, verifyBase.Output));
+        }
+        var result = create ? await Run("switch", "--no-track", "--create", name, "--", targetBase).ConfigureAwait(false)
             : await Run("switch", "--no-guess", "--", name).ConfigureAwait(false);
         return new(result.ExitCode == 0, result.ExitCode == 0 ? null : "branch-failed", FirstText(result.Error, result.Output));
+    }
+
+    public static async Task<GitCommitResult> ChangeBranchAsync(string workspace, string root, string expectedBranch,
+        string name, bool create, ProcessRunner runner, IReadOnlyList<string>? sensitiveValues = null,
+        CancellationToken cancellation = default, string? startPoint = null)
+    {
+        var (_, git, fail) = await PrepareWriteAsync(workspace, root, expectedBranch, allowDetached: true, runner, sensitiveValues, cancellation).ConfigureAwait(false);
+        return fail ?? await SwitchBranchCoreAsync(git!, root, name, create, startPoint, runner, sensitiveValues, cancellation).ConfigureAwait(false);
+    }
+
+    /// <summary>Checkout a local branch, tracking remote branch, tag, or detached commit ref.</summary>
+    public static async Task<GitCommitResult> CheckoutRefAsync(string workspace, string root, string expectedBranch,
+        string refName, GitRefKind kind, bool detach, ProcessRunner runner, IReadOnlyList<string>? sensitiveValues = null,
+        CancellationToken cancellation = default)
+    {
+        var (_, git, fail) = await PrepareWriteAsync(workspace, root, expectedBranch, allowDetached: true, runner, sensitiveValues, cancellation).ConfigureAwait(false);
+        if (fail is not null) return fail;
+        var target = (refName ?? "").Trim();
+        if (target.Length == 0) return new(false, "invalid-ref", null);
+        if (detach || kind == GitRefKind.Tag)
+        {
+            var verified = await runner.RunAsync(git!, ["rev-parse", "--verify", "--quiet", "--end-of-options", target + "^{commit}"], root,
+                timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+            if (verified.ExitCode != 0) return new(false, "invalid-ref", FirstText(verified.Error, verified.Output));
+            var switched = await runner.RunAsync(git!, ["switch", "--detach", "--", target], root,
+                timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+            return new(switched.ExitCode == 0, switched.ExitCode == 0 ? null : "branch-failed", FirstText(switched.Error, switched.Output));
+        }
+        if (kind == GitRefKind.RemoteBranch)
+        {
+            var switched = await runner.RunAsync(git!, ["switch", "--track", "--", target], root,
+                timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+            return new(switched.ExitCode == 0, switched.ExitCode == 0 ? null : "branch-failed", FirstText(switched.Error, switched.Output));
+        }
+        return await SwitchBranchCoreAsync(git!, root, target, create: false, startPoint: null, runner, sensitiveValues, cancellation).ConfigureAwait(false);
     }
 
     /// <summary>Commit the index. The explicit conversation shortcut can opt into staging the whole repository first.</summary>
     public static async Task<GitCommitResult> CommitStagedAsync(string workspaceRoot, string expectedRoot,
         string summary, IEnumerable<string>? prefixes, ProcessRunner runner,
         IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default, string? expectedBranch = null,
-        bool stageAllBeforeCommit = false, GitPushTarget? expectedTarget = null)
+        bool stageAllBeforeCommit = false, GitPushTarget? expectedTarget = null, string? body = null)
     {
         var git = CommandShells.Resolve("git");
         if (git is null) return new(false, "git-missing", null);
@@ -599,7 +689,7 @@ public static partial class GitRepository
         if (TargetFailure(state, expectedRoot, expectedBranch) is { } failure) return new(false, failure, state.Detail);
         if (expectedTarget is not null && state.PushTarget != expectedTarget) return new(false, "push-target-changed", null);
         var root = state.Root!;
-        if (state.Entries.Any(entry => entry.Mark is "DD" or "AU" or "UD" or "UA" or "DU" or "AA" or "UU"))
+        if (state.Entries.Any(IsConflictEntry))
             return new(false, "conflict", null);
         if (!(stageAllBeforeCommit ? state.Entries.Count > 0 : state.Entries.Any(entry => entry.IndexState is not (" " or "?"))))
             return new(false, "nothing-staged", null);
@@ -613,8 +703,10 @@ public static partial class GitRepository
                 sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
             if (staged.ExitCode != 0) return new(false, "stage-failed", FirstText(staged.Error, staged.Output));
         }
-        var result = await runner.RunAsync(git,
-            ["--no-pager", "-c", "core.quotepath=false", "commit", "-m", summary], root,
+        var args = new List<string> { "--no-pager", "-c", "core.quotepath=false", "commit", "-m", summary };
+        if (!string.IsNullOrWhiteSpace(body))
+            args.AddRange(["-m", TextEol.ToLf(body).TrimEnd('\n')]);
+        var result = await runner.RunAsync(git, args, root,
             timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
         return result.ExitCode == 0
             ? new(true, null, result.Output.Trim())
@@ -624,13 +716,42 @@ public static partial class GitRepository
     public static async Task<GitCommitResult> PullAsync(string workspace, string root, string branch, ProcessRunner runner,
         IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default)
     {
-        var state = await ReadAsync(workspace, runner, sensitiveValues, cancellation, includeDiffs: false).ConfigureAwait(false);
-        if (TargetFailure(state, root, branch) is { } failure) return new(false, failure, state.Detail);
-        if (!state.HasUpstream) return new(false, "pull-no-upstream", null);
-        if (CommandShells.Resolve("git") is not { } git) return new(false, "git-missing", null);
-        var result = await runner.RunAsync(git, ["pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-squash"], root,
+        var (state, git, fail) = await PrepareWriteAsync(workspace, root, branch, allowDetached: false, runner, sensitiveValues, cancellation).ConfigureAwait(false);
+        if (fail is not null) return fail;
+        if (!state!.HasUpstream) return new(false, "pull-no-upstream", null);
+        var result = await runner.RunAsync(git!, ["pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-squash"], root,
             timeout: PullIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
         return new(result.ExitCode == 0, result.ExitCode == 0 ? null : "pull-failed", FirstText(result.Error, result.Output));
+    }
+
+    /// <summary>Fetch all remotes with pruning to refresh ahead/behind counts and remote refs.</summary>
+    public static async Task<GitCommitResult> FetchAsync(string workspace, string root, string branch, ProcessRunner runner,
+        IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default)
+    {
+        var (_, git, fail) = await PrepareWriteAsync(workspace, root, branch, allowDetached: true, runner, sensitiveValues, cancellation).ConfigureAwait(false);
+        if (fail is not null) return fail;
+        var remotes = await runner.RunAsync(git!, ["--no-pager", "remote"], root,
+            timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+        if (remotes.ExitCode != 0 || string.IsNullOrWhiteSpace(remotes.Output))
+            return new(false, "fetch-no-remote", FirstText(remotes.Error, remotes.Output));
+        var result = await runner.RunAsync(git!, ["--no-pager", "fetch", "--all", "--prune"], root,
+            timeout: PullIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+        return new(result.ExitCode == 0, result.ExitCode == 0 ? null : "fetch-failed", FirstText(result.Error, result.Output));
+    }
+
+    /// <summary>Soft-reset the most recent unpushed local commit so its changes remain staged.</summary>
+    public static async Task<GitCommitResult> UndoLastCommitAsync(string workspace, string root, string branch,
+        ProcessRunner runner, IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default)
+    {
+        var (state, git, fail) = await PrepareWriteAsync(workspace, root, branch, allowDetached: false, runner, sensitiveValues, cancellation).ConfigureAwait(false);
+        if (fail is not null) return fail;
+        if (state!.Ahead <= 0) return new(false, "undo-commit-not-ahead", null);
+        var parent = await runner.RunAsync(git!, ["rev-parse", "--verify", "--quiet", "HEAD~1"], root,
+            timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+        if (parent.ExitCode != 0) return new(false, "undo-commit-root", null);
+        var result = await runner.RunAsync(git!, ["reset", "--soft", "HEAD~1"], root,
+            timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+        return new(result.ExitCode == 0, result.ExitCode == 0 ? null : "undo-commit-failed", FirstText(result.Error, result.Output));
     }
 
     private static async Task<GitPushTarget?> ReadPushTargetAsync(string git, ProcessRunner runner, string root,

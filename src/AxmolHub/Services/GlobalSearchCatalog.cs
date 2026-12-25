@@ -20,6 +20,10 @@ internal enum GlobalSearchGroupKind
     Settings,
     Workspaces,
     Suggestions,
+    GitActions,
+    GitLocalBranches,
+    GitRemoteBranches,
+    GitTags,
 }
 
 internal enum GlobalSearchVisualKind

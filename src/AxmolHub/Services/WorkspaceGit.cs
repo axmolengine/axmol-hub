@@ -12,10 +12,14 @@ internal static class WorkspaceGit
 
     internal static string ActionKey(WorkspaceGitAction action) => action switch
     {
-        WorkspaceGitAction.StageAll => "GitStageAll", WorkspaceGitAction.Stage => "GitStageFile",
-        WorkspaceGitAction.Unstage => "GitUnstageFile", WorkspaceGitAction.Commit => "CommitSummaryAction",
-        WorkspaceGitAction.Push => "PushSummaryAction", WorkspaceGitAction.CommitPush => "CommitPushSummaryAction",
-        WorkspaceGitAction.CreateBranch => "GitCreateBranch", WorkspaceGitAction.Pull => "GitPull", WorkspaceGitAction.SwitchBranch => "GitSwitchBranch",
+        WorkspaceGitAction.StageAll => "GitStageAll", WorkspaceGitAction.UnstageAll => "GitUnstageAll",
+        WorkspaceGitAction.Stage => "GitStageFile", WorkspaceGitAction.Unstage => "GitUnstageFile",
+        WorkspaceGitAction.DiscardFile => "GitDiscardFile",
+        WorkspaceGitAction.Commit => "CommitSummaryAction", WorkspaceGitAction.Push => "PushSummaryAction",
+        WorkspaceGitAction.CommitPush => "CommitPushSummaryAction", WorkspaceGitAction.CreateBranch => "GitCreateBranch",
+        WorkspaceGitAction.Pull => "GitPull", WorkspaceGitAction.Fetch => "GitFetch",
+        WorkspaceGitAction.CheckoutRef => "GitCheckoutTo",
+        WorkspaceGitAction.UndoLastCommit => "GitUndoLastCommit",
         WorkspaceGitAction.AuthorizeGitHub => "GitAuthorizeGitHub",
         _ => throw new ArgumentOutOfRangeException(nameof(action)),
     };
@@ -53,10 +57,23 @@ internal static class WorkspaceGit
             }
             item.SealCancellation();
             void Stage(string key) => item.ApplyProgress(new(key, null, null, null, false, null));
-            if (action is WorkspaceGitAction.Stage or WorkspaceGitAction.Unstage or WorkspaceGitAction.StageAll)
+            if (action is WorkspaceGitAction.Stage or WorkspaceGitAction.Unstage or WorkspaceGitAction.StageAll or WorkspaceGitAction.UnstageAll)
             {
                 Check(await GitRepository.ChangeIndexAsync(request.Workspace, request.Root, request.Branch,
-                    request.Entry, action == WorkspaceGitAction.Unstage, runner, secrets, token));
+                    request.Entry, action is WorkspaceGitAction.Unstage or WorkspaceGitAction.UnstageAll, runner, secrets, token));
+                return;
+            }
+            if (action == WorkspaceGitAction.DiscardFile)
+            {
+                if (request.Entry is null) Check(new(false, "workspace-changed", null));
+                Check(await GitRepository.DiscardFileAsync(request.Workspace, request.Root, request.Branch,
+                    request.Entry!, request.UseRecycleBin, runner, secrets, token));
+                return;
+            }
+            if (action == WorkspaceGitAction.Fetch)
+            {
+                Stage("GitFetching");
+                Check(await GitRepository.FetchAsync(request.Workspace, request.Root, request.Branch, runner, secrets, token));
                 return;
             }
             if (action == WorkspaceGitAction.Pull)
@@ -64,19 +81,31 @@ internal static class WorkspaceGit
                 Check(await GitRepository.PullAsync(request.Workspace, request.Root, request.Branch, runner, secrets, token));
                 return;
             }
-            if (action is WorkspaceGitAction.CreateBranch or WorkspaceGitAction.SwitchBranch)
+            if (action == WorkspaceGitAction.UndoLastCommit)
+            {
+                Check(await GitRepository.UndoLastCommitAsync(request.Workspace, request.Root, request.Branch, runner, secrets, token));
+                return;
+            }
+            if (action == WorkspaceGitAction.CheckoutRef)
+            {
+                Check(await GitRepository.CheckoutRefAsync(request.Workspace, request.Root, request.Branch, request.Title,
+                    request.RefKind, request.Detach, runner, secrets, token));
+                return;
+            }
+            if (action == WorkspaceGitAction.CreateBranch)
             {
                 Check(await GitRepository.ChangeBranchAsync(request.Workspace, request.Root, request.Branch, request.Title,
-                    action == WorkspaceGitAction.CreateBranch, runner, secrets, token));
+                    create: true, runner, secrets, token, request.BaseRef));
                 return;
             }
             if (action is WorkspaceGitAction.Commit or WorkspaceGitAction.CommitPush)
             {
                 Stage("GitCommitting");
+                var stageAll = stageAllBeforeCommit || request.StageAll;
                 var result = await GitRepository.CommitStagedAsync(request.Workspace, request.Root, request.Title,
-                    null, runner, secrets, token, request.Branch, stageAllBeforeCommit,
-                    action == WorkspaceGitAction.CommitPush ? request.PushTarget : null);
-                if (!(stageAllBeforeCommit && action == WorkspaceGitAction.CommitPush && result.FailureKey == "nothing-staged"))
+                    null, runner, secrets, token, request.Branch, stageAll,
+                    action == WorkspaceGitAction.CommitPush ? request.PushTarget : null, request.Body);
+                if (!(stageAll && action == WorkspaceGitAction.CommitPush && result.FailureKey == "nothing-staged"))
                 {
                     Check(result);
                     committed = true;
@@ -108,14 +137,23 @@ internal static class WorkspaceGit
 
         UserFeedback? CompletionFeedback()
         {
-            if (action is WorkspaceGitAction.CreateBranch or WorkspaceGitAction.SwitchBranch)
-                return UserFeedback.Success(string.Format(HubStrings.Get(action == WorkspaceGitAction.CreateBranch ? "GitBranchCreated" : "GitBranchSwitched"), request.Title), "git-succeeded");
+            if (action == WorkspaceGitAction.CreateBranch)
+                return UserFeedback.Success(string.Format(HubStrings.Get("GitBranchCreated"), request.Title), "git-succeeded");
+            if (action == WorkspaceGitAction.CheckoutRef)
+                return UserFeedback.Success(string.Format(HubStrings.Get(request.Detach || request.RefKind == GitRefKind.Tag ? "GitCheckedOutDetached" : "GitBranchSwitched"), request.Title), "git-succeeded");
             var key = (committed, pushed) switch
             {
                 (true, true) => "CommitPushSummarySucceeded",
-                (true, false) => stageAllBeforeCommit ? "ChatGitCommitSucceeded" : "CommitSummarySucceeded",
+                (true, false) => (stageAllBeforeCommit || request.StageAll) ? "ChatGitCommitSucceeded" : "CommitSummarySucceeded",
                 (false, true) => "PushSummarySucceeded",
-                _ => action == WorkspaceGitAction.Pull ? "GitPullSucceeded" : null,
+                _ => action switch
+                {
+                    WorkspaceGitAction.Pull => "GitPullSucceeded",
+                    WorkspaceGitAction.Fetch => "GitFetchSucceeded",
+                    WorkspaceGitAction.DiscardFile => "GitDiscardedFile",
+                    WorkspaceGitAction.UndoLastCommit => "GitUndoCommitSucceeded",
+                    _ => null,
+                },
             };
             if (key is not null) return UserFeedback.Success(HubStrings.Get(key), "git-succeeded");
             return action is WorkspaceGitAction.Push or WorkspaceGitAction.CommitPush
@@ -142,6 +180,12 @@ internal static class WorkspaceGit
             "git-auth-storage" => "GitAuthStorageFailed", "git-auth-scope" => "GitAuthScopeFailed", "git-auth-bridge" => "GitAuthBridgeFailed",
             "git-auth-failed" => "GitAuthFailed", "git-auth-timeout" => "GitAuthTimedOut",
             "pull-no-upstream" => "GitPullNoUpstream", "pull-failed" => "GitPullFailed",
+            "fetch-no-remote" => "GitFetchNoRemote", "fetch-failed" => "GitFetchFailed",
+            "discard-failed" => "GitDiscardFailed", "discard-recycle-unsupported" => "GitDiscardRecycleUnsupported",
+            "discard-invalid-path" => "GitDiscardInvalidPath",
+            "invalid-ref" => "GitInvalidRef",
+            "undo-commit-not-ahead" => "GitUndoCommitNotAhead", "undo-commit-root" => "GitUndoCommitRoot",
+            "undo-commit-failed" => "GitUndoCommitFailed",
             "invalid-branch" => "GitInvalidBranch", "branch-failed" => "GitBranchFailed",
             _ => "CommitSummaryFailed",
         };

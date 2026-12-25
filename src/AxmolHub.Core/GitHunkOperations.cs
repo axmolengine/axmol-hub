@@ -103,7 +103,7 @@ public static class GitHunkOperations
         }
     }
 
-    private static bool HasReparseComponent(string root, string full)
+    internal static bool HasReparseComponent(string root, string full)
     {
         var current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         var relative = Path.GetRelativePath(current, full);

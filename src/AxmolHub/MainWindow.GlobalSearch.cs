@@ -56,45 +56,63 @@ public partial class MainWindow
         _globalSearch?.Refresh();
     }
 
-    internal void OpenGlobalSearch(GlobalSearchScope initialScope = GlobalSearchScope.All)
-    {
-        // Do not discard an active workspace-picker or clone-repository form, confirmation dialog, or lightbox.
-        if (_relocatingData
-            || DeleteOverlayHost.IsVisible
-            || PictureViewerHost.IsVisible
-            || NewWorkspaceOverlayHost.IsVisible)
-        {
-            return;
-        }
-        if (GlobalSearchOverlayHost.IsVisible)
-        {
-            _globalSearch?.SetScope(initialScope);
-            return;
-        }
+    private bool CanOpenGlobalOverlay()
+        => !(_relocatingData || DeleteOverlayHost.IsVisible || PictureViewerHost.IsVisible || NewWorkspaceOverlayHost.IsVisible);
 
+    private void ShowGlobalOverlay(GlobalSearchView view)
+    {
         _globalSearchReturnFocus = SettingsOverlayHost.IsVisible
             ? _settingsReturnFocus
             : FocusManager?.GetFocusedElement() as Control;
         CloseSettings(restoreFocus: false);
+        _globalSearch = view;
+        GlobalSearchHost.Content = view;
+        GlobalSearchOverlayHost.IsVisible = true;
+        SyncGlobalSearchSize();
+        SyncWorkspaceBrowserOverlay();
+        FocusManager?.Focus(null);
+        view.FocusInput();
+        Dispatcher.UIThread.Post(() => _globalSearch?.FocusInput(), DispatcherPriority.Loaded);
+    }
+
+    internal void OpenGlobalSearch(GlobalSearchScope initialScope = GlobalSearchScope.All)
+    {
+        // Do not discard an active workspace-picker or clone-repository form, confirmation dialog, or lightbox.
+        if (!CanOpenGlobalOverlay()) return;
+        if (GlobalSearchOverlayHost.IsVisible)
+        {
+            if (_globalSearch?.IsPickerMode != true)
+            {
+                _globalSearch?.SetScope(initialScope);
+                return;
+            }
+            CloseGlobalSearch(restoreFocus: false);
+        }
 
         // Pre-warm the incremental conversation content index and active workspace file catalog
         // in the background while the user is typing their first characters.
         _ = WarmSearchSourcesAsync();
-
-        _globalSearch = new GlobalSearchView(
+        ShowGlobalOverlay(new GlobalSearchView(
             initialScope,
             QueryGlobalSearchSync,
             QueryGlobalSearchAsync,
             () => _chat.ActiveWorkspaceRoot,
             () => CloseGlobalSearch(restoreFocus: true),
-            ExecuteGlobalSearchAction);
-        GlobalSearchHost.Content = _globalSearch;
-        GlobalSearchOverlayHost.IsVisible = true;
-        SyncGlobalSearchSize();
-        SyncWorkspaceBrowserOverlay();
-        FocusManager?.Focus(null);
-        _globalSearch.FocusInput();
-        Dispatcher.UIThread.Post(() => _globalSearch?.FocusInput(), DispatcherPriority.Loaded);
+            ExecuteGlobalSearchAction));
+    }
+
+    internal void OpenPalettePicker(PalettePickerOptions options)
+    {
+        if (!CanOpenGlobalOverlay()) return;
+        if (GlobalSearchOverlayHost.IsVisible && _globalSearch is not null)
+        {
+            _globalSearch.SetPicker(options);
+            return;
+        }
+        ShowGlobalOverlay(new GlobalSearchView(
+            options,
+            () => CloseGlobalSearch(restoreFocus: true),
+            ExecuteGlobalSearchAction));
     }
 
     private async Task WarmSearchSourcesAsync()
@@ -145,6 +163,12 @@ public partial class MainWindow
     {
         if (GlobalSearchOverlayHost.IsVisible)
         {
+            if (_globalSearch is { IsPickerMode: true })
+            {
+                CloseGlobalSearch(restoreFocus: false);
+                OpenGlobalSearch(targetScope);
+                return;
+            }
             if (_globalSearch is not null && _globalSearch.Scope != targetScope)
             {
                 _globalSearch.SetScope(targetScope);
@@ -338,9 +362,9 @@ public partial class MainWindow
                 return;
             }
 
-            if (e.Key == Key.Tab)
+            if (e.Key == Key.Tab && _globalSearch is { IsPickerMode: false })
             {
-                _globalSearch?.CycleScope(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : +1);
+                _globalSearch.CycleScope(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : +1);
                 e.Handled = true;
                 return;
             }

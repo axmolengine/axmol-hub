@@ -308,8 +308,11 @@ public sealed partial class ChatWorkspace : IDisposable
         return UserFeedback.Success(HubStrings.Get("GitPushSignedOut"), "git-succeeded");
     }
 
-    internal Task<IReadOnlyList<GitBranchInfo>> ReadLocalBranchesAsync(string root)
-        => GitRepository.ReadBranchesAsync(root, new ProcessRunner(_ => { }), _providers.SensitiveValues(), localOnly: true);
+    internal Task<IReadOnlyList<GitRefInfo>> ReadGitRefsAsync(string root, bool includeTags = true)
+        => GitRepository.ReadRefsAsync(root, new ProcessRunner(_ => { }), _providers.SensitiveValues(), includeTags: includeTags);
+
+    internal Task<IReadOnlyList<GitRemoteInfo>> ReadGitRemotesAsync(string root)
+        => GitRepository.ReadRemotesAsync(root, new ProcessRunner(_ => { }), _providers.SensitiveValues());
 
     internal Task<GitRepositoryState> ReadGitShortcutStateAsync(string workspace)
     {

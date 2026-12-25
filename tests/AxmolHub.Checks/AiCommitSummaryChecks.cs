@@ -236,6 +236,132 @@ internal static class AiCommitSummaryChecks
                     var detached = await GitRepository.PushAsync(repo, repositoryRoot, runner, expectedTarget: first);
                     if (detached.Success || detached.FailureKey != "branch-unavailable")
                         throw new Exception("Push accepted a detached HEAD.");
+
+                    // Switch back to main for the extended Phase 1 Git operations checks.
+                    await RunGit("checkout", "main");
+                    File.Delete(collision);
+
+                    // Unstage all without changing working tree files.
+                    var unstageFile = Path.Combine(repo, "unstage-all.txt");
+                    await File.WriteAllTextAsync(unstageFile, "keep on disk\n");
+                    await RunGit("add", "unstage-all.txt");
+                    var unstageAll = await GitRepository.ChangeIndexAsync(repo, repositoryRoot, "main", null, unstage: true, runner);
+                    if (!unstageAll.Success || !File.Exists(unstageFile)
+                        || (await runner.RunAsync(git, ["diff", "--cached", "--name-only"], repo)).Output.Trim().Length != 0)
+                        throw new Exception("UnstageAll failed or modified the working tree.");
+                    File.Delete(unstageFile);
+
+                    // Commit with optional multi-line body.
+                    var bodyFile = Path.Combine(repo, "body-commit.txt");
+                    await File.WriteAllTextAsync(bodyFile, "with body\n");
+                    await RunGit("add", "body-commit.txt");
+                    var withBody = await GitRepository.CommitStagedAsync(repo, repositoryRoot, "feat: add body",
+                        null, runner, expectedBranch: "main", body: "Line one\nLine two");
+                    var fullMsg = (await runner.RunAsync(git, ["log", "-1", "--format=%B"], repo)).Output.Trim();
+                    if (!withBody.Success || !fullMsg.Contains("feat: add body", StringComparison.Ordinal)
+                        || !fullMsg.Contains("Line one", StringComparison.Ordinal)
+                        || !fullMsg.Contains("Line two", StringComparison.Ordinal))
+                        throw new Exception("CommitStagedAsync did not record the commit body: " + fullMsg);
+
+                    // DiscardFileAsync: MM preserves staged changes while reverting unstaged worktree edits.
+                    await File.WriteAllTextAsync(bodyFile, "staged line\n");
+                    await RunGit("add", "body-commit.txt");
+                    await File.WriteAllTextAsync(bodyFile, "staged line\nunstaged line\n");
+                    var mmStatus = await GitRepository.ReadAsync(repo, runner, includeDiffs: false);
+                    var mmEntry = mmStatus.Entries.Single(e => e.RelativePath == "body-commit.txt");
+                    var discardMm = await GitRepository.DiscardFileAsync(repo, repositoryRoot, "main", mmEntry, useRecycleBin: true, runner);
+                    if (!discardMm.Success || (await File.ReadAllTextAsync(bodyFile)).Trim() != "staged line"
+                        || (await runner.RunAsync(git, ["show", ":body-commit.txt"], repo)).Output.Trim() != "staged line")
+                        throw new Exception("DiscardFileAsync did not preserve staged changes on MM file.");
+                    await RunGit("reset", "--quiet", "--", "body-commit.txt");
+                    await RunGit("restore", "--worktree", "--", "body-commit.txt");
+
+                    // DiscardFileAsync: restores a deleted tracked file.
+                    File.Delete(bodyFile);
+                    var delStatus = await GitRepository.ReadAsync(repo, runner, includeDiffs: false);
+                    var delEntry = delStatus.Entries.Single(e => e.RelativePath == "body-commit.txt");
+                    var discardDel = await GitRepository.DiscardFileAsync(repo, repositoryRoot, "main", delEntry, useRecycleBin: true, runner);
+                    if (!discardDel.Success || !File.Exists(bodyFile))
+                        throw new Exception("DiscardFileAsync did not restore a deleted tracked file.");
+
+                    // DiscardFileAsync: untracked uses recycle bin and never falls back to permanent delete on Unsupported.
+                    var untrackedDiscard = Path.Combine(repo, "untracked-discard.txt");
+                    await File.WriteAllTextAsync(untrackedDiscard, "trash me\n");
+                    var prevRecycle = FileOperation.RecycleHandlerForCheck;
+                    try
+                    {
+                        var recycledPath = "";
+                        FileOperation.RecycleHandlerForCheck = (_, _) => Task.FromResult(new FileOperationResult(FileOperationResultKind.Unsupported, "no trash"));
+                        var uStatus = await GitRepository.ReadAsync(repo, runner, includeDiffs: false);
+                        var uEntry = uStatus.Entries.Single(e => e.RelativePath == "untracked-discard.txt");
+                        var refusedRecycle = await GitRepository.DiscardFileAsync(repo, repositoryRoot, "main", uEntry, useRecycleBin: true, runner);
+                        if (refusedRecycle.Success || refusedRecycle.FailureKey != "discard-recycle-unsupported" || !File.Exists(untrackedDiscard))
+                            throw new Exception("DiscardFileAsync fell back to permanent deletion when recycle bin was unsupported.");
+
+                        FileOperation.RecycleHandlerForCheck = (p, _) =>
+                        {
+                            recycledPath = p;
+                            File.Delete(p);
+                            return Task.FromResult(new FileOperationResult(FileOperationResultKind.Succeeded));
+                        };
+                        var trashed = await GitRepository.DiscardFileAsync(repo, repositoryRoot, "main", uEntry, useRecycleBin: true, runner);
+                        if (!trashed.Success || File.Exists(untrackedDiscard) || !recycledPath.EndsWith("untracked-discard.txt", StringComparison.Ordinal))
+                            throw new Exception("DiscardFileAsync did not move untracked file through recycle handler.");
+                    }
+                    finally
+                    {
+                        FileOperation.RecycleHandlerForCheck = prevRecycle;
+                    }
+
+                    // UndoLastCommitAsync: succeeds when ahead > 0, keeping changes staged.
+                    await File.AppendAllTextAsync(bodyFile, "undo check\n");
+                    await RunGit("add", "body-commit.txt");
+                    await RunGit("commit", "-m", "feat: commit to undo");
+                    var headBeforeUndo = await ReadHead(repo, "HEAD");
+                    var undone = await GitRepository.UndoLastCommitAsync(repo, repositoryRoot, "main", runner);
+                    if (!undone.Success || await ReadHead(repo, "HEAD") == headBeforeUndo
+                        || !(await runner.RunAsync(git, ["diff", "--cached", "--name-only"], repo)).Output.Contains("body-commit.txt", StringComparison.Ordinal))
+                        throw new Exception("UndoLastCommitAsync did not soft-reset the last unpushed commit.");
+                    await RunGit("commit", "-m", "feat: recommit after undo check");
+
+                    // ReadRefsAsync & CheckoutRefAsync (create from base ref, detached tag checkout, annotated tag metadata).
+                    var refs = await GitRepository.ReadRefsAsync(repositoryRoot, runner, includeTags: true);
+                    var annotatedTag = refs.FirstOrDefault(r => r.Kind == GitRefKind.Tag && r.Name == "should-stay-local");
+                    if (!refs.Any(r => r.Kind == GitRefKind.LocalBranch && r.Name == "main" && r.IsCurrent && r.ShortOid.Length > 0 && r.CommittedAt is not null && !string.IsNullOrEmpty(r.Author) && !string.IsNullOrEmpty(r.Subject))
+                        || annotatedTag is null || annotatedTag.CommittedAt is null || string.IsNullOrEmpty(annotatedTag.Author)
+                        || annotatedTag.Subject != "Keep this tag local")
+                        throw new Exception("ReadRefsAsync did not return expected branch/annotated-tag metadata.");
+                    var createdFrom = await GitRepository.ChangeBranchAsync(repo, repositoryRoot, "main", "from-tag", create: true, runner, startPoint: "should-stay-local");
+                    if (!createdFrom.Success || (await GitRepository.ReadAsync(repo, runner, includeDiffs: false)).Branch != "from-tag")
+                        throw new Exception("ChangeBranchAsync with startPoint failed.");
+                    var detachedTag = await GitRepository.CheckoutRefAsync(repo, repositoryRoot, "from-tag", "should-stay-local", GitRefKind.Tag, detach: true, runner);
+                    if (!detachedTag.Success || (await GitRepository.ReadAsync(repo, runner, includeDiffs: false)).Branch != "HEAD (no branch)")
+                        throw new Exception("CheckoutRefAsync on tag did not detach HEAD.");
+                    await GitRepository.CheckoutRefAsync(repo, repositoryRoot, "HEAD (no branch)", "main", GitRefKind.LocalBranch, detach: false, runner);
+
+                    // FetchAsync against local bare remote succeeds.
+                    var fetched = await GitRepository.FetchAsync(repo, repositoryRoot, "main", runner);
+                    if (!fetched.Success)
+                        throw new Exception("FetchAsync failed on valid local bare remote: " + fetched.Detail);
+
+                    // SanitizeRemoteUrl, TryToWebUrl, and ReadRemotesAsync.
+                    if (GitRepository.SanitizeRemoteUrl("https://user:secret@github.com/axmolengine/axmol-hub.git") != "https://github.com/axmolengine/axmol-hub.git")
+                        throw new Exception("SanitizeRemoteUrl did not strip HTTP credentials.");
+                    if (!GitRepository.TryToWebUrl("git@github.com:axmolengine/axmol-hub.git", out var scpWeb) || scpWeb != "https://github.com/axmolengine/axmol-hub")
+                        throw new Exception("TryToWebUrl did not convert SCP remote URL: " + scpWeb);
+                    if (!GitRepository.TryToWebUrl("https://user:tok@github.com/axmolengine/axmol-hub.git", out var httpsWeb) || httpsWeb != "https://github.com/axmolengine/axmol-hub")
+                        throw new Exception("TryToWebUrl did not convert HTTPS remote URL: " + httpsWeb);
+                    if (!GitRepository.TryToWebUrl("ssh://git@github.com/axmolengine/axmol-hub.git", out var sshWeb) || sshWeb != "https://github.com/axmolengine/axmol-hub")
+                        throw new Exception("TryToWebUrl did not convert SSH remote URL: " + sshWeb);
+                    if (GitRepository.TryToWebUrl("ssh://git@example.invalid:2222/org/repo.git", out _)
+                        || GitRepository.TryToWebUrl("/tmp/local-repo.git", out _)
+                        || GitRepository.TryToWebUrl("file:///tmp/local-repo.git", out _))
+                        throw new Exception("TryToWebUrl converted an unsupported remote URL.");
+                    await RunGit("remote", "add", "upstream", "git@github.com:axmolengine/axmol-hub.git");
+                    var remotes = await GitRepository.ReadRemotesAsync(repositoryRoot, runner);
+                    if (remotes.Count < 2 || remotes[0].Name != "origin" || remotes[0].WebUrl is not null
+                        || remotes[1].Name != "upstream" || remotes[1].WebUrl != "https://github.com/axmolengine/axmol-hub")
+                        throw new Exception("ReadRemotesAsync did not order origin first or compute web URLs properly.");
                 }
                 finally
                 {
