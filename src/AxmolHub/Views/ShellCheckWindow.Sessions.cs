@@ -1202,9 +1202,11 @@ internal sealed class ShellSessionsChecks
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
             var childHasBackBanner = panel.IsSpawnedParentNoticeVisibleForCheck();
-            var returned = chat.OpenConversation(parent.Id);
+            panel.ClickSpawnedParentNoticeForCheck();
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
+            var returned = chat.ActiveConversation;
+            var backBannerHiddenAfterReturn = !panel.IsSpawnedParentNoticeVisibleForCheck();
             Check(child is not null
                   && child.SpawnedBy == parent.Id
                   && child.SpawnedState == SpawnedSessionStates.Completed
@@ -1226,7 +1228,9 @@ internal sealed class ShellSessionsChecks
             sidebar.RefreshConversationListForCheck();
             Check(!sidebar.HasRowForCheck(children[0])
                   && panel.IsSubagentsHostVisibleForCheck()
-                  && childHasBackBanner,
+                  && childHasBackBanner
+                  && returned?.Id == parent.Id
+                  && backBannerHiddenAfterReturn,
                 "子会话不出现在左侧栏，而在父会话输入框上方 Subagents 面板中展示，点进子会话顶部可返回父会话");
         }
         // Filling all three helper slots (with a fourth queued) must not block a user-initiated main session.

@@ -1918,4 +1918,5 @@ public partial class ChatPanel : UserControl
 
     internal bool IsSubagentsHostVisibleForCheck() => SubagentsHost.IsVisible;
     internal bool IsSpawnedParentNoticeVisibleForCheck() => SpawnedParentNotice.IsVisible;
+    internal void ClickSpawnedParentNoticeForCheck() => SpawnedParentNotice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 }

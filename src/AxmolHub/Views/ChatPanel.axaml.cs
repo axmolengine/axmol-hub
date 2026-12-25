@@ -25,8 +25,6 @@ public partial class ChatPanel : UserControl
     private const int EagerMarkdownLimit = int.MaxValue;
     private readonly Button ForkNotice = new() { Classes = { "fork-notice" }, IsVisible = false,
         MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
-    private readonly Button SpawnedParentNotice = new() { Classes = { "fork-notice" }, IsVisible = false,
-        MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
     private readonly StackPanel NoticeHost = new();
     private bool _updatingReasoningControls;
 
@@ -713,6 +711,7 @@ public partial class ChatPanel : UserControl
         {
             SpawnedParentNotice.IsVisible = false;
             SpawnedParentNotice.Tag = null;
+            ToolTip.SetTip(SpawnedParentNotice, null);
             return;
         }
         var parent = _chat.Conversations.FirstOrDefault(summary => summary.Id == parentId)
@@ -720,16 +719,25 @@ public partial class ChatPanel : UserControl
         SpawnedParentNotice.IsVisible = true;
         if (parent is not null)
         {
+            var parentTitle = string.IsNullOrWhiteSpace(parent.Title)
+                ? HubStrings.Get("NewConversation")
+                : parent.Title;
+            var tip = string.Format(
+                System.Globalization.CultureInfo.CurrentCulture, HubStrings.Get("SpawnedFromParent"), parentTitle);
             SpawnedParentNotice.Tag = parent.Id;
             SpawnedParentNotice.IsEnabled = true;
-            SpawnedParentNotice.Content = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture, HubStrings.Get("SpawnedFromParent"), parent.Title);
+            SpawnedParentBackIcon.IsVisible = true;
+            SpawnedParentLabel.Text = HubStrings.Get("SpawnedBackBadge");
+            ToolTip.SetTip(SpawnedParentNotice, tip);
         }
         else
         {
+            var label = HubStrings.Get("SpawnedFromParentGone");
             SpawnedParentNotice.Tag = null;
             SpawnedParentNotice.IsEnabled = false;
-            SpawnedParentNotice.Content = HubStrings.Get("SpawnedFromParentGone");
+            SpawnedParentBackIcon.IsVisible = false;
+            SpawnedParentLabel.Text = label;
+            ToolTip.SetTip(SpawnedParentNotice, null);
         }
     }
 

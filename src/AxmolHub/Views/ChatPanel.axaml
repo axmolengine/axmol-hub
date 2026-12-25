@@ -1682,6 +1682,16 @@
            Reserve the scrollable transcript's band height so the button does not resize the reading area. -->
       <Grid x:Name="ComposerBand" Grid.Row="0" ColumnDefinitions="*,Auto,*" MaxWidth="820"
             HorizontalAlignment="Stretch" Margin="0,0,0,6">
+          <Button x:Name="SpawnedParentNotice" Grid.Column="0" Classes="hub-badge" IsVisible="False"
+                  Height="24" Padding="9,0" Margin="0,0,8,0" CornerRadius="6" HorizontalAlignment="Left">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <Path x:Name="SpawnedParentBackIcon" Data="{StaticResource Hub.Icon.ReturnToParent}"
+                    Fill="Transparent" Stroke="{DynamicResource Hub.Link}"
+                    StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round"
+                    Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" />
+              <TextBlock x:Name="SpawnedParentLabel" FontSize="11.5" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
           <Button x:Name="TurnChangesPill" Grid.Column="1" Classes="turn-changes-pill" IsVisible="False">
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <TextBlock x:Name="TurnChangesLabel" Foreground="{DynamicResource Hub.TextSecondary}" FontSize="12" />

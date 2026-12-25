@@ -108,6 +108,9 @@
   <StreamGeometry x:Key="Hub.Icon.Back">M18 12H6 M12 6L6 12L12 18</StreamGeometry>
   <StreamGeometry x:Key="Hub.Icon.Forward">M6 12H18 M12 6L18 12L12 18</StreamGeometry>
 
+  <!-- Corner-up-left arrow for returning from a spawned subagent to its parent session. -->
+  <StreamGeometry x:Key="Hub.Icon.ReturnToParent">M9 14L4 9L9 4 M4 9H14.5A5.5 5.5 0 0 1 20 14.5V19</StreamGeometry>
+
   <!-- Two chevrons pointing away from each other = unfold: show the whole file instead of the hunks. Stroked,
        and mirrored by Hub.Icon.Fold pointing inward. The pair is the same 8 DIP wide and 15 tall, so the button
        does not move the moment its meaning flips. -->

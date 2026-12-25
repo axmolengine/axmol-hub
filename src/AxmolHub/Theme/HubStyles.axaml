@@ -194,6 +194,47 @@
   </Style>
 
   <!-- ==================== Button variants ==================== -->
+  <!-- Shared compact bordered badge button (used by AdminBadge and SpawnedParentNotice). -->
+  <Style Selector="Button.hub-badge">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{DynamicResource Hub.AdminBadgeBackground}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.AdminBadgeBorder}" />
+    <Setter Property="Foreground" Value="{DynamicResource Hub.AdminBadgeForeground}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
+  </Style>
+  <Style Selector="Button.hub-badge:pointerover /template/ Border#Frame">
+    <Setter Property="Background" Value="{DynamicResource Hub.AdminBadgeHoverBackground}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Button.hub-badge:pressed /template/ Border#Frame">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfacePressed}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Button.hub-badge:disabled">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderSubtle}" />
+    <Setter Property="Cursor" Value="Arrow" />
+  </Style>
+  <Style Selector="Button.hub-badge:disabled /template/ Border#Frame">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Button.hub-badge TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.AdminBadgeForeground}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.hub-badge:disabled TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
+    <Setter Property="FontWeight" Value="Normal" />
+  </Style>
+
   <!-- Smaller action plates without changing typography, colour, or content alignment.
        MinHeight leaves room for platform fonts; centering prevents a multiline neighbour stretching the plate. -->
   <Style Selector="Button.compact">

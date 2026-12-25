@@ -288,30 +288,6 @@
     <Style Selector="Button.titlebar:disabled Path.stroked">
       <Setter Property="Stroke" Value="{DynamicResource Hub.TextTertiary}" />
     </Style>
-    <Style Selector="Button.admin-badge">
-      <Setter Property="MinHeight" Value="0" />
-      <Setter Property="MinWidth" Value="0" />
-      <Setter Property="Height" Value="20" />
-      <Setter Property="Padding" Value="7,0" />
-      <Setter Property="Margin" Value="4,0,8,0" />
-      <Setter Property="CornerRadius" Value="5" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="Background" Value="{DynamicResource Hub.AdminBadgeBackground}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Hub.AdminBadgeBorder}" />
-      <Setter Property="Foreground" Value="{DynamicResource Hub.AdminBadgeForeground}" />
-      <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-    </Style>
-    <Style Selector="Button.admin-badge:pointerover /template/ Border#Frame">
-      <Setter Property="Background" Value="{DynamicResource Hub.AdminBadgeHoverBackground}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
-    </Style>
-    <Style Selector="Button.admin-badge:pressed /template/ Border#Frame">
-      <Setter Property="Background" Value="{DynamicResource Hub.SurfacePressed}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
-    </Style>
 
     <!-- The three window controls are real buttons wired in code (MainWindow.InitializeTitleBar). Their styles
          live in Theme/HubStyles.axaml under "Drawn window chrome", because an internal dialog's drawn header
@@ -1175,7 +1151,8 @@
         </Button>
         <!-- Elevated-process indicator anchored before the window caption buttons so it stays visible
              across every page, collapsed sidebar, and overlay without shifting horizontally. -->
-        <Button x:Name="AdminBadge" Classes="admin-badge" IsVisible="False">
+        <Button x:Name="AdminBadge" Classes="hub-badge" IsVisible="False"
+                Height="20" Padding="7,0" Margin="4,0,8,0" CornerRadius="5">
           <StackPanel Orientation="Horizontal" Spacing="4.5" VerticalAlignment="Center">
             <Path Data="{StaticResource Hub.Icon.AdminShield}"
                   Fill="Transparent"
@@ -1183,8 +1160,7 @@
                   StrokeThickness="1.3" StrokeLineCap="Round" StrokeJoin="Round"
                   Width="10" Height="10" Stretch="Uniform" VerticalAlignment="Center" />
             <TextBlock x:Name="AdminBadgeLabel" Text="ADMIN"
-                       Foreground="{DynamicResource Hub.AdminBadgeForeground}"
-                       FontSize="10" FontWeight="SemiBold" LetterSpacing="0.5"
+                       FontSize="10" LetterSpacing="0.5"
                        VerticalAlignment="Center" />
           </StackPanel>
         </Button>
