@@ -173,7 +173,7 @@ internal sealed partial class ChatExecutionCoordinator
         if (conversation.GoalState == ChatGoalStates.Waiting && conversation.GoalWakeAt is { } at)
             ScheduleGoalWake(id, at);
         else if (conversation.GoalState == ChatGoalStates.Active && !HasGoalPendingDecision(conversation))
-            StartRun(id, goalContinuation: conversation.GoalNoProgressRequests > 0 || conversation.GoalProgressVersion > 0);
+            StartRun(id, goalContinuation: conversation.GoalNoProgressRequests > 0 || conversation.GoalProgressVersion > 0, automatic: true);
     }
 
     private void ScheduleGoalWake(string id, DateTimeOffset at)
@@ -199,7 +199,7 @@ internal sealed partial class ChatExecutionCoordinator
                 conversation.GoalState = ChatGoalStates.Active;
                 conversation.GoalWakeAt = null;
                 Sessions.Registry.TryUpdate(id, _ => { });
-                StartRun(id); // A provider failure resumes the same logical run, not a goal continuation.
+                StartRun(id, automatic: true); // A provider failure resumes the same logical run, not a goal continuation.
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }

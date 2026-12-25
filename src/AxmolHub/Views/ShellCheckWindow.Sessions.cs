@@ -698,11 +698,11 @@ internal sealed class ShellSessionsChecks
         var gatedArrived = Gate();
         var thirdPark = Gate();
         var thirdArrived = Gate();
-        var capParks = new[] { Gate(), Gate(), Gate() };
-        var capArrived = new[] { Gate(), Gate(), Gate() };
+        var capParks = new[] { Gate(), Gate(), Gate(), Gate() };
+        var capArrived = new[] { Gate(), Gate(), Gate(), Gate() };
         var renamePark = Gate();
         var renameArrived = Gate();
-        var capIds = new[] { gated.Id, other.Id, third.Id };
+        var capIds = new[] { gated.Id, other.Id, third.Id, fourth.Id };
         var allGates = new[] { gatedPark, thirdPark, renamePark }.Concat(capParks).ToArray();
         // Every parked stream is released on the way out, whatever an assertion did. A gate left closed does
         // not just fail this group — it holds the whole check until the window's watchdog fires.
@@ -795,8 +795,8 @@ internal sealed class ShellSessionsChecks
         Check(sidebar.SidebarTickingGlyphCountForCheck == 0,
             "列表重建后没有一个被丢下的思考动效还在走表（实际 " + sidebar.SidebarTickingGlyphCountForCheck + " 个仍在走）");
 
-        // The cap is refused out loud. A click nobody heard back from, parked behind three streams, is worse
-        // than a refusal — and the notice has to be real text, not a key that fell through.
+        // User-initiated main sessions are not capped at three: a fourth manual send starts alongside three
+        // already-running main sessions instead of being refused.
         chat.ClientOverride = (_, conversationId) =>
         {
             var slot = Array.IndexOf(capIds, conversationId);
@@ -804,12 +804,13 @@ internal sealed class ShellSessionsChecks
                 ? new ScriptedChatClient(["不该被使用"])
                 : new ScriptedChatClient(["占住一路"], null, capParks[slot].Task, capArrived[slot]);
         };
-        foreach (var id in capIds) chat.TryEnqueueSend(id, "占位提问", null, out _);
-        await WaitForSignalAsync(Task.WhenAll(capArrived.Select(arrived => arrived.Task)));
-        var refused = !chat.TryEnqueueSend(fourth.Id, "第四个提问", null, out var refusalKey);
-        Check(refused && refusalKey == "ChatParallelLimit" && chat.RunningCount == 3
-              && HubStrings.Get("ChatParallelLimit").Length > 0 && refusalKey != HubStrings.Get(refusalKey ?? ""),
-            "第四个发送被拒并说明已达并行上限（实际运行 " + chat.RunningCount + " 路）");
+        for (var i = 0; i < 3; i++) chat.TryEnqueueSend(capIds[i], "占位提问", null, out _);
+        await WaitForSignalAsync(Task.WhenAll(capArrived.Take(3).Select(arrived => arrived.Task)));
+        var startedFourth = chat.TryEnqueueSend(fourth.Id, "第四个提问", null, out var refusalKey);
+        if (startedFourth) await WaitForSignalAsync(capArrived[3].Task);
+        Check(startedFourth && refusalKey is null && chat.RunningCount == 4 && chat.IsRunning(fourth.Id),
+            "三路主会话在跑时，第四个手动主会话正常启动而非被拒（实际运行 " + chat.RunningCount + " 路，refusal="
+            + (refusalKey ?? "无") + "）");
         foreach (var park in capParks) park.SetResult(true);
         await WaitForIdleAsync(chat);
 
@@ -1228,6 +1229,37 @@ internal sealed class ShellSessionsChecks
                   && childHasBackBanner,
                 "子会话不出现在左侧栏，而在父会话输入框上方 Subagents 面板中展示，点进子会话顶部可返回父会话");
         }
+        // Filling all three helper slots (with a fourth queued) must not block a user-initiated main session.
+        var otherMain = scope.Track(chat.StartConversation());
+        var releaseHelpers = scope.Track(PeerGate());
+        var batchParentRuns = 0;
+        chat.PreferencesProvider = () => new HubPreferences { AllowSpawnedSessions = true, MaxSpawnedSessionsPerRun = 4 };
+        chat.ClientOverride = (_, id) => id switch
+        {
+            var s when s == parent.Id => ++batchParentRuns == 1
+                ? new PeerChatClient(Enumerable.Range(1, 4).Select(n => ("spawn_session",
+                    new Dictionary<string, object?> { ["task"] = $"子任务 {n}", ["mode"] = "plan", ["inherit_workspace"] = false })).ToArray(), "已派发")
+                : new ScriptedChatClient(["四个子会话已汇总。"]),
+            var s when s == otherMain.Id => new ScriptedChatClient(["主会话不受子会话满载阻塞"]),
+            _ => new ScriptedChatClient(["子会话运行中"], gate: releaseHelpers.Task),
+        };
+        chat.OpenConversation(parent.Id);
+        await panel.SendForCheckAsync("并发派四个子会话");
+        var batchChildren = chat.Conversations.Where(s => s.SpawnedBy == parent.Id && !children.Contains(s.Id)).Select(s => s.Id).ToList();
+        foreach (var childId in batchChildren) scope.TrackId(childId);
+        var helpersRunning = batchChildren.Count(chat.IsRunning);
+        var helpersQueued = batchChildren.Count(chat.IsWakeQueued);
+        var mainSent = chat.TryEnqueueSend(otherMain.Id, "子会话满载时的主会话提问", null, out var mainRefusal);
+        if (mainSent) await WaitForRunAsync(chat, otherMain.Id);
+        releaseHelpers.TrySetResult(true);
+        await WaitForIdleAsync(chat);
+        Check(batchChildren.Count == 4 && helpersRunning == 3 && helpersQueued == 1
+              && mainSent && mainRefusal is null
+              && otherMain.Messages.LastOrDefault()?.Text == "主会话不受子会话满载阻塞"
+              && chat.RunningCount == 0 && chat.QueuedWakeCount == 0
+              && batchChildren.All(id => chat.StoredCopyForCheck(id)?.SpawnedState == SpawnedSessionStates.Completed),
+            "三个子会话跑满且第四个排队时，新建主会话可立即答完，释放后排队子会话自动完成（运行 "
+            + helpersRunning + "、排队 " + helpersQueued + "、refusal=" + (mainRefusal ?? "无") + "）");
         chat.OpenConversation(parent.Id);
     }
 

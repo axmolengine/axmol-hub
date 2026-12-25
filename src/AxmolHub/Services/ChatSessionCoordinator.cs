@@ -779,9 +779,9 @@ internal sealed partial class ChatSessionCoordinator
 
             if (Providers.ResolvedModel(conversationId, out refusalKey)is null)
                 return false;
-            if (Execution.RunningCount >= MaxConcurrentRuns)
+            if (!Execution.HasRunSlot(conversation))
             {
-                refusalKey = "ChatParallelLimit";
+                refusalKey = "ChatHelperLimit";
                 return false;
             }
         }

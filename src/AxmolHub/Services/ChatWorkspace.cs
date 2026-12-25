@@ -782,13 +782,6 @@ public sealed partial class ChatWorkspace : IDisposable
     // chosen turn instead, which keeps the history consistent; whole sessions go through
     // DeleteConversation.
     // ───────────────────────── Runs ─────────────────────────
-    /// <summary>
-    /// How many sessions may be answering at once. The cap is there because a run is not free — it holds a
-    /// reply buffer, a history snapshot and a live connection — and three covers "keep the build talking in
-    /// the background while I work in the front" without letting the worst case grow with ambition.
-    /// </summary>
-    internal const int MaxConcurrentRuns = 3;
-
     /// <summary>Raised when a session starts or stops running. The sidebar's indicator reads this, not chunks.</summary>
     internal event Action<string>? RunsChanged { add => _execution.RunsChanged += value; remove => _execution.RunsChanged -= value; }
 
@@ -1237,12 +1230,8 @@ public sealed partial class ChatWorkspace : IDisposable
     /// the pictures with it" has to look at that directory rather than at anything in memory.</summary>
     internal string SessionImageDirectory(string conversationId) => _sessions.SessionImageDirectory(conversationId);
     /// <summary>
-    /// Appends <paramref name = "text"/> as the user's turn and starts a run to answer it. Refuses, with a
-    /// localization key rather than an exception, when that session is already answering, when every slot is
-    /// taken, or when the session is gone.
-    ///
-    /// A refused send is not queued. Someone who pressed send wants to know it did not start, not to be told
-    /// three streams later; only an actor that cannot retry for itself (a peer session, later) earns a queue.
+    /// Appends <paramref name = "text"/> and starts a reply. A refused send returns a localization key
+    /// instead of queuing the user's message behind automatic work.
     /// </summary>
     public bool TryEnqueueSend(string conversationId, string text, string? attachedContext, out string? refusalKey) => _execution.TryEnqueueSend(conversationId, text, attachedContext, out refusalKey);
     internal int QueuedWakeCount { get => _execution.QueuedWakeCount; }

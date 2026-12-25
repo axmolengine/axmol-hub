@@ -164,10 +164,7 @@ public sealed class HubPreferences
 
     /// <summary>
     /// Whether the assistant may start a child session of its own (<c>spawn_session</c>). <b>Off by default</b>,
-    /// because each child is a model call nobody clicked and the run registry only has three slots. The reason to
-    /// turn it on is context isolation — sending one reader out over a huge file and taking back a few lines of
-    /// conclusion costs less than reading that file into the parent — and that reason is worth a switch rather
-    /// than a silent default.
+    /// because each child makes its own model calls.
     /// </summary>
     public bool AllowSpawnedSessions { get; set; }
 
