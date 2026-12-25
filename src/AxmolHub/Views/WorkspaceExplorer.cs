@@ -28,6 +28,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
     private Button? _contextTargetButton;
     private bool _contextMenuOpen;
     private readonly Dictionary<string, WorkspaceDirectoryListing> _directories = new(WorkspacePathComparer);
+    private readonly Dictionary<string, int> _directoryLoads = new(WorkspacePathComparer);
     private readonly HashSet<string> _expanded = new(WorkspacePathComparer);
     private readonly Dictionary<string, FileSystemWatcher> _watchers = new(WorkspacePathComparer);
     private readonly HashSet<string> _dirtyDirectories = new(WorkspacePathComparer);
@@ -71,6 +72,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
     private bool _fullRefreshNeeded;
     private bool _searchRefreshNeeded;
     private int _generation;
+    private int _loadSequence;
 
     internal static StringComparer WorkspacePathComparer => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -315,6 +317,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         if ((_browseScope is null || _browseScope == key) && (_catalogScope is null || _catalogScope == key)) return;
         StopWatchers();
         _directories.Clear();
+        _directoryLoads.Clear();
         _dirtyDirectories.Clear();
         _searchResults = null;
         ResetIgnoreRules();
@@ -394,6 +397,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         }
         if (resetIgnoreRules) ResetIgnoreRules();
         var generation = ++_generation;
+        var loadId = ++_loadSequence;
         var token = ResetBrowseCancellation();
         var scope = _scopeFor();
         var rules = GetIgnoreRules(scope);
@@ -424,7 +428,12 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         catch (OperationCanceledException) { return; }
         if (!_active || generation != _generation) return;
         _directories.Clear();
-        foreach (var listing in listings) _directories.Add(listing.Key, listing.Value);
+        _directoryLoads.Clear();
+        foreach (var listing in listings)
+        {
+            _directories.Add(listing.Key, listing.Value);
+            _directoryLoads[listing.Key] = loadId;
+        }
         RenderRows();
         SyncWatchers(VisibleWatchedDirectories());
         // Catch folders expanded concurrently while this refresh was in flight.
@@ -441,6 +450,15 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         if (targets.Length == 0) return;
 
         var generation = _generation;
+        var loadId = ++_loadSequence;
+        // Stamp targets before awaiting disk reads so an older in-flight snapshot cannot overwrite a newer refresh.
+        foreach (var target in targets)
+        {
+            _directoryLoads[target] = loadId;
+            if (!includeExpandedDescendants) continue;
+            foreach (var dir in _expanded)
+                if (IsPathAffected(dir, target, isDirectory: true)) _directoryLoads[dir] = loadId;
+        }
         var token = EnsureBrowseToken();
         var scope = _scopeFor();
         var rules = GetIgnoreRules(scope);
@@ -470,10 +488,16 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         catch (OperationCanceledException) { return; }
         if (!_active || generation != _generation) return;
 
+        var applied = false;
         foreach (var item in loaded)
         {
-            if (IsVisibleDirectory(item.Key)) _directories[item.Key] = item.Value;
+            if (!IsVisibleDirectory(item.Key)) continue;
+            if (_directoryLoads.TryGetValue(item.Key, out var latest) && loadId < latest) continue;
+            _directories[item.Key] = item.Value;
+            _directoryLoads[item.Key] = loadId;
+            applied = true;
         }
+        if (!applied) return;
         PruneUnreachableDirectories();
         RenderRows();
         SyncWatchers(VisibleWatchedDirectories());
@@ -497,7 +521,10 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
                 if (entry.IsDirectory && _expanded.Contains(entry.Path)) pending.Push(entry.Path);
         }
         foreach (var stale in _directories.Keys.Where(key => !reachable.Contains(key)).ToArray())
+        {
             _directories.Remove(stale);
+            _directoryLoads.Remove(stale);
+        }
     }
 
     private List<string> MissingExpandedDirectories()
@@ -1578,7 +1605,11 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
                 .Where(pair => IsPathAffected(pair.Key, oldPath, isDirectory: true))
                 .Select(pair => pair.Key)
                 .ToArray();
-            foreach (var stale in remappedListings) _directories.Remove(stale);
+            foreach (var stale in remappedListings)
+            {
+                _directories.Remove(stale);
+                _directoryLoads.Remove(stale);
+            }
         }
 
         if (_selected is { } sel && TryRemapPath(sel, oldPath, newPath, isDirectory) is { } mappedSel)
