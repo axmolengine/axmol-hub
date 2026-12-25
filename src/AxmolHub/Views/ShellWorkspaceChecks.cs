@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -79,13 +80,68 @@ internal sealed partial class ShellDecisionsChecks
         commands &= folderMenuTags.IsSupersetOf(["newFile", "newFolder", "reveal", "openInTerminal", "copyPath", "copyRelativePath", "rename", "delete", "refresh"])
             && fileMenuTags.IsSupersetOf(["addToChat", "reveal", "copyPath", "copyRelativePath", "rename", "delete"])
             && rootMenuTags.IsSupersetOf(["newFile", "newFolder", "reveal", "openInTerminal", "copyPath", "refresh", "collapseAll"]);
+
+        // Exercise inline New File (validation error + commit), New Folder (Escape cancel), and Rename (stem selection + dirty buffer retention).
+        var createdInlinePath = Path.Combine(folder, "inline-created.txt");
+        tree.OpenContextMenuForCheck(folder).Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "newFile"))
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var newFileInput = tree.InlineEditInputForCheck;
+        commands &= newFileInput is not null;
+        if (newFileInput is not null)
+        {
+            newFileInput.Text = "../escape.txt";
+            newFileInput.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
+            commands &= tree.HasActiveInlineEdit && tree.InlineEditErrorForCheck?.IsVisible == true;
+            newFileInput.Text = "inline-created.txt";
+            newFileInput.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
+            await WaitUntilAsync(() => !tree.HasActiveInlineEdit && File.Exists(createdInlinePath)
+                && tree.HasRowForCheck(createdInlinePath) && view.SelectedTitleForCheck == "inline-created.txt");
+            commands &= File.Exists(createdInlinePath) && view.SelectedTitleForCheck == "inline-created.txt";
+            view.CloseSelected(discard: true);
+            view.SelectExisting(path);
+            // Creating a file in narrow drawer mode opens the file and dismisses the drawer; reopen it for subsequent explorer checks.
+            view.ShowFiles();
+            await tree.RefreshAsync();
+            shell.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        tree.OpenContextMenuForCheck(folder).Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "newFolder"))
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var newFolderInput = tree.InlineEditInputForCheck;
+        commands &= newFolderInput is not null && tree.HasActiveInlineEdit;
+        newFolderInput?.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape, KeyModifiers = KeyModifiers.None });
+        commands &= !tree.HasActiveInlineEdit;
+
         var renamedPath = Path.Combine(folder, "buffer-renamed.cs");
-        var renamed = await tree.RenameForCheckAsync(path, "buffer-renamed.cs");
-        commands &= renamed && view.SelectedTitleForCheck == "buffer-renamed.cs"
+        tree.OpenContextMenuForCheck(path).Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "rename"))
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        var renameInput = tree.InlineEditInputForCheck;
+        commands &= renameInput is not null && renameInput.SelectionStart == 0 && renameInput.SelectionEnd == "buffer".Length;
+        if (renameInput is not null)
+        {
+            renameInput.Text = "buffer-renamed.cs";
+            renameInput.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
+            await WaitUntilAsync(() => !tree.HasActiveInlineEdit && File.Exists(renamedPath)
+                && tree.HasRowForCheck(renamedPath) && view.SelectedTitleForCheck == "buffer-renamed.cs");
+        }
+        commands &= File.Exists(renamedPath) && view.SelectedTitleForCheck == "buffer-renamed.cs"
             && ReferenceEquals(view.SelectedContentForCheck, editor)
             && editor.IsDirty && editor.EditorForCheck.Text == buffer && editor.EditorForCheck.CanUndo;
-        var restoredName = await tree.RenameForCheckAsync(renamedPath, "buffer.cs");
-        commands &= restoredName && view.SelectedTitleForCheck == "buffer.cs" && File.Exists(path);
+
+        tree.OpenContextMenuForCheck(renamedPath).Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "rename"))
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var restoreInput = tree.InlineEditInputForCheck;
+        commands &= restoreInput is not null;
+        if (restoreInput is not null)
+        {
+            restoreInput.Text = "buffer.cs";
+            restoreInput.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
+            await WaitUntilAsync(() => !tree.HasActiveInlineEdit && File.Exists(path)
+                && tree.HasRowForCheck(path) && view.SelectedTitleForCheck == "buffer.cs");
+        }
+        commands &= view.SelectedTitleForCheck == "buffer.cs" && File.Exists(path);
         tree.FilterForCheck.Text = "buffer";
         var expanded = tree.ExpandedForCheck.ToArray();
         tree.CloseButtonForCheck.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -113,6 +169,12 @@ internal sealed partial class ShellDecisionsChecks
         shell.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
         var wide = !view.DrawerForCheck && shell.InspectorExpandedForCheck && view.TreeVisibleForCheck;
+        // Escape in an expanded inspector cancels the active inline edit first instead of collapsing the pane.
+        tree.OpenContextMenuForCheck(null).Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "newFile"))
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var expandedEditStarted = tree.HasActiveInlineEdit;
+        shell.PressInspectorKeyForCheck(Key.Escape);
+        commands &= expandedEditStarted && !tree.HasActiveInlineEdit && shell.InspectorExpandedForCheck;
         tabs &= view.TabLayoutForCheck(shell);
         SaveWorkspaceRender(shell, root, "workspace-expanded.png");
         tree.CloseButtonForCheck.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

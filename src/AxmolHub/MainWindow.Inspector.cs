@@ -403,7 +403,8 @@ public partial class MainWindow
         if (SettingsOverlayHost.IsVisible || NewWorkspaceOverlayHost.IsVisible || GlobalSearchOverlayHost.IsVisible) return;
         if (PictureViewerHost.IsVisible) return;
         if (!_inspectorExpanded) return;
-        if (_workspaceView?.CloseActiveSearchIfOpen() == true)
+        if (_workspaceView?.CancelActiveInlineEditIfOpen() == true
+            || _workspaceView?.CloseActiveSearchIfOpen() == true)
         {
             e.Handled = true;
             return;

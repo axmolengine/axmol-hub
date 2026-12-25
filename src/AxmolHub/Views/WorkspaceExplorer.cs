@@ -45,6 +45,22 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
     private readonly TextBox _filter;
     private string Query => _filter.Text?.Trim() ?? "";
     private readonly Button _close;
+    private enum InlineEditKind { NewFile, NewFolder, Rename }
+    private sealed class InlineEditState
+    {
+        public required InlineEditKind Kind { get; init; }
+        public required string ParentDirectory { get; init; }
+        public WorkspaceDirectoryEntry? RenameEntry { get; init; }
+        public required StackPanel Container { get; init; }
+        public required Grid RowGrid { get; init; }
+        public required TextBox Input { get; init; }
+        public required TextBlock Error { get; init; }
+        public bool Ready { get; set; }
+        public bool Finishing { get; set; }
+        public bool NeedsInitialFocus { get; set; } = true;
+    }
+    private InlineEditState? _inlineEdit;
+    private bool _rebuildingRows;
     private string? _selected;
     private string? _browseSelected;
     private string? _pendingScrollPath;
@@ -158,6 +174,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         _searchTimer.Tick += (_, _) => { _searchTimer.Stop(); _ = SearchAsync(); };
         _filter.TextChanged += (_, _) =>
         {
+            CancelInlineEdit(restoreFocus: false);
             var searching = Query.Length > 0;
             if (searching && !_searching) _browseSelected = _selected;
             else if (!searching && _searching) _selected = _browseSelected;
@@ -240,6 +257,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         if (active) _ = RefreshAsync();
         else
         {
+            CancelInlineEdit(restoreFocus: false);
             if (_contextMenu.IsOpen) _contextMenu.Close();
             ClearContextHighlight();
             _pendingScrollPath = null;
@@ -338,7 +356,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
 
     private async Task FlushPendingRefreshAsync()
     {
-        if (!_active || _contextMenuOpen) return;
+        if (!_active || _contextMenuOpen || _inlineEdit is not null) return;
         if (_fullRefreshNeeded)
         {
             _fullRefreshNeeded = false;
@@ -748,40 +766,132 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         _refreshTimer.Start();
     }
 
-    private void RenderRows()
+    private void FlushDeferredRefreshIfNeeded()
     {
-        _rows.Children.Clear();
-        if (_root is not { Length: > 0 })
+        if (!_contextMenuOpen && _inlineEdit is null
+            && (_fullRefreshNeeded || _dirtyDirectories.Count > 0 || _searchRefreshNeeded))
         {
-            var open = new Button { Name = "WorkspaceOpenFolder", Margin = new Thickness(8),
-                HorizontalAlignment = HorizontalAlignment.Center, Classes = { "compact", "quiet" } };
-            open.Bind(ContentControl.ContentProperty, new DynamicResourceExtension("GroupNewWorkspaceTip"));
-            open.Click += (_, _) => OpenFolderRequested?.Invoke();
-            _rows.Children.Add(open);
-            return;
+            _ = FlushPendingRefreshAsync();
         }
-        if (Query.Length > 0)
-        {
-            if (_searchResults is null) { Notice("WorkspaceSearchingFiles"); return; }
-            if (_searchResults.Error is { } error) { AddError(error, 0); return; }
-            foreach (var entry in _searchResults.Entries) AddEntry(entry, 0);
-            if (_rows.Children.Count == 0) Notice("WorkspaceNoFileMatches");
-            else if (_searchResults.Truncated) AddNotice("WorkspaceFileSearchLimit");
-            return;
-        }
-        if (!_directories.ContainsKey(_root)) return;
-        AddDirectory(_root, 0);
-        if (_rows.Children.Count == 0) Notice("WorkspaceNoFiles");
     }
 
-    private void AddDirectory(string directory, int depth)
+    private void RenderRows()
     {
-        if (!_directories.TryGetValue(directory, out var listing)) return;
-        if (listing.Error is { } error) { AddError(error, depth); return; }
-        foreach (var entry in listing.Entries)
+        var active = _inlineEdit;
+        var wasFocused = active?.Input.IsFocused == true;
+        var selStart = active?.Input.SelectionStart ?? 0;
+        var selEnd = active?.Input.SelectionEnd ?? 0;
+        var caret = active?.Input.CaretIndex ?? 0;
+        var inlineAttached = false;
+
+        void InsertInlineEditRow(InlineEditState edit, int depth, bool searching)
         {
-            AddEntry(entry, depth);
-            if (entry.IsDirectory && _expanded.Contains(entry.Path)) AddDirectory(entry.Path, depth + 1);
+            edit.RowGrid.ColumnDefinitions = new ColumnDefinitions(searching ? "22,*" : "18,*");
+            edit.Container.Margin = searching ? new Thickness(4, 0) : default;
+            edit.RowGrid.Margin = new Thickness(searching ? 8 : 6 + depth * 14, searching ? 2 : 1, 6, searching ? 2 : 1);
+            edit.Error.Margin = new Thickness(searching ? 8 + 22 : 6 + depth * 14 + 18, 0, 6, 2);
+            _rows.Children.Add(edit.Container);
+            inlineAttached = true;
+        }
+
+        void AddDirectoryRows(string directory, int depth)
+        {
+            if (active is { Kind: InlineEditKind.NewFile or InlineEditKind.NewFolder }
+                && WorkspacePathComparer.Equals(active.ParentDirectory, directory))
+            {
+                InsertInlineEditRow(active, depth, searching: false);
+            }
+            if (!_directories.TryGetValue(directory, out var listing)) return;
+            if (listing.Error is { } error) { AddError(error, depth); return; }
+            foreach (var entry in listing.Entries)
+            {
+                if (active is { Kind: InlineEditKind.Rename, RenameEntry: { } target }
+                    && WorkspacePathComparer.Equals(target.Path, entry.Path))
+                {
+                    InsertInlineEditRow(active, depth, searching: false);
+                }
+                else
+                {
+                    AddEntry(entry, depth);
+                }
+                if (entry.IsDirectory && _expanded.Contains(entry.Path)) AddDirectoryRows(entry.Path, depth + 1);
+            }
+        }
+
+        _rebuildingRows = true;
+        try
+        {
+            // Detach before clearing so the live TextBox can be re-inserted without discarding user input.
+            if (active?.Container.Parent is Panel parent) parent.Children.Remove(active.Container);
+            _rows.Children.Clear();
+            if (_root is not { Length: > 0 })
+            {
+                var open = new Button { Name = "WorkspaceOpenFolder", Margin = new Thickness(8),
+                    HorizontalAlignment = HorizontalAlignment.Center, Classes = { "compact", "quiet" } };
+                open.Bind(ContentControl.ContentProperty, new DynamicResourceExtension("GroupNewWorkspaceTip"));
+                open.Click += (_, _) => OpenFolderRequested?.Invoke();
+                _rows.Children.Add(open);
+            }
+            else if (Query.Length > 0)
+            {
+                if (_searchResults is null) Notice("WorkspaceSearchingFiles");
+                else if (_searchResults.Error is { } error) AddError(error, 0);
+                else
+                {
+                    foreach (var entry in _searchResults.Entries)
+                    {
+                        if (active is { Kind: InlineEditKind.Rename, RenameEntry: { } target }
+                            && WorkspacePathComparer.Equals(target.Path, entry.Path))
+                        {
+                            InsertInlineEditRow(active, 0, searching: true);
+                        }
+                        else
+                        {
+                            AddEntry(entry, 0);
+                        }
+                    }
+                    if (_rows.Children.Count == 0) Notice("WorkspaceNoFileMatches");
+                    else if (_searchResults.Truncated) AddNotice("WorkspaceFileSearchLimit");
+                }
+            }
+            else if (!_directories.ContainsKey(_root))
+            {
+                if (active is { Kind: InlineEditKind.NewFile or InlineEditKind.NewFolder }
+                    && WorkspacePathComparer.Equals(active.ParentDirectory, _root))
+                {
+                    InsertInlineEditRow(active, 0, searching: false);
+                }
+            }
+            else
+            {
+                AddDirectoryRows(_root, 0);
+                if (_rows.Children.Count == 0) Notice("WorkspaceNoFiles");
+            }
+        }
+        finally
+        {
+            _rebuildingRows = false;
+        }
+
+        if (active is not null && ReferenceEquals(_inlineEdit, active))
+        {
+            if (!inlineAttached)
+            {
+                active.Finishing = true;
+                _inlineEdit = null;
+                FlushDeferredRefreshIfNeeded();
+            }
+            else if (active.NeedsInitialFocus)
+            {
+                Dispatcher.UIThread.Post(() => FocusInlineEdit(active), DispatcherPriority.Input);
+            }
+            else if (wasFocused)
+            {
+                active.Input.Focus();
+                active.Input.CaretIndex = caret;
+                active.Input.SelectionStart = selStart;
+                active.Input.SelectionEnd = selEnd;
+            }
         }
     }
 
@@ -795,21 +905,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
     {
         var searching = Query.Length > 0;
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions(searching ? "22,Auto,*" : "18,*"), ClipToBounds = true };
-        if (entry.IsDirectory)
-        {
-            // Match the arrow's aspect ratio so stretching does not pin spare ink to the slot's top-left.
-            var arrow = new Avalonia.Controls.Shapes.Path
-            {
-                Width = 40.0 / 7, Height = 8, Stretch = Stretch.Uniform,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                RenderTransform = new RotateTransform(_expanded.Contains(entry.Path) ? 90 : 0),
-                RenderTransformOrigin = RelativePoint.Center, IsHitTestVisible = false,
-            };
-            arrow.Bind(Avalonia.Controls.Shapes.Path.DataProperty, new DynamicResourceExtension("Hub.Icon.ChevronRight"));
-            arrow.Bind(Avalonia.Controls.Shapes.Path.FillProperty,
-                new DynamicResourceExtension(entry.IsIgnored ? "Hub.TextTertiary" : "Hub.TextSecondary"));
-            row.Children.Add(arrow);
-        }
+        if (entry.IsDirectory) row.Children.Add(CreateDirectoryChevron(_expanded.Contains(entry.Path), entry.IsIgnored));
         else if (searching) row.Children.Add(FileTypeIcon(entry.Name));
         var label = new TextBlock
         {
@@ -884,7 +980,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
             _pendingFocusRow = false;
             Dispatcher.UIThread.Post(() =>
             {
-                if (!button.IsAttachedToVisualTree()) return;
+                if (!button.IsAttachedToVisualTree() || _inlineEdit is not null) return;
                 button.BringIntoView();
                 if (shouldFocus) button.Focus();
             }, DispatcherPriority.Loaded);
@@ -898,7 +994,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
             if (WorkspaceFileActions.CanManage(_scopeFor(), entry.Path))
             {
                 e.Handled = true;
-                _ = RenameEntryAsync(entry);
+                BeginInlineRename(entry);
             }
             return;
         }
@@ -918,9 +1014,29 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
             e.Handled = true;
             return;
         }
+        if (_inlineEdit is { } active)
+        {
+            var source = e.Source as Visual;
+            // Preserve the standard TextBox edit menu (Cut/Copy/Paste) while blocking the tree menu on the inline row.
+            if (IsVisualDescendant(source, active.Input)) return;
+            if (IsVisualDescendant(source, active.Container))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
         var rowButton = FindRowButton(e.Source as Visual);
         var entry = rowButton?.Tag as WorkspaceDirectoryEntry;
         PrepareContextMenu(entry, rowButton);
+    }
+
+    private static bool IsVisualDescendant(Visual? source, Visual target)
+    {
+        for (var current = source; current is not null; current = current.GetVisualParent())
+        {
+            if (ReferenceEquals(current, target)) return true;
+        }
+        return false;
     }
 
     private static bool IsInsideScrollBar(Visual? source)
@@ -947,8 +1063,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         if (_contextMenu.IsOpen) return;
         _contextMenuOpen = false;
         ClearContextHighlight();
-        if (_fullRefreshNeeded || _dirtyDirectories.Count > 0 || _searchRefreshNeeded)
-            _ = FlushPendingRefreshAsync();
+        FlushDeferredRefreshIfNeeded();
     }
 
     private void ClearContextHighlight()
@@ -1029,7 +1144,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
             AddSection(() =>
             {
                 var canManage = WorkspaceFileActions.CanManage(scope, entry.Path);
-                AddItem("rename", "WorkspaceRename", () => _ = RenameEntryAsync(entry), enabled: canManage);
+                AddItem("rename", "WorkspaceRename", () => BeginInlineRename(entry), enabled: canManage);
                 AddItem("delete", "WorkspaceDelete", () => _ = DeleteEntryAsync(entry), enabled: canManage);
             });
             return;
@@ -1042,8 +1157,8 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
 
             AddSection(() =>
             {
-                AddItem("newFile", "WorkspaceNewFile", () => _ = CreateInDirectoryAsync(entry.Path, isDirectory: false), enabled: canCreate);
-                AddItem("newFolder", "WorkspaceNewFolder", () => _ = CreateInDirectoryAsync(entry.Path, isDirectory: true), enabled: canCreate);
+                AddItem("newFile", "WorkspaceNewFile", () => BeginInlineCreate(entry.Path, isDirectory: false), enabled: canCreate);
+                AddItem("newFolder", "WorkspaceNewFolder", () => BeginInlineCreate(entry.Path, isDirectory: true), enabled: canCreate);
             });
 
             AddSection(() =>
@@ -1058,7 +1173,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
 
             AddSection(() =>
             {
-                AddItem("rename", "WorkspaceRename", () => _ = RenameEntryAsync(entry), enabled: canManage);
+                AddItem("rename", "WorkspaceRename", () => BeginInlineRename(entry), enabled: canManage);
                 AddItem("delete", "WorkspaceDelete", () => _ = DeleteEntryAsync(entry), enabled: canManage);
             });
 
@@ -1073,8 +1188,8 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         var canCreateRoot = WorkspaceFileActions.CanCreateIn(scope, root);
         AddSection(() =>
         {
-            AddItem("newFile", "WorkspaceNewFile", () => _ = CreateInDirectoryAsync(root, isDirectory: false), enabled: canCreateRoot);
-            AddItem("newFolder", "WorkspaceNewFolder", () => _ = CreateInDirectoryAsync(root, isDirectory: true), enabled: canCreateRoot);
+            AddItem("newFile", "WorkspaceNewFile", () => BeginInlineCreate(root, isDirectory: false), enabled: canCreateRoot);
+            AddItem("newFolder", "WorkspaceNewFolder", () => BeginInlineCreate(root, isDirectory: true), enabled: canCreateRoot);
         });
 
         AddSection(() =>
@@ -1092,31 +1207,294 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         });
     }
 
-    private async Task CreateInDirectoryAsync(string parentDirectory, bool isDirectory)
-    {
-        var title = HubStrings.Get(isDirectory ? "WorkspaceNewFolderTitle" : "WorkspaceNewFileTitle");
-        var placeholder = HubStrings.Get(isDirectory ? "WorkspaceNewFolderPlaceholder" : "WorkspaceNewFilePlaceholder");
-        var typed = await PromptWindow.ShowAsync(
-            _ownerFor(),
-            title,
-            initialValue: "",
-            placeholder: placeholder,
-            primaryCaption: HubStrings.Get("WorkspaceCreateAction"),
-            validate: text => WorkspaceFileActions.ValidateCreateTarget(_scopeFor(), parentDirectory, text, isDirectory) is { } key
-                ? HubStrings.Get(key)
-                : null);
-        if (typed is null) return;
+    internal bool HasActiveInlineEdit => _inlineEdit is not null;
 
-        var scope = _scopeFor();
-        var result = isDirectory
-            ? WorkspaceFileActions.CreateDirectory(scope, parentDirectory, typed)
-            : WorkspaceFileActions.CreateFile(scope, parentDirectory, typed);
-        if (!result.Succeeded || result.Path is not { Length: > 0 } created)
+    internal bool CancelInlineEdit(bool restoreFocus = true)
+    {
+        if (_inlineEdit is not { } active) return false;
+        active.Finishing = true;
+        _inlineEdit = null;
+        if (restoreFocus && _active)
         {
-            await ShowActionErrorAsync(title, result);
+            if (active.RenameEntry is { } entry)
+            {
+                _pendingScrollPath = entry.Path;
+                _pendingFocusRow = true;
+            }
+            else if (_root is { Length: > 0 } && !WorkspacePathComparer.Equals(active.ParentDirectory, _root))
+            {
+                _pendingScrollPath = active.ParentDirectory;
+                _pendingFocusRow = true;
+            }
+        }
+        RenderRows();
+        FlushDeferredRefreshIfNeeded();
+        return true;
+    }
+
+    private static Avalonia.Controls.Shapes.Path CreateDirectoryChevron(bool expanded, bool ignored = false)
+    {
+        // Match the arrow's aspect ratio so stretching does not pin spare ink to the slot's top-left.
+        var arrow = new Avalonia.Controls.Shapes.Path
+        {
+            Width = 40.0 / 7, Height = 8, Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            RenderTransform = new RotateTransform(expanded ? 90 : 0),
+            RenderTransformOrigin = RelativePoint.Center, IsHitTestVisible = false,
+        };
+        arrow.Bind(Avalonia.Controls.Shapes.Path.DataProperty, new DynamicResourceExtension("Hub.Icon.ChevronRight"));
+        arrow.Bind(Avalonia.Controls.Shapes.Path.FillProperty,
+            new DynamicResourceExtension(ignored ? "Hub.TextTertiary" : "Hub.TextSecondary"));
+        return arrow;
+    }
+
+    private void BeginInlineCreate(string parentDirectory, bool isDirectory)
+    {
+        if (_contextMenu.IsOpen) _contextMenu.Close();
+        CancelInlineEdit(restoreFocus: false);
+        // Clear any active search filter before creating the state because TextChanged cancels inline edits.
+        if (Query.Length > 0) _filter.Text = "";
+
+        List<string> missing = [];
+        if (_root is { Length: > 0 })
+        {
+            if (WorkspacePathComparer.Equals(parentDirectory, _root) || IsUnderRoot(_root, parentDirectory))
+            {
+                var current = parentDirectory;
+                while (current is { Length: > 0 } && !WorkspacePathComparer.Equals(current, _root))
+                {
+                    _expanded.Add(current);
+                    if (!_directories.ContainsKey(current)) missing.Add(current);
+                    current = Path.GetDirectoryName(current);
+                }
+            }
+            if (!_directories.ContainsKey(_root)) missing.Add(_root);
+        }
+
+        Control icon;
+        if (isDirectory)
+        {
+            icon = CreateDirectoryChevron(expanded: false);
+        }
+        else
+        {
+            var fileIcon = HubActionIcon.Create("Hub.Icon.File");
+            fileIcon.HorizontalAlignment = HorizontalAlignment.Center;
+            fileIcon.VerticalAlignment = VerticalAlignment.Center;
+            icon = fileIcon;
+        }
+
+        var state = BuildInlineEditState(
+            isDirectory ? InlineEditKind.NewFolder : InlineEditKind.NewFile,
+            parentDirectory,
+            renameEntry: null,
+            initialText: "",
+            placeholder: HubStrings.Get(isDirectory ? "WorkspaceNewFolderPlaceholder" : "WorkspaceNewFilePlaceholder"),
+            icon: icon);
+        _inlineEdit = state;
+        RenderRows();
+        if (missing.Count > 0 && _active)
+            _ = LoadDirectoriesAsync(missing, includeExpandedDescendants: false);
+    }
+
+    private void BeginInlineRename(WorkspaceDirectoryEntry entry)
+    {
+        if (_contextMenu.IsOpen) _contextMenu.Close();
+        CancelInlineEdit(restoreFocus: false);
+
+        Control? icon = entry.IsDirectory
+            ? CreateDirectoryChevron(_expanded.Contains(entry.Path), entry.IsIgnored)
+            : Query.Length > 0 ? FileTypeIcon(entry.Name) : null;
+
+        var state = BuildInlineEditState(
+            InlineEditKind.Rename,
+            Path.GetDirectoryName(entry.Path) ?? _root ?? "",
+            renameEntry: entry,
+            initialText: entry.Name,
+            placeholder: null,
+            icon: icon);
+        _inlineEdit = state;
+        RenderRows();
+    }
+
+    private InlineEditState BuildInlineEditState(
+        InlineEditKind kind,
+        string parentDirectory,
+        WorkspaceDirectoryEntry? renameEntry,
+        string initialText,
+        string? placeholder,
+        Control? icon)
+    {
+        var input = new TextBox
+        {
+            Text = initialText,
+            Classes = { "workspace-inline-input" },
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        if (placeholder is { Length: > 0 }) input.PlaceholderText = placeholder;
+
+        var error = new TextBlock
+        {
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = false,
+        };
+        error.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.DangerText"));
+
+        var rowGrid = new Grid { ClipToBounds = true };
+        if (icon is not null) rowGrid.Children.Add(icon);
+        Grid.SetColumn(input, 1);
+        rowGrid.Children.Add(input);
+
+        var container = new StackPanel { Spacing = 2 };
+        container.Children.Add(rowGrid);
+        container.Children.Add(error);
+
+        var state = new InlineEditState
+        {
+            Kind = kind,
+            ParentDirectory = parentDirectory,
+            RenameEntry = renameEntry,
+            Container = container,
+            RowGrid = rowGrid,
+            Input = input,
+            Error = error,
+        };
+
+        input.TextChanged += (_, _) =>
+        {
+            if (state.Error.IsVisible)
+            {
+                state.Error.Text = "";
+                state.Error.IsVisible = false;
+                state.Input.Classes.Set("inline-error", false);
+            }
+        };
+        input.GotFocus += (_, _) => state.Ready = true;
+        input.LostFocus += (_, _) =>
+        {
+            if (_rebuildingRows || !state.Ready || state.Finishing || !ReferenceEquals(_inlineEdit, state)) return;
+            _ = CommitInlineEditAsync(state, fromBlur: true);
+        };
+        input.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
+            {
+                e.Handled = true;
+                _ = CommitInlineEditAsync(state, fromBlur: false);
+            }
+            else if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
+            {
+                e.Handled = true;
+                CancelInlineEdit(restoreFocus: true);
+            }
+        }, RoutingStrategies.Tunnel);
+
+        return state;
+    }
+
+    private void FocusInlineEdit(InlineEditState state)
+    {
+        if (!ReferenceEquals(_inlineEdit, state) || state.Finishing || !_active || !state.Input.IsAttachedToVisualTree())
+            return;
+        state.Container.BringIntoView();
+        state.Input.Focus();
+        if (state.RenameEntry is { } entry)
+        {
+            if (!entry.IsDirectory && state.Input.Text is { Length: > 0 } name && name.LastIndexOf('.') is > 0 and var dot)
+            {
+                state.Input.SelectionStart = 0;
+                state.Input.SelectionEnd = dot;
+            }
+            else
+            {
+                state.Input.SelectAll();
+            }
+        }
+        else
+        {
+            state.Input.CaretIndex = state.Input.Text?.Length ?? 0;
+        }
+        state.NeedsInitialFocus = false;
+        if (state.Input.IsFocused) state.Ready = true;
+    }
+
+    private async Task CommitInlineEditAsync(InlineEditState state, bool fromBlur)
+    {
+        if (!ReferenceEquals(_inlineEdit, state) || state.Finishing) return;
+        state.Finishing = true;
+
+        var typed = (state.Input.Text ?? "").Trim();
+        if (fromBlur && typed.Length == 0)
+        {
+            _inlineEdit = null;
+            RenderRows();
+            FlushDeferredRefreshIfNeeded();
             return;
         }
 
+        void HandleFailure(string message, bool notifyOnBlur)
+        {
+            if (fromBlur)
+            {
+                _inlineEdit = null;
+                RenderRows();
+                FlushDeferredRefreshIfNeeded();
+                if (notifyOnBlur) FeedbackRequested?.Invoke(UserFeedback.Error(message, "workspace-file-action"));
+            }
+            else
+            {
+                ShowInlineError(state, message);
+            }
+        }
+
+        var scope = _scopeFor();
+        if (state.RenameEntry is { } renameEntry)
+        {
+            var renameError = WorkspaceFileActions.ValidateRenameTarget(scope, renameEntry.Path, typed);
+            if (renameError is not null)
+            {
+                HandleFailure(HubStrings.Get(renameError), notifyOnBlur: false);
+                return;
+            }
+
+            var renameResult = WorkspaceFileActions.Rename(scope, renameEntry.Path, typed);
+            if (!renameResult.Succeeded || renameResult.Path is not { Length: > 0 } renamed)
+            {
+                HandleFailure(FormatActionError(renameResult), notifyOnBlur: true);
+                return;
+            }
+
+            _inlineEdit = null;
+            if (!fromBlur)
+            {
+                _pendingScrollPath = renamed;
+                _pendingFocusRow = true;
+            }
+            if (string.Equals(renamed, renameEntry.Path, StringComparison.Ordinal)) RenderRows();
+            else await ApplyPathRenamedAsync(renameEntry.Path, renamed, renameEntry.IsDirectory);
+            FlushDeferredRefreshIfNeeded();
+            return;
+        }
+
+        var isDirectory = state.Kind == InlineEditKind.NewFolder;
+        var validationError = WorkspaceFileActions.ValidateCreateTarget(scope, state.ParentDirectory, typed, isDirectory);
+        if (validationError is not null)
+        {
+            HandleFailure(HubStrings.Get(validationError), notifyOnBlur: false);
+            return;
+        }
+
+        var result = isDirectory
+            ? WorkspaceFileActions.CreateDirectory(scope, state.ParentDirectory, typed)
+            : WorkspaceFileActions.CreateFile(scope, state.ParentDirectory, typed);
+        if (!result.Succeeded || result.Path is not { Length: > 0 } created)
+        {
+            HandleFailure(FormatActionError(result), notifyOnBlur: true);
+            return;
+        }
+
+        _inlineEdit = null;
         InvalidateCatalog();
         var refreshTargets = new List<string>();
         if (_root is { Length: > 0 })
@@ -1134,42 +1512,29 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
             refreshTargets.Add(_root);
         }
         _selected = created;
-        if (Query.Length > 0)
-        {
-            _browseSelected = created;
-            await SearchAsync();
-        }
-        else
-        {
-            RenderRows();
-            await LoadDirectoriesAsync(refreshTargets, includeExpandedDescendants: false);
-        }
+        _pendingScrollPath = created;
+        _pendingFocusRow = isDirectory && !fromBlur;
+        RenderRows();
+        await LoadDirectoriesAsync(refreshTargets, includeExpandedDescendants: false);
+        FlushDeferredRefreshIfNeeded();
         if (!isDirectory) FileRequested?.Invoke(created);
     }
 
-    private async Task RenameEntryAsync(WorkspaceDirectoryEntry entry)
+    private static void ShowInlineError(InlineEditState state, string message)
     {
-        var title = HubStrings.Get("WorkspaceRenameTitle");
-        var typed = await PromptWindow.ShowAsync(
-            _ownerFor(),
-            title,
-            initialValue: entry.Name,
-            primaryCaption: HubStrings.Get("WorkspaceRenameAction"),
-            validate: text => WorkspaceFileActions.ValidateRenameTarget(_scopeFor(), entry.Path, text) is { } key
-                ? HubStrings.Get(key)
-                : null,
-            selectStem: !entry.IsDirectory);
-        if (typed is null) return;
+        state.Finishing = false;
+        state.Error.Text = message;
+        state.Error.IsVisible = true;
+        state.Input.Classes.Set("inline-error", true);
+        state.Input.Focus();
+    }
 
-        var result = WorkspaceFileActions.Rename(_scopeFor(), entry.Path, typed);
-        if (!result.Succeeded || result.Path is not { Length: > 0 } renamed)
-        {
-            await ShowActionErrorAsync(title, result);
-            return;
-        }
-
-        if (string.Equals(renamed, entry.Path, StringComparison.Ordinal)) return;
-        await ApplyPathRenamedAsync(entry.Path, renamed, entry.IsDirectory);
+    private static string FormatActionError(WorkspaceFileActionResult result)
+    {
+        var message = result.ErrorKey is { Length: > 0 } key ? HubStrings.Get(key) : HubStrings.Get("OperationFailed");
+        if (!string.IsNullOrWhiteSpace(result.Detail) && result.ErrorKey == "OperationFailed")
+            message += " " + result.Detail;
+        return message;
     }
 
     private async Task DeleteEntryAsync(WorkspaceDirectoryEntry entry)
@@ -1264,19 +1629,12 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
 
     private void CollapseAll()
     {
+        CancelInlineEdit(restoreFocus: false);
         if (_expanded.Count == 0) return;
         _expanded.Clear();
         PruneUnreachableDirectories();
         SyncWatchers(VisibleWatchedDirectories());
         RenderRows();
-    }
-
-    private Task ShowActionErrorAsync(string title, WorkspaceFileActionResult result)
-    {
-        var message = result.ErrorKey is { Length: > 0 } key ? HubStrings.Get(key) : HubStrings.Get("OperationFailed");
-        if (!string.IsNullOrWhiteSpace(result.Detail) && result.ErrorKey == "OperationFailed")
-            message += "\n" + result.Detail;
-        return HubDialog.ShowAsync(_ownerFor(), title, message);
     }
 
     internal static Control FileTypeIcon(string name)
@@ -1346,6 +1704,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _inlineEdit = null;
         if (_active) SetActive(false);
         else
         {
@@ -1376,13 +1735,8 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         return _contextMenu;
     }
 
-    internal async Task<bool> RenameForCheckAsync(string sourcePath, string newName)
-    {
-        var isDirectory = Directory.Exists(sourcePath);
-        var result = WorkspaceFileActions.Rename(_scopeFor(), sourcePath, newName);
-        if (!result.Succeeded || result.Path is not { Length: > 0 } renamed) return false;
-        if (!string.Equals(renamed, sourcePath, StringComparison.Ordinal))
-            await ApplyPathRenamedAsync(sourcePath, renamed, isDirectory);
-        return true;
-    }
+    internal TextBox? InlineEditInputForCheck => _inlineEdit?.Input;
+    internal TextBlock? InlineEditErrorForCheck => _inlineEdit?.Error;
+    internal bool HasRowForCheck(string path) => _rows.Children.OfType<Button>().Any(button =>
+        button.Tag is WorkspaceDirectoryEntry candidate && WorkspacePathComparer.Equals(candidate.Path, path));
 }

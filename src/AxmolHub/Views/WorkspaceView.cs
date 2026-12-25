@@ -539,6 +539,9 @@ internal sealed class WorkspaceView : Grid, IDisposable
         }
     }
 
+    internal bool CancelActiveInlineEditIfOpen()
+        => _state?.Tree.CancelInlineEdit(restoreFocus: true) == true;
+
     internal bool CloseActiveSearchIfOpen()
         => _state?.Documents.Find(document => document.Path == _state.Selected)?.Content is CodeEditorView editor
            && editor.CloseSearchIfOpen();
