@@ -1941,7 +1941,8 @@ public partial class MainWindow : Window
             NavigationViews.GeneralAi => "NavigationGeneralAi",
             _ => "NavigationWorkbenchPlus",
         });
-        ToolTip.SetTip(NavigationViewButton, HubStrings.Get("NavigationViewTip"));
+        ToolTip.SetTip(NavigationViewButton,
+            $"{HubStrings.Get("NavigationViewTip")} · v{HubReleaseInfo.DisplayVersion}");
         if (_chatSidebar is not null)
         {
             var nextProjectsAction = view == NavigationViews.WorkbenchPlus ? (Action?)OpenNewWorkspace : null;
@@ -3470,13 +3471,11 @@ public partial class MainWindow : Window
     }
 
     private void InitializeChrome()    {
-        var version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-        BrandVersion.Text = "v" + version;
         PreviewBadge.IsVisible = HubReleaseInfo.IsPrereleaseBuild;
         AdminBadge.IsVisible = Environment.IsPrivilegedProcess && !App.Options.IsAutomation;
         AdminBadgeLabel.Text = OperatingSystem.IsWindows() ? "ADMIN" : "ROOT";
         ToolTip.SetTip(AdminBadge, HubStrings.Get(OperatingSystem.IsWindows() ? "AdminBadgeTip" : "RootBadgeTip"));
-        Title = "Axmol Hub " + BrandVersion.Text;
+        Title = "Axmol Hub v" + HubReleaseInfo.DisplayVersion;
 
         // The settings gear is icon-only, so its tooltip is the only place the name "Settings" appears for it.
         // Set here rather than in ApplyLanguage so it is also in place at construction time.

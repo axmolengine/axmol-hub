@@ -406,10 +406,10 @@ public partial class MainWindow
     internal int BrandHeaderLinesForCheck => new[]
     {
         BrandTitle.Text,
-        BrandVersion.Text
+        NavigationViewLabel.Text
     }.Count(text => text is { Length: > 0 });
     internal string BrandTitleTextForCheck => BrandHeader.GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text ?? "").FirstOrDefault(text => text == "Axmol Hub") ?? "";
-    internal string BrandVersionTextForCheck => BrandVersion.Text ?? "";
+    internal string NavigationViewLabelTextForCheck => NavigationViewLabel.Text ?? "";
     internal bool PreviewBadgeVisibleForCheck => PreviewBadge.IsVisible;
     internal bool PreviewBadgeUsesThemeTokensForCheck => ThemeProbe.IsToken(PreviewBadge.Background, "Hub.PreviewBadgeBackground") && ThemeProbe.IsToken(PreviewBadge.BorderBrush, "Hub.PreviewBadgeBorder") && PreviewBadge.GetVisualDescendants().OfType<TextBlock>().Any(text => ThemeProbe.IsToken(text.Foreground, "Hub.PreviewBadgeForeground"));
 

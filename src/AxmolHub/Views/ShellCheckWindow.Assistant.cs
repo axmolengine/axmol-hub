@@ -1373,15 +1373,16 @@ internal sealed class ShellAssistantChecks
         // The ghost icon buttons hover as a square around their glyph. They sit in fixed-height rows, so
         // a stretching default makes the plate a tall rectangle; the remaining slack below is the icon's
         // own Uniform-scaled box, which is a fraction of a DIP off square and invisible.
-        // The title block is a mark followed by two text lines, plus the release-channel label: the version line
-        // stays (it is the only place the app still names its version in its own UI). The Preview label must agree
-        // with the build marker and retain its semantic theme tokens.
+        // The title block is a mark followed by two text lines (brand title and selected navigation view), plus
+        // the release-channel label. The version lives in Settings -> Updates, the window title, and the button
+        // tooltip so screenshots stay version-free across releases. The Preview label must agree with the build
+        // marker and retain its semantic theme tokens.
         Check(shell.BrandHeaderHasLogoForCheck && shell.BrandHeaderLinesForCheck == 2,
             "标题块是「品牌图形 + 两行文字」（实际图形 " + shell.BrandHeaderHasLogoForCheck
             + "、文字行 " + shell.BrandHeaderLinesForCheck + "；" + shell.BrandLogoReportForCheck + "）");
-        Check(shell.BrandTitleTextForCheck == "Axmol Hub" && shell.BrandVersionTextForCheck.StartsWith("v"),
-            "标题块文字是 「Axmol Hub」+ 版本号（实际「" + shell.BrandTitleTextForCheck + "」/「"
-            + shell.BrandVersionTextForCheck + "」）");
+        Check(shell.BrandTitleTextForCheck == "Axmol Hub" && shell.NavigationViewLabelTextForCheck.Length > 0,
+            "标题块文字是「Axmol Hub」+ 当前视图名（实际「" + shell.BrandTitleTextForCheck + "」/「"
+            + shell.NavigationViewLabelTextForCheck + "」）");
         Check(shell.PreviewBadgeVisibleForCheck == HubReleaseInfo.IsPrereleaseBuild,
             "Preview 标记仅随预发布构建显示");
         // ── Message-level actions and session management ──

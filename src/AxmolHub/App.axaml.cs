@@ -352,7 +352,7 @@ public partial class App : Application
         if (!Options.IsAutomation)
             CrashLog.SetLogDirectory(System.IO.Path.Combine(dataRoot, "logs"));
         var window = new MainWindow(dataRoot, preferencesStore, preferences,
-            isolatedAuthForChecks: Options.IsAutomation);
+            isolatedAuthForChecks: Options.IsAutomation || Options.DriveIsolatedAuth);
         CrashLog.AttachSessionLog(window.WriteLog);
         UpdateService.Instance.WriteLog = window.WriteLog;
         UpdateService.Instance.GetFailureLog = () => window.CurrentLog;

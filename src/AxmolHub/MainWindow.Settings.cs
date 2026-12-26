@@ -57,8 +57,8 @@ public partial class MainWindow
             return;
         }
 
-        SettingsCard.Width = Math.Clamp(host.Width - CardInsetX * 2, CardMinWidth, CardMaxWidth);
-        SettingsCard.Height = Math.Clamp(host.Height - CardInsetY * 2, CardMinHeight, CardMaxHeight);
+        SettingsCardFrame.Width = Math.Clamp(host.Width - CardInsetX * 2, CardMinWidth, CardMaxWidth);
+        SettingsCardFrame.Height = Math.Clamp(host.Height - CardInsetY * 2, CardMinHeight, CardMaxHeight);
     }
 
     /// <summary>Wires the overlay's own input. Called after <c>InitializePictureViewer</c> because the three

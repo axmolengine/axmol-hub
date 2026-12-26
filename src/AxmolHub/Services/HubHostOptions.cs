@@ -24,7 +24,8 @@ internal sealed record HubHostOptions(
     string? WireLogDirectory,
     // Development-only scripted screenshot run (DEBUG builds); null in release builds. Not part of IsAutomation:
     // it runs against the user's real data root and settings, so nothing is pinned.
-    string? DriveScriptPath = null)
+    string? DriveScriptPath = null,
+    bool DriveIsolatedAuth = false)
 {
     public bool IsDrive => DriveScriptPath is not null;
 
@@ -168,8 +169,11 @@ internal sealed record HubHostOptions(
     public static HubHostOptions Parse(string[] args)
     {
         string? drive = null;
+        var driveIsolatedAuth = false;
 #if DEBUG
         drive = Value(args, "--drive");
+        driveIsolatedAuth = drive is not null
+            && args.Any(a => string.Equals(a, "--isolated-auth", StringComparison.OrdinalIgnoreCase));
 #endif
         var preferencesPath = Value(args, "--preferences") ?? DefaultPreferencesPath;
         if (drive is not null)
@@ -199,7 +203,8 @@ internal sealed record HubHostOptions(
             args.Any(a => string.Equals(a, "--gallery", StringComparison.OrdinalIgnoreCase)),
             args.Any(a => string.Equals(a, "--test-system-attention", StringComparison.OrdinalIgnoreCase)),
             Value(args, "--wire-log"),
-            drive);
+            drive,
+            driveIsolatedAuth);
     }
 
     /// <summary>

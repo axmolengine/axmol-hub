@@ -1300,8 +1300,8 @@
 
           <StackPanel DockPanel.Dock="Top" Margin="0,0,12,0">
             <!-- The brand and view picker share one quiet press surface, paired with the global search trigger
-                 aligned to the right edge of the brand title row. The selected view and version sit together
-                 beneath the title, not as a separate nav row. -->
+                 aligned to the right edge of the brand title row. Only the selected view sits beneath the title;
+                 the version lives in Settings → Updates, the window title, and this button's tooltip. -->
             <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,12">
               <Button x:Name="NavigationViewButton" Grid.Column="0" Classes="navigation-view">
                 <Grid x:Name="BrandHeader" ColumnDefinitions="18,*" RowDefinitions="Auto,Auto"
@@ -1325,13 +1325,8 @@
                           StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
                           VerticalAlignment="Center" />
                   </StackPanel>
-                  <StackPanel Grid.Column="1" Grid.Row="1" Orientation="Horizontal" Spacing="5">
-                    <TextBlock x:Name="NavigationViewLabel" FontSize="10"
-                               Foreground="{DynamicResource Hub.TextSecondary}" />
-                    <TextBlock Text="·" FontSize="10" Foreground="{DynamicResource Hub.TextSecondary}" />
-                    <TextBlock x:Name="BrandVersion" FontSize="10"
-                               Foreground="{DynamicResource Hub.TextSecondary}" />
-                  </StackPanel>
+                  <TextBlock x:Name="NavigationViewLabel" Grid.Column="1" Grid.Row="1" FontSize="10"
+                             Foreground="{DynamicResource Hub.TextSecondary}" />
                 </Grid>
               </Button>
               <Button x:Name="GlobalSearchButton" Grid.Column="1" Classes="assistant-action"
@@ -1709,26 +1704,28 @@
          alignment cannot express "fill the window, but not past a readable measure" — a centered child measures
          against infinity and collapses to its minimum, and a stretched one ignores MaxWidth by pinning to the
          cell's left edge. -->
-    <Border x:Name="SettingsCard" Classes="settings-card"
-            HorizontalAlignment="Center" VerticalAlignment="Center">
-      <Grid RowDefinitions="56,*">
-        <Grid ColumnDefinitions="*,Auto" Margin="24,0,18,0">
-          <TextBlock Text="{DynamicResource Settings}" FontSize="20" FontWeight="SemiBold"
-                     VerticalAlignment="Center" />
-          <Button x:Name="SettingsCloseButton" Grid.Column="1" Classes="viewer-action"
-                  VerticalAlignment="Center" ToolTip.Tip="{DynamicResource SettingsOverlayClose}">
-            <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource Hub.Icon.Close}"
-                  Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}" StrokeThickness="1.7"
-                  StrokeLineCap="Round" StrokeJoin="Round" />
-          </Button>
+    <Grid x:Name="SettingsCardFrame" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <Border Classes="global-search-shadow" IsHitTestVisible="False" />
+      <Border x:Name="SettingsCard" Classes="global-search-card">
+        <Grid RowDefinitions="56,*">
+          <Grid ColumnDefinitions="*,Auto" Margin="24,0,18,0">
+            <TextBlock Text="{DynamicResource Settings}" FontSize="20" FontWeight="SemiBold"
+                       VerticalAlignment="Center" />
+            <Button x:Name="SettingsCloseButton" Grid.Column="1" Classes="viewer-action"
+                    VerticalAlignment="Center" ToolTip.Tip="{DynamicResource SettingsOverlayClose}">
+              <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource Hub.Icon.Close}"
+                    Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}" StrokeThickness="1.7"
+                    StrokeLineCap="Round" StrokeJoin="Round" />
+            </Button>
+          </Grid>
+          <!-- The rule under the header, and the page under that. The Border carries the divider rather than the
+               card growing a second box: the rail's own hairline continues this one down the card. -->
+          <Border Grid.Row="1" BorderBrush="{DynamicResource Hub.BorderSubtle}" BorderThickness="0,1,0,0">
+            <ContentControl x:Name="SettingsHost" />
+          </Border>
         </Grid>
-        <!-- The rule under the header, and the page under that. The Border carries the divider rather than the
-             card growing a second box: the rail's own hairline continues this one down the card. -->
-        <Border Grid.Row="1" BorderBrush="{DynamicResource Hub.BorderSubtle}" BorderThickness="0,1,0,0">
-          <ContentControl x:Name="SettingsHost" />
-        </Border>
-      </Grid>
-    </Border>
+      </Border>
+    </Grid>
   </Grid>
   <Grid x:Name="NewWorkspaceOverlayHost" Grid.Row="1" Margin="0,0,0,28" IsVisible="False" ClipToBounds="True">
     <Border x:Name="NewWorkspaceScrim" Classes="settings-scrim" />
