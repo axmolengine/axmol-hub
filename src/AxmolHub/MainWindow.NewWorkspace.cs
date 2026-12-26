@@ -191,26 +191,13 @@ public partial class MainWindow
                     new ProcessRunner(_workspace.Log.Write),
                     line =>
                     {
-                        var (percent, finalizing) = GitRepository.ParseCloneProgress(line);
-                        if (percent is { } value)
+                        if (GitRepository.ParseCloneProgress(line) is not { } progress) return;
+                        Dispatcher.UIThread.Post(() =>
                         {
-                            Dispatcher.UIThread.Post(() =>
-                            {
-                                if (item.IsActive)
-                                    item.ApplyProgress(new("GitCloning", value, null, null, false, null));
-                            });
-                        }
-                        else if (finalizing)
-                        {
-                            Dispatcher.UIThread.Post(() =>
-                            {
-                                if (item.IsActive)
-                                {
-                                    item.ApplyProgress(new("GitCloning", null, null, null, false, null));
-                                    item.MarkFinalizing();
-                                }
-                            });
-                        }
+                            if (item.IsActive && !item.IsCancelling)
+                                item.ApplyProgress(new(progress.StageKey, progress.Percent, progress.Current,
+                                    progress.Total, false, null));
+                        });
                     },
                     gitHubToken,
                     token);

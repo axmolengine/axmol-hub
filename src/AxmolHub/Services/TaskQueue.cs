@@ -371,20 +371,22 @@ internal sealed partial class TaskQueue
         /// The phase as the row words it. Said here so every surface uses one word for one state, the same
         /// reason <see cref="UpdateService.PendingVersion"/> is read rather than rebuilt.
         ///
-        /// <para>A stage the work named itself wins over the phase word unless the task failed. The phase
+        /// <para>A stage the work named itself wins over the phase word while running (unless cancelling). The phase
         /// words split by kind: downloading describes a transfer but not a running compile.</para>
         /// </summary>
-        public string PhaseText => State != Phase.Failed && StageKey is { Length: > 0 } stage
-            ? HubStrings.Get(stage)
-            : HubStrings.Get(State switch
-            {
-                Phase.Queued => "TaskQueued",
-                Phase.Running => Kind == TaskKind.Transfer ? "TaskTransferring" : "TaskRunning",
-                Phase.Finalizing => "TaskApplying",
-                Phase.Done => "TaskDone",
-                Phase.Cancelled => "TaskCancelled",
-                _ => "TaskFailed",
-            });
+        public string PhaseText => IsActive && IsCancelling
+            ? HubStrings.Get("TaskCancelling")
+            : State == Phase.Running && StageKey is { Length: > 0 } stage
+                ? HubStrings.Get(stage)
+                : HubStrings.Get(State switch
+                {
+                    Phase.Queued => "TaskQueued",
+                    Phase.Running => Kind == TaskKind.Transfer ? "TaskTransferring" : "TaskRunning",
+                    Phase.Finalizing => "TaskApplying",
+                    Phase.Done => "TaskDone",
+                    Phase.Cancelled => "TaskCancelled",
+                    _ => "TaskFailed",
+                });
 
         public string TitleWithPhase => Title + " · " + PhaseText;
 
@@ -432,10 +434,14 @@ internal sealed partial class TaskQueue
             {
                 StepCurrent = reading.StepCurrent;
                 StepTotal = total;
-                Report = Report with { Percent = (int)Math.Clamp(100.0 * (reading.StepCurrent ?? 0) / total, 0, 100) };
+                // Use the tool's percentage when available; only step-only feeds need a calculated one.
+                var measured = reading.Percent ?? (int)Math.Clamp(100.0 * (reading.StepCurrent ?? 0) / total, 0, 100);
+                Report = Report with { Percent = measured };
             }
             else if (reading.Percent is { } percent)
             {
+                StepCurrent = null;
+                StepTotal = null;
                 Report = Report with { Percent = percent };
             }
 

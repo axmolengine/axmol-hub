@@ -5,10 +5,14 @@ namespace AxmolHub.Core;
 public static partial class GitRepository
 {
     private static readonly TimeSpan CloneIdleTimeout = TimeSpan.FromMinutes(3);
-    private static readonly Regex ReceivingObjectsProgress = new(@"\bReceiving objects:\s*(\d{1,3})%",
+    private static readonly Regex CloneProgressLine = new(
+        @"^([^:]+):\s*(\d{1,3})%(?:\s*\((\d+)/(\d+)\))?",
         RegexOptions.CultureInvariant);
-    private static readonly Regex CloneFinalizingStage = new(@"\b(?:Resolving deltas|Updating files|Checking out files):",
-        RegexOptions.CultureInvariant);
+
+    /// <summary>What one <c>git clone --progress</c> phase line measured: the percentage git printed for
+    /// the phase it is in, and the completed/total item count behind that percentage when git printed one.</summary>
+    public readonly record struct CloneProgress(string StageKey, int Percent, long? Current, long? Total);
+
     private static readonly string[] NetworkFailureMarkers =
     [
         "could not resolve host", "could not resolve hostname", "could not resolve proxy", "failed to connect",
@@ -63,17 +67,41 @@ public static partial class GitRepository
         return true;
     }
 
-    /// <summary>Parses a single <c>git clone --progress</c> line into determinate download progress or finalizing state.</summary>
-    public static (int? Percent, bool Finalizing) ParseCloneProgress(string? line)
+    /// <summary>Parses a single <c>git clone --progress</c> line into the phase percentage and item count git
+    /// printed, or null for a line that reports no local progress. Server-side <c>remote:</c> phases are
+    /// deliberately ignored: their counts describe the uploader, not what this clone has received or written.</summary>
+    public static CloneProgress? ParseCloneProgress(string? line)
     {
-        if (string.IsNullOrEmpty(line)) return (null, false);
+        if (string.IsNullOrEmpty(line)) return null;
         var text = line.StartsWith("stderr: ", StringComparison.Ordinal) ? line[8..] : line;
-        var match = ReceivingObjectsProgress.Match(text);
-        if (match.Success && int.TryParse(match.Groups[1].Value, out var percent) && percent is >= 0 and <= 100)
-            return (percent, false);
-        if (CloneFinalizingStage.IsMatch(text))
-            return (null, true);
-        return (null, false);
+        CloneProgress? latest = null;
+        foreach (var segment in text.Split('\r', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = CloneProgressLine.Match(segment.TrimStart());
+            if (!candidate.Success
+                || !int.TryParse(candidate.Groups[2].Value, out var percent) || percent is < 0 or > 100)
+                continue;
+            var stageKey = candidate.Groups[1].Value switch
+            {
+                "Receiving objects" => "GitReceivingObjects",
+                "Resolving deltas" => "GitResolvingDeltas",
+                "Updating files" => "GitUpdatingFiles",
+                "Checking out files" => "GitCheckingOutFiles",
+                _ => null,
+            };
+            if (stageKey is null) continue;
+
+            long? current = null, total = null;
+            if (candidate.Groups[3].Success
+                && long.TryParse(candidate.Groups[3].Value, out var done)
+                && long.TryParse(candidate.Groups[4].Value, out var count) && count > 0)
+            {
+                current = done;
+                total = count;
+            }
+            latest = new CloneProgress(stageKey, percent, current, total);
+        }
+        return latest;
     }
 
     /// <summary>Returns the canonical public GitHub HTTPS URL when <paramref name="url"/> targets github.com over HTTPS
@@ -171,7 +199,7 @@ public static partial class GitRepository
             if (result.ExitCode == 0 && Directory.Exists(fullTarget))
                 return new(true, null, fullTarget);
 
-            CleanupPartialClone(fullTarget);
+            await CleanupPartialCloneAsync(fullTarget).ConfigureAwait(false);
             var combined = (result.Error + "\n" + result.Output).Trim();
             var isSsh = trimmed.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase) || ScpPushUrl.IsMatch(trimmed);
             var key = ClassifyCloneFailure(isSsh, combined);
@@ -179,17 +207,17 @@ public static partial class GitRepository
         }
         catch (OperationCanceledException)
         {
-            CleanupPartialClone(fullTarget);
+            await CleanupPartialCloneAsync(fullTarget).ConfigureAwait(false);
             throw;
         }
         catch (IdleTimeoutException)
         {
-            CleanupPartialClone(fullTarget);
+            await CleanupPartialCloneAsync(fullTarget).ConfigureAwait(false);
             return new(false, "clone-timeout", null);
         }
         catch (Exception ex)
         {
-            CleanupPartialClone(fullTarget);
+            await CleanupPartialCloneAsync(fullTarget).ConfigureAwait(false);
             return new(false, "clone-failed", ex.Message);
         }
     }
@@ -205,16 +233,76 @@ public static partial class GitRepository
         return "clone-failed";
     }
 
-    private static void CleanupPartialClone(string targetDirectory)
+    private static async Task CleanupPartialCloneAsync(string targetDirectory)
     {
-        try
+        if (!Directory.Exists(targetDirectory)) return;
+
+        var pathToDelete = targetDirectory;
+        var parent = Path.GetDirectoryName(targetDirectory);
+        if (!string.IsNullOrWhiteSpace(parent))
         {
-            if (Directory.Exists(targetDirectory))
-                Directory.Delete(targetDirectory, recursive: true);
+            var trashPath = Path.Combine(
+                parent,
+                "." + Path.GetFileName(targetDirectory) + ".axmol-cleanup-" + Guid.NewGuid().ToString("N")[..8]);
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    Directory.Move(targetDirectory, trashPath);
+                    pathToDelete = trashPath;
+                    break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (!OperatingSystem.IsWindows() || attempt >= 2) break;
+                    await Task.Delay(100, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+        // Wait briefly so small/test repos are removed before CloneAsync returns, while huge cancelled clones
+        // settle promptly and finish deleting in the background instead of stalling the task row.
+        var cleanup = Task.Run(() => DeleteDirectoryBestEffort(pathToDelete));
+        await Task.WhenAny(cleanup, Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None))
+            .ConfigureAwait(false);
+    }
+
+    private static void DeleteDirectoryBestEffort(string path)
+    {
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+
+        var isDirectory = (attributes & FileAttributes.Directory) != 0;
+        var isReparsePoint = (attributes & FileAttributes.ReparsePoint) != 0;
+        if (isDirectory && !isReparsePoint)
         {
-            // Best-effort cleanup; leaving an error from cleanup must not mask the original failure or cancellation.
+            try
+            {
+                foreach (var child in Directory.EnumerateFileSystemEntries(path))
+                    DeleteDirectoryBestEffort(child);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+
+        var maxAttempts = OperatingSystem.IsWindows() ? 3 : 1;
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            try
+            {
+                // Git marks .git/objects/pack/* read-only on Windows, which makes recursive Directory.Delete fail.
+                if (OperatingSystem.IsWindows() && !isReparsePoint && (attributes & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+                if (isDirectory) Directory.Delete(path, recursive: false);
+                else File.Delete(path);
+                return;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt + 1 >= maxAttempts) return;
+                Thread.Sleep(50);
+            }
         }
     }
 }

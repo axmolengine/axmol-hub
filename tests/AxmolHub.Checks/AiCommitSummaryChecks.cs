@@ -408,9 +408,19 @@ internal static class AiCommitSummaryChecks
             if (GitRepository.TryParseCloneFolderName(bad, out _))
                 throw new Exception("Unsafe or invalid clone URL was accepted: " + bad);
         }
-        var (pct, fin) = GitRepository.ParseCloneProgress("stderr: Receiving objects:  42% (10/24), 1.0 MiB");
-        var (pct2, fin2) = GitRepository.ParseCloneProgress("stderr: Resolving deltas: 100% (5/5), done.");
-        if (pct != 42 || fin || pct2 is not null || !fin2)
+        var receiving = GitRepository.ParseCloneProgress("stderr: Receiving objects:  42% (10/24), 1.0 MiB");
+        var updating = GitRepository.ParseCloneProgress("stderr: Updating files:  30% (257148/853623)");
+        var deltas = GitRepository.ParseCloneProgress("stderr: Resolving deltas: 100% (5/5), done.");
+        var checkout = GitRepository.ParseCloneProgress("Checking out files:  80%");
+        var carriageUpdates = GitRepository.ParseCloneProgress(
+            "stderr: Updating files: 30% (10/30)\rUpdating files: 32% (12/30)");
+        var remoteProgress = GitRepository.ParseCloneProgress("stderr: remote: Receiving objects: 100% (5/5), done.");
+        if (receiving is not { StageKey: "GitReceivingObjects", Percent: 42, Current: 10, Total: 24 }
+            || updating is not { StageKey: "GitUpdatingFiles", Percent: 30, Current: 257148, Total: 853623 }
+            || deltas is not { StageKey: "GitResolvingDeltas", Percent: 100, Current: 5, Total: 5 }
+            || checkout is not { StageKey: "GitCheckingOutFiles", Percent: 80, Current: null, Total: null }
+            || carriageUpdates is not { StageKey: "GitUpdatingFiles", Percent: 32, Current: 12, Total: 30 }
+            || remoteProgress is not null)
             throw new Exception("Clone progress lines were not parsed accurately.");
         var dataRoot = Path.Combine(root, "clone-guard-data");
         var guards = new WorkspaceGuards(dataRoot, [Path.Combine(dataRoot, "engines", "3.0")], null);

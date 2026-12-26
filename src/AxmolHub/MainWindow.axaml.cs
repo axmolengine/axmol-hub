@@ -963,13 +963,10 @@ public partial class MainWindow : Window
             if (otherRunning > 0 || queued > 0)
                 tip += "\n\n" + string.Format(HubStrings.Get("TaskOtherWork"), otherRunning, queued);
             _statusProgressTip.Text = tip;
-            var fill = running.Fill;
-            var determinate = running.State != TaskQueue.Phase.Finalizing && fill is not null;
-            StatusProgress.IsIndeterminate = !determinate;
-            StatusProgress.Value = fill ?? 0;
-            StatusProgressPercent.IsVisible = determinate;
-            StatusProgressPercent.Text = determinate
-                ? ((int)Math.Clamp(fill!.Value, 0, 100)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%"
+            UpdateProgressBar(StatusProgress, running);
+            StatusProgressPercent.IsVisible = !StatusProgress.IsIndeterminate;
+            StatusProgressPercent.Text = StatusProgressPercent.IsVisible
+                ? ((int)StatusProgress.Value).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%"
                 : "";
         }
         else
@@ -999,6 +996,14 @@ public partial class MainWindow : Window
         {
             RenderTaskRows();
         }
+    }
+
+    private static void UpdateProgressBar(ProgressBar bar, TaskQueue.Item item)
+    {
+        // Finalizing can retain the completed download's percentage, not a measure of the local work.
+        var fill = item.State == TaskQueue.Phase.Finalizing ? null : item.Fill;
+        bar.IsIndeterminate = item.IsMoving && fill is null;
+        bar.Value = fill ?? 0;
     }
 
     /// <summary>What a press on the title-bar task trigger does.</summary>
@@ -1571,13 +1576,7 @@ public partial class MainWindow : Window
             _caption.Text = failed ? _item.Title + " · " : _item.TitleWithPhase;
             _failure.Text = failed ? _item.PhaseText : "";
             _bar.IsVisible = !failed;
-            // An unmeasurable phase gets the indeterminate bar rather than a number held at 99: the local
-            // work after the bytes (unzipping, patching) is real work with no percentage in it. A change that
-            // is running but cannot name a percentage is the same case — a determinate bar sitting at zero
-            // reads as work that stopped, which is the one thing a row must never say about a live process.
-            _bar.IsIndeterminate = _item.State == TaskQueue.Phase.Finalizing
-                                   || (_item.Kind == TaskQueue.TaskKind.Mutating && _item.IsMoving && _item.Fill is null);
-            _bar.Value = _item.Fill ?? 0;
+            UpdateProgressBar(_bar, _item);
             if (failed)
             {
                 var relative = _item.FailedAt is { } failedAt

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
+using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -27,6 +28,7 @@ public partial class App : Application
             MenuItem.InputGestureProperty.Changed.AddClassHandler<MenuItem>(OnMenuItemInputGestureChanged);
             TemplatedControl.TemplateAppliedEvent.AddClassHandler<MenuItem>(OnMenuItemTemplateApplied);
             TemplatedControl.TemplateAppliedEvent.AddClassHandler<DataGrid>(OnDataGridTemplateApplied);
+            Control.LoadedEvent.AddClassHandler<ProgressBar>(OnProgressBarLoaded);
         }
         AvaloniaXamlLoader.Load(this);
         if (NativeMenu.GetMenu(this) is { } appMenu)
@@ -34,6 +36,18 @@ public partial class App : Application
             _aboutNativeMenuItem = appMenu.Items.OfType<NativeMenuItem>().FirstOrDefault();
             appMenu.Opening += (_, _) => RefreshNativeMenuLanguage();
         }
+    }
+
+    /// <summary>Restarts Avalonia 12 Fluent's indeterminate <see cref="ProgressBar"/> keyframe animation when a
+    /// bar is reattached to a visual tree (for example, reopening a reused <see cref="Popup"/> or switching back to
+    /// a cached page). Detaching stops the animation without flipping <c>:indeterminate</c>, so leaving the
+    /// property at <see langword="true"/> leaves the indicator frozen at offset 0. <see cref="AvaloniaObject.SetCurrentValue{T}"/>
+    /// avoids overwriting any active binding.</summary>
+    private static void OnProgressBarLoaded(ProgressBar bar, RoutedEventArgs e)
+    {
+        if (!bar.IsIndeterminate) return;
+        bar.SetCurrentValue(ProgressBar.IsIndeterminateProperty, false);
+        bar.SetCurrentValue(ProgressBar.IsIndeterminateProperty, true);
     }
 
     /// <summary>Keep DataGrid content out of the scrollbar tracks. Headers and rows must end at the same
