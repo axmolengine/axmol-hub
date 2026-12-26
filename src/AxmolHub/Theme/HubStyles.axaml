@@ -697,8 +697,32 @@
   <Style Selector="DataGridRow Button.engine-row-action, DataGridRow Button.project-row-action">
     <Setter Property="IsVisible" Value="False" />
   </Style>
-  <Style Selector="DataGridRow:pointerover Button.engine-row-action, DataGridRow:selected Button.engine-row-action, DataGridRow:focus-within Button.engine-row-action, DataGridRow:pointerover Button.project-row-action, DataGridRow:selected Button.project-row-action, DataGridRow:focus-within Button.project-row-action, DataGridRow Button.project-row-action.building">
+  <Style Selector="DataGridRow:pointerover Button.engine-row-action, DataGridRow:selected Button.engine-row-action, DataGridRow:focus-within Button.engine-row-action, DataGridRow:pointerover Button.project-row-action, DataGridRow:selected Button.project-row-action, DataGridRow:focus-within Button.project-row-action, DataGridRow Button.project-row-action.building, DataGridRow Button.project-row-action.active">
     <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="Button.project-row-action">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+  </Style>
+  <Style Selector="Button.project-row-action TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+  </Style>
+  <Style Selector="Button.project-row-action Path.row-action-glyph">
+    <Setter Property="Stroke" Value="{DynamicResource Hub.TextSecondary}" />
+  </Style>
+  <Style Selector="Button.project-row-action Path.row-action-fill">
+    <Setter Property="Fill" Value="{DynamicResource Hub.TextSecondary}" />
+  </Style>
+  <Style Selector="Button.project-row-action:pointerover, Button.project-row-action:pressed, Button.project-row-action.building, Button.project-row-action.active">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+  </Style>
+  <Style Selector="Button.project-row-action:pointerover TextBlock, Button.project-row-action:pressed TextBlock, Button.project-row-action.building TextBlock, Button.project-row-action.active TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+  </Style>
+  <Style Selector="Button.project-row-action:pointerover Path.row-action-glyph, Button.project-row-action:pressed Path.row-action-glyph, Button.project-row-action.building Path.row-action-glyph, Button.project-row-action.active Path.row-action-glyph">
+    <Setter Property="Stroke" Value="{DynamicResource Hub.TextPrimary}" />
+  </Style>
+  <Style Selector="Button.project-row-action:pointerover Path.row-action-fill, Button.project-row-action:pressed Path.row-action-fill, Button.project-row-action.building Path.row-action-fill, Button.project-row-action.active Path.row-action-fill">
+    <Setter Property="Fill" Value="{DynamicResource Hub.TextPrimary}" />
   </Style>
   <Style Selector="Border.engine-search:focus-within, Border.project-search:focus-within">
     <Setter Property="BorderBrush" Value="{DynamicResource Hub.Accent}" />

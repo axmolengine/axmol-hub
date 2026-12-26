@@ -17,6 +17,9 @@ public sealed record ProjectListItem(ProjectEntry Project, bool IsPreviewRunning
     private bool _isBuildCancelling;
     private bool _workspaceBusy;
     public bool IsRunBusy => _runStateKey is not null;
+    public bool IsRunStop => IsPreviewRunning && !IsRunBusy;
+    public bool IsRunPlay => !IsRunStop;
+    public bool IsRunActive => IsPreviewRunning || IsRunBusy;
     public bool CanRun => IsPreviewRunning || !IsRunBusy && !_isBuilding
         && (!_workspaceBusy || HubWorkspace.RunsOutsideWorkspaceGate(BuildTargets.Get(Project.Platform).Family));
     public bool IsBuilding => _isBuilding;
@@ -29,8 +32,8 @@ public sealed record ProjectListItem(ProjectEntry Project, bool IsPreviewRunning
             == (runStateKey, isBuilding, isBuildCancelling, workspaceBusy)) return;
         (_runStateKey, _isBuilding, _isBuildCancelling, _workspaceBusy) =
             (runStateKey, isBuilding, isBuildCancelling, workspaceBusy);
-        foreach (var property in new[] { nameof(RunCaption), nameof(IsRunBusy), nameof(CanRun),
-                     nameof(IsBuilding), nameof(CanBuildAction), nameof(BuildCaption) })
+        foreach (var property in new[] { nameof(RunCaption), nameof(IsRunBusy), nameof(IsRunStop), nameof(IsRunPlay),
+                     nameof(IsRunActive), nameof(CanRun), nameof(IsBuilding), nameof(CanBuildAction), nameof(BuildCaption) })
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
     }
 

@@ -73,7 +73,7 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Width="200" MinWidth="200">
+              <DataGridTemplateColumn Width="260" MinWidth="240">
                 <DataGridTemplateColumn.Header><TextBlock Text="{DynamicResource BuildTarget}" /></DataGridTemplateColumn.Header>
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate x:DataType="local:ProjectListItem">
@@ -112,27 +112,56 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Width="220" MinWidth="220">
+              <DataGridTemplateColumn Width="128" MinWidth="128">
                 <DataGridTemplateColumn.Header><TextBlock Text="{DynamicResource Actions}" /></DataGridTemplateColumn.Header>
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate x:DataType="local:ProjectListItem">
-                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                      <Button Content="{Binding BuildCaption}" Tag="{Binding Project}" Click="OnBuildProject"
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                      <Button Tag="{Binding Project}" Click="OnBuildProject"
                               IsEnabled="{Binding CanBuildAction}"
-                              Classes="project-row-action quiet" Classes.building="{Binding IsBuilding}"
-                              Padding="7,5"
-                              AutomationProperties.Name="{Binding BuildCaption}" />
+                              Classes="project-row-action quiet icon-square" Classes.building="{Binding IsBuilding}"
+                              ToolTip.Tip="{Binding BuildCaption}" ToolTip.ShowOnDisabled="True"
+                              AutomationProperties.Name="{Binding BuildCaption}">
+                        <Grid Width="26" Height="26">
+                          <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   IsVisible="{Binding !IsBuilding}">
+                            <Canvas Width="24" Height="24">
+                              <Path Classes="row-action-glyph" Data="{StaticResource Hub.Icon.Build}" Stretch="None"
+                                    Fill="Transparent" StrokeThickness="1.62" StrokeLineCap="Round" StrokeJoin="Round" />
+                            </Canvas>
+                          </Viewbox>
+                          <Path Classes="row-action-glyph" Data="{StaticResource Hub.Icon.Close}" Width="11" Height="11" Stretch="Uniform"
+                                Fill="Transparent" StrokeThickness="1.4" StrokeLineCap="Round"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                IsVisible="{Binding IsBuilding}" />
+                          <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBuilding}"
+                                       Width="16" MinWidth="0" Height="2"
+                                       HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+                        </Grid>
+                      </Button>
                       <Button Tag="{Binding Project}" Click="OnRunProject" IsEnabled="{Binding CanRun}"
-                              Classes="project-row-action quiet" Padding="7,5"
+                              Classes="project-row-action quiet icon-square" Classes.active="{Binding IsRunActive}"
+                              ToolTip.Tip="{Binding RunCaption}" ToolTip.ShowOnDisabled="True"
                               AutomationProperties.Name="{Binding RunCaption}">
-                        <StackPanel Spacing="2">
-                          <TextBlock Text="{Binding RunCaption}" HorizontalAlignment="Center" />
+                        <Grid Width="26" Height="26">
+                          <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   IsVisible="{Binding IsRunPlay}">
+                            <Canvas Width="24" Height="24">
+                              <Path Classes="row-action-glyph" Data="{StaticResource Hub.Icon.Run}" Stretch="None"
+                                    Fill="Transparent" StrokeThickness="1.62" StrokeLineCap="Round" StrokeJoin="Round" />
+                            </Canvas>
+                          </Viewbox>
+                          <Path Classes="row-action-fill" Data="{StaticResource Hub.Icon.Stop}" Width="10" Height="10" Stretch="Uniform"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                IsVisible="{Binding IsRunStop}" />
                           <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsRunBusy}"
-                                       Width="48" MinWidth="0" Height="2" HorizontalAlignment="Center" />
-                        </StackPanel>
+                                       Width="16" MinWidth="0" Height="2"
+                                       HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+                        </Grid>
                       </Button>
                       <Button Content="⋯" Tag="{Binding Project}" Click="OnProjectMenu"
-                              Classes="project-row-action quiet" Padding="9,5" ToolTip.Tip="{DynamicResource MoreActions}"
+                              Classes="project-row-action quiet icon-square"
+                              ToolTip.Tip="{DynamicResource MoreActions}"
                               AutomationProperties.Name="{DynamicResource MoreActions}" />
                     </StackPanel>
                   </DataTemplate>

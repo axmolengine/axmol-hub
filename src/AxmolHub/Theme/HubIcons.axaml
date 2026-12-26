@@ -176,6 +176,14 @@
   <StreamGeometry x:Key="Hub.Icon.Pause">M6 5H10V19H6Z M14 5H18V19H14Z</StreamGeometry>
   <StreamGeometry x:Key="Hub.Icon.Play">M6 5L18 12L6 19Z</StreamGeometry>
 
+  <!-- A left-leaning diagonal carpenter hammer = Build (head top-left, handle bottom-right, matching Xcode/CLion),
+       optically centered on the 24 grid so it pairs cleanly with Hub.Icon.Run at matching stroke weight. -->
+  <StreamGeometry x:Key="Hub.Icon.Build">M10.4 12.1L17.5 19.2A1.55 1.55 0 0 0 19.7 17L12.6 9.9 M12.6 9.9L10.4 12.1H9.5L7.2 14.4L4.7 11.9L7 9.6V8.6L8.9 6.7A5.8 5.8 0 0 1 14.7 5.1L13 7.1A3 3 0 0 0 12.6 9Z</StreamGeometry>
+
+  <!-- A soft rounded-corner play triangle = Run, optically centered on the 24 grid for stroked row actions
+       (kept separate from the sharper filled Hub.Icon.Play used by capsule controls). -->
+  <StreamGeometry x:Key="Hub.Icon.Run">M7.5 7Q7.5 5.5 8.79 6.26L17.21 11.24Q18.5 12 17.21 12.76L8.79 17.74Q7.5 18.5 7.5 17Z</StreamGeometry>
+
   <!-- A panel with a divider = sidebar toggle, matching the shape GitHub Copilot Desktop uses. Stroked. -->
   <StreamGeometry x:Key="Hub.Icon.Panel">M4.5 5H19.5V19H4.5 Z M10 5V19</StreamGeometry>
   <!-- A desktop application window: outer frame, title bar, and clear content area. -->
