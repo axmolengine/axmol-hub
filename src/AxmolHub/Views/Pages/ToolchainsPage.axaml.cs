@@ -69,12 +69,13 @@ public partial class ToolchainsPage : UserControl
 
             var engine = EnginePicker.SelectedItem as EngineEntry;
             // A toolchain belongs to a specific engine tree; don't re-probe if the value is unchanged (otherwise it forms a loop with Reload).
-            if (ReferenceEquals(engine, _workspace.ToolchainEngine))
+            var currentEngine = _workspace.ToolchainEngine;
+            if (engine is null ? currentEngine is null : HubState.SameEnginePath(engine.Path, currentEngine?.Path))
             {
                 return;
             }
 
-            _workspace.ToolchainEngine = engine;
+            _workspace.SelectToolchainEngine(engine);
             var engineVersion = engine?.Version ?? "";
             var available = BuildTargets.ForHost(engineVersion);
             var selectedTarget = _workspace.ToolTarget is { } current && available.Contains(current)
@@ -126,7 +127,7 @@ public partial class ToolchainsPage : UserControl
 
         if (engine is not null && await _workspace.NeedsHostShellInstallAsync())
         {
-            if (_workspace.RefuseIfBusy() || _workspace.ToolchainEngine?.Path != engine.Path) return;
+            if (_workspace.RefuseIfBusy() || !HubState.SameEnginePath(_workspace.ToolchainEngine?.Path, engine.Path)) return;
             if (OperatingSystem.IsWindows())
             {
                 await HubDialog.ShowAsync(_workspace.Owner, HubStrings.Get("RunEngineSetup"),
@@ -137,7 +138,7 @@ public partial class ToolchainsPage : UserControl
             if (!await InstallHostShellAsync(beforeSetup: true) || _workspace.RefuseIfBusy()) return;
         }
 
-        if (_workspace.ToolchainEngine?.Path != engine?.Path) return;
+        if (engine is null ? _workspace.ToolchainEngine is not null : !HubState.SameEnginePath(_workspace.ToolchainEngine?.Path, engine.Path)) return;
         var hint = HubStrings.Get("EngineSetupHint");
         if (OperatingSystem.IsLinux()) hint += "\n\n" + HubStrings.Get("EngineSetupConfirmLinux");
         if (OperatingSystem.IsWindows()) hint += "\n\n" + HubStrings.Get("EngineSetupConfirmWindows");
@@ -151,7 +152,7 @@ public partial class ToolchainsPage : UserControl
             return;
         }
 
-        if (_workspace.ToolchainEngine?.Path == engine?.Path)
+        if (engine is null ? _workspace.ToolchainEngine is null : HubState.SameEnginePath(_workspace.ToolchainEngine?.Path, engine.Path))
             await _workspace.RunEngineSetupAsync(android.IsChecked == true, wasm.IsChecked == true);
     }
 
@@ -165,15 +166,13 @@ public partial class ToolchainsPage : UserControl
 
         _ready = false;
 
-        EnginePicker.ItemsSource = _workspace.State.Engines.ToArray();
-        EnginePicker.SelectedItem = _workspace.ToolchainEngine
-                                          ?? _workspace.State.Engines.FirstOrDefault(e => e.Path == _workspace.State.DefaultEnginePath)
-                                          ?? _workspace.State.Engines.FirstOrDefault();
-        _workspace.ToolchainEngine = EnginePicker.SelectedItem as EngineEntry;
+        EnginePicker.ItemsSource = _workspace.State.OrderedEngines();
+        var selectedEngine = _workspace.ToolchainEngine;
+        EnginePicker.SelectedItem = selectedEngine;
 
         // The toolchain probe target follows the engine version: only v3 exposes dedicated targets like arm64/wasm64.
         // If the previously chosen ToolTarget is no longer in this version's list (e.g. v3's arm64 switched to v2), fall back to the first.
-        var engineVersion = (_workspace.ToolchainEngine?.Version) ?? "";
+        var engineVersion = selectedEngine?.Version ?? "";
         var available = BuildTargets.ForHost(engineVersion);
         var selectedTarget = _workspace.ToolTarget is { } current && available.Contains(current)
             ? current

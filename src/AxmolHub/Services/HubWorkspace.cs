@@ -302,7 +302,21 @@ public sealed partial class HubWorkspace : IDisposable
 
     public ProjectEntry? SelectedProject { get; set; }
     public EngineEntry? SelectedEngine { get; set; }
-    public EngineEntry? ToolchainEngine { get; set; }
+    public EngineEntry? ToolchainEngine => State.ResolveToolchainEngine();
+
+    public void SelectToolchainEngine(EngineEntry? engine)
+    {
+        var unchanged = engine is null
+            ? State.ToolchainEnginePath is null
+            : HubState.SameEnginePath(State.ToolchainEnginePath, engine.Path);
+        if (unchanged)
+        {
+            return;
+        }
+
+        State.ToolchainEnginePath = engine?.Path;
+        Store.Save(State);
+    }
 
     /// <summary>The default location in the new-project panel. The WPF version is <c>ProjectLocation.Text</c>.</summary>
     public string ProjectDirectory { get; set; }
@@ -653,14 +667,11 @@ public sealed partial class HubWorkspace : IDisposable
     {
         var selectedProject = SelectedProject;
         var selectedEngine = SelectedEngine;
-        var moduleEngine = ToolchainEngine;
 
         SelectedProject = State.Projects.FirstOrDefault(p => selectedProject is not null && p.Path == selectedProject.Path)
                           ?? State.Projects.FirstOrDefault();
-        SelectedEngine = State.Engines.FirstOrDefault(e => selectedEngine is not null && e.Path == selectedEngine.Path)
-                         ?? State.Engines.FirstOrDefault();
-        ToolchainEngine = State.Engines.FirstOrDefault(e => moduleEngine is not null && e.Path == moduleEngine.Path)
-                       ?? SelectedEngine;
+        SelectedEngine = State.Engines.FirstOrDefault(e => selectedEngine is not null && PathEquals(e.Path, selectedEngine.Path))
+                         ?? State.ResolveDefaultEngine();
 
         UpdateTargetHint();
         Changed?.Invoke();
@@ -839,9 +850,13 @@ public sealed partial class HubWorkspace : IDisposable
     {
         var engine = RequiredEngine(requested);
         State.Engines.Remove(engine);
-        if (State.DefaultEnginePath == engine.Path)
+        if (PathEquals(State.DefaultEnginePath, engine.Path))
         {
-            State.DefaultEnginePath = State.Engines.FirstOrDefault()?.Path;
+            State.DefaultEnginePath = State.OrderedEngines().FirstOrDefault()?.Path;
+        }
+        if (PathEquals(State.ToolchainEnginePath, engine.Path))
+        {
+            State.ToolchainEnginePath = null;
         }
 
         return Task.CompletedTask;
@@ -1010,7 +1025,11 @@ public sealed partial class HubWorkspace : IDisposable
             State.Engines.Remove(engine);
             if (PathEquals(State.DefaultEnginePath, engine.Path))
             {
-                State.DefaultEnginePath = State.Engines.FirstOrDefault()?.Path;
+                State.DefaultEnginePath = State.OrderedEngines().FirstOrDefault()?.Path;
+            }
+            if (PathEquals(State.ToolchainEnginePath, engine.Path))
+            {
+                State.ToolchainEnginePath = null;
             }
         });
     }
@@ -2003,19 +2022,8 @@ public sealed partial class HubWorkspace : IDisposable
         ComponentsChanged?.Invoke();
     }
 
-    /// <summary>
-    /// The engine currently used for probing on the toolchains page: the page's engine selection
-    /// first, then the default engine, then the first one.
-    /// A toolchain belongs to a **specific engine tree** (one set per version), so it must bind to a
-    /// concrete engine rather than being global.
-    /// </summary>
     /// <summary>The tool root inside the engine tree (<c>&lt;engine&gt;/tools/external</c>) — where Hub gets the tools it still calls directly.</summary>
     private static string EngineTools(EngineEntry engine) => EngineToolchain.ToolRoot(engine);
-
-    private EngineEntry? ToolEngine =>
-        ToolchainEngine
-        ?? State.Engines.FirstOrDefault(engine => engine.Path == State.DefaultEnginePath)
-        ?? State.Engines.FirstOrDefault();
 
     /// <summary>
     /// Toolchain probing. The source of truth is the engine's bundled <c>1k/build.profiles</c>
@@ -2025,7 +2033,7 @@ public sealed partial class HubWorkspace : IDisposable
     public Task<List<ToolchainComponent>> DetectAsync(CancellationToken token = default)
     {
         var target = ToolTarget ?? BuildTargets.All[0];
-        if (ToolEngine is not { } engine)
+        if (ToolchainEngine is not { } engine)
         {
             return Task.FromResult<List<ToolchainComponent>>(
                 [new("Axmol engine", ComponentStatus.Missing, "Import an Axmol engine to inspect its toolchain.")]);
@@ -2062,7 +2070,7 @@ public sealed partial class HubWorkspace : IDisposable
     /// </summary>
     internal Task RunEngineSetupAsync(bool installAndroid = false, bool installWasm = false)
     {
-        var selectedEngine = ToolEngine;
+        var selectedEngine = ToolchainEngine;
         return RunTaskAsync($"engine:setup:{selectedEngine?.Version ?? "none"}", "Run engine setup",
             selectedEngine?.Version, async (task, token) =>
         {

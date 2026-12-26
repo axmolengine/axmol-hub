@@ -54,6 +54,10 @@ public sealed class HubState
     public List<ProjectEntry> Projects { get; set; } = [];
     public string? DefaultEnginePath { get; set; }
 
+    /// <summary>Engine explicitly selected on the Toolchains page; null follows <see cref="DefaultEnginePath"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ToolchainEnginePath { get; set; }
+
     /// <summary>The global default editor.</summary>
     public CodeEditor? CodeEditor { get; set; }
 
@@ -80,8 +84,44 @@ public sealed class HubState
             project.Path = Map(project.Path);
         }
         DefaultEnginePath = DataRootTransfer.RebasePath(DefaultEnginePath, source, destination);
+        ToolchainEnginePath = DataRootTransfer.RebasePath(ToolchainEnginePath, source, destination);
         CodeEditor = Editor(CodeEditor);
     }
+
+    public static bool SameEnginePath(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
+        static string Normalize(string value)
+        {
+            var trimmed = value.Trim();
+            try
+            {
+                return Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return trimmed;
+            }
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(Normalize(left), Normalize(right), comparison);
+    }
+
+    public EngineEntry[] OrderedEngines() => Engines
+        .OrderByDescending(engine => engine.Version, Comparer<string>.Create(EngineReleases.CompareVersions))
+        .ThenBy(engine => engine.Channel, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(engine => engine.Path, StringComparer.OrdinalIgnoreCase)
+        .ToArray();
+
+    public EngineEntry? FindEngineByPath(string? path)
+        => Engines.FirstOrDefault(engine => SameEnginePath(engine.Path, path));
+
+    public EngineEntry? ResolveDefaultEngine()
+        => FindEngineByPath(DefaultEnginePath) ?? OrderedEngines().FirstOrDefault();
+
+    public EngineEntry? ResolveToolchainEngine()
+        => FindEngineByPath(ToolchainEnginePath) ?? ResolveDefaultEngine();
 
     /// <summary>
     /// Folds the two legacy slots into the single default editor. Runs on every load and is idempotent: the

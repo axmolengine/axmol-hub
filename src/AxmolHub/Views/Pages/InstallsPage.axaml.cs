@@ -98,10 +98,10 @@ public partial class InstallsPage : UserControl
         if (_workspace is null) return;
         var state = _workspace.State;
         if (_workspace.SelectedEngine is { } selected
-            && !state.Engines.Any(engine => SamePath(engine.Path, selected.Path)))
-            _workspace.SelectedEngine = state.Engines.FirstOrDefault();
+            && !state.Engines.Any(engine => HubState.SameEnginePath(engine.Path, selected.Path)))
+            _workspace.SelectedEngine = state.ResolveDefaultEngine();
         else if (_workspace.SelectedEngine is null)
-            _workspace.SelectedEngine = state.Engines.FirstOrDefault();
+            _workspace.SelectedEngine = state.ResolveDefaultEngine();
 
         var previousChannel = (ChannelFilter.SelectedItem as EngineFilterChoice)?.Value ?? "";
         ChannelFilter.ItemsSource = new[] { new EngineFilterChoice(HubStrings.Get("AllChannels"), "") }
@@ -135,18 +135,19 @@ public partial class InstallsPage : UserControl
                 var mirror = MirrorStatus(engine);
                 var prebuilt = GetPrebuiltStatus(engine);
                 return new EngineListItem(engine,
-                    SamePath(_workspace.State.DefaultEnginePath, engine.Path),
+                    HubState.SameEnginePath(_workspace.State.DefaultEnginePath, engine.Path),
                     mirror.Label, mirror.Tooltip, mirror.Warning,
                     prebuilt.Label, prebuilt.Tooltip, prebuilt.Warning);
             })
             .ToArray();
 
+        var versionComparer = Comparer<string>.Create(EngineReleases.CompareVersions);
         var ordered = _sortMode switch
         {
-            1 => items.OrderBy(item => item.Engine, EngineVersionComparer.Instance),
+            1 => items.OrderBy(item => item.Engine.Version, versionComparer),
             2 => items.OrderBy(item => item.Engine.Path, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(item => item.Engine.Version, StringComparer.OrdinalIgnoreCase),
-            _ => items.OrderByDescending(item => item.Engine, EngineVersionComparer.Instance),
+            _ => items.OrderByDescending(item => item.Engine.Version, versionComparer),
         };
         var visible = ordered.ThenBy(item => item.Engine.Channel, StringComparer.OrdinalIgnoreCase)
             .ThenBy(item => item.Engine.Path, StringComparer.OrdinalIgnoreCase)
@@ -191,7 +192,7 @@ public partial class InstallsPage : UserControl
     private void SelectEngine(EngineEntry? engine)
     {
         _workspace.SelectedEngine = engine;
-        EnginesGrid.SelectedItem = (EnginesGrid.ItemsSource as EngineListItem[])?.FirstOrDefault(item => SamePath(item.Engine.Path, engine?.Path));
+        EnginesGrid.SelectedItem = (EnginesGrid.ItemsSource as EngineListItem[])?.FirstOrDefault(item => HubState.SameEnginePath(item.Engine.Path, engine?.Path));
     }
 
     private async void OnSetDefault(object? sender, RoutedEventArgs e)
@@ -318,35 +319,4 @@ public partial class InstallsPage : UserControl
         PrebuiltStatus.MissingCache or PrebuiltStatus.MissingContents => "PrebuiltLabelIncomplete",
         _ => "PrebuiltLabelNotBuilt",
     };
-
-    private static bool SamePath(string? left, string? right)
-    {
-        if (left is null || right is null) return false;
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)),
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)), comparison);
-    }
-
-    private sealed class EngineVersionComparer : IComparer<EngineEntry>
-    {
-        public static EngineVersionComparer Instance { get; } = new();
-
-        public int Compare(EngineEntry? left, EngineEntry? right)
-        {
-            if (ReferenceEquals(left, right)) return 0;
-            if (left is null) return -1;
-            if (right is null) return 1;
-            var leftVersion = ComparableVersion(left.Version);
-            var rightVersion = ComparableVersion(right.Version);
-            var result = leftVersion.CompareTo(rightVersion);
-            return result != 0 ? result : StringComparer.OrdinalIgnoreCase.Compare(left.Version, right.Version);
-        }
-
-        private static Version ComparableVersion(string value)
-        {
-            var end = value.IndexOfAny(['-', '+']);
-            var numeric = end < 0 ? value : value[..end];
-            return Version.TryParse(numeric, out var parsed) ? parsed : new Version(0, 0);
-        }
-    }
 }
