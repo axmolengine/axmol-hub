@@ -1,6 +1,50 @@
 {
   "packages": [
     {
+      "id": "axmol-2.11.9",
+      "version": "2.11.9",
+      "channel": "official-lts",
+      "repository": "https://github.com/axmolengine/axmol",
+      "url": "https://github.com/axmolengine/axmol/releases/download/v2.11.9/axmol-2.11.9.zip",
+      "sha256": "ae2b6caffac3f259b775eb3dde4953504389bc41b9f16b309cf13184a95b25e0",
+      "archiveRoot": "axmol-2.11.9",
+      "destination": "engines/official-lts/2.11.9",
+      "downloadBytes": 248710481
+    },
+    {
+      "id": "axmol-2.11.8",
+      "version": "2.11.8",
+      "channel": "official-lts",
+      "repository": "https://github.com/axmolengine/axmol",
+      "url": "https://github.com/axmolengine/axmol/releases/download/v2.11.8/axmol-2.11.8.zip",
+      "sha256": "97c80659576c3e74ca33ecc48041c139775f60fdfe0525ea6b2ffd30cd0d6ea4",
+      "archiveRoot": "axmol-2.11.8",
+      "destination": "engines/official-lts/2.11.8",
+      "downloadBytes": 247943557
+    },
+    {
+      "id": "axmol-2.11.7",
+      "version": "2.11.7",
+      "channel": "official-lts",
+      "repository": "https://github.com/axmolengine/axmol",
+      "url": "https://github.com/axmolengine/axmol/releases/download/v2.11.7/axmol-2.11.7.zip",
+      "sha256": "03eb16197e58c7724b90872052ad2c9d5cd8ab6f1d5d587fa8c4de46a5162053",
+      "archiveRoot": "axmol-2.11.7",
+      "destination": "engines/official-lts/2.11.7",
+      "downloadBytes": 247931354
+    },
+    {
+      "id": "axmol-2.11.6",
+      "version": "2.11.6",
+      "channel": "official-lts",
+      "repository": "https://github.com/axmolengine/axmol",
+      "url": "https://github.com/axmolengine/axmol/releases/download/v2.11.6/axmol-2.11.6.zip",
+      "sha256": "c8903b42d990f78e8d5ebd0c54af25d1f7465b02ac17d0817e709ad280ca7d20",
+      "archiveRoot": "axmol-2.11.6",
+      "destination": "engines/official-lts/2.11.6",
+      "downloadBytes": 247931208
+    },
+    {
       "id": "axmol-2.11.5",
       "version": "2.11.5",
       "channel": "official-lts",
