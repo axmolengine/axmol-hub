@@ -1435,7 +1435,7 @@
   "CapabilitySourceManifest": "preset",
   "CapabilitySourceOverride": "yours",
   "CapabilitySourceLearned": "learned",
-  "CapabilitySourceFallback": "assumed",
+  "CapabilitySourceFallback": "default",
   "ModelRemove": "Remove this model",
   "ModelRemoveConfirm": "Removes this model from the local list. The provider and its keys are unaffected.",
   "ModelsRemoveAll": "Remove all models",
