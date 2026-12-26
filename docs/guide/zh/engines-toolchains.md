@@ -40,7 +40,7 @@ Axmol Hub 支持在同一台机器上并行管理多个 Axmol 引擎版本，并
 2. 查看各组件检测结果与缺失项。
 3. 在 Hub 内执行引擎环境准备（setup），并按需勾选安装 **Android** 或 **Wasm** 交叉编译环境。
 
-Hub 会以 `-hub` 参数调用引擎 CLI，**不会**修改全局 `PATH`、`AX_ROOT` 或 Git 配置。
+Hub 会通过引擎自带的 CLI 完成环境准备，**不会**修改全局 `PATH`、`AX_ROOT` 或 Git 配置。
 
 ## 各平台前置条件
 

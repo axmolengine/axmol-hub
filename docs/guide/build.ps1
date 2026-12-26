@@ -19,7 +19,9 @@ $sharedImages = @(
   'ai-plan.png',
   'code-editor.png',
   'ai-git-ops.png',
-  'android-release.png'
+  'android-release.png',
+  'settings-providers.png',
+  'settings-skills.png'
 )
 
 $staging = Join-Path ([System.IO.Path]::GetTempPath()) ('axmol-hub-guide-' + [guid]::NewGuid().ToString('N'))

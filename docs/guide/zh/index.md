@@ -8,20 +8,28 @@ Axmol Hub 是一款支持 Windows、macOS 和 Linux 的桌面工作台，集**�
 
 ## 下载
 
-- [前往 axmol.dev 下载](https://axmol.dev/zh/hub/)
-- [GitHub 全部版本](https://github.com/axmolengine/axmol-hub/releases)
+- [Axmol 官网下载](https://axmol.dev/zh/hub/)
+- [微软应用商店（Windows）](https://apps.microsoft.com/store/detail/XP88J29CRL4W7G)
+- [联想应用商店（Windows）](https://lestore.lenovo.com/detail/L123606)
 
-## 三步上手
+## 快速上手
 
-1. 根据操作系统安装 Axmol Hub。
-2. 打开**设置**确认数据目录、默认项目目录与界面语言；如需使用 AI 助手，请先配置模型提供商。
-3. 在**引擎**页安装或导入 Axmol 引擎，再在**工具链**页准备本机开发工具。
-4. 在**项目**页创建 C++ 或 C++ + Lua 项目，选择目标平台与构建配置，即可构建并运行。
+=== "使用 AI 助手"
+
+    1. 根据操作系统安装 Axmol Hub。
+    2. 打开**设置 → 模型提供商**，配置服务商或登录账号。
+    3. 在 AI 助手中打开任意本地文件夹或代码仓库即可开始对话、修改代码或执行命令，无需安装 Axmol 引擎。
+
+=== "Axmol 引擎与项目开发"
+
+    1. 安装 Axmol Hub，并在**设置**中确认数据目录、默认项目目录与界面语言。
+    2. 在**引擎**页安装或导入 Axmol 引擎，再在**工具链**页准备本机开发工具。
+    3. 在**项目**页创建 C++ 或 C++ + Lua 项目，选择目标平台与构建配置，即可构建并运行。
 
 ## 手册目录
 
 - **[快速入门](getting-started.md)** — 各平台安装方式、首次设置与第一个项目构建。
-- **[AI 助手](assistant.md)** — 提问、计划、代理与目标模式、审批边界、检查器、Git 操作、服务商与联网搜索。
+- **[AI 助手](assistant.md)** — 提问、计划、代理与目标模式、会话摘要续建、审批边界、检查器、Git 操作、技能、服务商与联网搜索。
 - **[引擎与工具链](engines-toolchains.md)** — 安装与导入引擎、版本锁定与各平台前置依赖。
 - **[构建与发布](build-release.md)** — 宿主与目标平台矩阵、Android 真机运行与发行签名、WebAssembly 与 Apple 平台说明。
 - **[设置与数据](settings.md)** — 界面视图、目录结构、隐私、日志、自动更新与卸载。

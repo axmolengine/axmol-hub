@@ -8,20 +8,28 @@ Read and edit code, run commands, or build C++ and Lua games and apps in one pla
 
 ## Download
 
-- [Download from axmol.dev](https://axmol.dev/hub/)
-- [All releases on GitHub](https://github.com/axmolengine/axmol-hub/releases)
+- [Download from Axmol website](https://axmol.dev/hub/)
+- [Microsoft Store (Windows)](https://apps.microsoft.com/store/detail/XP88J29CRL4W7G)
+- [Lenovo App Store (Windows)](https://lestore.lenovo.com/detail/L123606)
 
 ## Quick start
 
-1. Install Axmol Hub for your operating system.
-2. Open **Settings** to confirm your data directory, default project directory, and language. To use the AI assistant, configure a model provider.
-3. On the **Engines** page, install or import an Axmol engine, then prepare development tools on the **Toolchains** page.
-4. Create a C++ or C++ + Lua project on the **Projects** page, pick a target and configuration, then build and run.
+=== "AI assistant"
+
+    1. Install Axmol Hub for your operating system.
+    2. Open **Settings → Model providers** and configure a provider (or sign in).
+    3. Open any local folder or repository in the AI assistant to start chatting, editing code, or running commands — no Axmol engine required.
+
+=== "Axmol development"
+
+    1. Install Axmol Hub and confirm your data directory, default project directory, and language in **Settings**.
+    2. On the **Engines** page, install or import an Axmol engine, then prepare development tools on the **Toolchains** page.
+    3. On the **Projects** page, create a C++ or C++ + Lua project, pick a target and configuration, then build and run.
 
 ## Guide contents
 
 - **[Getting started](getting-started.md)** — installation, platform notes, initial setup, and your first build.
-- **[AI assistant](assistant.md)** — Ask, Plan, Agent, and Goal modes, approvals, inspector review, Git, providers, and web search.
+- **[AI assistant](assistant.md)** — Ask, Plan, Agent, and Goal modes, session handoff, approvals, inspector review, Git, skills, providers, and web search.
 - **[Engines & toolchains](engines-toolchains.md)** — installing or importing engines, version locking, and platform prerequisites.
 - **[Build & release](build-release.md)** — supported targets by host OS, Android device runs, Android release signing, WebAssembly, and Apple platforms.
 - **[Settings & data](settings.md)** — interface options, storage directories, privacy, logs, updates, and uninstalling.

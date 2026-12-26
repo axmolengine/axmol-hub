@@ -15,15 +15,20 @@
 
 .md-typeset article img,
 article.md-content__inner img {
+  margin: 0.75rem 0;
   border-radius: 10px;
   border: 1px solid var(--md-default-fg-color--lightest);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
 }
 
 .md-typeset table:not([class]) {
-  font-size: 0.78rem;
+  font-size: 0.82rem;
 }
 
 .md-typeset table:not([class]) th {
   white-space: nowrap;
+}
+
+.md-typeset table:not([class]) td {
+  vertical-align: top;
 }

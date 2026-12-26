@@ -6,9 +6,9 @@ Build targets depend on your host operating system, CPU architecture, and the Ax
 
 | Host OS | Available targets | Notes |
 | --- | --- | --- |
-| **Windows** | `windows-x64`, `windows-arm64` *(v3+)*, `android-arm64`, `android-armv7`, `android-x64`, `wasm32`, `wasm64` *(v3+)*, `uwp-x64` | `windows-arm64` can be cross-built on an `x64` host, but running it locally requires an `arm64` host. UWP / Xbox support is limited. |
-| **macOS** | `macos-arm64`, `macos-x64`, `ios-arm64`, `ios-simulator-arm64`, `ios-simulator-x64`, `tvos-arm64`, `tvos-simulator-arm64`, `tvos-simulator-x64`, `android-arm64`, `android-armv7`, `android-x64`, `wasm32`, `wasm64` *(v3+)* | Apple targets require Xcode. Signing and device deployment require platform tools and certificates. |
-| **Linux** | `linux-x64` *(on x64)*, `linux-arm64` *(on arm64, v3+)*, `android-arm64`, `android-armv7`, `android-x64`, `wasm32`, `wasm64` *(v3+)* | Linux desktop targets do not cross-compile across architectures. |
+| **Windows** | Desktop: `windows-x64`, `windows-arm64` *(v3+)*, `uwp-x64`<br>Android: `android-arm64`, `android-armv7`, `android-x64`<br>WebAssembly: `wasm32`, `wasm64` *(v3+)* | `windows-arm64` can be cross-built on an `x64` host, but running it locally requires an `arm64` host. UWP / Xbox support is limited. |
+| **macOS** | Desktop: `macos-arm64`, `macos-x64`<br>Apple mobile: `ios-arm64`, `ios-simulator-arm64`, `ios-simulator-x64`, `tvos-arm64`, `tvos-simulator-arm64`, `tvos-simulator-x64`<br>Android: `android-arm64`, `android-armv7`, `android-x64`<br>WebAssembly: `wasm32`, `wasm64` *(v3+)* | Apple targets require Xcode. Signing and device deployment require platform tools and certificates. |
+| **Linux** | Desktop: `linux-x64` *(on x64)*, `linux-arm64` *(on arm64, v3+)*<br>Android: `android-arm64`, `android-armv7`, `android-x64`<br>WebAssembly: `wasm32`, `wasm64` *(v3+)* | Linux desktop targets do not cross-compile across architectures. |
 
 *(v3+)* targets require an Axmol engine with major version 3 or newer.
 
@@ -42,11 +42,15 @@ Open **Android release settings** on your project page (or continue after choosi
 
 - Non-password settings are stored per project in `.axmol-hub.android-release.json` (gitignored).
 - Passwords stay in memory for the current Hub session only and are re-entered after restart. They are never written to project files, Gradle files, or command-line arguments.
-- **Back up your keystore and passwords separately** — future app updates must be signed with the appropriate key.
+
+!!! warning "Back up your keystore and passwords"
+    Store your keystore and passwords separately in a safe place — future app updates must be signed with the appropriate key.
 
 ### Release verification
 
-Release builds optimize native code and disable `debuggable` on the APK. Hub verifies the APK package name/version, APK/AAB certificate SHA-256, resources, signatures, and 16 KB alignment before marking the build successful. AAB signing is normalized through a private JDK and checked for JAR and streaming compatibility. Rebuild after changing signing settings or keystores.
+- Release builds optimize native code and disable `debuggable` on the APK.
+- Hub verifies the APK package name/version, APK/AAB certificate SHA-256, resources, signatures, and 16 KB alignment before marking the build successful.
+- AAB signing is normalized automatically and checked for package and streaming compatibility. Rebuild after changing signing settings or keystores.
 
 ### CLI signing
 

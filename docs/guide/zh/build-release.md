@@ -6,9 +6,9 @@
 
 | 宿主系统 | 支持的目标平台 | 说明 |
 | --- | --- | --- |
-| **Windows** | `windows-x64`、`windows-arm64` *（v3+）*、`android-arm64`、`android-armv7`、`android-x64`、`wasm32`、`wasm64` *（v3+）*、`uwp-x64` | `x64` 宿主可交叉编译 `windows-arm64`，但本地运行需要 `arm64` 宿主。UWP / Xbox 支持有限。 |
-| **macOS** | `macos-arm64`、`macos-x64`、`ios-arm64`、`ios-simulator-arm64`、`ios-simulator-x64`、`tvos-arm64`、`tvos-simulator-arm64`、`tvos-simulator-x64`、`android-arm64`、`android-armv7`、`android-x64`、`wasm32`、`wasm64` *（v3+）* | Apple 目标需要 Xcode；签名和真机部署需要相应平台工具与证书。 |
-| **Linux** | `linux-x64` *（x64 宿主）*、`linux-arm64` *（arm64 宿主，v3+）*、`android-arm64`、`android-armv7`、`android-x64`、`wasm32`、`wasm64` *（v3+）* | Linux 桌面目标不支持跨架构交叉编译。 |
+| **Windows** | 桌面：`windows-x64`、`windows-arm64` *（v3+）*、`uwp-x64`<br>Android：`android-arm64`、`android-armv7`、`android-x64`<br>WebAssembly：`wasm32`、`wasm64` *（v3+）* | `x64` 宿主可交叉编译 `windows-arm64`，但本地运行需要 `arm64` 宿主。UWP / Xbox 支持有限。 |
+| **macOS** | 桌面：`macos-arm64`、`macos-x64`<br>Apple 移动：`ios-arm64`、`ios-simulator-arm64`、`ios-simulator-x64`、`tvos-arm64`、`tvos-simulator-arm64`、`tvos-simulator-x64`<br>Android：`android-arm64`、`android-armv7`、`android-x64`<br>WebAssembly：`wasm32`、`wasm64` *（v3+）* | Apple 目标需要 Xcode；签名和真机部署需要相应平台工具与证书。 |
+| **Linux** | 桌面：`linux-x64` *（x64 宿主）*、`linux-arm64` *（arm64 宿主，v3+）*<br>Android：`android-arm64`、`android-armv7`、`android-x64`<br>WebAssembly：`wasm32`、`wasm64` *（v3+）* | Linux 桌面目标不支持跨架构交叉编译。 |
 
 标注 *（v3+）* 的目标需要 Axmol 3 及以上版本的引擎。
 
@@ -42,11 +42,15 @@
 
 - 非密码配置保存在项目的 `.axmol-hub.android-release.json` 中，已由 Git 忽略。
 - 密码仅在当前会话内存中保留，重启 Hub 后需要重新输入；不会写入项目配置、Gradle 文件或命令行参数。
-- **请单独备份密钥库和密码**：后续更新已发布应用必须使用相应的签名密钥。
+
+!!! warning "单独备份密钥库与密码"
+    请将密钥库与密码单独妥善备份：后续更新已发布应用必须使用相应的签名密钥。
 
 ### Release 校验
 
-Release 原生代码使用优化构建，APK 会关闭 `debuggable`。Hub 会核对 APK 包名/版本、APK/AAB 证书 SHA-256、资源、签名与 16 KB 对齐后才记录构建成功。AAB 使用私有 JDK 规范化签名，并检查 JAR 与流式读取兼容性。更换发行配置或密钥库后必须重新构建。
+- Release 原生代码使用优化构建，APK 会关闭 `debuggable`。
+- Hub 会核对 APK 包名/版本、APK/AAB 证书 SHA-256、资源、签名与 16 KB 对齐后才记录构建成功。
+- AAB 签名会经过规范化处理，并检查打包与流式安装兼容性。更换发行配置或密钥库后必须重新构建。
 
 ### CLI 签名
 

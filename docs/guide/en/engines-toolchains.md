@@ -40,7 +40,7 @@ Open the **Toolchains** page:
 2. Review which required components are detected and which are missing.
 3. Run engine setup from Hub to install missing components, and optionally enable the **Android** or **Wasm** cross-compilation toolchains.
 
-Hub invokes the engine's CLI with `-hub`, so it **does not** modify your global `PATH`, `AX_ROOT`, or Git configuration.
+Hub delegates setup to the engine's own CLI and **does not** modify your global `PATH`, `AX_ROOT`, or Git configuration.
 
 ## Platform prerequisites
 

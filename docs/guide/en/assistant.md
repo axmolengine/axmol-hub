@@ -13,7 +13,7 @@ Pick a mode from the composer toolbar:
 | Mode | Purpose |
 | --- | --- |
 | **Ask** | Read files, answer questions, and explain code without making edits. |
-| **Plan** | Investigate the codebase and return an actionable plan with a checklist (`## Implementation tasks`) for review in the inspector before changing code. |
+| **Plan** | Investigate the codebase and produce an actionable plan with a task checklist to review in the inspector before changing code. |
 | **Agent** | Default mode. Read and edit files, run commands, and iterate on compiler or test errors. |
 | **Goal** | Long-running task continuation. Keeps going across turns with backoff retries, no-progress detection, pause/resume, and optional token or continuation budgets. |
 
@@ -21,6 +21,14 @@ Pick a mode from the composer toolbar:
     Opening a new chat reuses an existing empty session instead of stacking blank rows in the sidebar. A workspace header remains visible even if all of its conversations are removed, so you can start a new chat with **＋** or repair its path.
 
 ![AI assistant in Ask mode](assets/images/ai-ask.png)
+
+## Sessions & composer tools
+
+| Feature | How it works |
+| --- | --- |
+| **Session handoff** | Summarize a long conversation into a fresh session starting from turn 1 (labeled **Continued from …**) via the session `⋯` menu (**Summarize into new session**), or click **Summarize and continue in a new session** next to the notice when hitting a model provider's turn limit. Not supported for group chats or external ACP agents (switch to a built-in model first for ACP). |
+| **Subagents (helpers)** | Enable under **Settings → Tool permission**. Spawned helpers stay out of the left sidebar in a collapsible panel above the parent composer and show a **Back to parent** badge when opened. **Max spawned helpers per turn** (1–10, default 3; up to 3 running at once, rest queued) applies to helpers only and does not block manual main sessions. |
+| **Composer screenshots** | Open the composer attachment menu's **Screenshot** submenu to choose **Capture region…** or **Capture window…**, and toggle **Hide main window while capturing** to capture content behind Hub. |
 
 ## Approval modes and safeguards
 
@@ -32,15 +40,14 @@ Control how much the assistant can do without asking, either globally in **Setti
 | **Auto-approve** | Workspace file edits, commands inside the workspace, and local Git writes (`git add`, `git commit`) proceed automatically. Out-of-workspace access, sensitive edits (environment or editor config), `git push`, and destructive commands still ask. |
 | **Full access** | Stops asking for ordinary permissions. Workspace boundaries and the non-waivable safeguards below still apply. |
 
-**Always asks in every mode:**
+!!! warning "Always asks in every mode"
+    - Destructive build or cache cleanup (for example `rm -rf build`, `git clean`, `dotnet clean`, `cmake -U`).
+    - Clarifying questions from the assistant (so "Full access" never answers a decision on your behalf).
+    - Outbound network actions (web search, page fetch, and opening public web pages) when **Require approval for network access** is enabled in **Settings → Tool permission** and the URL is not on your **Trusted network domain allowlist**.
 
-- Destructive build or cache cleanup (for example `rm -rf build`, `git clean`, `dotnet clean`, `cmake -U`).
-- Clarifying questions from the assistant (so "Full access" never answers a decision on your behalf).
-- Outbound network tool calls (`web_fetch`, `web_search`, public `browser_open`) when **Require approval for network access** is enabled in **Settings → Tool permission** and the URL is not on your **Trusted network domain allowlist**.
+### Trust grants
 
-**Trust grants:**
-
-- Approval cards can offer **Always allow** for a tool or a Git write verb (for example, `git push`). You can review and revoke grants under **Settings → Tool permission → What it stops asking about**.
+- Approval cards can offer **Always allow** for a tool or a specific Git write operation (for example, `git push`). You can review and revoke grants under **Settings → Tool permission → What it stops asking about**.
 - Blanket grants never bypass out-of-workspace, sensitive-edit, destructive cleanup, or network-approval checks.
 - When a session needs to access an extra directory, you can grant read-only or read-write access for that session and revoke it from the workspace menu at any time.
 
@@ -49,40 +56,67 @@ Control how much the assistant can do without asking, either globally in **Setti
 The right-hand inspector column keeps reviews alongside your chat without covering the composer:
 
 - **Plan** — view and review the current session's plan checklist generated in Plan mode.
-- **Changes** — inspect per-turn file diffs, compare branches, or inspect individual and unpushed commits.
-- **Built-in editor** — open and edit workspace text files directly, or expand the inspector to fill the window.
+- **Changes** — inspect per-turn file diffs, compare branches or tags, stage or discard changes, and browse commits; see [Git operations](#git-operations) for details.
+- **Built-in editor** — open and edit workspace text files directly, or expand the inspector to fill the window. In the workspace file tree, **New File**, **New Folder**, and **Rename** edit inline.
 
-Pending approval cards, plan reviews, and steer drafts appear **above** the composer so text you are typing is never covered or lost.
+Pending approval cards, plan reviews, and prompts appear **above** the composer so text you are typing is never covered or lost.
 
 ![Built-in code editor in the inspector](assets/images/code-editor.png)
 
-## Git operations
+## Git operations { #git-operations }
 
-You can ask the assistant to review diffs, stage and commit changes, inspect branches, or push.
+### In the Changes inspector
+
+- **Branches & tags** — use the searchable **Checkout to** palette to switch local or remote branches and tags, **Create new branch…**, **Create new branch from…**, or **Checkout detached…**, and compare diffs across branches or tags.
+- **Stage & discard** — stage or unstage individual files (or **Unstage all**), or use **Discard changes** (untracked files are moved to the system recycle bin / trash) with confirmation.
+- **Commit & undo** — the commit flyout supports a commit title and an optional multi-line description, with an option to stage all changes and commit when nothing is staged yet. Use **Undo last commit (Soft)** to roll back the latest unpushed local commit while keeping its changes staged.
+- **Remote actions** — open the **Remote** submenu to **Fetch** updates, or copy or open a remote URL.
+
+### AI-assisted Git & approvals
 
 - Local writes (`git add`, `git commit`) are treated separately from remote or destructive operations.
 - Remote writes (`git push`) and destructive commands (`git reset --hard`, `git clean`) ask for confirmation under **Ask for approval** and **Auto-approve**.
 
 ![AI-assisted Git operations](assets/images/ai-git-ops.png)
 
+## Agent skills
+
+Skills are reusable `SKILL.md` instruction folders (with optional read-only supporting text files) that the assistant loads on demand when relevant:
+
+- **Built-in Axmol skills** — automatically available inside Axmol workspaces:
+  - `axmol-v3-migration` — v2 LTS → v3 architecture and API migration.
+  - `axmol-sprite-shader` — Sprite and custom shaders (v2 GLSL vs v3 HLSL).
+  - `axmol-lua-input` — Lua bindings and input/event migration.
+  - `axmol-build-cmake` — Build, CMake, and cross-platform Axmol CLI workflows.
+- **Global skills** — stored under `ai/skills/` in your Hub data directory and managed in **Settings → Skills**. Search installed and built-in skills, click **Import** to add a folder (**Import folder…**) or ZIP archive (**Import .zip…**), open the skills directory, toggle individual skills on or off, or delete installed skills (moved to the system recycle bin / trash).
+- **Precedence** — if an installed global skill shares an ID with a built-in skill, the installed version takes precedence and the built-in entry is marked **Overridden**.
+
+![Agent skills in Settings](assets/images/settings-skills.png)
+
 ## Model providers, routing, and speed
 
 Open **Settings → Model providers** to manage endpoints and API keys. Clicking **Add provider** opens the built-in catalog:
 
+![Model providers in Settings](assets/images/settings-providers.png)
+
 | Preset | Authentication |
 | --- | --- |
-| **OrcaRouter** *(seeded on fresh install)* | API key or OAuth |
-| **OpenAI** | ChatGPT sign-in (OAuth for Codex plan) or API key |
+| **OrcaRouter** *(preconfigured on fresh install)* | API key or OAuth |
+| **OpenAI** | ChatGPT sign-in (OAuth for Codex plan) or API key *(defaults to Responses API)* |
 | **Anthropic (Claude)** | API key (Claude Console) |
 | **OpenRouter** | OAuth or API key |
-| **Google Gemini** | API key |
+| **Google Gemini** | API key *(Google sign-in where available)* |
 | **DeepSeek** | API key |
 | **Xiaomi MiMo** / **Xiaomi MiMo Token Plan (CN)** | API key |
 | **GitHub Copilot** | OAuth or API key |
 | **Antigravity CLI (ACP)** | Local CLI (no Hub key required) |
 | **Ollama (local)** | Local endpoint (no key required) |
 
-You can also add a custom provider: enter its base URL, pick the **Wire API** its endpoint supports (**OpenAI Chat Completions**, **OpenAI Responses**, **Anthropic Messages**, or **Google Gemini**), and add an API key if needed (leave blank when no auth is required). Each session chooses its own model independently from the composer chip; the model's context window is shown and used for automatic compaction.
+### Custom providers
+
+You can also add a custom provider: enter its base URL, pick the **Wire API** its endpoint supports (**OpenAI Chat Completions**, **OpenAI Responses**, **Anthropic Messages**, or **Google Gemini**), and add an API key if needed (leave blank when no auth is required). Each session chooses its own model independently from the composer model selector; Hub automatically compacts earlier history when approaching the context limit.
+
+### Routing, speed, and thinking display
 
 - **Routing** — defaults to **Manual** (Hub uses the model and reasoning tier you picked). Switching a session to **Auto** lets Hub choose per request within the **Max auto effort** ceiling configured in Settings.
 - **Speed tier** — set a default (**Default**, **Flex**, **Fast**, or **Ultrafast**) in **Settings → Tool permission → Default speed tier** or override it per session in the composer. **Fast** and **Ultrafast** carry higher cost; subtasks do not inherit **Ultrafast**.
@@ -90,9 +124,10 @@ You can also add a custom provider: enter its base URL, pick the **Wire API** it
 
 ## Web search and page fetch
 
-- **Web search** is enabled by default under **Settings → Tool permission**. When available, Hub uses the active model provider's hosted search service; otherwise it routes through built-in local search providers with automatic failover (**Tavily → Exa → TinyFish → Parallel**).
-- You can pick a specific **Local search provider** and add optional API keys in **Settings → Tool permission** (saved in secure storage). Keyless mode works out of the box when supported.
-- **Page fetch** (**Let the assistant read web pages** under **Settings → Tool permission**) is controlled separately, restricted to public `https://` URLs, limited to a **5 MiB** response body (up to 20,000 extracted characters and 3 redirects), and strips scripts and styles before returning text.
+- **Web search** is enabled by default under **Settings → Tool permission**. Hub uses the active model provider's hosted search when available, and otherwise falls back to built-in local search providers (keyless when supported, or with your own API key).
+- **Page fetch** (**Let the assistant read web pages** under **Settings → Tool permission**) is toggled separately for reading public `https://` pages.
+
+See [Network, web search, and privacy](settings.md#network-privacy) for the local search failover order, response limits, domain allowlist, and outbound privacy rules.
 
 !!! warning "Metered services"
     Some model-hosted search endpoints and web fetch/search providers may charge per request. Disable **Allow web search** or **Let the assistant read web pages** in Settings if you do not want outbound requests or charges.
