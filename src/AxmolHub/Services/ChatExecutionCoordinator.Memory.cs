@@ -28,6 +28,7 @@ internal sealed partial class ChatExecutionCoordinator
         try
         {
             if (_disposed || run.MemoryWorkspaceRoot is not { Length: > 0 } root
+                || MemoryLog.DirectoryFor(root, _dataRoot) is null
                 || Sessions.Registry.Peek(run.ConversationId) is not { } conversation
                 || conversation.WorkspaceRoot != root) return null;
             var start = conversation.Messages.FindIndex(turn => turn.Id == run.MemoryStartTurnId);
@@ -137,9 +138,11 @@ internal sealed partial class ChatExecutionCoordinator
             var stillValid = await ReadOnUiAsync(() => !_disposed
                 && Sessions.Registry.Peek(id)?.WorkspaceRoot == memory.Root).ConfigureAwait(false);
             if (!stillValid) return;
+            var path = MemoryLog.FileFor(memory.Root, _dataRoot, memory.At);
+            if (path is null) return;
             var lines = MemoryLog.LinesForRun(memory.Summary, memory.At, generated)
                 .Select(line => MemoryLog.Clean(line, memory.Secrets)).ToArray();
-            var appended = MemoryLog.Append(MemoryLog.FileFor(memory.Root, memory.At), lines);
+            var appended = MemoryLog.Append(path, lines);
             if (!appended.Written) Audit(id, "Task memory not written: " + appended.Message);
         }
         catch (Exception ex)

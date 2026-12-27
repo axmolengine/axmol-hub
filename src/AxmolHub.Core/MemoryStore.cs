@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 
 namespace AxmolHub.Core;
@@ -52,21 +53,15 @@ public readonly record struct MemoryWriteResult(bool Written, string Message, st
 
 /// <summary>
 /// The assistant's durable memory: topic files under <c>topics/</c>, each with frontmatter, and one index —
-/// <c>MEMORY.md</c> in whichever root the scope lives in.
+/// <c>MEMORY.md</c> in whichever Hub-owned root the scope lives in.
 ///
-/// <para><b>The index is shared, and that is the point.</b> A project's memory is written by several hands —
-/// Hub, and whatever other general-purpose agent the person already runs in the same tree. Two indexes means two
-/// partial pictures and a session that reads the wrong one, so Hub keeps no private table of its own: it records
-/// its topics in <c>topics/</c> and lists them inside <c>MEMORY.md</c>, between the two markers it owns. Everything
-/// outside those markers is somebody else's document and is rewritten byte for byte, never reformatted, never
-/// reordered. If another agent compresses the file and drops Hub's block, nothing is lost: the block is derived
-/// from the frontmatter of files that still exist, and the next write rebuilds it.</para>
+/// <para>Both scopes live under Hub's data root: <c>&lt;data-root&gt;/ai/memory/</c> for global memory and
+/// <c>&lt;data-root&gt;/ai/memory/workspaces/&lt;key&gt;/</c> for workspace memory. Hub never writes into the
+/// user's workspace directory and does not mount <c>&lt;workspace&gt;/.agents/memory/</c>; each <c>MEMORY.md</c>
+/// is owned outright by Hub and rewritten whole from <c>topics/*.md</c> frontmatter on every write.</para>
 ///
-/// <para>The list that goes into the system prompt is <b>computed</b> from <c>topics/*.md</c> rather than sliced
-/// out of the file (<see cref="DerivedIndexSection"/>), because a shared index grows into prose: on a real
-/// repository the head of <c>MEMORY.md</c> is the introduction, and the entries are far below it. A cap on the
-/// file's head can only ever show part of a document; a cap on a derived table shows every entry or says how many
-/// it left out.</para>
+/// <para>The list that goes into the system prompt is <b>computed</b> from <c>topics/*.md</c>
+/// (<see cref="DerivedIndexSection"/>) so every entry is included up to the cap without going stale.</para>
 ///
 /// <para>Two names are refused as topic names: <c>MEMORY.md</c> (the index is not a topic) and
 /// <see cref="ProjectCharterFile"/> (a line reading <c>agents.md</c> in the index would be read by the model as
@@ -76,103 +71,88 @@ public static class MemoryStore
 {
     public const string TopicsDirectory = "topics";
 
+    /// <summary>Subdirectory under <c>&lt;data-root&gt;/ai/memory/</c> holding per-workspace memory roots.</summary>
+    public const string WorkspacesDirectory = "workspaces";
+
     /// <summary>The one index file, named the same in both roots because the roots are what distinguish them:
-    /// <c>&lt;workspace&gt;/.agents/memory/</c> is shared with the other agents working there, and
-    /// <c>&lt;data-root&gt;/ai/memory/</c> belongs to Hub alone — so only the second is rewritten whole.</summary>
+    /// <c>&lt;data-root&gt;/ai/memory/</c> for global memory, and
+    /// <c>&lt;data-root&gt;/ai/memory/workspaces/&lt;key&gt;/</c> for workspace memory.</summary>
     public const string IndexFile = "MEMORY.md";
 
     /// <summary>Names Hub generated indexes under in the past. Retired by <see cref="MigrateLegacyIndex"/>, and
     /// only where the file starts with <see cref="IndexHeaderComment"/>: a file with either name that Hub did not
-    /// write is another agent's index, and deleting it would be Hub erasing a peer's memory.</summary>
+    /// write is left untouched.</summary>
     public static readonly string[] LegacyIndexFiles = ["AXHUB.md", "INDEX.md"];
 
     /// <summary>The industry's project-charter file, read from the workspace root and injected as instructions.
-    /// Read only — in contrast with <see cref="IndexFile"/>, which is a machine's working document and something
-    /// Hub may add its own block to.</summary>
+    /// Strictly read-only.</summary>
     public const string ProjectCharterFile = "AGENTS.md";
 
-    /// <summary>The two markers of the block Hub owns inside a shared index. Between them is Hub's, regenerated
-    /// from frontmatter on every write; outside them Hub does not touch a byte.</summary>
-    public const string BlockBegin = "<!-- axmol-hub:memory-index:begin -->";
-
-    public const string BlockEnd = "<!-- axmol-hub:memory-index:end -->";
-
-    /// <summary>First line of an index file Hub owns outright (the global one), and the only proof that a legacy
-    /// index is Hub's. One constant rather than two literals so the writer and the retirement predicate cannot
-    /// drift.</summary>
+    /// <summary>First line of an index file Hub owns outright, and the only proof that a legacy index is Hub's.
+    /// One constant rather than two literals so the writer and the retirement predicate cannot drift.</summary>
     public const string IndexHeaderComment =
         "<!-- 由 Axmol Hub 从 " + TopicsDirectory + "/*.md 的 frontmatter 生成，改主题文件而不是改这里 -->";
 
-    /// <summary>What of the index Hub writes, in characters — the derived table inside the shared block.</summary>
+    /// <summary>What of the index Hub writes, in characters — the derived table inside <c>MEMORY.md</c>.</summary>
     public const int MaxIndexCharacters = 2048;
-
-    /// <summary>What of an <i>existing</i> index file reaches the model each turn, in characters. A shared index
-    /// on a real repository runs to tens of kilobytes, and the point of injecting its head is orientation, not
-    /// the whole archive: whatever the cap leaves out is still one <c>memory_read</c> away, and the derived table
-    /// above it already named every topic.</summary>
-    public const int MaxInjectedIndexCharacters = 4096;
 
     public const int MaxEntryBytes = 64 * 1024;
 
-    public static string? RootFor(MemoryScope scope, string? workspaceRoot, string? dataRoot) => scope switch
+    /// <summary>Derives a stable, filesystem-safe directory name for a workspace root: a short lowercase ASCII
+    /// slug of the folder name followed by an 8-character lowercase hex SHA-256 prefix of its canonical path.</summary>
+    public static string? WorkspaceKey(string? workspaceRoot)
     {
-        MemoryScope.Global => string.IsNullOrWhiteSpace(dataRoot) ? null : Path.Combine(dataRoot, "ai", "memory"),
-        _ => string.IsNullOrWhiteSpace(workspaceRoot) ? null : Path.Combine(workspaceRoot, WorkspacePaths.MemoryDirectory),
-    };
+        var canonical = WorkspacePaths.CanonicalRoot(workspaceRoot);
+        if (canonical is null) return null;
+
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..8].ToLowerInvariant();
+        var trimmed = canonical.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var folder = Path.GetFileName(trimmed);
+        if (string.IsNullOrEmpty(folder)) folder = trimmed;
+
+        var sb = new StringBuilder(32);
+        var dash = false;
+        foreach (var ch in folder)
+        {
+            if (char.IsAsciiLetter(ch) || char.IsAsciiDigit(ch))
+            {
+                if (sb.Length + (dash && sb.Length > 0 ? 2 : 1) > 32) break;
+                if (dash && sb.Length > 0) sb.Append('-');
+                sb.Append(char.ToLowerInvariant(ch));
+                dash = false;
+            }
+            else if (sb.Length > 0)
+            {
+                dash = true;
+            }
+        }
+
+        var slug = sb.Length > 0 ? sb.ToString() : "workspace";
+        return $"{slug}-{hash}";
+    }
+
+    public static string? RootFor(MemoryScope scope, string? workspaceRoot, string? dataRoot)
+    {
+        if (string.IsNullOrWhiteSpace(dataRoot)) return null;
+        return scope switch
+        {
+            MemoryScope.Global => Path.Combine(dataRoot, "ai", "memory"),
+            _ => WorkspaceKey(workspaceRoot) is { } key
+                ? Path.Combine(dataRoot, "ai", "memory", WorkspacesDirectory, key)
+                : null,
+        };
+    }
 
     public static string IndexFileName(MemoryScope scope) => IndexFile;
 
     /// <summary>The topic list as it should be injected: derived now from <c>topics/*.md</c>, so it cannot be
-    /// stale, cannot be shorter than the file it describes, and covers topics written by <b>other</b> agents as
-    /// well — the shared directory is the contract, not the author.</summary>
+    /// stale and cannot be shorter than the file it describes.</summary>
     public static string DerivedIndexSection(string? root)
     {
         if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return "";
         var entries = Index(root);
         if (entries.Count == 0) return "";
         return RenderIndex(entries);
-    }
-
-    /// <summary>What of a shared index reaches the model besides the derived table: everything in
-    /// <c>MEMORY.md</c> that is <b>not</b> Hub's own block, from the beginning, up to
-    /// <see cref="MaxInjectedIndexCharacters"/>.
-    ///
-    /// <para>Hub's block is cut out because it is the derived table, by construction — injecting both would spend
-    /// the same window on the same list twice. What remains is the other agents' orientation, which is what a
-    /// shared index is for: it usually explains how the project is laid out and what its long-lived decisions
-    /// are, and a session that does not read that rediscovers it every time.</para>
-    /// </summary>
-    public static string ReadSharedIndexHead(string? root)
-    {
-        if (string.IsNullOrWhiteSpace(root)) return "";
-        var path = Path.Combine(root, IndexFile);
-        if (!File.Exists(path)) return "";
-        try
-        {
-            if (new FileInfo(path).Length > MaxSharedIndexBytes) return "";
-            var text = ExciseBlock(File.ReadAllText(path));
-            if (text.Length == 0) return "";
-            return text.Length > MaxInjectedIndexCharacters
-                ? text[..MaxInjectedIndexCharacters] + "\n…(index truncated)"
-                : text;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // A file that cannot be read is a file that is not injected; the memory tools still work.
-            return "";
-        }
-    }
-
-    /// <summary>The shared index with Hub's own block removed, markers and all. A half-present block is left
-    /// alone: an unpaired marker means Hub does not know where its part ends, and cutting to the end of the file
-    /// on that guess is how another agent's notes would disappear from the prompt every turn.</summary>
-    public static string ExciseBlock(string text)
-    {
-        var begin = text.IndexOf(BlockBegin, StringComparison.Ordinal);
-        var end = text.IndexOf(BlockEnd, StringComparison.Ordinal);
-        if (begin < 0 || end <= begin) return text.Trim();
-        var without = string.Concat(text.AsSpan(0, begin), text.AsSpan(end + BlockEnd.Length));
-        return without.Trim();
     }
 
     /// <summary>Whether the file at <paramref name="path"/> is one Hub generated — textually: the header comment
@@ -439,8 +419,8 @@ public static class MemoryStore
             First(type, existing.Type, "note"),
             body);
         WriteAtomic(path, Render(name, document));
-        var indexNote = RefreshIndex(root, scope);
-        return new MemoryWriteResult(true, $"Saved {TopicsDirectory}/{name}." + indexNote, path);
+        RefreshIndex(root, scope);
+        return new MemoryWriteResult(true, $"Saved {TopicsDirectory}/{name}.", path);
     }
 
     /// <summary>Reads a topic's body, or an index file verbatim. Returns null when there is nothing to read,
@@ -450,10 +430,8 @@ public static class MemoryStore
         if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(name)) return null;
         if (IsIndexName(scope, name))
         {
-            // The project's index is a shared document. Reading it whole is the point — a repository that already
-            // keeps memory should not have to duplicate it for the assistant — and the part of it outside Hub's
-            // block is nobody else's to change either. The retired names read here too, so a session that starts
-            // before the first write still gets an index instead of a dead end.
+            // The retired names read here too, so a session that starts before the first write still gets an
+            // index instead of a dead end.
             var index = Path.Combine(root, name);
             return File.Exists(index) ? File.ReadAllText(index) : null;
         }
@@ -464,7 +442,7 @@ public static class MemoryStore
     }
 
     /// <summary>The names that are indexes rather than topics, so they read verbatim and never parse frontmatter:
-    /// the shared file, and the names Hub generated indexes under before it joined it.</summary>
+    /// the index file and the retired legacy index names.</summary>
     private static bool IsIndexName(MemoryScope scope, string name)
         => string.Equals(name, IndexFileName(scope), StringComparison.OrdinalIgnoreCase)
            || LegacyIndexFiles.Any(legacy => string.Equals(name, legacy, StringComparison.OrdinalIgnoreCase));
@@ -531,90 +509,23 @@ public static class MemoryStore
     private static string OneLine(string value) => value.Replace("\r", " ").Replace("\n", " ").Trim();
 
     /// <summary>
-    /// Regenerates the index of a memory root and answers with a sentence when the caller has to pass one on.
-    ///
-    /// <para>The two scopes are not the same document. <c>&lt;data-root&gt;/ai/memory/MEMORY.md</c> is Hub's own
-    /// and is written whole. <c>&lt;workspace&gt;/.agents/memory/MEMORY.md</c> is <b>shared</b>: on a real
-    /// repository it is maintained by whatever agents the person already runs there, and it carries their prose as
-    /// well as any list. So Hub rewrites only the block between its own two markers and returns every other byte
-    /// as it found it — which is what makes the exchange two-way rather than a takeover. Hub reads the whole file
-    /// every turn, and writes back the one part of it it can prove is its own.</para>
+    /// Regenerates <c>MEMORY.md</c> for a memory root. Both global (<c>&lt;data-root&gt;/ai/memory/</c>) and
+    /// workspace (<c>&lt;data-root&gt;/ai/memory/workspaces/&lt;key&gt;/</c>) roots belong to Hub alone, so the
+    /// index is rewritten whole from <c>topics/*.md</c> frontmatter.
     /// </summary>
-    private static string RefreshIndex(string root, MemoryScope scope)
+    private static void RefreshIndex(string root, MemoryScope scope)
     {
         var entries = Index(root);
         // The retired file goes after the live one is on disk, so a crash between the two leaves a readable — if
         // duplicated — memory root rather than one with no index at all.
+        var heading = scope == MemoryScope.Global ? "# 全局记忆索引\n\n" : "# 工作区记忆索引\n\n";
+        var body = new StringBuilder()
+            .Append(IndexHeaderComment).Append("\n\n")
+            .Append(heading)
+            .Append(entries.Count == 0 ? "（还没有记忆条目）\n" : RenderIndex(entries) + "\n")
+            .ToString();
+        WriteAtomic(Path.Combine(root, IndexFile), body);
         MigrateLegacyIndex(root);
-        if (scope == MemoryScope.Global)
-        {
-            var body = new StringBuilder()
-                .Append(IndexHeaderComment).Append("\n\n")
-                .Append("# 全局记忆索引\n\n")
-                .Append(entries.Count == 0 ? "（还没有记忆条目）\n" : RenderIndex(entries) + "\n")
-                .ToString();
-            WriteAtomic(Path.Combine(root, IndexFile), body);
-            return "";
-        }
-
-        return UpsertBlock(Path.Combine(root, IndexFile), RenderBlock(entries))
-            ? ""
-            : $" ({IndexFile} has one of Hub's two markers without the other, so Hub could not tell which part of "
-              + "that shared index it owns and left the file alone; its topic file is saved regardless. Tell the "
-              + "user to repair or remove the stray marker, or to delete the file if it is Hub's own left-over.)";
-    }
-
-    /// <summary>The block Hub owns inside a shared index: a derived list of its topics, fenced so a reader —
-    /// human or another agent — can see where Hub's part ends, and so a peer's rewrite of the file can keep or
-    /// drop it deliberately rather than by accident.</summary>
-    public static string RenderBlock(IReadOnlyList<MemoryEntry> entries) => new StringBuilder()
-        .Append(BlockBegin).Append('\n')
-        .Append("## Hub 记忆索引（由 Axmol Hub 从 ").Append(TopicsDirectory)
-        .Append("/*.md 的 frontmatter 生成，改主题文件而不是改这一段）\n\n")
-        .Append(entries.Count == 0 ? "（Hub 还没有写过记忆条目）\n" : RenderIndex(entries) + "\n")
-        .Append(BlockEnd)
-        .ToString();
-
-    /// <summary>The largest shared index Hub will splice. Above it the file has stopped being a table of contents
-    /// anybody reads at a glance, and rewriting it to add a dozen lines is not worth whatever else lives in it.</summary>
-    public const int MaxSharedIndexBytes = 256 * 1024;
-
-    /// <summary>Replaces Hub's block inside a shared index, appends it when the file has none, and creates the
-    /// file when there is none.
-    ///
-    /// <para>Returns false only when the markers are unpaired or the file is over <see cref="MaxSharedIndexBytes"/>
-    /// — the cases where Hub cannot tell what of that file it owns. Splicing on a guess would let a stray marker
-    /// in another agent's document turn Hub's next write into a deletion of somebody else's notes, which is the
-    /// one mistake this design must not make.</para>
-    /// </summary>
-    public static bool UpsertBlock(string path, string block)
-    {
-        try
-        {
-            if (!File.Exists(path))
-            {
-                WriteAtomic(path, block + "\n");
-                return true;
-            }
-
-            if (new FileInfo(path).Length > MaxSharedIndexBytes) return false;
-            var text = File.ReadAllText(path);
-            var begin = text.IndexOf(BlockBegin, StringComparison.Ordinal);
-            var end = text.IndexOf(BlockEnd, StringComparison.Ordinal);
-            if ((begin < 0) != (end < 0) || (begin >= 0 && end <= begin)) return false;
-
-            // A file with no block of Hub's is appended to rather than headed: it starts with somebody else's
-            // title, and a document that begins with an inserted section reads as one that was taken over.
-            var updated = begin < 0
-                ? text.TrimEnd('\r', '\n') + "\n\n" + block + "\n"
-                : string.Concat(text.AsSpan(0, begin), block, text.AsSpan(end + BlockEnd.Length));
-            WriteAtomic(path, updated);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
     }
 
     /// <summary>The same atomic shape <c>StateStore.WriteJson</c> uses: a partial write must never be readable
@@ -625,7 +536,7 @@ public static class MemoryStore
         var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
-            File.WriteAllText(temporary, content);
+            File.WriteAllText(temporary, TextEol.ToLf(content));
             File.Move(temporary, path, overwrite: true);
         }
         finally
@@ -651,9 +562,12 @@ public static class MemoryStore
 
     /// <summary>The sentence a tool answers with when the scope has nowhere to live. Public because the tool
     /// bodies in <see cref="WorkspaceTools"/> report it, and a refusal has to reach the model verbatim.</summary>
-    public static string NoRootMessage(MemoryScope scope) => scope == MemoryScope.Workspace
-        ? WorkspacePaths.ResultFor(WorkspacePathVerdict.NoWorkspace, "")
-        : "Global memory is unavailable because Hub has no data root. Do not retry; tell the user.";
+    public static string NoRootMessage(MemoryScope scope, string? workspaceRoot = null)
+        => scope == MemoryScope.Workspace && string.IsNullOrWhiteSpace(workspaceRoot)
+            ? WorkspacePaths.ResultFor(WorkspacePathVerdict.NoWorkspace, "")
+            : scope == MemoryScope.Global
+                ? "Global memory is unavailable because Hub has no data root. Do not retry; tell the user."
+                : "Workspace memory is unavailable because Hub has no data root. Do not retry; tell the user.";
 
     private static string BadNameMessage(string name) =>
         $"Refused: '{name}' is not a memory topic name. Use kebab-case with a .md suffix (for example "

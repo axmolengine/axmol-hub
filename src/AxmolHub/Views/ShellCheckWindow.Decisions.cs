@@ -775,17 +775,15 @@ internal sealed partial class ShellDecisionsChecks
         panel.Reload();
         FlushLayout(shell);
         var bandRepository = chat.RepositoryFor(bandWorkspace)?.State;
-        // Hub writes one file of its own into a session workspace — the dated note under .agents — so the six
-        // writes are what the scan reports once that note is set aside. Anything else in the list would be a
-        // path from the checkout this scratch tree sits in, which is the confusion this fixture exists for.
+        // Hub keeps workspace memory under its data root, so only the six writes belong in the repository scan.
         var bandWrites = bandRepository?.Entries
-            .Where(entry => !entry.RelativePath.StartsWith(".agents/", StringComparison.Ordinal))
             .Select(entry => entry.RelativePath)
             .Order(StringComparer.Ordinal)
             .ToArray() ?? [];
         Check(bandRepository is { IsReadable: true, Root: { } scanRoot }
               && bandWrites.SequenceEqual(Enumerable.Range(1, 6).Select(index => "band-" + index + ".txt"))
               && bandRepository.Entries.All(entry => entry.Untracked)
+              && !System.IO.Directory.Exists(System.IO.Path.Combine(bandWorkspace, ".agents"))
               && System.IO.Path.GetFullPath(scanRoot) == System.IO.Path.GetFullPath(bandWorkspace),
             "仓库扫描只报出这个工作区自己的六个写入，不把宿主检出算成改动（实际 "
             + (bandRepository is null

@@ -11,54 +11,50 @@ internal static class AiMemoryChecks
         var dataRoot = Path.Combine(memoryRoot, "data");
         Directory.CreateDirectory(projectDir);
         Directory.CreateDirectory(dataRoot);
-        if (MemoryStore.RootFor(MemoryScope.Workspace, projectDir, dataRoot) != Path.Combine(projectDir, ".agents", "memory"))
-            throw new Exception("Project memory does not live in .agents/memory inside the workspace.");
+        var workspacesRoot = Path.Combine(dataRoot, "ai", "memory", MemoryStore.WorkspacesDirectory);
+        var projectRoot = MemoryStore.RootFor(MemoryScope.Workspace, projectDir, dataRoot);
+        if (projectRoot is null
+            || !projectRoot.StartsWith(workspacesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            || projectRoot.StartsWith(projectDir + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new Exception($"Workspace memory does not live under <data-root>/ai/memory/workspaces/: {projectRoot}");
         if (MemoryStore.RootFor(MemoryScope.Global, null, dataRoot) != Path.Combine(dataRoot, "ai", "memory"))
             throw new Exception("Global memory does not live beside the other ai/ state.");
-        if (MemoryStore.RootFor(MemoryScope.Workspace, null, dataRoot)is not null)
-            throw new Exception("Project memory invented a root without a workspace.");
-        // One index name in two roots: what separates the project's shared MEMORY.md from Hub's own global one is the
-        // directory, not the filename — so a rule that keyed on the name would be a rule about nothing.
+        if (MemoryStore.RootFor(MemoryScope.Workspace, null, dataRoot) is not null)
+            throw new Exception("Workspace memory invented a root without a workspace.");
+        if (MemoryStore.RootFor(MemoryScope.Workspace, projectDir, null) is not null)
+            throw new Exception("Workspace memory invented a root without a data root.");
+        var canonicalSpelling = MemoryStore.RootFor(MemoryScope.Workspace,
+            Path.Combine(projectDir, "sub", "..") + Path.DirectorySeparatorChar, dataRoot);
+        if (canonicalSpelling != projectRoot)
+            throw new Exception($"Equivalent workspace spellings mapped to different memory roots: {projectRoot} vs {canonicalSpelling}");
+        var sameA = Path.Combine(memoryRoot, "same-a", "app");
+        var sameB = Path.Combine(memoryRoot, "same-b", "app");
+        if (MemoryStore.RootFor(MemoryScope.Workspace, sameA, dataRoot) == MemoryStore.RootFor(MemoryScope.Workspace, sameB, dataRoot))
+            throw new Exception("Distinct workspaces with the same folder name collided on one memory root.");
+        // One index name in two roots: what separates Hub's workspace MEMORY.md from its global one is the
+        // directory, not the filename.
         if (MemoryStore.IndexFileName(MemoryScope.Workspace) != MemoryStore.IndexFile || MemoryStore.IndexFileName(MemoryScope.Global) != MemoryStore.IndexFile)
             throw new Exception("The two scopes do not share the one index name the layout depends on.");
-        // A repository may already keep its own memory, written by the agents the person runs in it. Hub joins that
-        // file rather than replacing it: everything outside Hub's two markers comes back byte for byte.
-        var projectRoot = MemoryStore.RootFor(MemoryScope.Workspace, projectDir, dataRoot)!;
-        Directory.CreateDirectory(projectRoot);
-        var sharedIndex = Path.Combine(projectRoot, MemoryStore.IndexFile);
-        const string peerText = "# WorkBuddy 项目长期笔记\n\n## 定位与决策\n- 这一行不属于 Hub，Hub 只能在自己那一段里改。\n";
-        File.WriteAllText(sharedIndex, peerText);
+        // Hub owns both workspace and global MEMORY.md outright under <data-root>/ai/memory/, so every write
+        // regenerates the index whole and never creates .agents/ inside the workspace.
+        var workspaceIndex = Path.Combine(projectRoot, MemoryStore.IndexFile);
         var first = MemoryStore.Write(projectRoot, MemoryScope.Workspace, "build-conventions.md", "构建约定", "本工程用 Ninja 而不是 MSBuild", "project", "构建走 1k/1kiss.ps1，不要直接调 msbuild。", append: false);
         var second = MemoryStore.Write(projectRoot, MemoryScope.Workspace, "shading-rules.md", "着色器规则", "axslcc 输出的 SPIR-V 必须过一遍 spirv-val", "decision", "着色器改完必须重编。", append: false);
         if (!first.Written || !second.Written)
             throw new Exception($"A topic write was refused: {first.Message} {second.Message}");
-        var sharedAfter = File.ReadAllText(sharedIndex);
-        if (!sharedAfter.StartsWith(peerText, StringComparison.Ordinal))
-            throw new Exception($"A memory write rewrote the head of the shared index:{Environment.NewLine}{sharedAfter}");
-        if (!sharedAfter.Contains(MemoryStore.BlockBegin) || !sharedAfter.Contains(MemoryStore.BlockEnd))
-            throw new Exception("Hub's block is missing from the shared index it just wrote.");
-        if (!sharedAfter.Contains("[构建约定](topics/build-conventions.md)") || !sharedAfter.Contains("本工程用 Ninja"))
-            throw new Exception($"The block does not match the topic frontmatter:{Environment.NewLine}{sharedAfter}");
-        var blockCount = sharedAfter.Split(MemoryStore.BlockBegin, StringSplitOptions.None).Length - 1;
-        if (blockCount != 1)
-            throw new Exception($"A second write left {blockCount} copies of Hub's block in the shared index.");
-        // The other agent's file is the one that should look unchanged, and the derived table is what the model reads.
-        if (MemoryStore.DerivedIndexSection(projectRoot)is not { Length: > 0 } derived || !derived.Contains("topics/build-conventions.md"))
+        var indexAfter = File.ReadAllText(workspaceIndex);
+        if (!indexAfter.StartsWith(MemoryStore.IndexHeaderComment, StringComparison.Ordinal))
+            throw new Exception($"The workspace index is missing Hub's header comment:{Environment.NewLine}{indexAfter}");
+        if (!indexAfter.Contains("[构建约定](topics/build-conventions.md)") || !indexAfter.Contains("本工程用 Ninja"))
+            throw new Exception($"The workspace index does not match the topic frontmatter:{Environment.NewLine}{indexAfter}");
+        if (Directory.Exists(Path.Combine(projectDir, ".agents")))
+            throw new Exception("Writing workspace memory created .agents/ inside the workspace directory.");
+        if (MemoryStore.DerivedIndexSection(projectRoot) is not { Length: > 0 } derived || !derived.Contains("topics/build-conventions.md"))
             throw new Exception("The derived topic table does not list the topics on disk.");
-        var injected = MemoryStore.ReadSharedIndexHead(projectRoot);
-        if (!injected.Contains("WorkBuddy") || injected.Contains(MemoryStore.BlockBegin))
-            throw new Exception("The injected head kept Hub's own block and dropped the peer's prose — the reverse of " + $"what a shared index should give:{Environment.NewLine}{injected}");
         var wholeIndex = MemoryStore.ReadText(projectRoot, MemoryScope.Workspace, MemoryStore.IndexFile);
-        if (wholeIndex is null || !wholeIndex.Contains(MemoryStore.BlockBegin) || !wholeIndex.Contains("WorkBuddy"))
-            throw new Exception("memory_read of the shared index did not return the whole file — both Hub's block " + "and the peer's prose have to be there, or a model asking for the index gets a slice.");
-        // A topic written by another agent, in the same shape, is read the same way: the shared directory is the
-        // contract, not the author.
-        Directory.CreateDirectory(Path.Combine(projectRoot, MemoryStore.TopicsDirectory));
-        File.WriteAllText(Path.Combine(projectRoot, MemoryStore.TopicsDirectory, "editor-stance.md"), "---\nname: editor-stance\ntitle: Editor 立场\ndescription: 短期不作官方开源项目\ntype: decision\n---\n\n" + "Editor 短期不作为官方开源项目。\n");
-        var derivedBoth = MemoryStore.DerivedIndexSection(projectRoot);
-        if (!derivedBoth.Contains("[Editor 立场](topics/editor-stance.md)") || !derivedBoth.Contains("短期不作官方开源项目"))
-            throw new Exception($"A peer's topic did not reach the derived table:{Environment.NewLine}{derivedBoth}");
-        if (MemoryStore.ReadText(projectRoot, MemoryScope.Workspace, "build-conventions.md")is not { } body || !body.Contains("1kiss.ps1") || body.Contains("---"))
+        if (wholeIndex is null || !wholeIndex.Contains("构建约定") || !wholeIndex.Contains("着色器规则"))
+            throw new Exception("memory_read of the workspace index did not return the generated index.");
+        if (MemoryStore.ReadText(projectRoot, MemoryScope.Workspace, "build-conventions.md") is not { } body || !body.Contains("1kiss.ps1") || body.Contains("---"))
             throw new Exception("Reading a topic did not return its body alone.");
         // Append keeps one file with both facts; replace leaves only the new one.
         MemoryStore.Write(projectRoot, MemoryScope.Workspace, "build-conventions.md", "", "", "", "补充：构建目录是 build-hub。", append: true);
@@ -116,7 +112,7 @@ internal static class AiMemoryChecks
         if (!rendered.Contains("…(+"))
             throw new Exception("An index that dropped entries did not say how many.");
         if (!File.ReadAllText(Path.Combine(manyRoot, MemoryStore.IndexFile)).Contains("…(+"))
-            throw new Exception("The block written into the shared index is not the truncated one.");
+            throw new Exception("The index written to MEMORY.md is not the truncated one.");
         // ── Workspace charter: AGENTS.md is read as the instruction layer, and strictly read-only ──
         // This is the layer that gets injected, so it must be assertable from Checks — putting it in App would place it
         // where no assertion reaches.
@@ -197,10 +193,6 @@ internal static class AiMemoryChecks
             throw new Exception("The first write did not retire the legacy index name.");
         if (!File.Exists(Path.Combine(legacyRoot, MemoryStore.IndexFile)))
             throw new Exception("Retiring the legacy index left that memory root with no index at all.");
-        // A root whose shared index is nothing but Hub's own block contributes no extra prose: the derived table
-        // above it already says the same thing, and saying it twice spends the window on a duplicate.
-        if (MemoryStore.ReadSharedIndexHead(legacyRoot).Length != 0)
-            throw new Exception("Hub's own block came back as though it were another agent's notes.");
         var humanRoot = Path.Combine(memoryRoot, "human-index");
         Directory.CreateDirectory(humanRoot);
         const string humanLegacy = "# 另一个工具写的 AXHUB.md\n\n这一行不属于 Hub，不能被删。\n";
@@ -213,27 +205,13 @@ internal static class AiMemoryChecks
         File.WriteAllText(Path.Combine(quotingRoot, legacyName), "# 关于 Hub 的索引\n\n它的第一行长这样：\n" + MemoryStore.IndexHeaderComment + "\n");
         if (MemoryStore.MigrateLegacyIndex(quotingRoot))
             throw new Exception("A file quoting the generated header from further down was deleted as if it were Hub's.");
-        // An unpaired marker is the one shape Hub must not guess at: cutting from a begin with no end, or appending a
-        // second block beside a stray one, would either eat a peer's prose or leave two "authoritative" lists.
-        var strayRoot = Path.Combine(memoryRoot, "stray-marker");
-        Directory.CreateDirectory(strayRoot);
-        var strayPath = Path.Combine(strayRoot, MemoryStore.IndexFile);
-        const string strayText = "# 别的工具的索引\n\n" + MemoryStore.BlockBegin + "\n- 没有收尾的一段\n";
-        File.WriteAllText(strayPath, strayText);
-        var stray = MemoryStore.Write(strayRoot, MemoryScope.Workspace, "stray-topic.md", "标题", "描述", "note", "内容", append: false);
-        if (!stray.Written)
-            throw new Exception("A topic write failed because the shared index was wedged.");
-        if (File.ReadAllText(strayPath) != strayText)
-            throw new Exception("Hub edited a shared index whose markers did not pair.");
-        if (!stray.Message.Contains(MemoryStore.BlockEnd) && !stray.Message.Contains("marker", StringComparison.OrdinalIgnoreCase))
-            throw new Exception($"Hub stayed silent about leaving its block out of the index: {stray.Message}");
-        Console.WriteLine("PASS: one shared index, a peer's prose outside Hub's block untouched, unpaired markers refused.");
+        Console.WriteLine("PASS: workspace and global memory live under Hub's data root and own MEMORY.md outright.");
         Console.WriteLine("PASS: AGENTS.md is read as instructions, grants nothing, and is never written.");
         Console.WriteLine("PASS: the retired index name goes, and only Hub's own copy of it.");
-        Console.WriteLine("PASS: memory topics persist, and Hub joins an existing shared index instead of replacing it.");
         var logDay = new DateTimeOffset(2026, 10, 6, 9, 30, 0, TimeSpan.Zero);
-        var logFile = MemoryLog.FileFor(projectDir, logDay);
-        if (!logFile.EndsWith(Path.Combine(".agents", "memory", "2026-10-06.md"), StringComparison.OrdinalIgnoreCase))
+        var logFile = MemoryLog.FileFor(projectDir, dataRoot, logDay)!;
+        if (!logFile.StartsWith(projectRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            || !logFile.EndsWith("2026-10-06.md", StringComparison.OrdinalIgnoreCase))
             throw new Exception($"The daily log path is wrong: {logFile}");
         var task = MemoryLog.Capture("abcdef12-3456", "修构建", [
             ChatTurn.User("修复编译失败 known-private-value"),
@@ -279,6 +257,8 @@ internal static class AiMemoryChecks
             last = MemoryLog.Append(capped, [new string ('z', 200)], 4096);
         if (last.Written || !last.Message.Contains("cap") || new FileInfo(capped).Length > 4096)
             throw new Exception($"The log cap did not hold (written={last.Written}, size={new FileInfo(capped).Length}).");
+        if (Directory.Exists(Path.Combine(projectDir, ".agents")))
+            throw new Exception("Appending daily task memory created .agents/ inside the workspace directory.");
         Console.WriteLine("PASS: structured task memory keeps evidence private, falls back honestly, uses LF and survives concurrent appends within its cap.");
         Directory.Delete(memoryRoot, recursive: true);
         return;

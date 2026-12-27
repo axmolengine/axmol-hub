@@ -212,10 +212,6 @@ public enum GrantVerdict
 /// </summary>
 public static class WorkspacePaths
 {
-    /// <summary>Project memory lives inside the workspace, and the assistant is expected to write there.
-    /// Composed rather than a literal so it carries the host's separator.</summary>
-    public static string MemoryDirectory => Path.Combine(".agents", "memory");
-
     /// <summary>Frozen names for migrating old path-only file grants. Discovery can recognize additional names
     /// in IsTextFile without changing what an old approval meant. Never use these to authorize a new edit.</summary>
     private static readonly HashSet<string> LegacyTextExtensions = new(StringComparer.OrdinalIgnoreCase)

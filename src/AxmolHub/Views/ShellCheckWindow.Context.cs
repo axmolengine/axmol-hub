@@ -20,7 +20,7 @@ internal sealed class ShellContextChecks
         var memoryClient = new ScriptedChatClient(["### 问题\n- 读取大文件\n### 调查与结论\n- 已读取文件\n### 修复\n- 无改动\n### 验证\n- 读取完成\n### 未决事项\n- 未记录"], gate: memoryGate.Task);
         chat.MemoryClientOverride = (_, _) => memoryClient;
         var workspace = ScratchDirectory.Resolve("compaction-workspace", Guid.NewGuid().ToString("N"));
-        var logFile = MemoryLog.FileFor(workspace, DateTimeOffset.Now);
+        var logFile = MemoryLog.FileFor(workspace, shell.Workspace.Store.Root, DateTimeOffset.Now)!;
         if (System.IO.File.Exists(logFile)) System.IO.File.Delete(logFile);
         // Five files, not one path asked five times: the spin guard refuses the third byte-identical call inside
         // a window — correctly, that is a loop — and a check about the context window must not be spent on it.
@@ -144,8 +144,9 @@ internal sealed class ShellContextChecks
               && memoryClient.LastOptions?.ToolMode == Microsoft.Extensions.AI.ChatToolMode.None
               && logged.Contains("### 问题", StringComparison.Ordinal)
               && logged.Contains("### 验证", StringComparison.Ordinal)
-              && !logged.Contains("- 工具：", StringComparison.Ordinal),
-            "运行收尾后台写入结构化任务记忆，不再重复工具和压缩流水（" + logFile + "）");
+              && !logged.Contains("- 工具：", StringComparison.Ordinal)
+              && !System.IO.Directory.Exists(System.IO.Path.Combine(workspace, ".agents")),
+            "运行收尾后台写入结构化任务记忆到 Hub 数据目录，不写工作区 .agents（" + logFile + "）");
 
         // The second send was tool-less: it must not pay for a summary or overwrite the first task's memory.
         var twice = System.IO.File.Exists(logFile) ? System.IO.File.ReadAllText(logFile) : "";

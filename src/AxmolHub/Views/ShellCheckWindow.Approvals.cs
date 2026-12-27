@@ -262,14 +262,13 @@ internal sealed class ShellApprovalsChecks
             if (CommandShells.Resolve("git") is { } git)
             {
                 var runner = new ProcessRunner(_ => { });
-                System.IO.File.WriteAllText(System.IO.Path.Combine(workspace, ".gitignore"), ".agents/\n");
                 foreach (var arguments in new[]
                 {
                     new[] { "init", "-b", "main" },
                     new[] { "config", "user.name", "Hub approval fixture" },
                     new[] { "config", "user.email", "hub-check@example.invalid" },
                     new[] { "config", "commit.gpgsign", "false" },
-                    new[] { "add", "--", ".gitignore", "note.txt" },
+                    new[] { "add", "--", "note.txt" },
                     new[] { "-c", "core.hooksPath=", "commit", "-m", "misc: create approval fixture" },
                 })
                 {

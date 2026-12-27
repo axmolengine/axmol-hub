@@ -48,9 +48,10 @@ public static class MemoryLog
         Do not repeat earlier task history unless needed to explain a new finding or correction.
         """;
 
-    public static string DirectoryFor(string workspaceRoot) => Path.Combine(workspaceRoot, WorkspacePaths.MemoryDirectory);
-    public static string FileFor(string workspaceRoot, DateTimeOffset day)
-        => Path.Combine(DirectoryFor(workspaceRoot), $"{day:yyyy-MM-dd}.md");
+    public static string? DirectoryFor(string? workspaceRoot, string? dataRoot)
+        => MemoryStore.RootFor(MemoryScope.Workspace, workspaceRoot, dataRoot);
+    public static string? FileFor(string? workspaceRoot, string? dataRoot, DateTimeOffset day)
+        => DirectoryFor(workspaceRoot, dataRoot) is { } directory ? Path.Combine(directory, $"{day:yyyy-MM-dd}.md") : null;
     public static string ShortId(string conversationId)
         => string.IsNullOrEmpty(conversationId) ? "—" : conversationId.Length <= 8 ? conversationId : conversationId[..8];
 

@@ -1387,7 +1387,7 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
     {
         if (MemoryScopes.Of(scope) is not { } memoryScope) return BadScope(scope);
         var root = MemoryStore.RootFor(memoryScope, context.WorkspaceRoot, context.DataRoot);
-        if (root is null) return MemoryStore.NoRootMessage(memoryScope);
+        if (root is null) return MemoryStore.NoRootMessage(memoryScope, context.WorkspaceRoot);
 
         return MemoryStore.ReadText(root, memoryScope, name)
                ?? $"There is no memory file '{name}' in {memoryScope.ToString().ToLowerInvariant()} memory. The "
@@ -1412,20 +1412,14 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
             return $"Refused: mode '{mode}' is neither replace nor append. Do not retry another spelling.";
 
         var root = MemoryStore.RootFor(memoryScope, context.WorkspaceRoot, context.DataRoot);
-        if (root is null) return MemoryStore.NoRootMessage(memoryScope);
+        if (root is null) return MemoryStore.NoRootMessage(memoryScope, context.WorkspaceRoot);
 
-        // The directory is created inside the user's repository, so whether it is committed is their call. Said
-        // once, when it first appears, and never edited into their .gitignore on their behalf.
-        var fresh = !Directory.Exists(root);
         var result = MemoryStore.Write(root, memoryScope, name, title, description, type, content,
             string.Equals(mode, "append", StringComparison.OrdinalIgnoreCase));
         if (!result.Written) return result.Message;
 
         context.Log?.Write($"Assistant memory ({memoryScope}): {result.Path}");
-        return fresh && memoryScope == MemoryScope.Workspace
-            ? result.Message + $" Created {WorkspacePaths.MemoryDirectory}/ in the workspace; tell the user once "
-                               + "that committing it is their choice."
-            : result.Message;
+        return result.Message;
     }
 
     /// <summary>
