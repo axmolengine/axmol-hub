@@ -793,6 +793,7 @@ public partial class ChatPanel : UserControl
     private List<MentionCandidate> _mentionCandidates = [];
     private int _mentionSelectedIndex;
     private int _mentionAtIndex = -1;
+    private bool _committingMention;
 
     private void CloseMentionPopup()
     {
@@ -804,6 +805,7 @@ public partial class ChatPanel : UserControl
 
     private void UpdateMentionPopup()
     {
+        if (_committingMention) return;
         if (_chat?.ActiveConversation is not { IsGroup: true, Archived: false } conv)
         {
             if (MentionPopup.IsOpen) CloseMentionPopup();
@@ -910,14 +912,30 @@ public partial class ChatPanel : UserControl
 
     private void CommitMention(int index)
     {
-        if (index < 0 || index >= _mentionCandidates.Count || _mentionAtIndex < 0) return;
+        var at = _mentionAtIndex;
+        if (index < 0 || index >= _mentionCandidates.Count || at < 0) return;
         var text = InputBox.Text ?? "";
-        var caret = Math.Clamp(InputBox.CaretIndex, _mentionAtIndex, text.Length);
+        if (at > text.Length)
+        {
+            CloseMentionPopup();
+            return;
+        }
+        var caret = Math.Clamp(InputBox.CaretIndex, at, text.Length);
         var insertion = "@" + _mentionCandidates[index].InsertText + " ";
-        var nextCaret = _mentionAtIndex + insertion.Length;
+        var nextText = text[..at] + insertion + text[caret..];
+        var nextCaret = at + insertion.Length;
         CloseMentionPopup();
-        InputBox.Text = text[.._mentionAtIndex] + insertion + text[caret..];
-        InputBox.CaretIndex = nextCaret;
+        _committingMention = true;
+        try
+        {
+            InputBox.Text = nextText;
+            InputBox.CaretIndex = nextCaret;
+            SaveComposerText();
+        }
+        finally
+        {
+            _committingMention = false;
+        }
         InputBox.Focus();
     }
 
