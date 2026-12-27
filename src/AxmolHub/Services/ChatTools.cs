@@ -31,6 +31,25 @@ internal static class ChatTools
               .. SpawnTools(scope), .. AskingTools(scope), .. PlanTaskTools(scope)],
     };
 
+    /// <summary>
+    /// Whether a tool may be declared and executed inside a parallel group wave, where no interactive approval
+    /// card can park the shared transcript. Declaration filtering and the parallel gate share this predicate so
+    /// the two cannot drift.
+    /// </summary>
+    public static bool IsParallelGroupAllowed(
+        string name,
+        string? argumentsJson,
+        string approvalMode,
+        WorkspaceToolScope scope,
+        IReadOnlyList<string>? trustedCommands = null)
+    {
+        if (WorkspaceExplorationFunctions.ReadOnlyToolNames.Contains(name))
+            return true;
+        if (name is ToolNames.WebSearch or ToolNames.WebFetch)
+            return !ToolApprovalPolicy.RequiresApproval(approvalMode, RiskOf(name, argumentsJson, scope, trustedCommands));
+        return false;
+    }
+
     /// <summary>Enabled web tools for Ask mode: DeepSeek pair when active, otherwise local <c>web_search</c> and
     /// <c>web_fetch</c> individually gated by their Settings switches and host bridges.</summary>
     private static IEnumerable<AITool> AskWebTools(ChatToolScope scope)

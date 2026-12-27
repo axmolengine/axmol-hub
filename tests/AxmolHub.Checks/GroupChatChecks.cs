@@ -5,6 +5,7 @@ internal static class GroupChatChecks
     internal static Task RunAsync()
     {
         CheckMentionParsingAndRouting();
+        CheckParallelWaveEligibility();
         CheckRelayBudgetAndLoopGuard();
         CheckHistoryProjectionAcrossProviders();
         CheckStoreRoundTripAndIndexRebuild();
@@ -38,6 +39,43 @@ internal static class GroupChatChecks
         Assert(unique == "GPT 2", "UniqueName must deduplicate case-insensitively.");
     }
 
+    private static void CheckParallelWaveEligibility()
+    {
+        var ask1 = new ChatMember { Id = "a1", DisplayName = "Claude", ProviderId = "p1", ModelName = "claude", Mode = ChatModes.Ask };
+        var ask2 = new ChatMember { Id = "a2", DisplayName = "GPT", ProviderId = "p2", ModelName = "gpt", Mode = ChatModes.Ask };
+        var askAcp = new ChatMember { Id = "a3", DisplayName = "AcpAsk", ProviderId = "acp", ModelName = "acp-model", Mode = ChatModes.Ask };
+        var plan1 = new ChatMember { Id = "p1", DisplayName = "Planner", ProviderId = "p1", ModelName = "claude", Mode = ChatModes.Plan };
+        var plan2 = new ChatMember { Id = "p2", DisplayName = "Reviewer", ProviderId = "p2", ModelName = "gpt", Mode = ChatModes.Plan };
+        var agent = new ChatMember { Id = "g1", DisplayName = "Builder", ProviderId = "p1", ModelName = "claude", Mode = ChatModes.Agent };
+        var unsetMode = new ChatMember { Id = "u1", DisplayName = "Default", ProviderId = "p1", ModelName = "claude", Mode = "" };
+        var unnormalizedAsk = new ChatMember { Id = "u2", DisplayName = "Spaced", ProviderId = "p1", ModelName = "claude", Mode = " Ask " };
+        var upperPlan = new ChatMember { Id = "u3", DisplayName = "Upper", ProviderId = "p1", ModelName = "claude", Mode = "PLAN" };
+
+        bool IsAcp(ChatMember m) => m.ProviderId == "acp";
+
+        Assert(GroupChatRules.CanRunParallelWave([ask1, ask2], IsAcp, requireNetworkApproval: false),
+            "Two or more non-ACP Ask members must run in parallel when network approval is off.");
+        Assert(GroupChatRules.CanRunParallelWave([plan1, plan2], IsAcp, requireNetworkApproval: false),
+            "Two or more non-ACP Plan members must run in parallel when network approval is off.");
+        Assert(GroupChatRules.CanRunParallelWave([ask1, plan1], IsAcp, requireNetworkApproval: false),
+            "Mixed Ask and Plan read-only non-ACP members must run in parallel when network approval is off.");
+        Assert(!GroupChatRules.CanRunParallelWave([ask1], IsAcp, requireNetworkApproval: false),
+            "A single Ask member must not use parallel wave mode.");
+        Assert(!GroupChatRules.CanRunParallelWave([ask1, agent], IsAcp, requireNetworkApproval: false),
+            "Waves containing Agent members must stay serial.");
+        Assert(!GroupChatRules.CanRunParallelWave([plan1, agent], IsAcp, requireNetworkApproval: false),
+            "Waves mixing Plan and Agent members must stay serial.");
+        Assert(!GroupChatRules.CanRunParallelWave([ask1, unsetMode], IsAcp, requireNetworkApproval: false),
+            "Members with an empty mode default to Agent and must stay serial.");
+        Assert(!GroupChatRules.CanRunParallelWave([ask1, unnormalizedAsk], IsAcp, requireNetworkApproval: false)
+               && !GroupChatRules.CanRunParallelWave([ask1, upperPlan], IsAcp, requireNetworkApproval: false),
+            "Unnormalized modes must match ChatModes.Normalize (defaulting to Agent) and stay serial.");
+        Assert(!GroupChatRules.CanRunParallelWave([ask1, askAcp], IsAcp, requireNetworkApproval: false),
+            "Waves containing ACP members must stay serial.");
+        Assert(!GroupChatRules.CanRunParallelWave([ask1, ask2], IsAcp, requireNetworkApproval: true),
+            "Waves under network approval mode must stay serial.");
+    }
+
     private static void CheckRelayBudgetAndLoopGuard()
     {
         var m1 = new ChatMember { Id = "m1", DisplayName = "Builder" };
@@ -46,16 +84,27 @@ internal static class GroupChatChecks
         var m4 = new ChatMember { Id = "m4", DisplayName = "Tester" };
         var members = new List<ChatMember> { m1, m2, m3, m4 };
 
-        var woken = new HashSet<string>(StringComparer.Ordinal) { "m1" };
+        var wakes = new Dictionary<string, int>(StringComparer.Ordinal) { ["m1"] = 1 };
         var fanOut = GroupChatRules.ResolveRelayTargets(
-            "@Builder @Reviewer @Planner @Tester @所有人", m1, members, woken, currentHop: 0);
+            "@Builder @Reviewer @Planner @Tester @所有人", m1, members, wakes, currentHop: 0);
         Assert(fanOut.Count == 2 && fanOut[0].Id == "m2" && fanOut[1].Id == "m3",
             "Relay must skip self, ignore @所有人, and cap fan-out at 2.");
 
-        var repeated = GroupChatRules.ResolveRelayTargets("@Reviewer", m3, members, woken, currentHop: 1);
-        Assert(repeated.Count == 0, "Already woken members must not be woken again for the same root message.");
+        var pending = new HashSet<string>(StringComparer.Ordinal) { "m2" };
+        var alreadyPending = GroupChatRules.ResolveRelayTargets("@Reviewer", m3, members, wakes, currentHop: 1,
+            pendingMemberIds: pending);
+        Assert(alreadyPending.Count == 0 && wakes["m2"] == 1,
+            "Pending members must not be enqueued again or lose their second reply budget.");
 
-        var overHop = GroupChatRules.ResolveRelayTargets("@Tester", m3, members, woken,
+        var secondWake = GroupChatRules.ResolveRelayTargets("@Reviewer", m1, members, wakes, currentHop: 1);
+        Assert(secondWake.Count == 1 && secondWake[0].Id == "m2" && wakes["m2"] == GroupChatRules.MaxAutoRepliesPerMember,
+            "A previously woken member must be allowed a second automatic reply in the same relay chain.");
+
+        var thirdWake = GroupChatRules.ResolveRelayTargets("@Reviewer", m3, members, wakes, currentHop: 2);
+        Assert(thirdWake.Count == 0,
+            "A member must not be woken more than MaxAutoRepliesPerMember times in one relay chain.");
+
+        var overHop = GroupChatRules.ResolveRelayTargets("@Tester", m3, members, wakes,
             currentHop: GroupChatRules.DefaultMaxAutoHops);
         Assert(overHop.Count == 0, "Relay must stop once MaxAutoHops is reached.");
     }
@@ -72,22 +121,27 @@ internal static class GroupChatChecks
                 reasoning: "checking file", thoughtSignature: "sig-claude") with { SpeakerMemberId = "m1", SpeakerName = "Claude" },
             ChatTurn.FunctionResult("call-1", "int x = 1;") with { SpeakerMemberId = "m1", SpeakerName = "Claude" },
             ChatTurn.Assistant("Looks fine, @GPT please double-check.") with { SpeakerMemberId = "m1", SpeakerName = "Claude" },
-            ChatTurn.FunctionCall("call-2", "fs_read", "{\"path\":\"Bar.cs\"}") with { SpeakerMemberId = "m2", SpeakerName = "GPT" },
-            ChatTurn.FunctionResult("call-2", "int y = 2;") with { SpeakerMemberId = "m2", SpeakerName = "GPT" },
+            ChatTurn.FunctionCall("call-1", "fs_read", "{\"path\":\"Bar.cs\"}") with { SpeakerMemberId = "m2", SpeakerName = "GPT" },
+            ChatTurn.FunctionResult("call-1", "int y = 2;") with { SpeakerMemberId = "m2", SpeakerName = "GPT" },
             ChatTurn.Assistant("Checked Bar.cs too.") with { SpeakerMemberId = "m2", SpeakerName = "GPT" },
             ChatTurn.Notice("system note"),
         };
 
         var forGpt = GroupChatRules.ProjectHistoryForMember(history, m2);
-        Assert(forGpt.All(t => t.ToolCallId != "call-1" && t.ThoughtSignature is null),
-            "Foreign member tool calls and thought signatures must be stripped.");
+        Assert(forGpt.All(t => t.ThoughtSignature is null && t.SpeakerMemberId != "m1"),
+            "Foreign member tool calls, results, and thought signatures must be stripped even on identical call IDs.");
         Assert(forGpt.Any(t => t.Role == ChatRoles.User && t.Text.Contains("[Claude]: Looks fine")),
             "Foreign assistant prose must be projected as attributed user context.");
-        Assert(forGpt.Any(t => t.Role == ChatRoles.Assistant && t.ToolCallId == "call-2")
-               && forGpt.Any(t => t.Role == ChatRoles.Tool && t.ToolCallId == "call-2"),
-            "Speaking member's own tool call and result must be preserved intact.");
+        Assert(forGpt.Count(t => t.Role == ChatRoles.Assistant && t.ToolCallId == "call-1") == 1
+               && forGpt.Count(t => t.Role == ChatRoles.Tool && t.ToolCallId == "call-1") == 1,
+            "Speaking member's own tool call and result must be preserved intact without leaking foreign results.");
         Assert(forGpt.All(t => t.Role != ChatRoles.Notice),
             "Notice turns must be dropped during projection.");
+
+        var forClaude = GroupChatRules.ProjectHistoryForMember(history, m1);
+        Assert(forClaude.Count(t => t.Role == ChatRoles.Assistant && t.ToolCallId == "call-1") == 1
+               && forClaude.Count(t => t.Role == ChatRoles.Tool && t.ToolCallId == "call-1" && t.SpeakerMemberId == "m1") == 1,
+            "Colliding tool call IDs from a later member must not leak into an earlier member's projected history.");
     }
 
     private static void CheckStoreRoundTripAndIndexRebuild()

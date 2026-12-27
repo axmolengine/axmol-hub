@@ -1238,9 +1238,7 @@ internal sealed partial class ChatSessionCoordinator
 
     private static string RepositoryKey(string? root) => WorkspacePaths.CanonicalRoot(root) ?? "";
 
-    internal static string NormalizeMode(string? mode) => mode is ChatModes.Ask or ChatModes.Plan or ChatModes.Agent
-        ? mode
-        : ChatModes.Agent;
+    internal static string NormalizeMode(string? mode) => ChatModes.Normalize(mode);
 
     internal int PruneEmptyConversations()
     {
@@ -1341,25 +1339,37 @@ internal sealed partial class ChatSessionCoordinator
 
     internal bool RemoveConversationMember(string conversationId, string memberId)
     {
-        if (Execution.RunFor(conversationId) is { MemberId: var runningId } && runningId == memberId)
-            Execution.RequestStop(conversationId);
-        Execution.ClearGroupQueue(conversationId);
+        var activeRun = Execution.RunFor(conversationId);
+        if (activeRun is not null && activeRun.HasMember(memberId))
+        {
+            if (activeRun.IsParallelGroup)
+            {
+                activeRun.CancelMember(memberId);
+                Execution.RemoveMemberFromGroupQueue(conversationId, memberId);
+            }
+            else
+            {
+                Execution.RequestStop(conversationId);
+                Execution.ClearGroupQueue(conversationId);
+            }
+        }
+        else
+        {
+            Execution.RemoveMemberFromGroupQueue(conversationId, memberId);
+        }
+        // Defer collapsing a 2-member group into a single chat while a run is still streaming so the
+        // remaining member's retry selection check keeps finding its entry; CompleteRun finishes the collapse.
+        var deferCollapse = activeRun is { IsStreaming: true };
         return UpdateGroupConversation(conversationId, opened =>
         {
             if (opened.Members is null || opened.Members.RemoveAll(m => m.Id == memberId) == 0) return false;
             if (opened.Members.Count <= 1)
             {
-                if (opened.Members.FirstOrDefault() is { } last)
-                {
-                    opened.ProviderId = last.ProviderId;
-                    opened.ModelName = last.ModelName;
-                    opened.Mode = NormalizeMode(last.Mode);
-                    opened.ReasoningEffort = last.ReasoningEffort;
-                    opened.AcpProviderId = last.AcpSessionId is not null ? last.ProviderId : opened.AcpProviderId;
-                    opened.AcpSessionId = last.AcpSessionId;
-                }
-                opened.Members = null;
-                opened.DefaultMemberId = null;
+                Execution.ClearGroupQueue(conversationId);
+                if (!deferCollapse)
+                    CollapseSingleMemberGroup(opened);
+                else if (opened.Members.FirstOrDefault() is { } remaining)
+                    opened.DefaultMemberId = remaining.Id;
             }
             else if (opened.DefaultMemberId == memberId)
             {
@@ -1367,6 +1377,22 @@ internal sealed partial class ChatSessionCoordinator
             }
             return true;
         });
+    }
+
+    internal static void CollapseSingleMemberGroup(Conversation opened)
+    {
+        if (opened.Members is not { Count: <= 1 }) return;
+        if (opened.Members.FirstOrDefault() is { } last)
+        {
+            opened.ProviderId = last.ProviderId;
+            opened.ModelName = last.ModelName;
+            opened.Mode = NormalizeMode(last.Mode);
+            opened.ReasoningEffort = last.ReasoningEffort;
+            opened.AcpProviderId = last.AcpSessionId is not null ? last.ProviderId : opened.AcpProviderId;
+            opened.AcpSessionId = last.AcpSessionId;
+        }
+        opened.Members = null;
+        opened.DefaultMemberId = null;
     }
 
     internal bool SetGroupAutoRelay(string conversationId, bool enabled)

@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Avalonia.Threading;
 using AxmolHub.Core;
 using static AxmolHub.HubStrings;
 using Path = Avalonia.Controls.Shapes.Path;
@@ -54,7 +55,7 @@ public partial class ChatDetailsDrawer : UserControl
         ModePlanButton.Click += (_, _) => SelectMode(ChatModes.Plan);
         ModeAgentButton.Click += (_, _) => SelectMode(ChatModes.Agent);
         PresetBuilderButton.Click += (_, _) => ApplyPreset("ChatPresetBuilder", ChatModes.Agent);
-        PresetReviewerButton.Click += (_, _) => ApplyPreset("ChatPresetReviewer", ChatModes.Ask);
+        PresetReviewerButton.Click += (_, _) => ApplyPreset("ChatPresetReviewer", ChatModes.Plan);
         PresetPlannerButton.Click += (_, _) => ApplyPreset("ChatPresetPlanner", ChatModes.Plan);
     }
 
@@ -71,6 +72,7 @@ public partial class ChatDetailsDrawer : UserControl
     {
         EditorPanel.IsVisible = false;
         OverviewPanel.IsVisible = true;
+        DrawerScroll.Offset = Vector.Zero;
         RebuildOverview();
     }
 
@@ -215,10 +217,12 @@ public partial class ChatDetailsDrawer : UserControl
         _modelOptions = _chat.AvailableChatModels.ToArray();
 
         var selectedIndex = member is not null
-            ? Array.FindIndex(_modelOptions, m => m.Provider.Id == member.ProviderId && m.ModelName == member.ModelName)
-            : Array.FindIndex(_modelOptions, m => _chat.ActiveConversation is not { } c || m.Provider.Id != c.ProviderId || m.ModelName != c.ModelName);
+            ? Array.FindIndex(_modelOptions, m => m.Provider.Id == member.ProviderId
+                && string.Equals(m.ModelName, member.ModelName, StringComparison.OrdinalIgnoreCase))
+            : Array.FindIndex(_modelOptions, m => _chat.ActiveConversation is not { } c
+                || m.Provider.Id != c.ProviderId
+                || !string.Equals(m.ModelName, c.ModelName, StringComparison.OrdinalIgnoreCase));
         _selectedModel = selectedIndex >= 0 ? _modelOptions[selectedIndex] : _modelOptions.FirstOrDefault();
-        RenderModelList();
 
         EditorHeading.Text = Get(member is null ? "ChatMemberAddTitle" : "ChatMemberEditTitle");
         NicknameBox.Text = member?.DisplayName ?? "";
@@ -233,6 +237,8 @@ public partial class ChatDetailsDrawer : UserControl
         EditorSaveButton.IsEnabled = _modelOptions.Length > 0;
         OverviewPanel.IsVisible = false;
         EditorPanel.IsVisible = true;
+        DrawerScroll.Offset = Vector.Zero;
+        RenderModelList(scrollSelectedIntoView: true);
     }
 
     private void SelectMode(string mode)
@@ -250,9 +256,10 @@ public partial class ChatDetailsDrawer : UserControl
         RoleBox.Text = Get(key + "Prompt");
     }
 
-    private void RenderModelList()
+    private void RenderModelList(bool scrollSelectedIntoView = false)
     {
         ModelList.Children.Clear();
+        Button? selectedButton = null;
         foreach (var option in _modelOptions)
         {
             var isSelected = _selectedModel is not null
@@ -279,7 +286,11 @@ public partial class ChatDetailsDrawer : UserControl
                 Classes = { "details-model-row" },
                 Content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6, Children = { modelLabel, providerLabel } },
             };
-            if (isSelected) button.Classes.Add("selected");
+            if (isSelected)
+            {
+                button.Classes.Add("selected");
+                selectedButton = button;
+            }
             var captured = option;
             button.Click += (_, _) =>
             {
@@ -288,6 +299,20 @@ public partial class ChatDetailsDrawer : UserControl
                 RenderModelList();
             };
             ModelList.Children.Add(button);
+        }
+
+        if (scrollSelectedIntoView && selectedButton is not null)
+        {
+            var target = selectedButton;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!EditorPanel.IsVisible || !ModelList.Children.Contains(target)) return;
+                ModelListScroll.UpdateLayout();
+                if (target.TranslatePoint(new Point(0, 0), ModelList) is not { } pos) return;
+                var maxOffset = Math.Max(0, ModelListScroll.Extent.Height - ModelListScroll.Viewport.Height);
+                var targetY = pos.Y - (ModelListScroll.Viewport.Height - target.Bounds.Height) / 2;
+                ModelListScroll.Offset = new Vector(0, Math.Clamp(targetY, 0, maxOffset));
+            }, DispatcherPriority.Loaded);
         }
     }
 

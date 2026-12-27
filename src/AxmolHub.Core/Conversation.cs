@@ -32,6 +32,9 @@ public static class ChatModes
     public const string Plan = "plan";
     public const string Agent = "agent";
 
+    /// <summary>Canonical mode normalization shared by request building and parallel group admission.</summary>
+    public static string Normalize(string? mode) => mode is Ask or Plan or Agent ? mode : Agent;
+
     public const string PlanReplyInstructions = "Investigate, then return a concise, actionable plan. Include a clearly marked ## Implementation tasks section with a short markdown task checklist (- [ ] item) containing concrete, independently trackable steps. Keep explanation outside that section.";
 }
 

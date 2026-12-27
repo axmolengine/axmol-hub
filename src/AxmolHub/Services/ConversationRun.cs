@@ -91,6 +91,125 @@ internal sealed class ConversationRun : IDisposable
     internal string? MemberName { get; init; }
     internal int GroupHop { get; init; }
     internal string? FinalReplyText { get; set; }
+    private readonly List<ConversationRun> _parallelChildren = [];
+    private readonly List<CancellationTokenRegistration> _parallelLinks = [];
+    private int _disposed;
+
+    internal bool IsParallelGroup
+    {
+        get { lock (_gate) return _parallelChildren.Count > 0; }
+    }
+
+    internal CancellationToken StopToken => _stop.Token;
+
+    internal void DisarmIdle()
+    {
+        lock (_gate)
+        {
+            _idle.CancelAfter(Timeout.InfiniteTimeSpan);
+            _armed = Timeout.InfiniteTimeSpan;
+        }
+    }
+
+    /// <summary>Attaches per-member child runs to this parent group wave and disarms both parent and child idle
+    /// timers so queued children never time out before acquiring a concurrency slot.</summary>
+    internal void AttachParallelChildren(IReadOnlyList<ConversationRun> children)
+    {
+        DisarmIdle();
+        lock (_gate)
+        {
+            _parallelChildren.AddRange(children);
+            foreach (var child in children)
+            {
+                child.DisarmIdle();
+                _parallelLinks.Add(_stop.Token.Register(() => child.RequestStop()));
+            }
+        }
+    }
+
+    internal bool HasMember(string memberId)
+    {
+        if (string.Equals(MemberId, memberId, StringComparison.Ordinal)) return true;
+        lock (_gate) return _parallelChildren.Any(c => string.Equals(c.MemberId, memberId, StringComparison.Ordinal));
+    }
+
+    internal bool CancelMember(string memberId)
+    {
+        ConversationRun? match;
+        lock (_gate)
+            match = _parallelChildren.FirstOrDefault(c => string.Equals(c.MemberId, memberId, StringComparison.Ordinal));
+        if (match is null) return false;
+        match.RequestStop();
+        return true;
+    }
+
+    internal bool HasActiveWebTool
+    {
+        get
+        {
+            lock (_gate)
+            {
+                foreach (var bracket in _toolCalls.Values)
+                    if (bracket.Name is ToolNames.WebSearch or ToolNames.WebFetch)
+                        return true;
+                return false;
+            }
+        }
+    }
+
+    internal IReadOnlyList<ParallelMemberSnapshot> ParallelMemberSnapshots()
+    {
+        ConversationRun[] children;
+        lock (_gate) children = [.. _parallelChildren];
+        if (children.Length == 0) return [];
+        var list = new List<ParallelMemberSnapshot>(children.Length);
+        foreach (var child in children)
+        {
+            var retry = child.RetryWaiting ? child.RetryWaitNotice() : ((int Attempt, TimeSpan Delay, int Maximum)?)null;
+            ParallelMemberPhase phase;
+            if (child.Phase == RunPhase.Completed)
+            {
+                phase = child.Result switch
+                {
+                    RunResult.Completed => ParallelMemberPhase.Completed,
+                    RunResult.Cancelled => ParallelMemberPhase.Cancelled,
+                    _ => ParallelMemberPhase.Failed,
+                };
+            }
+            else if (retry is not null)
+            {
+                phase = ParallelMemberPhase.Retrying;
+            }
+            else if (child.LiveText.Length > 0)
+            {
+                phase = ParallelMemberPhase.Generating;
+            }
+            else if (child.Searches.Entries.Any(s => s.Started) || child.HasActiveWebTool)
+            {
+                phase = ParallelMemberPhase.Searching;
+            }
+            else if (child.IsToolRunning)
+            {
+                phase = ParallelMemberPhase.Inspecting;
+            }
+            else if (child.LiveReasoning.Length > 0)
+            {
+                phase = ParallelMemberPhase.Thinking;
+            }
+            else
+            {
+                phase = ParallelMemberPhase.Preparing;
+            }
+            list.Add(new ParallelMemberSnapshot(
+                child.MemberId ?? "",
+                child.MemberName ?? "",
+                child.RequestSelection.Model,
+                phase,
+                child.Elapsed,
+                retry));
+        }
+        return list;
+    }
     // Generation speed is measured the way DeepSeek Harness measures it: the output produced after the first
     // token-bearing frame, over the wall time between that frame and the newest one. Segments are banked when the
     // run starts the next one, so a stretch spent running a tool or waiting for an approval — which is a segment
@@ -619,11 +738,11 @@ internal sealed class ConversationRun : IDisposable
     /// </summary>
     internal void BeginTool(string callId, string name)
     {
-        Interlocked.Increment(ref _toolRunning);
-        _idle.CancelAfter(Timeout.InfiniteTimeSpan);
         lock (_gate)
         {
             _toolCalls[callId] = new ToolBracket(name, Stopwatch.GetTimestamp());
+            Volatile.Write(ref _toolRunning, _toolCalls.Count);
+            if (!_idle.IsCancellationRequested) _idle.CancelAfter(Timeout.InfiniteTimeSpan);
             if (!string.Equals(name, WorkspaceTools.RunCommandTool, StringComparison.Ordinal)) return;
             // The lines belong to whichever command is printing, and only one body prints at a time: a response can
             // ask for two commands, and both brackets open at the same gate — so the first one to open keeps the
@@ -646,9 +765,12 @@ internal sealed class ConversationRun : IDisposable
     internal TimeSpan? EndTool(string callId)
     {
         TimeSpan? elapsed = null;
+        int remaining;
         lock (_gate)
         {
             if (_toolCalls.Remove(callId, out var call)) elapsed = Stopwatch.GetElapsedTime(call.Started);
+            remaining = _toolCalls.Count;
+            Volatile.Write(ref _toolRunning, remaining);
             if (string.Equals(_commandCall, callId, StringComparison.Ordinal))
             {
                 // The command is over: what it printed stays in the transcript as the result, so the live buffer
@@ -660,7 +782,7 @@ internal sealed class ConversationRun : IDisposable
             }
         }
 
-        if (Interlocked.Decrement(ref _toolRunning) != 0) return elapsed;
+        if (remaining != 0) return elapsed;
         BeginRound();
         return elapsed;
     }
@@ -841,7 +963,12 @@ internal sealed class ConversationRun : IDisposable
     /// <summary>The current stream must unwind before a decision replaces its cancelled token sources.</summary>
     internal Task StreamCompletion { get; set; } = Task.CompletedTask;
 
-    internal void RequestStop() => _stop.Cancel();
+    internal void RequestStop()
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        try { _stop.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
 
     /// <summary>Ends the in-flight request without ending the run. This is the only cancellation a parked
     /// approval uses: the stream goes away, the decision stays, and the slot is still held.</summary>
@@ -1054,12 +1181,45 @@ internal sealed class ConversationRun : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        CancellationTokenRegistration[] links;
+        ConversationRun[] children;
+        lock (_gate)
+        {
+            links = [.. _parallelLinks];
+            _parallelLinks.Clear();
+            children = [.. _parallelChildren];
+            _parallelChildren.Clear();
+        }
+        foreach (var link in links) link.Dispose();
+        foreach (var child in children) child.Dispose();
         _linked.Dispose();
         _suspend.Dispose();
         _idle.Dispose();
         _stop.Dispose();
     }
 }
+
+internal enum ParallelMemberPhase
+{
+    Preparing,
+    Thinking,
+    Inspecting,
+    Searching,
+    Generating,
+    Retrying,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+internal readonly record struct ParallelMemberSnapshot(
+    string MemberId,
+    string DisplayName,
+    string? ModelName,
+    ParallelMemberPhase Phase,
+    TimeSpan Elapsed,
+    (int Attempt, TimeSpan Delay, int Maximum)? RetryNotice);
 
 /// <summary>One open tool bracket: the name the call was asked under and the monotonic instant it started. The
 /// name is what lets the run know whether the lines arriving through the scope belong to this call —

@@ -158,6 +158,9 @@ public partial class ChatPanel : UserControl
         public required TextBlock Status { get; init; }
         public required TextBlock Elapsed { get; init; }
         public required ActivityGlyph Glyph { get; init; }
+        public TextBlock? SpeakerSubtitle { get; init; }
+        public StackPanel? ParallelList { get; init; }
+        public Dictionary<string, (Grid Row, TextBlock Status, TextBlock Elapsed)> ParallelRows { get; } = new(StringComparer.Ordinal);
         public DispatcherTimer? Timer { get; set; }
         public int Frame { get; set; }
 
@@ -940,6 +943,9 @@ public partial class ChatPanel : UserControl
     }
 
     private static Control BuildSpeakerHeader(string speakerName, string? subtitle = null)
+        => BuildSpeakerHeader(speakerName, subtitle, out _);
+
+    private static Control BuildSpeakerHeader(string speakerName, string? subtitle, out TextBlock subtitleLabel)
     {
         var name = new TextBlock { Text = speakerName, FontSize = 12.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         name.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextPrimary"));
@@ -949,12 +955,18 @@ public partial class ChatPanel : UserControl
             Margin = new Thickness(0, 0, 0, 2),
             Children = { ChatDetailsDrawer.BuildAvatarBadge(speakerName), name },
         };
-        if (!string.IsNullOrWhiteSpace(subtitle) && !string.Equals(subtitle, speakerName, StringComparison.OrdinalIgnoreCase))
+        var showSubtitle = !string.IsNullOrWhiteSpace(subtitle)
+                           && !string.Equals(subtitle, speakerName, StringComparison.OrdinalIgnoreCase);
+        subtitleLabel = new TextBlock
         {
-            var meta = new TextBlock { Text = subtitle, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-            meta.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextTertiary"));
-            row.Children.Add(meta);
-        }
+            Text = showSubtitle ? subtitle : "",
+            FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsVisible = showSubtitle,
+        };
+        subtitleLabel.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextTertiary"));
+        row.Children.Add(subtitleLabel);
         return row;
     }
 
@@ -5580,14 +5592,19 @@ public partial class ChatPanel : UserControl
         // and then left alone, and only the one still being typed is replaced, at the bottom of the stack.
         var prose = new StackPanel { Spacing = 8 };
         var body = new StackPanel { Spacing = 8 };
-        if (run.MemberName is { Length: > 0 } liveSpeaker)
+        var isParallelGroup = run.IsParallelGroup;
+        TextBlock? speakerSubtitle = null;
+        StackPanel? parallelList = null;
+        if (isParallelGroup)
         {
-            var queued = _chat.QueuedGroupMemberNames(run.ConversationId);
-            var upNext = queued.Count > 0
-                ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    HubStrings.Get("ChatGroupUpNextFormat"), string.Join(", ", queued.Select(n => "@" + n)))
-                : null;
-            body.Children.Add(BuildSpeakerHeader(liveSpeaker, upNext));
+            thought.Shell.IsVisible = false;
+            prose.IsVisible = false;
+            parallelList = new StackPanel { Spacing = 6 };
+            body.Children.Add(parallelList);
+        }
+        else if (run.MemberName is { Length: > 0 } liveSpeaker)
+        {
+            body.Children.Add(BuildSpeakerHeader(liveSpeaker, GroupUpNextText(run.ConversationId), out speakerSubtitle));
         }
         body.Children.Add(thought.Shell);
         body.Children.Add(prose);
@@ -5651,6 +5668,8 @@ public partial class ChatPanel : UserControl
             Status = status,
             Elapsed = elapsed,
             Glyph = glyph,
+            SpeakerSubtitle = speakerSubtitle,
+            ParallelList = parallelList,
             ToolRunning = run.IsToolRunning,
         };
         // The thinking body follows its newest line only while the reader has left it at the bottom — the same
@@ -5668,9 +5687,16 @@ public partial class ChatPanel : UserControl
             if (_live is not { } current) return;
             current.Frame++;
             current.Elapsed.Text = FormatDuration(current.Run.Elapsed);
-            if (current.Run.RetryWaiting) current.Status.Text = RetryActivityText(current.Run.RetryWaitNotice());
+            if (current.Run.IsParallelGroup)
+            {
+                RefreshParallelMembers(current);
+            }
+            else
+            {
+                if (current.Run.RetryWaiting) current.Status.Text = RetryActivityText(current.Run.RetryWaitNotice());
+                RefreshGlyphPhase(current);
+            }
             RenderComposerMetrics();
-            RefreshGlyphPhase(current);
             // The command card's clock ticks with the bubble's rather than on one of its own: it is a number about
             // the same run, and a second timer would only be a second thing to stop.
             if (_runningCommand is { } printing) RefreshRunningCommand(printing, current.Run);
@@ -5703,6 +5729,22 @@ public partial class ChatPanel : UserControl
 
     private void RefreshLive(LiveBubble bubble)
     {
+        if (bubble.Run.IsParallelGroup)
+        {
+            RefreshParallelMembers(bubble);
+            bubble.Status.Text = HubStrings.Get("ChatGroupParallelReplying");
+            ScrollToEndIfSticky();
+            UpdateScrollAffordance();
+            return;
+        }
+        if (bubble.SpeakerSubtitle is { } subtitle)
+        {
+            var upNext = GroupUpNextText(bubble.Run.ConversationId);
+            var hasSubtitle = !string.IsNullOrWhiteSpace(upNext);
+            subtitle.Text = hasSubtitle ? upNext : "";
+            subtitle.IsVisible = hasSubtitle;
+        }
+
         // Read off the run the bubble is attached to, not looked up by session id: the bubble and its run are the
         // same pairing from attach to detach, so a refresh can never land on a reply that started afterwards.
         var text = bubble.Run.LiveText;
@@ -5873,6 +5915,107 @@ public partial class ChatPanel : UserControl
     /// run is parked: the prose and the decision host are already saying those two, and a waiting symbol
     /// beside them would be chrome repeating a fact.
     /// </summary>
+    private string? GroupUpNextText(string conversationId)
+    {
+        var queued = _chat.QueuedGroupMemberNames(conversationId);
+        return queued.Count > 0
+            ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                HubStrings.Get("ChatGroupUpNextFormat"), string.Join(", ", queued.Select(n => "@" + n)))
+            : null;
+    }
+
+    private static void RefreshParallelMembers(LiveBubble bubble)
+    {
+        if (bubble.ParallelList is not { } list) return;
+        var snapshots = bubble.Run.ParallelMemberSnapshots();
+        var active = snapshots
+            .Where(s => s.Phase is not (ParallelMemberPhase.Completed
+                or ParallelMemberPhase.Failed or ParallelMemberPhase.Cancelled))
+            .ToArray();
+        var activeIds = active.Select(s => s.MemberId).ToHashSet(StringComparer.Ordinal);
+        foreach (var staleId in bubble.ParallelRows.Keys.Where(id => !activeIds.Contains(id)).ToArray())
+        {
+            if (bubble.ParallelRows.Remove(staleId, out var stale))
+                list.Children.Remove(stale.Row);
+        }
+
+        var anyBusyTool = false;
+        foreach (var member in active)
+        {
+            if (member.Phase is ParallelMemberPhase.Inspecting or ParallelMemberPhase.Searching or ParallelMemberPhase.Retrying)
+                anyBusyTool = true;
+            var statusText = member.Phase switch
+            {
+                ParallelMemberPhase.Thinking => HubStrings.Get("ChatGroupParallelThinking"),
+                ParallelMemberPhase.Inspecting => HubStrings.Get("ChatGroupParallelInspecting"),
+                ParallelMemberPhase.Searching => HubStrings.Get("ChatGroupParallelSearching"),
+                ParallelMemberPhase.Generating => HubStrings.Get("ChatGenerating"),
+                ParallelMemberPhase.Retrying when member.RetryNotice is { } retry => RetryActivityText(retry),
+                _ => HubStrings.Get("ChatPreparing"),
+            };
+            var elapsedText = FormatDuration(member.Elapsed);
+            if (!bubble.ParallelRows.TryGetValue(member.MemberId, out var entry))
+            {
+                entry = BuildParallelMemberRow(member.DisplayName, statusText, elapsedText);
+                bubble.ParallelRows[member.MemberId] = entry;
+                list.Children.Add(entry.Row);
+            }
+            else
+            {
+                entry.Status.Text = statusText;
+                entry.Elapsed.Text = elapsedText;
+            }
+        }
+        bubble.Glyph.ApplyPhase(anyBusyTool ? ActivityPhase.RunningTool : ActivityPhase.WaitingFirstToken);
+    }
+
+    private static (Grid Row, TextBlock Status, TextBlock Elapsed) BuildParallelMemberRow(
+        string displayName, string statusText, string elapsedText)
+    {
+        var row = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnSpacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        row.Children.Add(ChatDetailsDrawer.BuildAvatarBadge(displayName, size: 20, cornerRadius: 6));
+        var nameBlock = new TextBlock
+        {
+            Text = "@" + displayName,
+            FontSize = 12.5,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        nameBlock.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextPrimary"));
+        var statusBlock = new TextBlock
+        {
+            Text = statusText,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        statusBlock.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+        var labelGroup = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { nameBlock, statusBlock },
+        };
+        Grid.SetColumn(labelGroup, 1);
+        row.Children.Add(labelGroup);
+        var elapsedBlock = new TextBlock
+        {
+            Text = elapsedText,
+            FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        elapsedBlock.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextTertiary"));
+        Grid.SetColumn(elapsedBlock, 2);
+        row.Children.Add(elapsedBlock);
+        return (row, statusBlock, elapsedBlock);
+    }
+
     private static void RefreshGlyphPhase(LiveBubble bubble)
     {
         var phase = bubble.Run.RetryWaiting ? ActivityPhase.RunningTool : bubble.ShowedText

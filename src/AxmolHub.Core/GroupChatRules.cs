@@ -7,8 +7,11 @@ namespace AxmolHub.Core;
 public static class GroupChatRules
 {
     public const int MaxMembers = 8;
+    public const int MaxParallelMembers = 4;
+    public const int MaxParallelPerProvider = 2;
     public const int DefaultMaxAutoHops = 4;
     public const int MaxAutoFanOut = 2;
+    public const int MaxAutoRepliesPerMember = 2;
     public const int MaxNameLength = 40;
     public const int MaxRolePromptLength = 2000;
     public const string EveryoneKeywordEn = "all";
@@ -82,6 +85,24 @@ public static class GroupChatRules
         return new(ids, all);
     }
 
+    /// <summary>
+    /// Returns true when a multi-member group wave can safely run in parallel without workspace conflicts,
+    /// tool-approval ambiguity, or stateful ACP process contention.
+    /// </summary>
+    public static bool CanRunParallelWave(
+        IReadOnlyList<ChatMember> targets,
+        Func<ChatMember, bool> isAcpProvider,
+        bool requireNetworkApproval)
+    {
+        if (targets.Count < 2 || requireNetworkApproval) return false;
+        foreach (var member in targets)
+        {
+            if (ChatModes.Normalize(member.Mode) is not (ChatModes.Ask or ChatModes.Plan) || isAcpProvider(member))
+                return false;
+        }
+        return true;
+    }
+
     public static IReadOnlyList<ChatMember> ResolveUserTargets(
         string? text,
         IReadOnlyList<ChatMember> members,
@@ -104,11 +125,13 @@ public static class GroupChatRules
         string? replyText,
         ChatMember speaker,
         IReadOnlyList<ChatMember> members,
-        ISet<string> alreadyWoken,
+        IDictionary<string, int> memberWakes,
         int currentHop,
-        int maxHops = DefaultMaxAutoHops)
+        int maxHops = DefaultMaxAutoHops,
+        IReadOnlySet<string>? pendingMemberIds = null,
+        int maxRepliesPerMember = MaxAutoRepliesPerMember)
     {
-        if (currentHop < 0 || currentHop >= maxHops || string.IsNullOrWhiteSpace(replyText))
+        if (currentHop < 0 || currentHop >= maxHops || maxRepliesPerMember <= 0 || string.IsNullOrWhiteSpace(replyText))
             return [];
         // AI replies never expand @all to prevent runaway broadcasts.
         var mentions = ParseMentions(replyText, members);
@@ -119,7 +142,10 @@ public static class GroupChatRules
         {
             if (string.Equals(id, speaker.Id, StringComparison.Ordinal)) continue;
             if (!byId.TryGetValue(id, out var target)) continue;
-            if (!alreadyWoken.Add(id)) continue;
+            if (pendingMemberIds?.Contains(id) == true) continue;
+            var wakes = memberWakes.TryGetValue(id, out var count) ? count : 0;
+            if (wakes >= maxRepliesPerMember) continue;
+            memberWakes[id] = wakes + 1;
             targets.Add(target);
             if (targets.Count == MaxAutoFanOut) break;
         }
@@ -157,7 +183,9 @@ public static class GroupChatRules
 
             if (turn.Role == ChatRoles.Tool)
             {
-                if (turn.ToolCallId is { Length: > 0 } callId && ownCallIds.Contains(callId))
+                var belongsToSpeaker = string.IsNullOrEmpty(turn.SpeakerMemberId)
+                    || string.Equals(turn.SpeakerMemberId, speaker.Id, StringComparison.Ordinal);
+                if (belongsToSpeaker && turn.ToolCallId is { Length: > 0 } callId && ownCallIds.Contains(callId))
                 {
                     FlushForeign();
                     projected.Add(turn);

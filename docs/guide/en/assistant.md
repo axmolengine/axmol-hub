@@ -12,8 +12,8 @@ Pick a mode from the composer toolbar:
 
 | Mode | Purpose |
 | --- | --- |
-| **Ask** | Read files, answer questions, and explain code without making edits. |
-| **Plan** | Investigate the codebase and produce an actionable plan with a task checklist to review in the inspector before changing code. |
+| **Ask** | Pure Q&A and discussion (with optional web search/fetch), without reading or editing workspace files. |
+| **Plan** | Read-only codebase investigation that produces an actionable plan with a task checklist to review in the inspector before changing code. |
 | **Agent** | Default mode. Read and edit files, run commands, and iterate on compiler or test errors. |
 | **Goal** | Long-running task continuation. Keeps going across turns with backoff retries, no-progress detection, pause/resume, and optional token or continuation budgets. |
 
@@ -29,6 +29,15 @@ Pick a mode from the composer toolbar:
 | **Session handoff** | Summarize a long conversation into a fresh session starting from turn 1 (labeled **Continued from …**) via the session `⋯` menu (**Summarize into new session**), or click **Summarize and continue in a new session** next to the notice when hitting a model provider's turn limit. Not supported for group chats or external ACP agents (switch to a built-in model first for ACP). |
 | **Subagents (helpers)** | Enable under **Settings → Tool permission**. Spawned helpers stay out of the left sidebar in a collapsible panel above the parent composer and show a **Back to parent** badge when opened. **Max spawned helpers per turn** (1–10, default 3; up to 3 running at once, rest queued) applies to helpers only and does not block manual main sessions. |
 | **Composer screenshots** | Open the composer attachment menu's **Screenshot** submenu to choose **Capture region…** or **Capture window…**, and toggle **Hide main window while capturing** to capture content behind Hub. |
+
+## Group chat
+
+Any regular workspace session can be upgraded in place into a multi-model group chat, reusing the same workspace, transcript, approval cards, and inspector:
+
+- **Create & manage**: Click `···` in the top-right title bar of a session and choose **+ Add** to invite additional models or roles (up to 8 members). Removing members down to 1 automatically returns the session to a normal 1-on-1 chat.
+- **Roles & modes**: Each member has its own display name, model, mode (`Ask` / `Plan` / `Agent`), and optional role guidance. Use the **Builder / Reviewer / Planner** presets for quick setup (**Reviewer** defaults to read-only `Plan` so it can inspect workspace files directly).
+- **`@` mentions & auto-relay**: Type `@` in the composer to pick `@member` or `@All` (`@all`). Messages without an `@` mention go to the default responder (switchable from the bottom model chip). When **Auto-relay** is enabled, a member can hand off a follow-up by mentioning another `@member` (up to 4 hops; `@all` in AI replies never broadcasts).
+- **Automatic parallel vs. serial execution**: When every member in a multi-member wave is read-only (`Ask` or `Plan`), backed by a built-in provider, and network approval is off, members run **in parallel** against a shared snapshot (up to 4 concurrent overall and 2 per provider) and each reply lands as soon as it finishes. Waves involving `Agent`, external ACP agents, or network approval run **serially** with a live queue label to avoid workspace write conflicts and approval ambiguity.
 
 ## Approval modes and safeguards
 

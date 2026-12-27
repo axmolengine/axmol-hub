@@ -11,7 +11,7 @@
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="12" />
       <Setter Property="Width" Value="308" />
-      <Setter Property="MaxHeight" Value="540" />
+      <Setter Property="MaxHeight" Value="620" />
       <Setter Property="ClipToBounds" Value="True" />
       <Setter Property="BoxShadow" Value="{DynamicResource Hub.Shadow.Popover}" />
     </Style>
@@ -125,7 +125,7 @@
   </UserControl.Styles>
 
   <Border Classes="chat-details-popover">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer x:Name="DrawerScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <Grid Margin="16">
 
         <!-- Overview: WeChat-style member avatar grid + group title + auto-relay switch -->
@@ -166,7 +166,7 @@
           <StackPanel Spacing="5">
             <TextBlock Classes="details-label" Text="{DynamicResource ChatMemberModel}" />
             <Border Classes="details-inset" Padding="3">
-              <ScrollViewer MaxHeight="132" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ScrollViewer x:Name="ModelListScroll" MaxHeight="156" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel x:Name="ModelList" Spacing="1" Margin="0,0,6,0" />
               </ScrollViewer>
             </Border>
