@@ -7,7 +7,8 @@
 
   <Target Name="HubMacDevelopmentBundlePath" Condition="'$(_HubMacDevelopmentBundleEnabled)' == 'true'">
     <PropertyGroup>
-      <_HubMacDevelopmentBundle>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'macos', 'Axmol Hub.app'))</_HubMacDevelopmentBundle>
+      <_HubMacDevelopmentBundle Condition="'$(HubMacDevBundleDir)' != ''">$([MSBuild]::NormalizePath('$(HubMacDevBundleDir)'))</_HubMacDevelopmentBundle>
+      <_HubMacDevelopmentBundle Condition="'$(_HubMacDevelopmentBundle)' == ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'macos', 'Axmol Hub.app'))</_HubMacDevelopmentBundle>
     </PropertyGroup>
   </Target>
 

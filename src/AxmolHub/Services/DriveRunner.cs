@@ -26,14 +26,20 @@ namespace AxmolHub;
 /// by tag or header. <c>menu</c> chooses an item by its stable <c>Tag</c> from a named control's context menu, and
 /// <c>wait</c> also accepts <c>until</c> (a name or text) with an optional <c>ms</c> timeout. <c>wheel</c> raises a
 /// real wheel gesture on the transcript's scroll bar (<c>dy</c> positive scrolls up), and <c>fold</c> toggles the first
-/// tool group head (<c>open</c>) — the two gestures a transcript bug usually needs. The run exits 0 when
-/// every step succeeded and no shot is blank, and leaves <c>drive.evidence.txt</c> in <c>out</c>. It uses the user's
-/// real data root; settings are protected by the copy made in <see cref="HubHostOptions.Parse"/>.
-/// Set root-level <c>"keep_open": true</c> to retain the window after a successful script for manual/native input acceptance.
+/// tool group head (<c>open</c>) — the two gestures a transcript bug usually needs. For AI assistant self-checks,
+/// <c>send</c> submits a prompt (with optional <c>mode</c>), <c>wait-idle</c> waits for active runs to settle (or an
+/// approval card when <c>stop_on_approval</c> is true), <c>assert-text</c> checks visible text presence/absence,
+/// <c>assert-session</c> checks active conversation state, and <c>dump-state</c> writes a JSON snapshot.
+/// The run exits 0 when every step succeeded and no shot is blank, and leaves <c>drive.evidence.txt</c> and
+/// <c>drive.result.json</c> in <c>out</c>. It uses the user's real data root; settings are protected by the copy
+/// made in <see cref="HubHostOptions.Parse"/>.
+/// Set root-level <c>"keep_open": true</c> to retain the window after a successful script for manual/native input
+/// acceptance, or <c>"timeout_s"</c> (5–600) to override the default script timeout.
 /// </summary>
 internal static class DriveRunner
 {
     private static readonly TimeSpan Ceiling = TimeSpan.FromSeconds(300);
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public static void Attach(MainWindow window, IClassicDesktopStyleApplicationLifetime lifetime, string scriptPath)
     {
@@ -41,6 +47,12 @@ internal static class DriveRunner
         var keepOpen = false;
         var report = new StringBuilder();
         var outDir = Path.GetDirectoryName(Path.GetFullPath(scriptPath))!;
+        var ceiling = ReadTimeout(scriptPath);
+        string? dataRoot = null;
+        int? failedStep = null;
+        string? failedError = null;
+        var shots = 0;
+        var digests = new HashSet<string>();
 
         void Finish(int code)
         {
@@ -52,7 +64,21 @@ internal static class DriveRunner
             try
             {
                 Directory.CreateDirectory(outDir);
-                File.WriteAllText(Path.Combine(outDir, "drive.evidence.txt"), report.ToString().Replace("\r\n", "\n"));
+                File.WriteAllText(Path.Combine(outDir, "drive.evidence.txt"), TextEol.ToLf(report.ToString()));
+                var result = new
+                {
+                    ok = code == 0,
+                    exitCode = code,
+                    dataRoot,
+                    shots,
+                    distinctShots = digests.Count,
+                    failedStep,
+                    error = failedError,
+                    crashLogTail = ReadRecentCrashLogTail(dataRoot),
+                };
+                File.WriteAllText(
+                    Path.Combine(outDir, "drive.result.json"),
+                    TextEol.ToLf(JsonSerializer.Serialize(result, JsonOptions) + "\n"));
             }
             catch (Exception ex)
             {
@@ -72,11 +98,10 @@ internal static class DriveRunner
                 if (root.TryGetProperty("out", out var o) && o.GetString() is { Length: > 0 } od)
                     outDir = Path.GetFullPath(od);
                 Directory.CreateDirectory(outDir);
-                report.AppendLine("data-root: " + App.Options.ResolveDataRoot(new PreferencesStore(App.Options.PreferencesPath).Load()));
+                dataRoot = App.Options.ResolveDataRoot(new PreferencesStore(App.Options.PreferencesPath).Load());
+                report.AppendLine("data-root: " + dataRoot);
 
                 var failed = false;
-                var digests = new HashSet<string>();
-                var shots = 0;
                 var original = window.PreferredLanguage;
                 var index = 0;
                 foreach (var step in root.GetProperty("steps").EnumerateArray())
@@ -97,6 +122,8 @@ internal static class DriveRunner
                     if (error is not null)
                     {
                         failed = true;
+                        failedStep = index;
+                        failedError = error;
                         break;
                     }
                 }
@@ -107,7 +134,8 @@ internal static class DriveRunner
             }
             catch (Exception ex)
             {
-                report.AppendLine(ex.GetType().Name + ": " + ex.Message);
+                failedError = ex.GetType().Name + ": " + ex.Message;
+                report.AppendLine(failedError);
                 Finish(1);
             }
         }, DispatcherPriority.Loaded);
@@ -115,9 +143,10 @@ internal static class DriveRunner
         DispatcherTimer.RunOnce(() =>
         {
             if (finished) return;
-            report.AppendLine("script exceeded " + Ceiling.TotalSeconds + "s");
+            failedError = "script exceeded " + ceiling.TotalSeconds + "s";
+            report.AppendLine(failedError);
             Finish(1);
-        }, Ceiling);
+        }, ceiling);
     }
 
     private static async Task<string?> RunStep(MainWindow window, IClassicDesktopStyleApplicationLifetime lifetime,
@@ -211,6 +240,12 @@ internal static class DriveRunner
                 if (expanded != window.InspectorExpandedForCheck)
                 {
                     window.ClickInspectorExpandToggleForCheck();
+                    await Settle();
+                }
+                if (Opt(step, "scope") is { } scopeName
+                    && Enum.TryParse<GitReviewScope>(scopeName, ignoreCase: true, out var scope))
+                {
+                    window.GetVisualDescendants().OfType<InspectorPanel>().FirstOrDefault()?.SetScope(scope);
                     await Settle();
                 }
                 return null;
@@ -408,6 +443,108 @@ internal static class DriveRunner
                 shotTaken();
                 return stats.IsBlank() ? "blank frame: " + path : null;
             }
+            case "send":
+            {
+                window.NavigateTo("Assistant");
+                await Settle();
+                if (Opt(step, "mode") is { Length: > 0 } requestedMode)
+                {
+                    var mode = requestedMode.ToLowerInvariant() switch
+                    {
+                        "ask" => ChatModes.Ask,
+                        "plan" => ChatModes.Plan,
+                        "agent" => ChatModes.Agent,
+                        _ => null,
+                    };
+                    if (mode is null) return "unknown mode: " + requestedMode;
+                    window.Chat.SelectMode(mode);
+                    await Settle();
+                }
+
+                if (Find(window, "InputBox", null) is not TextBox input) return "composer InputBox not found";
+                if (Find(window, "SendButton", null) is not Button sendButton) return "composer SendButton not found";
+                input.Focus();
+                input.Text = Str(step, "text");
+                await Settle();
+                if (!sendButton.IsEnabled) return "composer SendButton is disabled";
+                sendButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                break;
+            }
+            case "wait-idle":
+            {
+                var ms = step.TryGetProperty("ms", out var m) ? m.GetInt32() : 30000;
+                var stopOnApproval = !step.TryGetProperty("stop_on_approval", out var sa) || sa.GetBoolean();
+                var deadline = DateTime.UtcNow.AddMilliseconds(ms);
+                while (window.Chat.ActiveSessionCount > 0
+                       && (!stopOnApproval || !HasPendingApproval(window.Chat.ActiveConversation)))
+                {
+                    if (DateTime.UtcNow > deadline) return "timeout waiting for idle";
+                    await Task.Delay(50);
+                }
+                break;
+            }
+            case "assert-text":
+            {
+                var contains = Str(step, "contains");
+                var absent = step.TryGetProperty("absent", out var a) && a.GetBoolean();
+                var found = VisibleTexts(window).Any(t => t.Contains(contains, StringComparison.Ordinal));
+                if (!absent && !found) return "text not found: " + contains;
+                if (absent && found) return "unexpected text present: " + contains;
+                return null;
+            }
+            case "assert-session":
+            {
+                var conv = window.Chat.ActiveConversation;
+                if (conv is null) return "no active conversation";
+                if (step.TryGetProperty("min_messages", out var min) && conv.Messages.Count < min.GetInt32())
+                    return $"message count {conv.Messages.Count} < min_messages {min.GetInt32()}";
+                if (step.TryGetProperty("max_messages", out var max) && conv.Messages.Count > max.GetInt32())
+                    return $"message count {conv.Messages.Count} > max_messages {max.GetInt32()}";
+                if (Opt(step, "mode") is { Length: > 0 } expectedMode
+                    && !string.Equals(conv.Mode, expectedMode, StringComparison.OrdinalIgnoreCase))
+                    return $"mode '{conv.Mode}' != '{expectedMode}'";
+                if (Opt(step, "goal_state") is { Length: > 0 } expectedGoal
+                    && !string.Equals(conv.GoalState, expectedGoal, StringComparison.OrdinalIgnoreCase))
+                    return $"goal_state '{conv.GoalState}' != '{expectedGoal}'";
+                if (step.TryGetProperty("has_pending_approval", out var expectedApproval)
+                    && HasPendingApproval(conv) != expectedApproval.GetBoolean())
+                    return $"has_pending_approval {HasPendingApproval(conv)} != {expectedApproval.GetBoolean()}";
+                if (Opt(step, "last_reply_contains") is { Length: > 0 } needle)
+                {
+                    var reply = conv.Messages.LastOrDefault(t => t.Role == ChatRoles.Assistant && !string.IsNullOrEmpty(t.Text))?.Text;
+                    if (reply is null || !reply.Contains(needle, StringComparison.Ordinal))
+                        return "last assistant reply does not contain: " + needle;
+                }
+                return null;
+            }
+            case "dump-state":
+            {
+                var conv = window.Chat.ActiveConversation;
+                var lastReply = conv?.Messages.LastOrDefault(t => t.Role == ChatRoles.Assistant && !string.IsNullOrEmpty(t.Text))?.Text;
+                if (lastReply is { Length: > 1000 }) lastReply = lastReply[..1000];
+                var state = new
+                {
+                    activeSessionCount = window.Chat.ActiveSessionCount,
+                    toast = window.ToastTextForCheck,
+                    conversation = conv is null ? null : new
+                    {
+                        id = conv.Id,
+                        title = conv.Title,
+                        mode = conv.Mode,
+                        goalState = conv.GoalState,
+                        goalStopReason = conv.GoalStopReason,
+                        messageCount = conv.Messages.Count,
+                        hasPendingApproval = HasPendingApproval(conv),
+                        lastAssistantText = lastReply,
+                    },
+                };
+                var file = Opt(step, "file") is { Length: > 0 } name ? name : "state.json";
+                Directory.CreateDirectory(outDir);
+                File.WriteAllText(
+                    Path.Combine(outDir, file),
+                    TextEol.ToLf(JsonSerializer.Serialize(state, JsonOptions) + "\n"));
+                return null;
+            }
             default:
                 return "unknown step: " + kind;
         }
@@ -438,6 +575,62 @@ internal static class DriveRunner
     /// <summary>A Popup is not in the visual tree, so it is found through the logical tree.</summary>
     private static Popup? FindPopup(Control root, string name)
         => root.GetLogicalDescendants().OfType<Popup>().FirstOrDefault(popup => popup.Name == name);
+
+    private static TimeSpan ReadTimeout(string scriptPath)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(scriptPath));
+            if (doc.RootElement.TryGetProperty("timeout_s", out var value) && value.TryGetInt32(out var seconds))
+                return TimeSpan.FromSeconds(Math.Clamp(seconds, 5, 600));
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            // Keep the default timeout so window.Opened reports the script error clearly.
+        }
+
+        return Ceiling;
+    }
+
+    private static string? ReadRecentCrashLogTail(string? dataRoot)
+    {
+        if (string.IsNullOrWhiteSpace(dataRoot)) return null;
+        try
+        {
+            var logsDir = Path.Combine(dataRoot, "logs");
+            if (!Directory.Exists(logsDir)) return null;
+            var latest = new DirectoryInfo(logsDir).GetFiles($"crash-*-{Environment.ProcessId}.log")
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .FirstOrDefault();
+            if (latest is null) return null;
+            var text = TextEol.ToLf(File.ReadAllText(latest.FullName));
+            return text.Length > 4000 ? text[^4000..] : text;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    private static bool HasPendingApproval(Conversation? conversation)
+        => conversation?.Messages.Any(m =>
+            m.ApprovalState == ChatApprovalStates.Pending || m.PlanApprovalState == PlanApprovalStates.Pending) == true;
+
+    private static IEnumerable<string> VisibleTexts(Visual root)
+    {
+        foreach (var v in root.GetVisualDescendants())
+        {
+            if (v is not Control c || !c.IsVisible || c.Bounds.Width <= 0) continue;
+            var text = c switch
+            {
+                TextBlock tb => tb.Text,
+                TextBox box => box.Text,
+                ContentControl cc when cc.Content is string s => s,
+                _ => null,
+            };
+            if (!string.IsNullOrEmpty(text)) yield return text;
+        }
+    }
 
     private static string Str(JsonElement e, string key) => e.GetProperty(key).GetString() ?? "";
 
