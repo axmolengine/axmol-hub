@@ -316,10 +316,13 @@ internal sealed partial class InspectorPanel : UserControl
         // always the scope named above it and switching scope never moves the control that switched it.
         _changesHost = new Grid { IsVisible = false, RowDefinitions = new RowDefinitions("Auto,*") };
         _changesHost.Children.Add(BuildGitHeader());
+        var historySurface = BuildHistorySurface();
         Grid.SetRow(_changesScroll, 1);
         Grid.SetRow(_repoScroll, 1);
+        Grid.SetRow(historySurface, 1);
         _changesHost.Children.Add(_changesScroll);
         _changesHost.Children.Add(_repoScroll);
+        _changesHost.Children.Add(historySurface);
         _body.Children.Add(_changesHost);
 
         root.Children.Add(_body);
@@ -329,7 +332,7 @@ internal sealed partial class InspectorPanel : UserControl
 
     private Control FileActions(string path)
     {
-        var icon = HubActionIcon.Create("Hub.Icon.OpenFile");
+        var icon = HubActionIcon.Create("Hub.Icon.OpenFile", size: 11);
         var button = new Button
         {
             Content = icon,
@@ -449,6 +452,7 @@ internal sealed partial class InspectorPanel : UserControl
         if (_splitDiff == split) return;
         _splitDiff = split;
         foreach (var rebuild in _diffRebuilds.Values.ToArray()) rebuild();
+        foreach (var rebuild in _historyDiffRebuilds.Values.ToArray()) rebuild();
     }
 
     private static MenuItem MenuChoice(string textKey, string tag, bool current, Action pick)
@@ -472,7 +476,12 @@ internal sealed partial class InspectorPanel : UserControl
         Focusable = false,
     };
 
-    internal void RefreshChanges() => RepoRefreshRequested?.Invoke();
+    internal void RefreshChanges()
+    {
+        _historyLoadedSignature = null;
+        if (RepoRefreshRequested is { } refresh) refresh();
+        else if (_scope == GitReviewScope.History) ReloadHistory(force: true);
+    }
 
     internal bool IsChangesTabVisible => _changesHost.IsVisible;
     internal bool HasContext(string conversationId, string? workspaceRoot)
@@ -540,6 +549,7 @@ internal sealed partial class InspectorPanel : UserControl
             _selectedRevisions.Clear();
             _expandedFiles.Clear();
             _editStatus.Text = null;
+            ResetHistoryState(resetFilters: true);
         }
         if (string.IsNullOrWhiteSpace(planMarkdown))
         {
@@ -646,6 +656,7 @@ internal sealed partial class InspectorPanel : UserControl
             _commitsFor = null;
             _branchesFor = null;
             _pathsFor = null;
+            _historyLoadedSignature = null;
         }
         _repository = repository;
         _root = repository is { IsReadable: true, Root.Length: > 0 } readable ? readable.Root : null;
@@ -674,6 +685,7 @@ internal sealed partial class InspectorPanel : UserControl
         _repoBody.Children.Clear();
         try
         {
+            if (_scope == GitReviewScope.History) return;
             if (_scope is GitReviewScope.Committed or GitReviewScope.Branch
                 && _repository is { IsReadable: false } unavailable)
             {
@@ -839,11 +851,17 @@ internal sealed partial class InspectorPanel : UserControl
     /// <summary>One path of a commit or a branch range, with git's status letter for it. Opening it reads the two
     /// versions the head named — the commit's parent and the commit, or the selected branch and working tree — so the row can
     /// never show a comparison the list was not built from.</summary>
-    private Control BuildPathRow(GitChangedPath path, Func<GitChangedPath, bool, Task<GitFileComparison?>> read)
+    private Control BuildPathRow(GitChangedPath path, Func<GitChangedPath, bool, Task<GitFileComparison?>> read,
+        string? displayName = null, Dictionary<Control, Action>? diffRebuilds = null,
+        HashSet<string>? openedFiles = null, double leftIndent = 0,
+        Func<bool>? isStale = null, bool restoreRepoScroll = true)
     {
-        var editableBranch = _scope == GitReviewScope.Branch;
+        var editableBranch = _scope == GitReviewScope.Branch && diffRebuilds is null;
+        var rebuilds = diffRebuilds ?? _diffRebuilds;
+        var opened = openedFiles ?? _openedRepoFiles;
         var container = new StackPanel { Spacing = 0, Classes = { "inspector-change" } };
         var header = new Button { Classes = { "inspector-change-header" }, Tag = path.RelativePath };
+        if (leftIndent > 0) header.Padding = new Thickness(6 + leftIndent, 5, 6, 5);
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
         var mark = new TextBlock
         {
@@ -853,14 +871,16 @@ internal sealed partial class InspectorPanel : UserControl
         };
         mark.Classes.Add(path.Status == "A" ? "created" : "edited");
         grid.Children.Add(mark);
+        var fullLabel = path.OriginalPath is { Length: > 0 } origin ? origin + " → " + path.RelativePath : path.RelativePath;
         var nameColumn = Themed(new TextBlock
         {
-            Text = path.OriginalPath is { Length: > 0 } origin ? origin + " → " + path.RelativePath : path.RelativePath,
+            Text = displayName ?? fullLabel,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Classes = { "inspector-path" },
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 6, 0),
         }, "Hub.TextPrimary");
+        if (displayName is not null) ToolTip.SetTip(header, fullLabel);
         Grid.SetColumn(nameColumn, 1);
         grid.Children.Add(nameColumn);
         header.Content = grid;
@@ -868,6 +888,7 @@ internal sealed partial class InspectorPanel : UserControl
         var detail = new ContentControl { IsVisible = false, Margin = new Thickness(0, 4, 0, 6) };
         var generation = 0;
         var renderVersion = _repoRenderVersion;
+        bool Stale(int request) => request != generation || (isStale is not null ? isStale() : renderVersion != _repoRenderVersion);
         void Load(bool whole, Action? restored = null)
         {
             var request = ++generation;
@@ -878,7 +899,7 @@ internal sealed partial class InspectorPanel : UserControl
                 try
                 {
                     var comparison = await read(path, whole);
-                    if (request != generation || renderVersion != _repoRenderVersion) return;
+                    if (Stale(request)) return;
                     var body = new StackPanel { Spacing = 5 };
                     if (comparison is null || !comparison.IsReadable)
                     {
@@ -906,13 +927,13 @@ internal sealed partial class InspectorPanel : UserControl
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
-                    if (request == generation && renderVersion == _repoRenderVersion)
+                    if (!Stale(request))
                         detail.Content = new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap };
                 }
                 finally { restored?.Invoke(); }
             }
         }
-        _diffRebuilds[container] = () =>
+        rebuilds[container] = () =>
         {
             if (detail.Content is not null) Load(_expandedFiles.Contains(path.RelativePath));
         };
@@ -921,13 +942,13 @@ internal sealed partial class InspectorPanel : UserControl
             if (detail.IsVisible)
             {
                 detail.IsVisible = false;
-                _openedRepoFiles.Remove(path.RelativePath);
+                opened.Remove(path.RelativePath);
                 header.Classes.Set("expanded", false);
                 return;
             }
             Load(_expandedFiles.Contains(path.RelativePath));
             detail.IsVisible = true;
-            _openedRepoFiles.Add(path.RelativePath);
+            opened.Add(path.RelativePath);
             header.Classes.Set("expanded", true);
         };
 
@@ -946,11 +967,11 @@ internal sealed partial class InspectorPanel : UserControl
         }
         container.Children.Add(row);
         container.Children.Add(detail);
-        if (_openedRepoFiles.Contains(path.RelativePath))
+        if (opened.Contains(path.RelativePath))
         {
             detail.IsVisible = true;
             header.Classes.Set("expanded", true);
-            Load(_expandedFiles.Contains(path.RelativePath), BeginRepositoryRowRestore());
+            Load(_expandedFiles.Contains(path.RelativePath), restoreRepoScroll ? BeginRepositoryRowRestore() : null);
         }
         return container;
     }
@@ -1004,6 +1025,11 @@ internal sealed partial class InspectorPanel : UserControl
     /// </summary>
     private void EnsureReviewRead()
     {
+        if (_scope == GitReviewScope.History)
+        {
+            EnsureHistoryLoaded();
+            return;
+        }
         if (_repository is { IsReadable: false } || _repositoryRefreshing) return;
         if (_scope is GitReviewScope.Uncommitted or GitReviewScope.Staged or GitReviewScope.Unstaged
             && _repository is null) return;
@@ -1118,6 +1144,7 @@ internal sealed partial class InspectorPanel : UserControl
         GitReviewScope.Unstaged => "InspectorScopeUnstaged",
         GitReviewScope.Staged => "InspectorScopeStaged",
         GitReviewScope.Committed => "InspectorScopeCommitted",
+        GitReviewScope.History => "InspectorScopeHistory",
         _ => "InspectorScopeBranch",
     };
 
@@ -1179,8 +1206,9 @@ internal sealed partial class InspectorPanel : UserControl
     {
         var changes = _changesHost.IsVisible;
         _changesScroll.IsVisible = changes && _scope == GitReviewScope.LastTurn;
-        _repoScroll.IsVisible = changes && _scope != GitReviewScope.LastTurn;
-        _gitHeader.IsVisible = _repoScroll.IsVisible && _repository?.IsReadable == true;
+        _repoScroll.IsVisible = changes && _scope is not (GitReviewScope.LastTurn or GitReviewScope.History);
+        _historyHost.IsVisible = changes && _scope == GitReviewScope.History;
+        _gitHeader.IsVisible = changes && _scope != GitReviewScope.LastTurn && _repository?.IsReadable == true;
         UpdateGitHeader(_repository);
         _viewSettings.IsVisible = changes && !EditSession.Editing;
         _refreshChanges.IsVisible = changes;
@@ -1230,6 +1258,7 @@ internal sealed partial class InspectorPanel : UserControl
         GitReviewScope.LastTurn => (_review.Added, _review.Removed),
         GitReviewScope.Committed => (_commitPaths.Added, _commitPaths.Removed),
         GitReviewScope.Branch => (_branchPaths.Added, _branchPaths.Removed),
+        GitReviewScope.History => (0, 0),
         _ => _statusStats.TryGetValue(scope, out var stats) ? (stats.Added, stats.Removed) : (0, 0),
     };
 
@@ -1354,6 +1383,7 @@ internal sealed partial class InspectorPanel : UserControl
         var committed = ScopeGroup(GitReviewScope.Committed, [Hint("InspectorRepoReading")]);
         menu.Items.Add(committed);
         menu.Items.Add(ScopeChoice(GitReviewScope.Branch, menu));
+        menu.Items.Add(ScopeChoice(GitReviewScope.History, menu));
         menu.ShowAt(_scopeButton);
         _ = LoadCommitChoicesAsync(committed);
     }

@@ -849,6 +849,130 @@ internal static class CodeWorkspaceChecks
                 && deletedDir.Kind == FileOperationResultKind.Succeeded && !Directory.Exists(resPath),
                 $"delete failed: file={deletedFile}, dir={deletedDir}");
         });
+
+        await Claim("Git history pagination, ref decorations, safe search, incremental graph layout, and compressed file tree", async () =>
+        {
+            if (CommandShells.Resolve("git") is not { } gitExe)
+                return;
+            var runner = new ProcessRunner(_ => { });
+            async Task RunGit(string cwd, params string[] gitArgs)
+            {
+                var r = await runner.RunAsync(gitExe, gitArgs, cwd);
+                Require(r.ExitCode == 0, $"git {string.Join(' ', gitArgs)} failed: {r.Error}");
+            }
+
+            var emptyRepo = Path.Combine(folder, "history-empty");
+            Directory.CreateDirectory(emptyRepo);
+            await RunGit(emptyRepo, "init", "-b", "main");
+            var emptyPage = await GitRepository.ReadCommitHistoryAsync(emptyRepo, new GitCommitHistoryQuery(), runner);
+            Require(emptyPage.Outcome == GitCommitListOutcome.NoCommits && emptyPage.Commits.Count == 0 && !emptyPage.HasMore,
+                "unborn repository should report NoCommits");
+
+            var repo = Path.Combine(folder, "history-repo");
+            Directory.CreateDirectory(repo);
+            await RunGit(repo, "init", "-b", "main");
+            await RunGit(repo, "config", "user.name", "Alice");
+            await RunGit(repo, "config", "user.email", "alice@example.invalid");
+            await RunGit(repo, "config", "commit.gpgsign", "false");
+
+            for (var i = 1; i <= 10; i++)
+            {
+                File.WriteAllText(Path.Combine(repo, "file.txt"), $"line {i}\n");
+                await RunGit(repo, "add", "file.txt");
+                await RunGit(repo, "commit", "-m", $"commit {i}");
+            }
+
+            await RunGit(repo, "checkout", "-b", "feature");
+            await RunGit(repo, "config", "user.name", "Bob");
+            await RunGit(repo, "config", "user.email", "bob@example.invalid");
+            for (var i = 11; i <= 12; i++)
+            {
+                File.WriteAllText(Path.Combine(repo, "feature.txt"), $"feat {i}\n");
+                await RunGit(repo, "add", "feature.txt");
+                await RunGit(repo, "commit", "-m", $"feature {i}");
+            }
+
+            await RunGit(repo, "checkout", "main");
+            await RunGit(repo, "config", "user.name", "Alice");
+            await RunGit(repo, "config", "user.email", "alice@example.invalid");
+            File.WriteAllText(Path.Combine(repo, "main.txt"), "main 13\n");
+            await RunGit(repo, "add", "main.txt");
+            await RunGit(repo, "commit", "-m", "main 13");
+            await RunGit(repo, "merge", "--no-ff", "feature", "-m", "merge feature 14");
+            await RunGit(repo, "tag", "v1.0");
+            File.WriteAllText(Path.Combine(repo, "final.txt"), "final 15\n");
+            await RunGit(repo, "add", "final.txt");
+            await RunGit(repo, "commit", "-m", "final 15");
+
+            // Pagination across 15 commits in pages of 5.
+            var p1 = await GitRepository.ReadCommitHistoryAsync(repo, new GitCommitHistoryQuery(0, 5), runner);
+            var p2 = await GitRepository.ReadCommitHistoryAsync(repo, new GitCommitHistoryQuery(5, 5), runner);
+            var p3 = await GitRepository.ReadCommitHistoryAsync(repo, new GitCommitHistoryQuery(10, 5), runner);
+            Require(p1.IsReadable && p1.Commits.Count == 5 && p1.HasMore
+                && p2.IsReadable && p2.Commits.Count == 5 && p2.HasMore
+                && p3.IsReadable && p3.Commits.Count == 5 && !p3.HasMore,
+                $"unexpected pagination: ({p1.Commits.Count},{p1.HasMore}) ({p2.Commits.Count},{p2.HasMore}) ({p3.Commits.Count},{p3.HasMore})");
+
+            var allPaged = p1.Commits.Concat(p2.Commits).Concat(p3.Commits).ToList();
+            Require(allPaged.Select(c => c.Id).Distinct(StringComparer.Ordinal).Count() == 15,
+                "paginated commits should be disjoint and complete");
+            Require(p1.Commits[0].Refs.Any(r => r.Kind == GitRefBadgeKind.HeadBranch && r.Name == "main"),
+                "HEAD branch decoration missing");
+            Require(p1.Commits.Any(c => c.Refs.Any(r => r.Kind == GitRefBadgeKind.Tag && r.Name == "v1.0")),
+                "tag decoration missing");
+            Require(p1.Commits.Any(c => c.Refs.Any(r => r.Kind == GitRefBadgeKind.LocalBranch && r.Name == "feature")),
+                "local branch decoration missing");
+
+            // Search: message, short SHA, author, and flag-like literal text.
+            var byMsg = await GitRepository.ReadCommitHistoryAsync(repo, new GitCommitHistoryQuery(Search: "merge feature"), runner);
+            Require(byMsg.IsReadable && byMsg.Commits.Count == 1 && byMsg.Commits[0].IsMerge,
+                "message search did not locate the merge commit");
+            var targetShort = p2.Commits[0].ShortId;
+            var bySha = await GitRepository.ReadCommitHistoryAsync(repo, new GitCommitHistoryQuery(Search: targetShort), runner);
+            Require(bySha.IsReadable && bySha.Commits.Any(c => c.Id == p2.Commits[0].Id),
+                "short SHA search did not find the commit");
+            var byAuthor = await GitRepository.ReadCommitHistoryAsync(repo, new GitCommitHistoryQuery(Search: "author:Bob"), runner);
+            Require(byAuthor.IsReadable && byAuthor.Commits.Count == 2 && byAuthor.Commits.All(c => c.AuthorName == "Bob"),
+                $"author search returned {byAuthor.Commits.Count} commits");
+            var flagSearch = await GitRepository.ReadCommitHistoryAsync(repo, new GitCommitHistoryQuery(Search: "--exec=echo"), runner);
+            Require(flagSearch.IsReadable && flagSearch.Commits.Count == 0,
+                "flag-like search text should be treated safely as a literal string");
+
+            // Graph layout: incremental paging matches single-pass layout and respects max visible lanes.
+            var singleLayout = new GitGraphLayout();
+            var singleRows = allPaged.Select(singleLayout.Append).ToList();
+            var pagedLayout = new GitGraphLayout();
+            var pagedRows = p1.Commits.Select(pagedLayout.Append)
+                .Concat(p2.Commits.Select(pagedLayout.Append))
+                .Concat(p3.Commits.Select(pagedLayout.Append))
+                .ToList();
+            Require(singleRows.Count == pagedRows.Count, "graph row counts differ");
+            for (var i = 0; i < singleRows.Count; i++)
+            {
+                Require(singleRows[i].CommitLane == pagedRows[i].CommitLane
+                    && singleRows[i].CommitColorIndex == pagedRows[i].CommitColorIndex
+                    && singleRows[i].LaneCount == pagedRows[i].LaneCount
+                    && singleRows[i].LaneCount <= GitGraphLayout.MaxVisibleLanes
+                    && singleRows[i].Outgoing.Count == pagedRows[i].Outgoing.Count,
+                    $"graph row {i} differed between single-pass and paged layout");
+            }
+            var mergeIndex = allPaged.FindIndex(c => c.IsMerge);
+            Require(mergeIndex >= 0 && singleRows[mergeIndex].Outgoing.Count == 2,
+                "merge commit should emit two outgoing graph edges");
+
+            // Tree compression: single-child directory chain collapses cleanly; branching folders remain separate.
+            var tree = GitChangedPathTree.Build([
+                new GitChangedPath("extensions/Effekseer/EffekseerAxmol/Renderer.cpp", "M"),
+                new GitChangedPath("axmol/rhi/Sampler.cpp", "M"),
+                new GitChangedPath("axmol/base/Director.cpp", "M"),
+                new GitChangedPath("README.md", "M"),
+            ]);
+            Require(tree.Count == 3
+                && tree[0].IsDirectory && tree[0].Name == "axmol" && tree[0].Children.Count == 2
+                && tree[1].IsDirectory && tree[1].Name == "extensions / Effekseer / EffekseerAxmol"
+                && !tree[2].IsDirectory && tree[2].Name == "README.md",
+                "changed-path tree did not compress or sort as expected");
+        });
         Console.WriteLine($"RESULT: {passed}/{total} code workspace checks passed");
         if (passed != total) Environment.ExitCode = 1;
     }

@@ -364,6 +364,139 @@
     <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
   </Style>
 
+  <!-- Git commit history list, ref pills, splitter, and hover actions. -->
+  <Style Selector="ListBox.git-history-list">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="4,2" />
+  </Style>
+  <Style Selector="ListBox.git-history-list ListBoxItem">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="MinHeight" Value="48" />
+    <Setter Property="Height" Value="48" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="ListBox.git-history-list ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.git-history-list ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.git-history-list ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBox.git-history-list ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceSelected}" />
+  </Style>
+  <Style Selector="ListBox.git-history-list ListBoxItem Grid.git-history-row-actions">
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="IsHitTestVisible" Value="False" />
+    <Setter Property="Transitions">
+      <Transitions><DoubleTransition Property="Opacity" Duration="0:00:00.090" Easing="CubicEaseOut" /></Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="ListBox.git-history-list ListBoxItem:pointerover Grid.git-history-row-actions, ListBox.git-history-list ListBoxItem Grid.git-history-row-actions:focus-within">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="IsHitTestVisible" Value="True" />
+  </Style>
+  <Style Selector="Border.git-history-actions-fade">
+    <Setter Property="Background" Value="{DynamicResource Hub.InspectorRowFade}" />
+  </Style>
+  <Style Selector="Border.git-history-actions-plate">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceChrome}" />
+  </Style>
+  <Style Selector="ListBox.git-history-list ListBoxItem:selected Border.git-history-actions-fade">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.git-history-list ListBoxItem:selected Border.git-history-actions-plate">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceSelected}" />
+  </Style>
+  <Style Selector="ListBox.git-history-list ListBoxItem:selected Button.inspector-file-menu:pointerover">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
+  </Style>
+  <Style Selector="Border.git-ref-badge">
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="5,1" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Background" Value="{DynamicResource Hub.Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
+  </Style>
+  <Style Selector="Border.git-ref-badge.local TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+  </Style>
+  <Style Selector="Border.git-ref-badge.head">
+    <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.GitBadgeHeadBorder}" />
+  </Style>
+  <Style Selector="Border.git-ref-badge.head TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
+  </Style>
+  <Style Selector="Border.git-ref-badge.remote">
+    <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeRemoteBackground}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.GitBadgeRemoteBorder}" />
+  </Style>
+  <Style Selector="Border.git-ref-badge.remote TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeRemoteForeground}" />
+  </Style>
+  <Style Selector="Border.git-ref-badge.tag">
+    <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeTagBackground}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.GitBadgeTagBorder}" />
+  </Style>
+  <Style Selector="Border.git-ref-badge.tag TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeTagForeground}" />
+  </Style>
+  <Style Selector="GridSplitter.git-history-splitter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderSubtle}" />
+    <Setter Property="ShowsPreview" Value="False" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="GridSplitter.git-history-splitter.col">
+    <Setter Property="BorderThickness" Value="1,0,0,0" />
+  </Style>
+  <Style Selector="GridSplitter.git-history-splitter.row">
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+  </Style>
+  <Style Selector="GridSplitter.git-history-splitter:pointerover /template/ Border#Frame, GridSplitter.git-history-splitter:pressed /template/ Border#Frame, GridSplitter.git-history-splitter.dragging /template/ Border#Frame">
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderHover}" />
+  </Style>
+  <Style Selector="Button.git-history-filter, Button.git-parent-chip">
+    <Setter Property="Background" Value="{DynamicResource Hub.Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderSubtle}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Margin" Value="0" />
+  </Style>
+  <Style Selector="Button.git-history-filter">
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.git-parent-chip">
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="6,1" />
+    <Setter Property="MinHeight" Value="20" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{DynamicResource Hub.Link}" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.git-history-filter:pointerover, Button.git-parent-chip:pointerover">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+  </Style>
+  <Style Selector="Button.git-parent-chip:pointerover">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.LinkHover}" />
+  </Style>
+
   <!-- A link, for the destinations the About box points at. A Button rather than a TextBlock with a pointer
        handler, so focus, Enter/Space and the hand cursor come with it; quiet enough that the row reads as text
        until the pointer is on it. -->
@@ -620,7 +753,7 @@
   <Style Selector="ListBox">
     <Setter Property="Background" Value="{DynamicResource Hub.GridSurface}" />
   </Style>
-  <Style Selector="ListBox:not(.model-catalog-list) ListBoxItem">
+  <Style Selector="ListBox:not(.model-catalog-list):not(.git-history-list) ListBoxItem">
     <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Hub.RowHover}" />
     </Style>

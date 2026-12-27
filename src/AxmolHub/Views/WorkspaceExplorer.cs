@@ -1259,7 +1259,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         return true;
     }
 
-    private static Avalonia.Controls.Shapes.Path CreateDirectoryChevron(bool expanded, bool ignored = false)
+    internal static Avalonia.Controls.Shapes.Path CreateDirectoryChevron(bool expanded, bool ignored = false)
     {
         // Match the arrow's aspect ratio so stretching does not pin spare ink to the slot's top-left.
         var arrow = new Avalonia.Controls.Shapes.Path

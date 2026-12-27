@@ -1075,7 +1075,7 @@ internal sealed partial class ChatExecutionCoordinator
                         : null;
                 return new InspectorPanel.ReviewRead(null, null, null, comparison);
             }
-            if (request.Scope == GitReviewScope.Committed)
+            if (request.Scope is GitReviewScope.Committed or GitReviewScope.History)
             {
                 if (request.Commit is not { Length: > 0 } commit)
                     return new InspectorPanel.ReviewRead(
@@ -1106,6 +1106,11 @@ internal sealed partial class ChatExecutionCoordinator
                     GitChangedPaths.Stopped(GitCommitListOutcome.Failed, ex.Message), null, null);
         }
     }
+
+    internal Task<GitCommitHistoryPage> ReadCommitHistoryAsync(string root, GitCommitHistoryQuery query,
+        CancellationToken cancellation = default)
+        => GitRepository.ReadCommitHistoryAsync(root, query, new ProcessRunner(line => LogProvider?.Invoke()?.Write(line)),
+            Providers.SensitiveValues(), cancellation);
 
     internal IReadOnlyList<ChangedFile> ChangesFor(Conversation? conversation)
     {

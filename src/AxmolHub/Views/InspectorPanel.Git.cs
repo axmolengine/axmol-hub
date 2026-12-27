@@ -195,6 +195,9 @@ internal sealed partial class InspectorPanel
         var remoteMenu = new MenuItem { Header = HubStrings.Get("GitRemoteMenu"), Tag = "GitRemoteMenu", IsEnabled = false };
         menu.Items.Add(remoteMenu);
         Add("GitCheckoutTo", HubStrings.Get("GitCheckoutTo") + "…", true, null, false, () => OpenCheckoutPalette(state));
+        var historyItem = new MenuItem { Header = HubStrings.Get("GitViewHistory"), Tag = "GitHistory", IsEnabled = state.IsReadable };
+        historyItem.Click += (_, _) => { menu.Hide(); SetScope(GitReviewScope.History); };
+        menu.Items.Add(historyItem);
         menu.ShowAt(_gitButton);
 
         if (ReadGitRemotes is not { } readRemotes) return;
@@ -431,6 +434,31 @@ internal sealed partial class InspectorPanel
             HandleBackspaceWhenEmpty: onBack);
     }
 
+    private void OpenCreateBranchFromRef(GitRepositoryState state, string? baseRef, string? displayRef = null, Action? onBack = null)
+    {
+        if (!TryCurrentState(state, out var current)) return;
+        var label = displayRef ?? baseRef;
+        ShowPalette(new(
+            HubStrings.Get("GitNewBranchNamePlaceholder"),
+            query =>
+            {
+                var trimmed = query.Trim();
+                if (trimmed.Length == 0)
+                {
+                    return onBack is null
+                        ? new([], new HashSet<string>(), false, false, null, null)
+                        : new([new(GlobalSearchGroupKind.GitActions, "", [PaletteAction("git:back-to-refs", "Hub.Icon.Back", HubStrings.Get("GitBackToRefs"), onBack, keepOpen: true)])], new HashSet<string>(), false, false, null, null);
+                }
+                var caption = label is { Length: > 0 }
+                    ? string.Format(CultureInfo.CurrentCulture, HubStrings.Get("GitCreateBranchFromConfirmFormat"), trimmed, label)
+                    : string.Format(CultureInfo.CurrentCulture, HubStrings.Get("GitCreateBranchConfirmFormat"), trimmed);
+                var item = PaletteAction("git:create-confirm", "Hub.Icon.Plus", caption,
+                    () => RequestGit(current, WorkspaceGitAction.CreateBranch, title: trimmed, baseRef: baseRef));
+                return new([new(GlobalSearchGroupKind.GitActions, "", [item])], new HashSet<string>(), false, false, null, null);
+            },
+            HandleBackspaceWhenEmpty: onBack is null ? null : _ => { onBack(); return true; }));
+    }
+
     private void OpenCheckoutPalette(GitRepositoryState state)
     {
         if (!TryCurrentState(state, out var initial) || initial.Root is not { Length: > 0 } root) return;
@@ -440,21 +468,7 @@ internal sealed partial class InspectorPanel
             info => { if (!(info.IsCurrent && info.Kind == GitRefKind.LocalBranch)) RequestGit(state, WorkspaceGitAction.CheckoutRef, title: info.Name, refKind: info.Kind, detach: info.Kind == GitRefKind.Tag); },
             onCustomQuery: null, backAction: null));
 
-        void ShowBranchNameStep(string? baseRef) => ShowPalette(new(
-            HubStrings.Get("GitNewBranchNamePlaceholder"),
-            query =>
-            {
-                var trimmed = query.Trim();
-                var item = trimmed.Length > 0
-                    ? PaletteAction("git:create-confirm", "Hub.Icon.Plus",
-                        baseRef is { Length: > 0 }
-                            ? string.Format(CultureInfo.CurrentCulture, HubStrings.Get("GitCreateBranchFromConfirmFormat"), trimmed, baseRef)
-                            : string.Format(CultureInfo.CurrentCulture, HubStrings.Get("GitCreateBranchConfirmFormat"), trimmed),
-                        () => RequestGit(state, WorkspaceGitAction.CreateBranch, title: trimmed, baseRef: baseRef))
-                    : PaletteAction("git:back-to-refs", "Hub.Icon.Back", HubStrings.Get("GitBackToRefs"), ShowStep1, keepOpen: true);
-                return new([new(GlobalSearchGroupKind.GitActions, "", [item])], new HashSet<string>(), false, false, null, null);
-            },
-            HandleBackspaceWhenEmpty: _ => { ShowStep1(); return true; }));
+        void ShowBranchNameStep(string? baseRef) => OpenCreateBranchFromRef(state, baseRef, onBack: ShowStep1);
 
         void ShowPickBaseStep() => ShowPalette(BuildCheckoutRefStep(HubStrings.Get("GitNewBranchFromBasePlaceholder"), includeActions: false,
             info => ShowBranchNameStep(info.Name), onCustomQuery: null, backAction: ShowStep1, keepOpenOnPick: true));

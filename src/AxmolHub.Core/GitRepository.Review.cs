@@ -93,6 +93,7 @@ public enum GitReviewScope
     Staged,
     Committed,
     Branch,
+    History,
 }
 
 /// <summary>How each scope reads the repository. A scope is a filter over one status reading plus one range for
@@ -105,6 +106,7 @@ public static class GitReviewScopes
         GitReviewScope.Staged => GitFileRange.Index,
         GitReviewScope.Unstaged => GitFileRange.WorkingTree,
         GitReviewScope.Committed => GitFileRange.Commit,
+        GitReviewScope.History => GitFileRange.Commit,
         GitReviewScope.Branch => GitFileRange.Range,
         _ => GitFileRange.WorkingTreeAgainstHead,
     };

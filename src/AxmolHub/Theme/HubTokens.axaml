@@ -119,6 +119,23 @@
       <SolidColorBrush x:Key="Hub.DiffAddSurface" Color="#1E322B" />
       <SolidColorBrush x:Key="Hub.DiffDeleteSurface" Color="#36232B" />
 
+      <!-- Commit graph lanes and ref badge palettes for the Git History view. -->
+      <SolidColorBrush x:Key="Hub.GitGraphLane0" Color="#5C95E6" />
+      <SolidColorBrush x:Key="Hub.GitGraphLane1" Color="#F2994A" />
+      <SolidColorBrush x:Key="Hub.GitGraphLane2" Color="#5AD2A2" />
+      <SolidColorBrush x:Key="Hub.GitGraphLane3" Color="#B388FF" />
+      <SolidColorBrush x:Key="Hub.GitGraphLane4" Color="#4DD0E1" />
+      <SolidColorBrush x:Key="Hub.GitGraphLane5" Color="#F28B9E" />
+      <SolidColorBrush x:Key="Hub.GitBadgeHeadBackground" Color="#223654" />
+      <SolidColorBrush x:Key="Hub.GitBadgeHeadForeground" Color="#9BC3F8" />
+      <SolidColorBrush x:Key="Hub.GitBadgeHeadBorder" Color="#3B76C9" />
+      <SolidColorBrush x:Key="Hub.GitBadgeRemoteBackground" Color="#3A281A" />
+      <SolidColorBrush x:Key="Hub.GitBadgeRemoteForeground" Color="#F5B77A" />
+      <SolidColorBrush x:Key="Hub.GitBadgeRemoteBorder" Color="#8A5628" />
+      <SolidColorBrush x:Key="Hub.GitBadgeTagBackground" Color="#2E2614" />
+      <SolidColorBrush x:Key="Hub.GitBadgeTagForeground" Color="#F5D076" />
+      <SolidColorBrush x:Key="Hub.GitBadgeTagBorder" Color="#59471E" />
+
       <SolidColorBrush x:Key="Hub.GridSurface" Color="#1D2026" />
       <SolidColorBrush x:Key="Hub.GridHeader" Color="#232730" />
       <SolidColorBrush x:Key="Hub.RowHover" Color="#282D37" />
@@ -285,6 +302,23 @@
            white to go, so both sit clearly below Hub.SurfaceAlt instead of above it. -->
       <SolidColorBrush x:Key="Hub.DiffAddSurface" Color="#E3F1E8" />
       <SolidColorBrush x:Key="Hub.DiffDeleteSurface" Color="#F6E6EA" />
+
+      <!-- Light counterparts for commit graph lanes and ref badges. -->
+      <SolidColorBrush x:Key="Hub.GitGraphLane0" Color="#265CB0" />
+      <SolidColorBrush x:Key="Hub.GitGraphLane1" Color="#C86A14" />
+      <SolidColorBrush x:Key="Hub.GitGraphLane2" Color="#1C8A64" />
+      <SolidColorBrush x:Key="Hub.GitGraphLane3" Color="#7C4DFF" />
+      <SolidColorBrush x:Key="Hub.GitGraphLane4" Color="#00838F" />
+      <SolidColorBrush x:Key="Hub.GitGraphLane5" Color="#C63A55" />
+      <SolidColorBrush x:Key="Hub.GitBadgeHeadBackground" Color="#DCE8FA" />
+      <SolidColorBrush x:Key="Hub.GitBadgeHeadForeground" Color="#1D4C94" />
+      <SolidColorBrush x:Key="Hub.GitBadgeHeadBorder" Color="#8AB4EC" />
+      <SolidColorBrush x:Key="Hub.GitBadgeRemoteBackground" Color="#FCEBD9" />
+      <SolidColorBrush x:Key="Hub.GitBadgeRemoteForeground" Color="#9A4D0D" />
+      <SolidColorBrush x:Key="Hub.GitBadgeRemoteBorder" Color="#E3B284" />
+      <SolidColorBrush x:Key="Hub.GitBadgeTagBackground" Color="#FEF3C7" />
+      <SolidColorBrush x:Key="Hub.GitBadgeTagForeground" Color="#78490A" />
+      <SolidColorBrush x:Key="Hub.GitBadgeTagBorder" Color="#E6C46A" />
 
       <SolidColorBrush x:Key="Hub.GridSurface" Color="#FFFFFF" />
       <SolidColorBrush x:Key="Hub.GridHeader" Color="#F0F2F6" />

@@ -232,6 +232,10 @@ public sealed partial class ChatWorkspace : IDisposable
     /// <summary>One read of a Changes scope's history, on the workspace's own process plumbing.</summary>
     internal Task<InspectorPanel.ReviewRead> ReadReviewAsync(InspectorPanel.ReviewReadRequest request,
         CancellationToken cancellation = default) => _execution.ReadReviewAsync(request, cancellation);
+
+    /// <summary>Reads one page of repository commit history on the workspace's own process plumbing.</summary>
+    internal Task<GitCommitHistoryPage> ReadCommitHistoryAsync(string root, GitCommitHistoryQuery query,
+        CancellationToken cancellation = default) => _execution.ReadCommitHistoryAsync(root, query, cancellation);
     public IReadOnlyList<ChangedFile> ChangesForCalls(Conversation? conversation, IReadOnlySet<string> callIds)
         => ChatChanges.ForCalls(conversation, callIds);
     public ChatFileSnapshot? SnapshotForChange(ChangedFile file, string? revisionId, out UndoCopyState state) => _execution.SnapshotForChange(file, revisionId, out state);

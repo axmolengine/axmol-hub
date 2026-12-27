@@ -704,6 +704,9 @@ public partial class ChatPanel
             _inspector.RepoRefreshRequested += RefreshChanges;
             _inspector.ReadGitRefs = (root, includeTags) => _chat!.ReadGitRefsAsync(root, includeTags);
             _inspector.ReadGitRemotes = root => _chat!.ReadGitRemotesAsync(root);
+            _inspector.ReadCommitHistory = (root, query, ct) => _chat is null
+                ? Task.FromResult(GitCommitHistoryPage.Stopped(GitCommitListOutcome.NoWorkspace))
+                : _chat.ReadCommitHistoryAsync(root, query, ct);
             _inspector.OpenPalettePicker = options => (TopLevel.GetTopLevel(this) as MainWindow)?.OpenPalettePicker(options);
             _inspector.FeedbackRequested = feedback => StatusMessage?.Invoke(feedback);
             _inspector.GitRequested = request =>
