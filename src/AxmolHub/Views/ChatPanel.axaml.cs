@@ -773,13 +773,20 @@ public partial class ChatPanel : UserControl
         ModelSettingsPopup.IsOpen = true;
     }
 
+    private static string MemberModeLabel(string? mode) => HubStrings.Get(ChatModes.Normalize(mode) switch
+    {
+        ChatModes.Ask => "ChatModeAsk",
+        ChatModes.Plan => "ChatModePlan",
+        _ => "ChatModeAgent",
+    });
+
     private void ShowGroupResponderMenu(Control anchor, Conversation groupConv)
     {
         var menu = new MenuFlyout();
         foreach (var member in groupConv.Members!)
         {
             var isDefault = string.Equals(member.Id, groupConv.DefaultMemberId, StringComparison.Ordinal);
-            var label = $"{(isDefault ? "✓ " : "   ")}@{member.DisplayName}  ·  {member.ModelName}";
+            var label = $"{(isDefault ? "✓ " : "   ")}@{member.DisplayName}  ·  {MemberModeLabel(member.Mode)}  ·  {member.ModelName}";
             var item = new MenuItem { Header = label };
             var memberId = member.Id;
             item.Click += (_, _) => _chat.SetDefaultGroupMember(groupConv.Id, memberId);
@@ -834,7 +841,8 @@ public partial class ChatPanel : UserControl
         foreach (var m in conv.Members!)
         {
             if (filter.Length == 0 || m.DisplayName.Contains(filter, StringComparison.OrdinalIgnoreCase))
-                candidates.Add(new MentionCandidate(m.DisplayName, "@" + m.DisplayName, m.ModelName, false));
+                candidates.Add(new MentionCandidate(m.DisplayName, "@" + m.DisplayName,
+                    $"{MemberModeLabel(m.Mode)} · {m.ModelName}", false));
         }
         if (filter.Length == 0
             || everyoneLabel.Contains(filter, StringComparison.OrdinalIgnoreCase)
@@ -875,7 +883,7 @@ public partial class ChatPanel : UserControl
             {
                 var sub = new TextBlock
                 {
-                    Text = candidate.Subtitle, FontSize = 11, MaxWidth = 120,
+                    Text = candidate.Subtitle, FontSize = 11, MaxWidth = 150,
                     VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
                 };
                 sub.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextTertiary"));
@@ -1086,7 +1094,9 @@ public partial class ChatPanel : UserControl
     }
 
     private bool GoalDraftSelectedForActiveConversation
-        => _goalDraftSelected && _goalDraftConversationId == _chat.ActiveConversation?.Id;
+        => _goalDraftSelected
+           && _chat.ActiveConversation?.IsGroup != true
+           && _goalDraftConversationId == _chat.ActiveConversation?.Id;
 
     private void ClearGoalDraftSelection()
     {
@@ -2019,48 +2029,51 @@ public partial class ChatPanel : UserControl
     {
         var t = ResolveComposerTarget(target);
         var menu = new MenuFlyout();
-        foreach (var (mode, key) in new[]
-                 {
-                     (ChatModes.Ask, "ChatModeAsk"),
-                     (ChatModes.Plan, "ChatModePlan"),
-                     (ChatModes.Agent, "ChatModeGoal"),
-                 })
+        if (_chat.ActiveConversation?.IsGroup != true)
         {
-            // Ask and Plan are durable session modes. Goal starts a durable thread objective on send while
-            // retaining Agent as the tool-enabled working mode, so its check follows the pending draft selection.
-            var ticks = mode == ChatModes.Agent
-                ? GoalDraftSelectedForActiveConversation
-                : _chat.ActiveMode == mode;
-            var item = new MenuItem
+            foreach (var (mode, key) in new[]
+                     {
+                         (ChatModes.Ask, "ChatModeAsk"),
+                         (ChatModes.Plan, "ChatModePlan"),
+                         (ChatModes.Agent, "ChatModeGoal"),
+                     })
             {
-                Header = BuildComposerModeHeader(mode, key),
-                ToggleType = MenuItemToggleType.CheckBox,
-                IsChecked = ticks,
-                Tag = mode,
-            };
-            item.Click += (_, _) =>
-            {
-                if (mode is ChatModes.Ask or ChatModes.Plan)
+                // Ask and Plan are durable session modes. Goal starts a durable thread objective on send while
+                // retaining Agent as the tool-enabled working mode, so its check follows the pending draft selection.
+                var ticks = mode == ChatModes.Agent
+                    ? GoalDraftSelectedForActiveConversation
+                    : _chat.ActiveMode == mode;
+                var item = new MenuItem
                 {
-                    ClearGoalDraftSelection();
-                    _chat.SelectMode(ticks ? ChatModes.Agent : mode);
-                }
-                else if (ticks)
+                    Header = BuildComposerModeHeader(mode, key),
+                    ToggleType = MenuItemToggleType.CheckBox,
+                    IsChecked = ticks,
+                    Tag = mode,
+                };
+                item.Click += (_, _) =>
                 {
-                    if (_activeInlineEdit is { } active) active.Draft.GoalExplicitlyCleared = true;
-                    ClearGoalDraftSelection();
-                    _chat.SelectMode(ChatModes.Agent);
-                }
-                else
-                {
-                    if (_activeInlineEdit is { } active) active.Draft.GoalExplicitlyCleared = false;
-                    _goalDraftSelected = true;
-                    _goalDraftConversationId = _chat.ActiveConversation?.Id;
-                    _chat.SelectMode(ChatModes.Agent);
-                }
-                menu.Hide();
-            };
-            menu.Items.Add(item);
+                    if (mode is ChatModes.Ask or ChatModes.Plan)
+                    {
+                        ClearGoalDraftSelection();
+                        _chat.SelectMode(ticks ? ChatModes.Agent : mode);
+                    }
+                    else if (ticks)
+                    {
+                        if (_activeInlineEdit is { } active) active.Draft.GoalExplicitlyCleared = true;
+                        ClearGoalDraftSelection();
+                        _chat.SelectMode(ChatModes.Agent);
+                    }
+                    else
+                    {
+                        if (_activeInlineEdit is { } active) active.Draft.GoalExplicitlyCleared = false;
+                        _goalDraftSelected = true;
+                        _goalDraftConversationId = _chat.ActiveConversation?.Id;
+                        _chat.SelectMode(ChatModes.Agent);
+                    }
+                    menu.Hide();
+                };
+                menu.Items.Add(item);
+            }
         }
 
         // Whether the model may stop and ask is neither of the two choices above it, and the row says so by where

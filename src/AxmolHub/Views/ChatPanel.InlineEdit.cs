@@ -172,7 +172,7 @@ public partial class ChatPanel
             strip.SelectedSpeedLabel.Text = "";
             ToolTip.SetTip(strip.SelectedSpeedBadge, null);
             strip.ModelPicker.IsEnabled = !groupConv.Archived;
-            ToolTip.SetTip(strip.ModelPicker, $"{primary.DisplayName} · {primary.ModelName}");
+            ToolTip.SetTip(strip.ModelPicker, $"{primary.DisplayName} · {MemberModeLabel(primary.Mode)} · {primary.ModelName}");
             return;
         }
         var choices = _chat.AvailableChatModels.ToArray();
@@ -214,19 +214,27 @@ public partial class ChatPanel
 
     private void ApplyComposerChoices(ComposerChoiceStrip strip)
     {
-        var mode = _chat.ActiveMode;
-        var goalSelected = GoalDraftSelectedForActiveConversation && mode == ChatModes.Agent;
-        strip.ModeIndicatorButton.IsVisible = goalSelected || mode is ChatModes.Ask or ChatModes.Plan;
-        var indicatorMode = goalSelected ? ChatModes.Agent : mode;
-        strip.ModeIndicatorIcon.Data = ThemeGeometry(ComposerModeIconKey(indicatorMode));
-        strip.ModeIndicatorLabel.Text = HubStrings.Get(goalSelected ? "ChatModeGoal" : mode switch
+        if (_chat.ActiveConversation?.IsGroup == true)
         {
-            ChatModes.Ask => "ChatModeAsk",
-            _ => "ChatModePlan",
-        });
-        ToolTip.SetTip(strip.ModeIndicatorButton, goalSelected
-            ? HubStrings.Get("ChatGoalDraftResetHint")
-            : mode is ChatModes.Ask or ChatModes.Plan ? HubStrings.Get("ChatModeResetHint") : null);
+            strip.ModeIndicatorButton.IsVisible = false;
+            ToolTip.SetTip(strip.ModeIndicatorButton, null);
+        }
+        else
+        {
+            var mode = _chat.ActiveMode;
+            var goalSelected = GoalDraftSelectedForActiveConversation && mode == ChatModes.Agent;
+            strip.ModeIndicatorButton.IsVisible = goalSelected || mode is ChatModes.Ask or ChatModes.Plan;
+            var indicatorMode = goalSelected ? ChatModes.Agent : mode;
+            strip.ModeIndicatorIcon.Data = ThemeGeometry(ComposerModeIconKey(indicatorMode));
+            strip.ModeIndicatorLabel.Text = HubStrings.Get(goalSelected ? "ChatModeGoal" : mode switch
+            {
+                ChatModes.Ask => "ChatModeAsk",
+                _ => "ChatModePlan",
+            });
+            ToolTip.SetTip(strip.ModeIndicatorButton, goalSelected
+                ? HubStrings.Get("ChatGoalDraftResetHint")
+                : mode is ChatModes.Ask or ChatModes.Plan ? HubStrings.Get("ChatModeResetHint") : null);
+        }
 
         var permission = _chat.ActiveApprovalMode;
         strip.PermissionChipIcon.Data = ThemeGeometry(ToolApprovalIconKey(permission));

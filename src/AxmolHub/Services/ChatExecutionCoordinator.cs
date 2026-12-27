@@ -1723,7 +1723,7 @@ internal sealed partial class ChatExecutionCoordinator
                 var context = pending is null ? attachedContext : PlanRevisionInstruction
                     + (string.IsNullOrEmpty(attachedContext) ? "" : "\n\n" + attachedContext);
                 var userTurn = ChatTurn.User(text, context, StorePictures(conversationId, pictures, reusedImages),
-                    isGoal: isGoal && pending is null) with
+                    isGoal: isGoal && !opened.IsGroup && pending is null) with
                 {
                     Plan = pending?.Plan,
                     ReplyToId = replyToId,
@@ -3361,7 +3361,7 @@ internal sealed partial class ChatExecutionCoordinator
             var plan = original.Plan;
             var replyToId = original.ReplyToId;
             var injectedFrom = original.InjectedFrom;
-            var goal = isGoal ?? original.IsGoal;
+            var goal = !opened.IsGroup && (isGoal ?? original.IsGoal);
             opened.Messages.RemoveRange(index, opened.Messages.Count - index);
             if (index < summaryCount)
             {
