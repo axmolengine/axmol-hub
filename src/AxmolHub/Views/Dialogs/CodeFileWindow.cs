@@ -85,6 +85,11 @@ public sealed class CodeFileWindow : Window
         return null;
     }
 
+    internal static bool HasDirtyEditors(Window owner)
+        => OpenWindows.Any(window => window._editor.IsDirty)
+           || (owner as MainWindow)?.WorkspaceHasDirtyBuffers == true
+           || ChangesEditSession.DirtyCount > 0;
+
     internal static async Task<bool> ConfirmCloseDirtyAsync(Window owner)
     {
         var dirty = OpenWindows.Where(window => window._editor.IsDirty).ToArray();

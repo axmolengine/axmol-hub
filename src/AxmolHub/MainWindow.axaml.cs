@@ -1278,6 +1278,7 @@ public partial class MainWindow : Window
     /// <summary>Set once the user has answered "quit anyway" to running transfers, so the re-issued
     /// <see cref="Window.Close"/> is not met by the same question.</summary>
     private bool _quitConfirmed;
+    private bool _confirmingQuit;
 
     /// <summary>
     /// Asks about quitting while transfers are moving, and closes on the answer.
@@ -1316,15 +1317,30 @@ public partial class MainWindow : Window
     /// <summary>The one question both quit paths ask, so the copy and the button set cannot drift apart.</summary>
     private async Task<bool> AskBeforeQuittingAsync()
     {
-        var running = TaskQueue.Instance.ActiveCount;
-        var answer = await HubDialog.ShowAsync(this,
-            HubStrings.Get("QuitDuringDownloadsTitle"),
-            string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                HubStrings.Get("QuitDuringDownloadsBody"), running),
-            HubDialogButtons.OkCancel, danger: true);
-        if (answer != HubDialogResult.Ok) return false;
-        return await CodeFileWindow.ConfirmCloseDirtyAsync(this);
+        if (_confirmingQuit) return false;
+        _confirmingQuit = true;
+        try
+        {
+            if (QuitWarningFor(TaskQueue.Instance.ActiveCount, _chat.ActiveSessionCount) is { } w
+                && await HubDialog.ShowAsync(this, HubStrings.Get(w.TitleKey), w.Body,
+                    HubDialogButtons.OkCancel, danger: true) != HubDialogResult.Ok)
+                return false;
+            return await CodeFileWindow.ConfirmCloseDirtyAsync(this);
+        }
+        finally { _confirmingQuit = false; }
     }
+
+    private bool NeedsQuitConfirmation() =>
+        TaskQueue.Instance.ActiveCount > 0 || _chat.ActiveSessionCount > 0 || CodeFileWindow.HasDirtyEditors(this);
+
+    internal static (string TitleKey, string Body)? QuitWarningFor(int activeTasks, int activeSessions) =>
+        (activeTasks > 0, activeSessions > 0) switch
+        {
+            (true, true) => ("QuitDuringWorkTitle", string.Format(System.Globalization.CultureInfo.CurrentCulture, HubStrings.Get("QuitDuringWorkBody"), activeTasks, activeSessions)),
+            (true, false) => ("QuitDuringDownloadsTitle", string.Format(System.Globalization.CultureInfo.CurrentCulture, HubStrings.Get("QuitDuringDownloadsBody"), activeTasks)),
+            (false, true) => ("QuitDuringSessionsTitle", string.Format(System.Globalization.CultureInfo.CurrentCulture, HubStrings.Get("QuitDuringSessionsBody"), activeSessions)),
+            _ => null,
+        };
 
     /// <summary>A quit question is asked by, and owned by, this window — so a window the close button hid has to come
     /// back first, or the modal has no owner on screen and the person who pressed Cmd+Q sees nothing happen.</summary>
@@ -1370,7 +1386,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (TaskQueue.Instance.ActiveCount > 0)
+        if (NeedsQuitConfirmation())
         {
             RestoreFromTray();
             _ = ConfirmQuitAsync();
@@ -1429,12 +1445,15 @@ public partial class MainWindow : Window
     /// close is a real close.</para>
     /// </summary>
     internal static PlatformQuitVerdict DecidePlatformQuit(
-        WindowCloseReason reason, bool quitConfirmed, bool isAutomation, bool workspaceBusy, int activeTasks)
+        WindowCloseReason reason, bool quitConfirmed, bool isAutomation, bool workspaceBusy, int activeTasks,
+        int activeSessions = 0, bool hasDirtyBuffers = false)
     {
         if (quitConfirmed || isAutomation) return PlatformQuitVerdict.Quit;
         if (reason == WindowCloseReason.OSShutdown) return PlatformQuitVerdict.Quit;
         if (workspaceBusy) return PlatformQuitVerdict.CancelOperation;
-        return activeTasks > 0 ? PlatformQuitVerdict.Ask : PlatformQuitVerdict.Quit;
+        return activeTasks > 0 || activeSessions > 0 || hasDirtyBuffers
+            ? PlatformQuitVerdict.Ask
+            : PlatformQuitVerdict.Quit;
     }
 
 
@@ -2621,7 +2640,8 @@ public partial class MainWindow : Window
             if (IsPlatformQuit(e.CloseReason))
             {
                 switch (DecidePlatformQuit(e.CloseReason, _quitConfirmed, App.Options.IsAutomation,
-                            _workspace.IsBusy, TaskQueue.Instance.ActiveCount))
+                            _workspace.IsBusy, TaskQueue.Instance.ActiveCount,
+                            _chat.ActiveSessionCount, CodeFileWindow.HasDirtyEditors(this)))
                 {
                     case PlatformQuitVerdict.Quit:
                         return;
@@ -2662,7 +2682,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            if (_quitConfirmed || TaskQueue.Instance.ActiveCount == 0 || App.Options.IsAutomation)
+            if (_quitConfirmed || !NeedsQuitConfirmation() || App.Options.IsAutomation)
             {
                 return;
             }

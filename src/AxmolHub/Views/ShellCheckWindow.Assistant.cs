@@ -1105,9 +1105,18 @@ internal sealed class ShellAssistantChecks
                   == MainWindow.PlatformQuitVerdict.CancelOperation
               && MainWindow.DecidePlatformQuit(WindowCloseReason.ApplicationShutdown, false, false, false, 2)
                   == MainWindow.PlatformQuitVerdict.Ask
-              && MainWindow.DecidePlatformQuit(WindowCloseReason.OSShutdown, false, false, true, 3)
+              && MainWindow.DecidePlatformQuit(WindowCloseReason.ApplicationShutdown, false, false, false, 0, 1)
+                  == MainWindow.PlatformQuitVerdict.Ask
+              && MainWindow.DecidePlatformQuit(WindowCloseReason.ApplicationShutdown, false, false, false, 0, 0, true)
+                  == MainWindow.PlatformQuitVerdict.Ask
+              && MainWindow.DecidePlatformQuit(WindowCloseReason.OSShutdown, false, false, true, 3, 2, true)
                   == MainWindow.PlatformQuitVerdict.Quit,
-            "平台发起的退出与关闭盘同一套规则：有操作在跑先取消并留下，有活动任务先问一次，确认过或自动化才直接退出");
+            "平台发起的退出与关闭盘同一套规则：有操作在跑先取消并留下，有活动任务、运行中会话或未保存编辑先问一次，确认过或自动化才直接退出");
+        Check(MainWindow.QuitWarningFor(0, 0) is null
+              && MainWindow.QuitWarningFor(2, 0) is { TitleKey: "QuitDuringDownloadsTitle", Body: var b1 } && b1.Contains('2')
+              && MainWindow.QuitWarningFor(0, 2) is { TitleKey: "QuitDuringSessionsTitle", Body: var b2 } && b2.Contains('2')
+              && MainWindow.QuitWarningFor(2, 1) is { TitleKey: "QuitDuringWorkTitle", Body: var b3 } && b3.Contains('2') && b3.Contains('1'),
+            "退出确认文案按任务、会话或两者同时进行分流，只弹一次合并确认");
         // Which reason the close plate writes is not something to assume: both rules above are decided by it, and
         // guessing wrong would either hide a Quit away or turn the close plate into a process exit. So it is read off
         // a real Window. A never-shown one is enough — Avalonia raises Closing on Close() without a window manager.
