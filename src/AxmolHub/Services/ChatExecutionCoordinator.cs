@@ -534,9 +534,8 @@ internal sealed partial class ChatExecutionCoordinator
         var mode = (isSpawned || isGroup) && normalizedMode == ChatModes.Plan
             ? ChatModePrompt.ForSpawnedReadOnly()
             : ChatModePrompt.For(normalizedMode, askUserEnabled);
-        if (conversation?.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Assistant
-                && turn.PlanApprovalState == PlanApprovalStates.Approved)?.Plan?.Tasks is { Count: > 0 })
-            mode += " An approved plan task list is visible above the composer. Use update_plan_task to mark the current step in_progress before starting it, and completed only after its work and checks succeed; leave future steps pending. Do not mark every task complete at once.";
+        if (ActiveApprovedPlan(conversation)?.Tasks is { Count: > 0 })
+            mode += " " + PlanTaskPrompt.NativeInstruction;
         if (!isSpawned && !isGroup && normalizedMode is ChatModes.Agent or ChatModes.Plan
             && PreferencesProvider?.Invoke() is { AllowSpawnedSessions: true } spawnPrefs)
         {
@@ -606,7 +605,9 @@ internal sealed partial class ChatExecutionCoordinator
                 + (conversation.GoalWaitingFor.Count > 0 ? "\nPending dependencies: " + string.Join(", ", conversation.GoalWaitingFor)
                     + ". Their results arrive as notifications; do not poll or spend requests waiting." : "");
         return new ContextPrompt(mode + axmol + skills + goal + charter + summary + memory + groupSection + commit, mode + axmol + skills + goal + commit,
-            charter, summary, memory + groupSection, host + codingStyle + networkHygiene + (normalizedMode == ChatModes.Ask ? summary : axmol + skills + charter + summary + memory) + groupSection);
+            charter, summary, memory + groupSection, host + codingStyle + networkHygiene + (normalizedMode == ChatModes.Ask ? summary : axmol + skills + charter + summary + memory) + groupSection,
+            (goal + commit).Trim(),
+            goal.Length > 0);
     }
 
     private static readonly System.Net.Http.HttpClient OfficialIndexHttpClient = new() { Timeout = TimeSpan.FromSeconds(45) };
@@ -723,8 +724,7 @@ internal sealed partial class ChatExecutionCoordinator
                 // registry and the UI thread are the app's, and the sentence the model reads has to be written
                 // where the session actually changed.
                 path => Sessions.ApplyGrantedRootAsync(conversationId, path),
-                session?.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Assistant
-                    && turn.PlanApprovalState == PlanApprovalStates.Approved)?.Plan?.Tasks is { Count: > 0 }
+                ActiveApprovedPlan(session)?.Tasks is { Count: > 0 }
                     ? (number, status) => UpdatePlanTaskStatus(conversationId, number, status)
                     : null,
                 webProvider?.WebToolsBackend == WebToolBackends.DeepSeekApi
@@ -807,8 +807,7 @@ internal sealed partial class ChatExecutionCoordinator
             // tool list is assembled once per request and a parked question can be answered long after.
             // Spawned helpers and group members run without interactive ask_user stalls.
             Sessions.ActiveAskUserEnabled && session?.SpawnedBy is null && session?.IsGroup != true,
-            session?.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Assistant
-                && turn.PlanApprovalState == PlanApprovalStates.Approved)?.Plan?.Tasks is { Count: > 0 },
+            ActiveApprovedPlan(session)?.Tasks is { Count: > 0 },
             webProvider?.WebToolsBackend == WebToolBackends.DeepSeekApi,
             webProvider?.WebToolsBackend == WebToolBackends.DeepSeekApi
                 && IsWebSearchEnabled()
@@ -821,6 +820,10 @@ internal sealed partial class ChatExecutionCoordinator
         => new(root, Guards, _dataRoot,
             "", Providers.SensitiveValues(), LogProvider?.Invoke());
 
+    private static PlanReference? ActiveApprovedPlan(Conversation? conversation)
+        => conversation?.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Assistant
+            && turn.PlanApprovalState == PlanApprovalStates.Approved)?.Plan;
+
     private string UpdatePlanTaskStatus(string conversationId, int taskNumber, string status)
     {
         if (!PlanTaskStates.IsState(status))
@@ -830,8 +833,7 @@ internal sealed partial class ChatExecutionCoordinator
         var valid = false;
         Sessions.Registry.TryUpdate(conversationId, conversation =>
         {
-            var planId = conversation.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Assistant
-                && turn.PlanApprovalState == PlanApprovalStates.Approved)?.Plan?.Id;
+            var planId = ActiveApprovedPlan(conversation)?.Id;
             if (planId is null) return;
             for (var i = 0; i < conversation.Messages.Count; i++)
             {
@@ -4230,7 +4232,9 @@ internal sealed partial class ChatExecutionCoordinator
                 : null,
             declared,
             resolvedSpeedTier == ChatSpeedTiers.Default ? null : resolvedSpeedTier,
-            contextPrompt.AcpContext);
+            contextPrompt.AcpContext,
+            contextPrompt.AcpTurnGuidance,
+            contextPrompt.AcpGoalActive);
     }
 
     private readonly Dictionary<string, int> _schemaTokensByMode = new(StringComparer.Ordinal);
@@ -5052,7 +5056,7 @@ internal sealed partial class ChatExecutionCoordinator
 
     internal static int SummaryMessageCount(Conversation conversation)
         => Math.Clamp(conversation.ContextSummaryThroughMessageCount, 0, conversation.Messages.Count);
-    private readonly record struct ContextPrompt(string SystemPrompt, string Mode, string Charter, string Summary, string Memory, string AcpContext);
+    private readonly record struct ContextPrompt(string SystemPrompt, string Mode, string Charter, string Summary, string Memory, string AcpContext, string AcpTurnGuidance, bool AcpGoalActive);
     private static string ProjectCharterSection(string? workspaceRoot)
         => MemoryStore.ReadProjectCharterSection(workspaceRoot);
     private const int ToolOutputCadenceMs = 100;
@@ -5331,7 +5335,9 @@ internal sealed partial class ChatExecutionCoordinator
     // tool-less request is the shape a model answers in native call markup. Null is the common case.
     IReadOnlyList<AITool>? DeclaredTools = null,
     string? SpeedTier = null,
-    string AcpContext = "");
+    string AcpContext = "",
+    string AcpTurnGuidance = "",
+    bool AcpGoalActive = false);
     private readonly record struct ContextCompressionRequest(ModelProvider Provider, string ModelName, string SystemPrompt, // The session's own declarations. They ride for their schema and run nothing: a summarizing request
     // over a transcript saturated with tool calls, declaring nothing at all, is the shape a model answers
     // in its native call markup instead of prose — a compaction summary came back that way once. Declared,

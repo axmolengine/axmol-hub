@@ -10,6 +10,7 @@ internal static class AcpChecks
 {
     private const string HostContext = "Host OS: Ubuntu 24.04 (Linux); kernel 6.8.0";
     private const string ProjectContext = HostContext + "\n\nFixture project instructions: inspect layout first.";
+    private const string TurnGuidance = "Include [GOAL_COMPLETE] when finished.\nCommit summary: feat: update hello.txt";
 
     internal static async Task RunAsync(string root)
     {
@@ -172,6 +173,74 @@ internal static class AcpChecks
         if (AcpParsers.TryDirectoryGrantCandidate(editProtected, sandbox, guards) is not null)
             throw new Exception("Protected directories must never offer a writable ACP directory grant.");
 
+        // Bug 1: edit with empty locations and no rawInput must fail closed; rawInput paths and partial permission
+        // requests must recover locations and rawInput from reported tool calls.
+        var editNoLocation = new AcpPermissionRequest(
+            "sess-1",
+            new AcpPermissionToolCall("c-empty-edit", "Edit file", "edit", null, []),
+            editInWorkspace.Options);
+        if (AcpParsers.ClassifyPermissionRisk(editNoLocation, sandbox, guards) != ToolRisk.SystemCommand
+            || AcpParsers.CanAutoApprove(editNoLocation, ToolApprovalModes.Auto, sandbox, guards))
+            throw new Exception("ACP edit with no target location must fail closed to ToolRisk.SystemCommand.");
+
+        var wsMainCpp = Path.Combine(workspaceDir, "main.cpp");
+        var editRawInWorkspace = new AcpPermissionRequest(
+            "sess-1",
+            new AcpPermissionToolCall("c-raw-in", "Edit main.cpp", "edit",
+                JsonSerializer.Serialize(new { path = wsMainCpp }), []),
+            editInWorkspace.Options);
+        if (AcpParsers.ClassifyPermissionRisk(editRawInWorkspace, sandbox, guards) != ToolRisk.WorkspaceWrite)
+            throw new Exception("ACP edit with in-workspace rawInput path should resolve as ToolRisk.WorkspaceWrite.");
+
+        var editRawOutside = new AcpPermissionRequest(
+            "sess-1",
+            new AcpPermissionToolCall("c-raw-out", "Edit a.png", "edit",
+                JsonSerializer.Serialize(new { path = extImgA }), []),
+            editInWorkspace.Options);
+        var rawOutsideGrant = AcpParsers.TryDirectoryGrantCandidate(editRawOutside, sandbox, guards);
+        if (AcpParsers.ClassifyPermissionRisk(editRawOutside, sandbox, guards) != ToolRisk.SystemCommand
+            || rawOutsideGrant is null || rawOutsideGrant.ReadOnly)
+            throw new Exception("ACP edit with out-of-workspace rawInput path must fail closed and offer a writable directory grant.");
+
+        var editMultiPath = new AcpPermissionRequest(
+            "sess-1",
+            new AcpPermissionToolCall("c-multi-path", "Move file", "edit",
+                JsonSerializer.Serialize(new { source = wsMainCpp, destination = extImgA }), []),
+            editInWorkspace.Options);
+        var editPathArray = new AcpPermissionRequest(
+            "sess-1",
+            new AcpPermissionToolCall("c-path-array", "Edit files", "edit",
+                JsonSerializer.Serialize(new { paths = new[] { wsMainCpp, extImgA } }), []),
+            editInWorkspace.Options);
+        if (AcpParsers.ClassifyPermissionRisk(editMultiPath, sandbox, guards) != ToolRisk.SystemCommand
+            || AcpParsers.ClassifyPermissionRisk(editPathArray, sandbox, guards) != ToolRisk.SystemCommand)
+            throw new Exception("ACP edit with any out-of-workspace path across multiple fields or arrays must fail closed.");
+
+        var knownCalls = new Dictionary<string, AcpToolCallUpdate>(StringComparer.Ordinal)
+        {
+            ["c-partial"] = new AcpToolCallUpdate(
+                "c-partial", "Edit outside", "edit", "in_progress",
+                JsonSerializer.Serialize(new { path = extImgA }), null, true, Locations: [extImgA]),
+        };
+        using (var partialDoc = JsonDocument.Parse(
+                   "{\"sessionId\":\"sess-1\",\"toolCall\":{\"toolCallId\":\"c-partial\"},\"options\":[{\"optionId\":\"allow\",\"kind\":\"allow_once\"}]}"))
+        {
+            var recovered = AcpParsers.ParsePermissionRequest(partialDoc.RootElement, knownCalls);
+            if (recovered.ToolCall.RawInputJson != knownCalls["c-partial"].RawInputJson
+                || !recovered.ToolCall.Locations.SequenceEqual([extImgA])
+                || AcpParsers.ClassifyPermissionRisk(recovered, sandbox, guards) != ToolRisk.SystemCommand)
+                throw new Exception("Partial ACP permission request did not recover rawInput and locations from reported tool call.");
+        }
+        using (var emptyRawDoc = JsonDocument.Parse(
+                   "{\"sessionId\":\"sess-1\",\"toolCall\":{\"toolCallId\":\"c-partial\",\"rawInput\":{}},\"options\":[{\"optionId\":\"allow\",\"kind\":\"allow_once\"}]}"))
+        {
+            var recovered = AcpParsers.ParsePermissionRequest(emptyRawDoc.RootElement, knownCalls);
+            if (recovered.ToolCall.RawInputJson != knownCalls["c-partial"].RawInputJson
+                || !recovered.ToolCall.Locations.SequenceEqual([extImgA])
+                || AcpParsers.ClassifyPermissionRisk(recovered, sandbox, guards) != ToolRisk.SystemCommand)
+                throw new Exception("ACP permission request with empty rawInput did not recover reported rawInput and locations.");
+        }
+
         Console.WriteLine("PASS: ACP permission policy matches Hub's risk ladder across Ask/Auto/Full and external directory grants.");
 
         // 3. Full end-to-end ACP subprocess check via self-hosted --acp-mock-worker:
@@ -219,6 +288,7 @@ internal static class AcpChecks
         string? boundSession = null;
         string? finishReason = null;
         var startedTools = new Dictionary<string, string>(StringComparer.Ordinal);
+        var updatedTools = new Dictionary<string, AcpToolCallUpdate>(StringComparer.Ordinal);
         var completedTools = new Dictionary<string, AcpToolCallUpdate>(StringComparer.Ordinal);
         var observedWrites = new List<AcpFileWriteObservation>();
         var permissionPrompted = false;
@@ -233,6 +303,7 @@ internal static class AcpChecks
                 startedTools[tc.ToolCallId] = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind).ToolName;
                 return Task.CompletedTask;
             },
+            OnToolUpdated = tc => { updatedTools[tc.ToolCallId] = tc; return Task.CompletedTask; },
             OnToolCompleted = tc => { completedTools[tc.ToolCallId] = tc; return Task.CompletedTask; },
             OnFileWritten = obs => observedWrites.Add(obs),
             OnPermissionRequested = (req, _) =>
@@ -248,7 +319,7 @@ internal static class AcpChecks
         IReadOnlyList<PlanTask> samplePlanTasks = [new PlanTask(1, "Update hello.txt")];
         await foreach (var text in runner.RunPooledTurnAsync(testProvider, workspaceDir, null, "default",
                            "propose the edit", [], scope, callbacks, AcpTurnMode.Plan, mcpLaunch: mcpLaunch,
-                           contextText: ProjectContext, planTasks: samplePlanTasks))
+                           contextText: ProjectContext, planTasks: samplePlanTasks, turnGuidance: TurnGuidance))
             chunks.Append(text);
         if (boundSession is null || PlanTaskParser.Parse(chunks.ToString()).Count != 1 || permissionPrompted
             || observedWrites.Count != 0 || File.Exists(Path.Combine(workspaceDir, "hello.txt")))
@@ -257,7 +328,8 @@ internal static class AcpChecks
         chunks.Clear();
 
         await foreach (var text in runner.RunPooledTurnAsync(testProvider, workspaceDir, null, "default",
-                           "ask question", [], scope, callbacks, AcpTurnMode.Ask, mcpLaunch: mcpLaunch, contextText: HostContext))
+                           "ask question", [], scope, callbacks, AcpTurnMode.Ask, mcpLaunch: mcpLaunch,
+                           contextText: HostContext, turnGuidance: TurnGuidance))
             chunks.Append(text);
         if (permissionPrompted || chunks.ToString() != "Answered from conversation.")
             throw new Exception("The ACP ask turn must block workspace reads and permissions.");
@@ -276,7 +348,8 @@ internal static class AcpChecks
                            requestedEffort: ChatReasoningEfforts.XHigh,
                            mcpLaunch: mcpLaunch,
                            contextText: ProjectContext,
-                           planTasks: samplePlanTasks))
+                           planTasks: samplePlanTasks,
+                           turnGuidance: TurnGuidance))
         {
             chunks.Append(text);
         }
@@ -293,6 +366,9 @@ internal static class AcpChecks
             throw new Exception("Expected session/request_permission to be invoked.");
         if (!startedTools.ContainsKey("call-1") || completedTools.GetValueOrDefault("call-1")?.OutputText != "ok")
             throw new Exception("Expected the completed ACP tool call to receive output supplied in a later update.");
+        if (updatedTools.GetValueOrDefault("call-backfill") is not { Title: "Inspect Inspector.cs", RawInputJson: { Length: > 0 } backfilledRaw }
+            || !backfilledRaw.Contains("Inspector.cs", StringComparison.Ordinal))
+            throw new Exception("Expected OnToolUpdated to backfill placeholder tool_call metadata from tool_call_update.");
         // The programmatic name decides the transcript's tool, and rawOutput alone is a result, not a failure.
         if (startedTools.GetValueOrDefault("call-raw") != ToolNames.FsRead)
             throw new Exception($"A namespaced Hub tool must be named by identity, got '{startedTools.GetValueOrDefault("call-raw")}'.");
@@ -725,6 +801,8 @@ internal static class AcpChecks
                             throw new AcpRpcException(-32000, "No Hub workspace MCP descriptor was supplied.");
                         if (isPlan && promptText.Contains("[Approved plan tasks in Axmol Hub]", StringComparison.Ordinal))
                             throw new AcpRpcException(-32000, "Plan turn must not include approved plan task update instructions.");
+                        if ((isAsk || isPlan) && promptText.Contains("[GOAL_COMPLETE]", StringComparison.Ordinal))
+                            throw new AcpRpcException(-32000, "Ask and Plan turns must not include Goal/commit turn guidance.");
                         if (isPlan && (!promptText.Contains("layout/Inspector.cs", StringComparison.Ordinal)
                                        || !promptText.Contains(ProjectContext, StringComparison.Ordinal))
                             || isAsk && (!promptText.Contains(HostContext, StringComparison.Ordinal)
@@ -807,11 +885,13 @@ internal static class AcpChecks
 
                     if (!isPlan && !isAsk && (!promptText.Contains(ProjectContext, StringComparison.Ordinal)
                                               || !promptText.Contains("[Approved plan tasks in Axmol Hub]", StringComparison.Ordinal)
-                                              || !promptText.Contains("1. [pending] Update hello.txt", StringComparison.Ordinal)))
+                                              || !promptText.Contains("1. [pending] Update hello.txt", StringComparison.Ordinal)
+                                              || !promptText.Contains("[GOAL_COMPLETE]", StringComparison.Ordinal)
+                                              || !promptText.Contains("Commit summary:", StringComparison.Ordinal)))
                     {
                         // The prior Ask created a new session in the fixture; loading the earlier Plan session
-                        // must restore its project context and approved plan tasks on the next Agent turn.
-                        throw new AcpRpcException(-32000, "Project context or approved plan tasks were not provided on Agent turn.");
+                        // must restore its project context, approved plan tasks, and turn guidance on the next Agent turn.
+                        throw new AcpRpcException(-32000, "Project context, approved plan tasks, or turn guidance were not provided on Agent turn.");
                     }
                     if (isPlan)
                     {
@@ -962,6 +1042,43 @@ internal static class AcpChecks
                             toolCallId = "call-empty",
                             status = "completed",
                             content = Array.Empty<object>(),
+                        },
+                    }, ct).ConfigureAwait(false);
+
+                    await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
+                    {
+                        sessionId = sid,
+                        update = new
+                        {
+                            sessionUpdate = "tool_call",
+                            toolCallId = "call-backfill",
+                            title = "Running...",
+                            kind = "read",
+                            status = "in_progress",
+                        },
+                    }, ct).ConfigureAwait(false);
+                    await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
+                    {
+                        sessionId = sid,
+                        update = new
+                        {
+                            sessionUpdate = "tool_call_update",
+                            toolCallId = "call-backfill",
+                            title = "Inspect Inspector.cs",
+                            rawInput = new { path = "layout/Inspector.cs" },
+                            locations = new[] { new { path = "layout/Inspector.cs" } },
+                            status = "completed",
+                            rawOutput = "inspected",
+                        },
+                    }, ct).ConfigureAwait(false);
+                    await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
+                    {
+                        sessionId = sid,
+                        update = new
+                        {
+                            sessionUpdate = "tool_call_update",
+                            toolCallId = "call-backfill",
+                            rawInput = new { },
                         },
                     }, ct).ConfigureAwait(false);
 

@@ -123,7 +123,8 @@ public sealed record AcpToolCallUpdate(
     string? OutputText,
     bool IsStart,
     string? Name = null,
-    string? WireFields = null)
+    string? WireFields = null,
+    IReadOnlyList<string>? Locations = null)
 {
     /// <summary>Whether the terminal status is a failure. Only a failure marks the row failed — a completed call
     /// that carried no output is a different thing, and saying so is the difference between a report someone can
@@ -435,10 +436,9 @@ public static class AcpParsers
                 var title = TryString(update, "title");
                 var toolKind = TryString(update, "kind");
                 var status = TryString(update, "status");
-                var rawInput = update.TryGetProperty("rawInput", out var ri) && ri.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
-                    ? ri.GetRawText()
-                    : null;
+                var rawInput = TryRawJson(update, "rawInput");
                 var output = ExtractToolOutput(update);
+                var locations = ParseLocations(update);
                 // Kept so a terminal update with no output can say what the frame did carry. It is the one
                 // question a report of "the agent did not report output" cannot answer on its own.
                 var wireFields = string.Join(",", update.EnumerateObject().Select(property => property.Name));
@@ -447,7 +447,7 @@ public static class AcpParsers
                     kind,
                     null,
                     new AcpToolCallUpdate(callId, title, toolKind, status, rawInput, output, kind == "tool_call",
-                        TryString(update, "name"), wireFields));
+                        TryString(update, "name"), wireFields, locations.Count > 0 ? locations : null));
             }
 
             // A plan is how an agent in a planning mode delivers its answer; dropping it leaves the turn silent.
@@ -492,19 +492,13 @@ public static class AcpParsers
         var kind = TryString(tc, "kind") ?? reported?.Kind ?? "other";
         var name = TryString(tc, "name") ?? reported?.Name;
 
-        string? rawInput = null;
-        if (tc.TryGetProperty("rawInput", out var ri) && ri.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
-            rawInput = ri.GetRawText();
+        var rawInput = TryRawJson(tc, "rawInput");
+        if (!IsMeaningfulRawInput(rawInput) && IsMeaningfulRawInput(reported?.RawInputJson))
+            rawInput = reported!.RawInputJson;
 
-        var locations = new List<string>();
-        if (TryArray(tc, "locations", out var locs))
-        {
-            foreach (var loc in locs.EnumerateArray())
-            {
-                var path = loc.ValueKind == JsonValueKind.String ? loc.GetString() : TryString(loc, "path");
-                if (!string.IsNullOrWhiteSpace(path)) locations.Add(path);
-            }
-        }
+        var locations = ParseLocations(tc);
+        if (locations.Count == 0 && reported?.Locations is { Count: > 0 } reportedLocations)
+            locations.AddRange(reportedLocations);
 
         var options = new List<AcpPermissionOption>();
         if (TryArray(@params, "options", out var opts))
@@ -525,6 +519,83 @@ public static class AcpParsers
             sessionId,
             new AcpPermissionToolCall(toolCallId, title, kind, rawInput, locations, name),
             options);
+    }
+
+    private static List<string> ParseLocations(JsonElement element)
+    {
+        var locations = new List<string>();
+        if (TryArray(element, "locations", out var locs))
+        {
+            foreach (var loc in locs.EnumerateArray())
+            {
+                var path = loc.ValueKind == JsonValueKind.String ? loc.GetString() : TryString(loc, "path");
+                if (!string.IsNullOrWhiteSpace(path)) locations.Add(path);
+            }
+        }
+        return locations;
+    }
+
+    private static readonly string[] TargetPathKeys =
+    [
+        "path", "file_path", "filePath", "target_file", "targetFile",
+        "TargetFile", "AbsolutePath", "absolute_path", "file", "Path",
+        "source", "destination", "from", "to",
+    ];
+
+    private static readonly string[] TargetPathArrayKeys = ["paths", "files"];
+
+    internal static bool IsMeaningfulRawInput(string? rawJson)
+    {
+        if (string.IsNullOrWhiteSpace(rawJson)) return false;
+        var trimmed = rawJson.Trim();
+        return trimmed is not ("{}" or "[]");
+    }
+
+    private static string? TryRawJson(JsonElement parent, string name)
+        => parent.ValueKind == JsonValueKind.Object
+           && parent.TryGetProperty(name, out var prop)
+           && prop.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+            ? prop.GetRawText()
+            : null;
+
+    private static bool IsReadLocationAllowed(WorkspaceSandbox sandbox, string loc, WorkspaceGuards guards)
+        => Directory.Exists(loc)
+            ? WorkspacePaths.ResolveDirectory(sandbox, loc, guards).IsAllowed
+            : WorkspacePaths.ResolveRead(sandbox, loc, guards).IsAllowed;
+
+    private static IReadOnlyList<string> ExtractTargetLocations(AcpPermissionToolCall toolCall)
+    {
+        if (toolCall.Locations.Count > 0)
+            return toolCall.Locations;
+        if (string.IsNullOrWhiteSpace(toolCall.RawInputJson))
+            return [];
+        var found = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void Add(string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value) && seen.Add(value))
+                found.Add(value);
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(toolCall.RawInputJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return [];
+            foreach (var key in TargetPathKeys)
+                Add(TryString(doc.RootElement, key));
+            foreach (var key in TargetPathArrayKeys)
+            {
+                if (!TryArray(doc.RootElement, key, out var array)) continue;
+                foreach (var item in array.EnumerateArray())
+                    if (item.ValueKind == JsonValueKind.String)
+                        Add(item.GetString());
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore malformed rawInput JSON; callers fail closed when no location is resolved.
+        }
+        return found;
     }
 
     /// <summary>
@@ -633,24 +704,28 @@ public static class AcpParsers
             case "read":
             case "search":
             case "think":
-                if (sandbox is not null && guards is not null && request.ToolCall.Locations.Count > 0)
+            {
+                var targets = ExtractTargetLocations(request.ToolCall);
+                if (sandbox is not null && guards is not null && targets.Count > 0)
                 {
-                    foreach (var loc in request.ToolCall.Locations)
+                    foreach (var loc in targets)
                     {
-                        var allowed = Directory.Exists(loc)
-                            ? WorkspacePaths.ResolveDirectory(sandbox, loc, guards).IsAllowed
-                            : WorkspacePaths.ResolveRead(sandbox, loc, guards).IsAllowed;
-                        if (!allowed) return ToolRisk.SystemCommand;
+                        if (!IsReadLocationAllowed(sandbox, loc, guards))
+                            return ToolRisk.SystemCommand;
                     }
                 }
                 return ToolRisk.ReadOnly;
+            }
 
             case "edit":
-                if (sandbox is null || guards is null) return ToolRisk.SystemCommand;
-                foreach (var loc in request.ToolCall.Locations)
+            {
+                var targets = ExtractTargetLocations(request.ToolCall);
+                if (sandbox is null || guards is null || targets.Count == 0) return ToolRisk.SystemCommand;
+                foreach (var loc in targets)
                     if (!WorkspacePaths.ResolveWrite(sandbox, loc, guards).IsAllowed)
                         return ToolRisk.SystemCommand;
                 return ToolRisk.WorkspaceWrite;
+            }
 
             case "execute":
             {
@@ -714,7 +789,8 @@ public static class AcpParsers
         WorkspaceSandbox? sandbox,
         WorkspaceGuards? guards)
     {
-        if (sandbox is null || guards is null || request.ToolCall.Locations.Count == 0)
+        var targets = ExtractTargetLocations(request.ToolCall);
+        if (sandbox is null || guards is null || targets.Count == 0)
             return null;
 
         var kind = request.ToolCall.Kind.Trim().ToLowerInvariant();
@@ -731,12 +807,10 @@ public static class AcpParsers
 
         string? commonDir = null;
         string? commonKey = null;
-        foreach (var loc in request.ToolCall.Locations)
+        foreach (var loc in targets)
         {
             var allowed = readOnly
-                ? (Directory.Exists(loc)
-                    ? WorkspacePaths.ResolveDirectory(sandbox, loc, guards).IsAllowed
-                    : WorkspacePaths.ResolveRead(sandbox, loc, guards).IsAllowed)
+                ? IsReadLocationAllowed(sandbox, loc, guards)
                 : WorkspacePaths.ResolveWrite(sandbox, loc, guards).IsAllowed;
             if (allowed) continue;
 

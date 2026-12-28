@@ -68,3 +68,20 @@ public static partial class PlanTaskParser
                or "任务" or "任务清单" or "子任务" or "实施任务" or "执行步骤";
     }
 }
+
+/// <summary>Shared prompt text for plan-task status updates across native and ACP turns.</summary>
+public static class PlanTaskPrompt
+{
+    public const string NativeInstruction =
+        "An approved plan task list is visible above the composer. Use update_plan_task to mark the current step "
+        + "in_progress before starting it, and completed only after its work and checks succeed; leave future steps "
+        + "pending. Do not mark every task complete at once.";
+
+    public static string FormatAcpBlock(IReadOnlyList<PlanTask> tasks)
+    {
+        var lines = string.Join("\n", tasks.Select(task => $"{task.Number}. [{task.State}] {task.Title}"));
+        return "[Approved plan tasks in Axmol Hub]\n"
+               + "If the agent offers hub-workspace MCP tools, follow these rules: " + NativeInstruction + "\n"
+               + lines;
+    }
+}

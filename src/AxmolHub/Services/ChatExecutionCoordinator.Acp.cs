@@ -184,8 +184,7 @@ internal sealed partial class ChatExecutionCoordinator
         {
             var conv = Sessions.Registry.Peek(run.ConversationId);
             if (conv is null) return ((string?)null, (string?)null, (IReadOnlyList<PlanTask>?)null);
-            var tasks = conv.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Assistant
-                && turn.PlanApprovalState == PlanApprovalStates.Approved)?.Plan?.Tasks;
+            var tasks = ActiveApprovedPlan(conv)?.Tasks;
             if (run.MemberId is { Length: > 0 } memberId && conv.Members?.FirstOrDefault(m => m.Id == memberId) is { } member)
             {
                 if (string.IsNullOrEmpty(member.AcpSessionId)) return ((string?)null, (string?)null, tasks);
@@ -278,12 +277,22 @@ internal sealed partial class ChatExecutionCoordinator
                 {
                     run.BeginSegment();
                     Sessions.Registry.TryUpdate(run.ConversationId, opened =>
-                    {
-                        if (opened.IndexOfToolCall(tc.ToolCallId) < 0)
-                            opened.Append(callTurn);
-                    });
+                        UpsertAcpToolCall(opened, tc.ToolCallId, toolName, argsJson, newTurn: callTurn));
                     ToolActivityChanged?.Invoke(run.ConversationId, toolName, false);
                     Changed?.Invoke();
+                }).ConfigureAwait(false);
+            },
+            OnToolUpdated = async tc =>
+            {
+                var toolName = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind).ToolName;
+                recordedCalls[tc.ToolCallId] = toolName;
+                var argsJson = BuildAcpToolArgsJson(tc.Title, tc.RawInputJson);
+                var changed = false;
+                await ApplyOnUiAsync(() =>
+                {
+                    Sessions.Registry.TryUpdate(run.ConversationId, opened =>
+                        (_, changed) = UpsertAcpToolCall(opened, tc.ToolCallId, toolName, argsJson, appendIfMissing: false));
+                    if (changed) Changed?.Invoke();
                 }).ConfigureAwait(false);
             },
             OnToolCompleted = async tc =>
@@ -328,15 +337,13 @@ internal sealed partial class ChatExecutionCoordinator
                 {
                     Sessions.Registry.TryUpdate(run.ConversationId, opened =>
                     {
-                        if (opened.IndexOfToolCall(tc.ToolCallId) < 0)
-                        {
-                            opened.Append(ChatTurn.FunctionCall(
-                                tc.ToolCallId, toolName, BuildAcpToolArgsJson(tc.Title, tc.RawInputJson)) with
+                        var argsJson = BuildAcpToolArgsJson(tc.Title, tc.RawInputJson);
+                        UpsertAcpToolCall(opened, tc.ToolCallId, toolName, argsJson,
+                            newTurn: ChatTurn.FunctionCall(tc.ToolCallId, toolName, argsJson) with
                             {
                                 SpeakerMemberId = run.MemberId,
                                 SpeakerName = run.MemberName,
                             });
-                        }
                         opened.AppendFunctionResult(resultTurn);
                     });
                     ToolActivityChanged?.Invoke(run.ConversationId, toolName, true);
@@ -428,16 +435,12 @@ internal sealed partial class ChatExecutionCoordinator
                         var seen = run.ConversationId == Sessions.Active?.Id;
                         Sessions.Registry.TryUpdate(run.ConversationId, opened =>
                         {
-                            var idx = opened.IndexOfToolCall(callId);
-                            if (idx < 0)
-                            {
-                                opened.Append(ChatTurn.FunctionCall(callId, toolName, argsJson, batchId: callId) with
+                            var (idx, _) = UpsertAcpToolCall(opened, callId, toolName, argsJson,
+                                newTurn: ChatTurn.FunctionCall(callId, toolName, argsJson, batchId: callId) with
                                 {
                                     SpeakerMemberId = run.MemberId,
                                     SpeakerName = run.MemberName,
                                 });
-                                idx = opened.IndexOfToolCall(callId);
-                            }
                             if (idx >= 0)
                             {
                                 opened.Messages[idx] = opened.Messages[idx] with
@@ -488,17 +491,13 @@ internal sealed partial class ChatExecutionCoordinator
                 {
                     Sessions.Registry.TryUpdate(run.ConversationId, opened =>
                     {
-                        var idx = opened.IndexOfToolCall(callId);
-                        if (idx < 0)
-                        {
-                            opened.Append(ChatTurn.FunctionCall(callId, identity.ToolName,
-                                BuildAcpToolArgsJson(refused.ToolCall.Title, refused.ToolCall.RawInputJson)) with
+                        var argsJson = BuildAcpToolArgsJson(refused.ToolCall.Title, refused.ToolCall.RawInputJson);
+                        var (idx, _) = UpsertAcpToolCall(opened, callId, identity.ToolName, argsJson,
+                            newTurn: ChatTurn.FunctionCall(callId, identity.ToolName, argsJson) with
                             {
                                 SpeakerMemberId = run.MemberId,
                                 SpeakerName = run.MemberName,
                             });
-                            idx = opened.IndexOfToolCall(callId);
-                        }
                         if (idx < 0) return;
                         opened.Messages[idx] = opened.Messages[idx] with
                         {
@@ -533,7 +532,8 @@ internal sealed partial class ChatExecutionCoordinator
                            mcpLaunch: AcpWorkspaceMcpLaunch(),
                            freshSessionHandoff: freshSessionHandoff,
                            contextText: request.AcpContext,
-                           planTasks: approvedTasks).ConfigureAwait(false))
+                           planTasks: approvedTasks,
+                           turnGuidance: request.AcpTurnGuidance).ConfigureAwait(false))
         {
             yield return chunk;
         }
@@ -560,14 +560,18 @@ internal sealed partial class ChatExecutionCoordinator
     private static (string Text, IReadOnlyList<(byte[] Bytes, string MediaType)> Images, string Handoff) BuildAcpPrompt(
         ChatRequest request)
     {
-        var lastUser = request.History.LastOrDefault(t => t.Role == ChatRoles.User);
+        var lastTurn = request.History.LastOrDefault();
+        var endsWithUser = lastTurn?.Role == ChatRoles.User;
+        var lastUser = endsWithUser ? lastTurn : null;
         var sb = new StringBuilder();
 
         // When binding a fresh external ACP session onto an existing Hub transcript, pass a compact handoff.
-        if (request.History.Count > 1 && lastUser is not null)
+        if (request.History.Count > 1 || (!endsWithUser && request.History.Count > 0))
         {
             var prior = request.History
-                .Where(t => !ReferenceEquals(t, lastUser) && t.Role is ChatRoles.User or ChatRoles.Assistant && !string.IsNullOrWhiteSpace(t.Text))
+                .Where(t => (lastUser is null || !ReferenceEquals(t, lastUser))
+                            && t.Role is ChatRoles.User or ChatRoles.Assistant
+                            && !string.IsNullOrWhiteSpace(t.Text))
                 .TakeLast(6)
                 .ToList();
             if (prior.Count > 0)
@@ -594,6 +598,12 @@ internal sealed partial class ChatExecutionCoordinator
             }
             sb.Append(lastUser.Text);
         }
+        else
+        {
+            sb.Append(request.AcpGoalActive
+                ? "Continue working on the active goal from your previous step. Do not repeat already completed work; verify remaining steps and include [GOAL_COMPLETE] or [GOAL_BLOCKED] as the final standalone line when appropriate."
+                : "Continue from the latest context above and complete the pending request.");
+        }
 
         var images = new List<(byte[] Bytes, string MediaType)>();
         if (lastUser is not null && request.Images is not null)
@@ -606,6 +616,28 @@ internal sealed partial class ChatExecutionCoordinator
         }
 
         return (sb.ToString(), images, handoff);
+    }
+
+    private static (int Index, bool Changed) UpsertAcpToolCall(
+        Conversation opened,
+        string callId,
+        string toolName,
+        string argsJson,
+        ChatTurn? newTurn = null,
+        bool appendIfMissing = true)
+    {
+        var at = opened.IndexOfToolCall(callId);
+        if (at < 0)
+        {
+            if (!appendIfMissing) return (-1, false);
+            opened.Append(newTurn ?? ChatTurn.FunctionCall(callId, toolName, argsJson));
+            return (opened.IndexOfToolCall(callId), true);
+        }
+        var existing = opened.Messages[at];
+        if (existing.ToolName == toolName && existing.ToolArguments == argsJson)
+            return (at, false);
+        opened.Messages[at] = existing with { ToolName = toolName, ToolArguments = argsJson };
+        return (at, true);
     }
 
     private static string BuildAcpToolArgsJson(string? title, string? rawInputJson)

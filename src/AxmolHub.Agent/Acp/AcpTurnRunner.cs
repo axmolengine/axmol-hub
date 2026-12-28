@@ -14,6 +14,7 @@ public sealed class AcpTurnCallbacks
     public Action<string>? OnFinishReason { get; init; }
     public Action<string>? OnDiagnostic { get; init; }
     public Func<AcpToolCallUpdate, Task>? OnToolStarted { get; init; }
+    public Func<AcpToolCallUpdate, Task>? OnToolUpdated { get; init; }
     public Func<AcpToolCallUpdate, Task>? OnToolCompleted { get; init; }
     public Func<AcpPermissionRequest, CancellationToken, Task<AcpPermissionOutcome>>? OnPermissionRequested { get; init; }
 
@@ -49,7 +50,8 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
         AcpMcpLaunch? mcpLaunch = null,
         string? freshSessionHandoff = null,
         string? contextText = null,
-        IReadOnlyList<PlanTask>? planTasks = null)
+        IReadOnlyList<PlanTask>? planTasks = null,
+        string? turnGuidance = null)
     {
         if (pool is null)
             throw new InvalidOperationException("No ACP host pool is configured.");
@@ -133,14 +135,11 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
             && planTasks is { Count: > 0 }
             && planTasks.Any(task => task.State != PlanTaskStates.Completed))
         {
-            var taskLines = string.Join("\n", planTasks.Select(task => $"{task.Number}. [{task.State}] {task.Title}"));
-            promptText = "[Approved plan tasks in Axmol Hub]\n"
-                + "An approved plan task list is visible above the composer. If the agent offers hub-workspace MCP tools, "
-                + "use update_plan_task(task_number, status) to mark the current step in_progress before starting it, and "
-                + "completed only after its work and checks succeed; leave future steps pending. Do not mark every task "
-                + "complete at once.\n"
-                + taskLines + "\n\n" + promptText;
+            promptText = PlanTaskPrompt.FormatAcpBlock(planTasks) + "\n\n" + promptText;
         }
+
+        if (turnMode == AcpTurnMode.Agent && !string.IsNullOrWhiteSpace(turnGuidance))
+            promptText = turnGuidance.Trim() + "\n\n" + promptText;
 
         callbacks.OnDiagnostic?.Invoke($"ACP workspace MCP: {mcp?.Status ?? "not configured"}.");
         mcp?.BeginTurn(turnMode, workspaceProvider ?? (() => workspace), callbacks.OnActivity, callbacks.OnDiagnostic, cancellationToken);
@@ -380,16 +379,27 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                     if (previous is not null)
                         tc = tc with
                         {
-                            Title = tc.Title ?? previous.Title,
-                            Name = tc.Name ?? previous.Name,
-                            Kind = tc.Kind ?? previous.Kind,
-                            Status = tc.Status ?? previous.Status,
-                            RawInputJson = tc.RawInputJson ?? previous.RawInputJson,
+                            Title = string.IsNullOrWhiteSpace(tc.Title) ? previous.Title : tc.Title,
+                            Name = string.IsNullOrWhiteSpace(tc.Name) ? previous.Name : tc.Name,
+                            Kind = string.IsNullOrWhiteSpace(tc.Kind) ? previous.Kind : tc.Kind,
+                            Status = string.IsNullOrWhiteSpace(tc.Status) ? previous.Status : tc.Status,
+                            RawInputJson = !AcpParsers.IsMeaningfulRawInput(tc.RawInputJson)
+                                           && AcpParsers.IsMeaningfulRawInput(previous.RawInputJson)
+                                ? previous.RawInputJson
+                                : string.IsNullOrWhiteSpace(tc.RawInputJson) ? previous.RawInputJson : tc.RawInputJson,
                             OutputText = string.IsNullOrWhiteSpace(tc.OutputText) ? previous.OutputText : tc.OutputText,
+                            Locations = tc.Locations is { Count: > 0 } ? tc.Locations : previous.Locations,
                         };
                     toolStates[tc.ToolCallId] = tc;
                     if (isNew && callbacks.OnToolStarted is { } onStart)
                         await onStart(tc).ConfigureAwait(false);
+                    else if (!isNew
+                             && (previous?.Title != tc.Title
+                                 || previous?.Name != tc.Name
+                                 || previous?.Kind != tc.Kind
+                                 || previous?.RawInputJson != tc.RawInputJson)
+                             && callbacks.OnToolUpdated is { } onUpdate)
+                        await onUpdate(tc).ConfigureAwait(false);
 
                     var status = tc.Status?.Trim().ToLowerInvariant();
                     if (status is "completed" or "failed" or "cancelled" or "error")
