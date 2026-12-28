@@ -48,7 +48,22 @@ public static class BuildCommandGrades
     private static readonly HashSet<string> BuilderNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "cmake", "msbuild", "ninja", "make", "mingw32-make", "xcodebuild", "ndk-build",
-        "gradle", "gradlew", "gradlew.bat", "gradlew.sh", "setup.ps1", "setup.sh",
+        "gradle", "gradlew", "gradlew.bat", "gradlew.sh", "setup.ps1", "setup.sh", "1kiss.ps1",
+    };
+
+    private static readonly HashSet<string> AxmolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "axmol", "axmol.ps1", "axmol.cmd", "axmol.bat",
+    };
+
+    private static readonly HashSet<string> AxmolNonBuildSubcommands = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "new", "env", "version", "help", "upgrade", "genbindings",
+    };
+
+    private static readonly HashSet<string> AxmolInfoFlags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "-v", "--version", "-h", "--help", "-?",
     };
 
     /// <summary><c>dotnet</c> verbs that compile, or rewrite what a compile reads. <c>build</c>, <c>msbuild</c> and
@@ -172,6 +187,7 @@ public static class BuildCommandGrades
                 ? BuildGrade.CacheBreak
                 : BuildGrade.Nothing;
         if (DeleterNames.Contains(name)) return CacheDeletionGrade(segment, from);
+        if (AxmolNames.Contains(name)) return AxmolGrade(segment, from);
         if (!BuilderNames.Contains(name)) return BuildGrade.Nothing;
         // `cmake` is the one builder whose bare form is decoration: `cmake --version` and `cmake --help` read a
         // version, and a plain `cmake` prints usage. Configuring is a build — it writes CMakeCache.txt and the whole
@@ -205,6 +221,21 @@ public static class BuildCommandGrades
             if (flag is "--build" or "--fresh" or "-B" or "--preset") grade = BuildGrade.BuildRun;
         }
         return grade;
+    }
+
+    private static BuildGrade AxmolGrade(List<ShellCommandLine.Token> segment, int from)
+    {
+        for (var i = from; i < segment.Count; i++)
+        {
+            if (!segment[i].Quoted && AxmolInfoFlags.Contains(segment[i].Text))
+                return BuildGrade.Nothing;
+        }
+        if (from < segment.Count
+            && !segment[from].Text.StartsWith('-')
+            && !ShellCommandLine.IsEnvironmentAssignment(segment[from])
+            && AxmolNonBuildSubcommands.Contains(segment[from].Text))
+            return BuildGrade.Nothing;
+        return HasCleanTarget(segment, from) ? BuildGrade.CacheBreak : BuildGrade.BuildRun;
     }
 
     private static bool HasCleanTarget(List<ShellCommandLine.Token> segment, int from)

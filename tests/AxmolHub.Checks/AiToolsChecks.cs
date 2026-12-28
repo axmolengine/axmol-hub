@@ -607,7 +607,7 @@ internal static class AiToolsChecks
         // not about the retry: reading the compiler, editing the code and building again is the work, and a sentence
         // telling the model to go ask permission for that would be the over-asking the user ruled back.
         var failedBuild = await tools.RunCommand("dotnet build AxmolHub-NoSuch.csproj", 120);
-        if (!failedBuild.Contains("exit: 1", StringComparison.Ordinal) || !failedBuild.Contains("The build failed", StringComparison.Ordinal) || !failedBuild.Contains("build again as usual", StringComparison.Ordinal) || failedBuild.Contains("ask the user before running another build", StringComparison.Ordinal))
+        if (!failedBuild.Contains("exit: 1", StringComparison.Ordinal) || !failedBuild.Contains("The build failed", StringComparison.Ordinal) || !failedBuild.Contains("build again as usual", StringComparison.Ordinal) || !failedBuild.Contains("non-code", StringComparison.Ordinal) || !failedBuild.Contains("lowering parallelism", StringComparison.Ordinal) || failedBuild.Contains("ask the user before running another build", StringComparison.Ordinal))
             throw new Exception($"A failed build came back with the wrong advice:{Environment.NewLine}{failedBuild}");
         var failedRead = await tools.RunCommand(OperatingSystem.IsWindows() ? "Get-Content no-such-file.txt" : "cat no-such-file.txt", 30);
         if (failedRead.Contains("The build failed", StringComparison.Ordinal))

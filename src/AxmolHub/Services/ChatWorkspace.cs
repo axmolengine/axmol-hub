@@ -1116,6 +1116,11 @@ public sealed partial class ChatWorkspace : IDisposable
             "\n\n# Default coding style\n"
             + "- Naming: keep identifiers concise and clear; avoid repeating context already implied by the enclosing type, module, or scope. Do not use cryptic abbreviations just to make names shorter, and do not rename existing symbols unnecessarily.\n"
             + "- C++ `auto`: prefer `auto` over `auto*` for pointer type deduction, unless `const auto*` is needed for pointer-to-const semantics or the repository explicitly follows a different convention.";
+        /// <summary>Build failure handling rules injected into interactive system prompts and ACP context.</summary>
+        internal const string BuildDiscipline =
+            "\n\n# Build failures\n"
+            + "- Only fix code and rebuild directly when a build fails due to a source-code error (syntax, types, missing includes, or unresolved symbols in edited code).\n"
+            + "- When a build fails due to a non-code compile, link, or build-system error — such as compiler/PCH virtual memory or heap limits (e.g. MSVC C3859/C1076), OOM/sandbox limits, internal compiler errors, locked output files (e.g. LNK1104/LNK1168), missing SDKs/system libraries, or toolchain/environment failures — stop immediately. Do not autonomously retry the build, do not lower parallelism (`-j`, `/m`, `CL_MPCount`, etc.), do not swap build wrappers or flags as a workaround, and do not clear build caches. Report the failing command and root error to the user and ask how to proceed.";
         /// <summary>What to do with a decision nobody is going to hand you.</summary>
         private const string DecideYourself = " Questions are switched off in this session, so nobody will answer one: where something is genuinely " + "undetermined, decide it yourself, prefer the option that is easiest to undo, and name the " + "assumption you made so it can be corrected in one line.";
         private static string Base(string mode) => mode switch

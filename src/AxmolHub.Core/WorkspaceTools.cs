@@ -662,13 +662,15 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         var body = $"{header} · exit: {result.ExitCode}{Lf}{output}";
         if (result.ExitCode != 0 && BuildCommandGrades.IsBuild(command))
             // Only for a build: a failing `ls` does not need a note, and a note attached to everything gets skimmed
-            // for the one case where it is true. Reading the compiler and building again is the work — the sentence
-            // exists for the one way out of a failed build that destroys something a later approval cannot put back,
-            // which is deleting what is already there.
+            // for the one case where it is true. Source-code failures stay in the normal edit-then-rebuild loop,
+            // while non-code compile, link, or environment failures must stop and ask rather than retrying with
+            // lowered parallelism, workaround flags, or a deleted build directory.
             return body + Lf
                    + "The build failed, which can leave the tree half new: outputs from before this run and outputs "
-                   + "from it are now mixed. Fix what the compiler reported and build again as usual; do not clear "
-                   + "or delete the build directory to get around it — that is the part the user has to approve.";
+                   + "from it are now mixed. Only fix the code and build again as usual when the error is a source-code "
+                   + "bug in your changes. For a non-code compile, link, or environment error, stop and ask the user "
+                   + "how to proceed instead of retrying, lowering parallelism, or changing build flags. Never clear or "
+                   + "delete the build directory to get around it — that is the part the user has to approve.";
         return body;
     }
 

@@ -128,6 +128,9 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 + "If a path does not exist, search for its name or symbol instead of guessing another path. "
                 + "Hub permits read/search tools in Plan mode; if the agent cannot identify a tool as read-only, use the supplied overview or another available read-only tool. "
                 + "Do not repeatedly retry a denied command. "
+                + (turnMode == AcpTurnMode.Agent
+                    ? "When a build fails due to a non-code compile, link, or environment error, stop and ask the user instead of retrying or lowering parallelism. "
+                    : "")
                 + "If exploration tools are unavailable, use the supplied workspace structure and report any remaining limitation.\n\n" + promptText;
 
         if (turnMode == AcpTurnMode.Agent

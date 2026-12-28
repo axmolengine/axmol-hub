@@ -122,6 +122,20 @@ internal static class AiToolPolicyChecks
             ("./setup.ps1 -android", BuildGrade.BuildRun),
             ("setup.sh android", BuildGrade.BuildRun),
             ("pwsh -File setup.ps1 -android", BuildGrade.BuildRun),
+            ("1kiss.ps1 -p winrt", BuildGrade.BuildRun),
+            // The axmol CLI: builds and runs are builds; version/help/scaffolding are not; clean is a cache break.
+            ("axmol", BuildGrade.BuildRun),
+            ("axmol -p winrt -t cpp-tests -O0", BuildGrade.BuildRun),
+            ("axmol build -p win32 -O0", BuildGrade.BuildRun),
+            ("axmol run -p win32 -O0", BuildGrade.BuildRun),
+            ("./tools/cmdline/axmol -p android -O0", BuildGrade.BuildRun),
+            ("pwsh -File tools/cmdline/axmol.ps1 -p winrt", BuildGrade.BuildRun),
+            ("axmol clean", BuildGrade.CacheBreak),
+            ("axmol -t clean", BuildGrade.CacheBreak),
+            ("axmol -v", BuildGrade.Nothing),
+            ("axmol --version", BuildGrade.Nothing),
+            ("axmol --help", BuildGrade.Nothing),
+            ("axmol new MyApp -l cpp -p org.example", BuildGrade.Nothing),
             // The destructive half: what a person means by "it rebuilt from scratch", in every shell's phrasing. These
             // are the rows the tier is built from, so a `clean` target has to be read as the removal it is even when the
             // same line also compiles.

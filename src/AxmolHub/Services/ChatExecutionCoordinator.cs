@@ -546,13 +546,16 @@ internal sealed partial class ChatExecutionCoordinator
         }
         var host = HostOsContext.Line;
         var codingStyle = (isSpawned || isGroup) && normalizedMode == ChatModes.Plan ? "" : ChatModePrompt.CodingStyle;
+        var buildDiscipline = normalizedMode == ChatModes.Ask || ((isSpawned || isGroup) && normalizedMode == ChatModes.Plan)
+            ? ""
+            : ChatModePrompt.BuildDiscipline;
         var networkHygiene = PreferencesProvider?.Invoke().RequireNetworkApproval == true
             ? "\n\nNetwork approval mode is enabled (closed-source protection): never put local/proprietary source code, "
               + "internal symbol/project/file names, secrets, or verbatim private logs into web_search queries "
               + "(including original_question) or web_fetch URLs. Always rewrite searches into generic, anonymized "
               + "technical keywords."
             : "";
-        mode += "\n\n" + host + codingStyle + networkHygiene;
+        mode += "\n\n" + host + codingStyle + buildDiscipline + networkHygiene;
         var (axmol, skills) = BuildWorkspaceAndSkillsSections(conversation, normalizedMode, refreshSkills);
         var charter = ProjectCharterSection(conversation?.WorkspaceRoot);
         var summary = "";
@@ -605,7 +608,7 @@ internal sealed partial class ChatExecutionCoordinator
                 + (conversation.GoalWaitingFor.Count > 0 ? "\nPending dependencies: " + string.Join(", ", conversation.GoalWaitingFor)
                     + ". Their results arrive as notifications; do not poll or spend requests waiting." : "");
         return new ContextPrompt(mode + axmol + skills + goal + charter + summary + memory + groupSection + commit, mode + axmol + skills + goal + commit,
-            charter, summary, memory + groupSection, host + codingStyle + networkHygiene + (normalizedMode == ChatModes.Ask ? summary : axmol + skills + charter + summary + memory) + groupSection,
+            charter, summary, memory + groupSection, host + codingStyle + buildDiscipline + networkHygiene + (normalizedMode == ChatModes.Ask ? summary : axmol + skills + charter + summary + memory) + groupSection,
             (goal + commit).Trim(),
             goal.Length > 0);
     }
