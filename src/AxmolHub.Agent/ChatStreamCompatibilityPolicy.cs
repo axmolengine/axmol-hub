@@ -213,23 +213,51 @@ internal sealed class ChatStreamCompatibilityPolicy(ReasoningTable? reasoning = 
         private readonly MemoryStream pending = new();
         private readonly StreamToolCallTracker tracker = new(reasoning);
         private IAsyncEnumerator<SseItem<string>>? events;
+        // SseParser captures the token passed to EnumerateAsync once, while SDK readers such as
+        // OpenAI.Responses may pass a different token on every ReadAsync call. Forward the current
+        // call's token into Inner.ReadAsync instead of pinning the first call's token for the stream.
+        private CancellationToken activeToken;
+
+        private sealed class ActiveTokenStream(CompatibleChatStream owner) : ReadOnlyStreamBase(owner.Inner)
+        {
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                owner.activeToken.ThrowIfCancellationRequested();
+                return Inner.Read(buffer, offset, count);
+            }
+
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                var current = owner.activeToken;
+                current.ThrowIfCancellationRequested();
+                return Inner.ReadAsync(buffer, current);
+            }
+        }
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
             if (buffer.Length == 0) return 0;
-            events ??= SseParser.Create(Inner).EnumerateAsync(token).GetAsyncEnumerator();
-            if (pending.Position == pending.Length)
+            activeToken = token;
+            try
             {
-                if (!await events.MoveNextAsync().ConfigureAwait(false)) return 0;
-                pending.SetLength(0);
-                var item = events.Current;
-                var normalized = new SseItem<string>(Normalize(item.Data, fallback, tracker), item.EventType)
-                { EventId = item.EventId, ReconnectionInterval = item.ReconnectionInterval };
-                await SseFormatter.WriteAsync(One(normalized, token), pending, token).ConfigureAwait(false);
-                pending.Position = 0;
+                events ??= SseParser.Create(new ActiveTokenStream(this)).EnumerateAsync(CancellationToken.None).GetAsyncEnumerator();
+                if (pending.Position == pending.Length)
+                {
+                    if (!await events.MoveNextAsync().ConfigureAwait(false)) return 0;
+                    pending.SetLength(0);
+                    var item = events.Current;
+                    var normalized = new SseItem<string>(Normalize(item.Data, fallback, tracker), item.EventType)
+                    { EventId = item.EventId, ReconnectionInterval = item.ReconnectionInterval };
+                    await SseFormatter.WriteAsync(One(normalized, token), pending, token).ConfigureAwait(false);
+                    pending.Position = 0;
+                }
+                return pending.Read(buffer.Span);
             }
-            return pending.Read(buffer.Span);
+            finally
+            {
+                activeToken = CancellationToken.None;
+            }
         }
 
         private static async IAsyncEnumerable<SseItem<string>> One(SseItem<string> item,
