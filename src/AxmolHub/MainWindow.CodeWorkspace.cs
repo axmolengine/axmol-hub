@@ -10,6 +10,7 @@ public partial class MainWindow
     private LocalPreviewServer? _localPreviewServer;
     private readonly object _localPreviewGate = new();
     private readonly Dictionary<string, List<string>> _recentWorkspaceFiles = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _openingSystemFiles = new(WorkspaceExplorer.WorkspacePathComparer);
     private (string CanonicalRoot, string ScopeKey, Task<WorkspaceFileCatalog> CatalogTask, DateTime BuiltUtc)? _paletteFileCatalog;
 
     private static readonly HashSet<string> PreviewableImageExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -32,11 +33,7 @@ public partial class MainWindow
             inspector.GitTitleResizeHandle = () => _workspaceView.VisibleTreeSplitter
                 ?? (InspectorResizeGrip.IsEffectivelyVisible ? InspectorResizeGrip : null);
             _workspaceView.ToolRequested += tab => _inspectorTab = tab;
-            _workspaceView.FileRequested += path =>
-            {
-                var error = OpenWorkspaceFile(path);
-                if (error is not null) _ = HubDialog.ShowAsync(this, HubStrings.Get("WorkspaceFiles"), HubStrings.Get(error));
-            };
+            _workspaceView.FileRequested += path => _ = OpenWorkspaceFileOrDefaultAsync(path);
             _workspaceView.OpenRequested += ShowWorkspace;
             _workspaceView.OpenFolderRequested += () => _ = OpenWorkspaceFolderAsync();
             _workspaceView.OpenInTerminalRequested += dir => _ = OpenWorkspaceTerminalAsync(dir);
@@ -90,8 +87,20 @@ public partial class MainWindow
     {
         var id = _chat.ActiveConversation?.Id ?? "";
         var root = _chat.ActiveWorkspaceRoot;
-        var error = CodeFileWindow.ShowEditor(this, path, () => _chat.EditorScopeFor(id, root), RefreshInspector, preloaded);
-        if (error is null && root is { Length: > 0 }) RecordWorkspaceRecentFile(root, path);
+        return OpenInBuiltInEditorCore(path, () => _chat.EditorScopeFor(id, root), preloaded, root, out _);
+    }
+
+    private string? OpenInBuiltInEditorCore(
+        string path,
+        Func<WorkspaceToolScope> scopeFor,
+        TextFileSnapshot? preloaded,
+        string? recentWorkspaceRoot,
+        out string resolvedPath)
+    {
+        var error = CodeFileWindow.ShowEditor(this, path, scopeFor, RefreshInspector, preloaded);
+        resolvedPath = error is null ? (_workspaceView?.SelectedDocumentPath ?? path) : path;
+        if (error is null && recentWorkspaceRoot is { Length: > 0 })
+            RecordWorkspaceRecentFile(recentWorkspaceRoot, resolvedPath);
         return error;
     }
 
@@ -215,68 +224,217 @@ public partial class MainWindow
     }
 
     internal void OpenWorkspaceFileOrPreview(string path)
-    {
-        var id = _chat.ActiveConversation?.Id ?? "";
-        var root = _chat.ActiveWorkspaceRoot;
-        var scope = _chat.EditorScopeFor(id, root);
-        var read = WorkspacePaths.ResolveRead(scope.Sandbox, path, scope.Guards);
-        if (!read.IsAllowed || !File.Exists(read.Full))
-        {
-            ShowFeedback(UserFeedback.Warning(HubStrings.Get("InspectorOpenFileUnavailable"), "open-workspace-file"));
-            return;
-        }
+        => _ = OpenWorkspaceFileOrDefaultAsync(path, navigateToAssistant: true, recordNavigationHistory: true);
 
-        if (IsPreviewableImagePath(read.Full))
+    internal async Task OpenWorkspaceFileOrDefaultAsync(
+        string path,
+        Func<WorkspaceToolScope>? scopeFor = null,
+        int? line = null,
+        int? column = null,
+        bool navigateToAssistant = false,
+        bool recordNavigationHistory = false)
+    {
+        void WarnUnavailable()
+            => ShowFeedback(UserFeedback.Warning(HubStrings.Get("InspectorOpenFileUnavailable"), "open-workspace-file"));
+
+        try
         {
-            try
+            var conversationId = _chat.ActiveConversation?.Id ?? "";
+            var root = _chat.ActiveWorkspaceRoot;
+            var effectiveScopeFor = scopeFor ?? (() => _chat.EditorScopeFor(conversationId, root));
+            var scope = effectiveScopeFor();
+            var read = WorkspacePaths.ResolveRead(scope.Sandbox, path, scope.Guards);
+            if (!read.IsAllowed)
             {
-                var info = new FileInfo(read.Full);
-                if (info.Length <= 0 || info.Length > MaxWorkspacePreviewImageBytes)
+                WarnUnavailable();
+                return;
+            }
+
+            var inActiveScope = root is { Length: > 0 } && (scopeFor is null || IsInActiveWorkspaceScope(conversationId, root, read.Full));
+            var recentRoot = inActiveScope ? root : null;
+            var alreadyOpen = _workspaceView?.HasOpenDocument(root, read.Full) == true;
+
+            if (!alreadyOpen && TryHandlePreviewableImage(read.Full, recentRoot, out var imageFallbackToSystem))
+            {
+                if (imageFallbackToSystem)
+                    await OpenUnsupportedFileWithSystemAsync(read.Full, recentRoot);
+                return;
+            }
+
+            TextFileSnapshot? preloaded = null;
+            if (!alreadyOpen)
+            {
+                var candidate = TextFile.Read(read.Full, TextFile.MaxEditorBytes);
+                if (candidate.State is TextFileState.Missing or TextFileState.Failed)
                 {
-                    ShowFeedback(UserFeedback.Warning(HubStrings.Get("InspectorOpenFileUnavailable"), "open-workspace-file"));
+                    WarnUnavailable();
                     return;
                 }
-                var fullPath = read.Full;
-                if (root is { Length: > 0 }) RecordWorkspaceRecentFile(root, fullPath);
-                var picture = new PictureRef(
-                    fullPath,
-                    Path.GetFileName(fullPath),
-                    info.Length,
-                    () => File.Exists(fullPath) ? File.ReadAllBytes(fullPath) : null);
-                OpenPictureViewer([picture], 0);
-                return;
+
+                if (candidate.State is TextFileState.Binary or TextFileState.UnsupportedEncoding or TextFileState.TooLarge)
+                {
+                    await OpenUnsupportedFileWithSystemAsync(read.Full, recentRoot);
+                    return;
+                }
+
+                preloaded = candidate;
             }
-            catch (Exception ex)
+
+            string? OpenEditor(out string resolvedPath)
             {
-                ShowFeedback(UserFeedback.Warning(ex.Message, "open-workspace-file"));
-                return;
+                if (navigateToAssistant) NavigateTo("Assistant");
+                var error = OpenInBuiltInEditorCore(read.Full, effectiveScopeFor, preloaded, recentRoot, out resolvedPath);
+                if (error is not null)
+                {
+                    ShowFeedback(UserFeedback.Warning(HubStrings.Get(error), "open-workspace-file"));
+                    return error;
+                }
+                if (line is > 0)
+                    _workspaceView?.GoToPosition(resolvedPath, line, column, suppressNavigationEvent: true, deferBringIntoView: true);
+                return null;
             }
+
+            if (recordNavigationHistory)
+            {
+                using var batch = BeginNavigationHistoryBatch();
+                if (OpenEditor(out var resolved) is not null)
+                {
+                    if (navigateToAssistant) batch.Commit();
+                    return;
+                }
+                var position = _workspaceView?.GetDocumentPosition(resolved) ?? (Math.Max(1, line ?? 1), Math.Max(1, column ?? 1));
+                batch.CommitFile(resolved, position.Line, position.Column, explicitJump: true);
+            }
+            else
+            {
+                OpenEditor(out _);
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("Open workspace file failed: " + ex.Message);
+            ShowFeedback(UserFeedback.Warning(ex.Message, "open-workspace-file"));
+        }
+    }
+
+    private bool IsInActiveWorkspaceScope(string conversationId, string root, string fullPath)
+    {
+        var activeScope = _chat.EditorScopeFor(conversationId, root);
+        return WorkspacePaths.ResolveRead(activeScope.Sandbox, fullPath, activeScope.Guards).IsAllowed;
+    }
+
+    private bool TryHandlePreviewableImage(string fullPath, string? recentRoot, out bool fallbackToSystem)
+    {
+        fallbackToSystem = false;
+        if (!IsPreviewableImagePath(fullPath)) return false;
+
+        long length;
+        try
+        {
+            length = new FileInfo(fullPath).Length;
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback(UserFeedback.Warning(ex.Message, "open-workspace-file"));
+            return true;
         }
 
-        TextFileSnapshot? preloaded = null;
-        if (_workspaceView?.HasOpenDocument(root, read.Full) != true)
+        if (length <= 0)
         {
-            var candidate = TextFile.Read(read.Full, TextFile.MaxEditorBytes);
-            if (candidate.State != TextFileState.Text)
-            {
-                ShowFeedback(UserFeedback.Warning(HubStrings.Get("InspectorOpenFileUnavailable"), "open-workspace-file"));
-                return;
-            }
-            preloaded = candidate;
+            ShowFeedback(UserFeedback.Warning(HubStrings.Get("InspectorOpenFileUnavailable"), "open-workspace-file"));
+            return true;
         }
 
-        using var batch = BeginNavigationHistoryBatch();
-        NavigateTo("Assistant");
-        var error = OpenWorkspaceFile(read.Full, preloaded);
-        if (error is not null)
+        if (length > MaxWorkspacePreviewImageBytes)
         {
-            ShowFeedback(UserFeedback.Warning(HubStrings.Get(error), "open-workspace-file"));
-            batch.Commit();
-            return;
+            fallbackToSystem = true;
+            return true;
         }
-        var resolved = _workspaceView?.SelectedDocumentPath ?? read.Full;
-        var position = _workspaceView?.GetDocumentPosition(resolved) ?? (1, 1);
-        batch.CommitFile(resolved, position.Line, position.Column, explicitJump: true);
+
+        if (recentRoot is { Length: > 0 }) RecordWorkspaceRecentFile(recentRoot, fullPath);
+        var picture = new PictureRef(
+            fullPath,
+            Path.GetFileName(fullPath),
+            length,
+            () => File.Exists(fullPath) ? File.ReadAllBytes(fullPath) : null);
+        OpenPictureViewer([picture], 0);
+        return true;
+    }
+
+    private async Task OpenUnsupportedFileWithSystemAsync(string fullPath, string? workspaceRoot)
+    {
+        if (!_openingSystemFiles.Add(fullPath)) return;
+        try
+        {
+            var fileName = Path.GetFileName(fullPath);
+            if (SystemFileLauncher.IsExecutableTarget(fullPath))
+            {
+                var body = string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    HubStrings.Get("OpenExecutableConfirmBodyFormat"),
+                    fileName);
+                var answer = await HubDialog.ShowAsync(
+                    this,
+                    HubStrings.Get("OpenExecutableConfirmTitle"),
+                    body,
+                    HubDialogButtons.YesNo);
+                if (answer != HubDialogResult.Yes) return;
+            }
+
+            await LaunchSystemPathAsync(fullPath, fileName, "open-workspace-file-system", warnOnError: true, workspaceRoot);
+        }
+        finally
+        {
+            _openingSystemFiles.Remove(fullPath);
+        }
+    }
+
+    private async Task LaunchSystemPathAsync(
+        string path,
+        string? displayName,
+        string feedbackKey,
+        bool warnOnError,
+        string? recentWorkspaceRoot = null)
+    {
+        try
+        {
+            var result = await SystemFileLauncher.TryOpenAsync(path);
+            if (result.Opened)
+            {
+                if (recentWorkspaceRoot is { Length: > 0 }) RecordWorkspaceRecentFile(recentWorkspaceRoot, path);
+                if (displayName is not null)
+                {
+                    ShowFeedback(UserFeedback.Info(
+                        string.Format(
+                            System.Globalization.CultureInfo.CurrentCulture,
+                            HubStrings.Get("OpenedWithSystemAppFormat"),
+                            displayName),
+                        feedbackKey));
+                }
+            }
+            else if (!result.Cancelled)
+            {
+                var message = string.IsNullOrWhiteSpace(result.Error)
+                    ? HubStrings.Get("OpenWithSystemAppFailed")
+                    : displayName is not null
+                        ? string.Format(
+                            System.Globalization.CultureInfo.CurrentCulture,
+                            HubStrings.Get("OpenWithSystemAppFailedFormat"),
+                            displayName,
+                            result.Error)
+                        : result.Error;
+                ShowFeedback(warnOnError
+                    ? UserFeedback.Warning(message, feedbackKey)
+                    : UserFeedback.Error(message, feedbackKey));
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("System file launch failed: " + ex.Message);
+            ShowFeedback(warnOnError
+                ? UserFeedback.Warning(ex.Message, feedbackKey)
+                : UserFeedback.Error(ex.Message, feedbackKey));
+        }
     }
 
     internal bool SelectWorkspaceDocument(string path)

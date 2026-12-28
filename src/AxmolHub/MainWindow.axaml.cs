@@ -494,23 +494,15 @@ public partial class MainWindow : Window
 
     private void OpenMarkdownFile(string conversationId, string path, int? line, int? column)
     {
-        var root = conversationId.Length > 0 ? _chat.WorkspaceRootFor(conversationId) : _chat.ActiveWorkspaceRoot;
-        var relative = Path.IsPathRooted(path) ? path
-            : Path.GetFullPath(path, root ?? Environment.CurrentDirectory);
-        var scope = _chat.EditorScopeFor(conversationId, root);
-        using var batch = BeginNavigationHistoryBatch();
-        var failure = CodeFileWindow.ShowEditor(this, relative, () => scope, RefreshInspector);
-        if (failure is not null)
-        {
-            _ = HubDialog.ShowAsync(this, HubStrings.Get("WorkspaceFiles"), HubStrings.Get(failure));
-            return;
-        }
-
-        var resolved = _workspaceView?.SelectedDocumentPath ?? relative;
-        if (line is > 0)
-            _workspaceView?.GoToPosition(resolved, line, column, suppressNavigationEvent: true, deferBringIntoView: true);
-        var position = _workspaceView?.GetDocumentPosition(resolved) ?? (Math.Max(1, line ?? 1), Math.Max(1, column ?? 1));
-        batch.CommitFile(resolved, position.Line, position.Column, explicitJump: true);
+        var root = conversationId.Length > 0 ? _chat.WorkspaceRootFor(conversationId) : null;
+        if (string.IsNullOrWhiteSpace(root))
+            root = _chat.ActiveWorkspaceRoot;
+        _ = OpenWorkspaceFileOrDefaultAsync(
+            path,
+            () => _chat.EditorScopeFor(conversationId, root),
+            line,
+            column,
+            recordNavigationHistory: true);
     }
 
     /// <summary>Builds the assistant page once and keeps the shell's reference to it, so a later
@@ -2437,7 +2429,6 @@ public partial class MainWindow : Window
 
     private void OpenActivityLogFileInBuiltInEditor(string fullPath, int? line, int? column)
     {
-        using var batch = BeginNavigationHistoryBatch();
         var conversationId = _chat.ActiveConversation?.Id ?? "";
         var root = _chat.ActiveWorkspaceRoot;
         var activeScope = _chat.EditorScopeFor(conversationId, root);
@@ -2447,20 +2438,12 @@ public partial class MainWindow : Window
             ? () => _chat.EditorScopeFor(conversationId, root)
             : () => _chat.WorkspaceOnlyScope(directory);
 
-        var failure = CodeFileWindow.ShowEditor(this, fullPath, scopeFor, RefreshInspector);
-        if (failure is not null)
-        {
-            ShowFeedback(UserFeedback.Warning(HubStrings.Get(failure), "log-diagnostic-open"));
-            return;
-        }
-
-        ShowWorkspace();
-        var resolved = _workspaceView?.SelectedDocumentPath ?? fullPath;
-        if (inActiveScope && root is { Length: > 0 }) RecordWorkspaceRecentFile(root, resolved);
-        if (line is > 0)
-            _workspaceView?.GoToPosition(resolved, line, column, suppressNavigationEvent: true, deferBringIntoView: true);
-        var position = _workspaceView?.GetDocumentPosition(resolved) ?? (Math.Max(1, line ?? 1), Math.Max(1, column ?? 1));
-        batch.CommitFile(resolved, position.Line, position.Column, explicitJump: true);
+        _ = OpenWorkspaceFileOrDefaultAsync(
+            fullPath,
+            scopeFor,
+            line,
+            column,
+            recordNavigationHistory: true);
     }
 
     private sealed class LogColors(MainWindow owner) : DocumentColorizingTransformer
@@ -3487,17 +3470,7 @@ public partial class MainWindow : Window
     /// Hands a file or directory to the system shell. Failures go to the status bar.
     /// </summary>
     private void OpenPath(string path)
-    {
-        try
-        {
-            using var process = System.Diagnostics.Process.Start(
-                new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            ShowFeedback(UserFeedback.Error(ex.Message, "open-path-error"));
-        }
-    }
+        => _ = LaunchSystemPathAsync(path, displayName: null, feedbackKey: "open-path-error", warnOnError: false);
 private static bool ShouldHideOnClose(bool isWindows, bool isMacOS, bool isAutomation, bool quitConfirmed, bool trayAvailable) => !isAutomation && !quitConfirmed && (isMacOS || (isWindows && trayAvailable));
 private MenuFlyout? BottomMenuFlyout=> FlyoutBase.GetAttachedFlyout(BottomMenuButton) as MenuFlyout;
 private MenuFlyout? LogActionsFlyout=> FlyoutBase.GetAttachedFlyout(LogActionsButton) as MenuFlyout;

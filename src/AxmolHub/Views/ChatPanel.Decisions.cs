@@ -784,6 +784,11 @@ public partial class ChatPanel
             {
                 if (_chat is null) return;
                 var conversationId = _chat.ActiveConversation?.Id ?? "";
+                if (OpenLocalFile is not null)
+                {
+                    OpenLocalFile(conversationId, relativePath, null, null);
+                    return;
+                }
                 var workspace = _chat.ActiveWorkspaceRoot;
                 var failure = CodeFileWindow.ShowEditor(TopLevel.GetTopLevel(this) as Window, relativePath,
                     () => _chat.EditorScopeFor(conversationId, workspace));

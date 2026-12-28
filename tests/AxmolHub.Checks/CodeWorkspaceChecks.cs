@@ -973,6 +973,77 @@ internal static class CodeWorkspaceChecks
                 && !tree[2].IsDirectory && tree[2].Name == "README.md",
                 "changed-path tree did not compress or sort as expected");
         });
+        await Claim("SystemFileLauncher builds cross-platform commands, falls through on failure, and flags executables", async () =>
+        {
+            var posixPath = "/tmp/dir with 空格,comma #1/manual.pdf";
+            var macCommands = SystemFileLauncher.CommandsFor("macOS", posixPath);
+            Require(macCommands.Count == 1
+                && macCommands[0].SequenceEqual(["/usr/bin/open", posixPath]),
+                "macOS command did not preserve path as a single argument");
+
+            var linuxCommands = SystemFileLauncher.CommandsFor("Linux", posixPath);
+            Require(linuxCommands.Count == 2
+                && linuxCommands[0].SequenceEqual(["xdg-open", posixPath])
+                && linuxCommands[1].SequenceEqual(["gio", "open", posixPath]),
+                "Linux command order should try xdg-open then gio open");
+
+            Require(SystemFileLauncher.CommandsFor("Windows", @"C:\work\manual.pdf").Count == 0,
+                "Windows uses ShellExecuteEx directly rather than a command wrapper");
+
+            var tried = new List<string>();
+            var fallbackResult = await SystemFileLauncher.TryOpenWithCommandsAsync(
+                linuxCommands,
+                (cmd, _) =>
+                {
+                    tried.Add(cmd[0]);
+                    if (tried.Count == 1) throw new InvalidOperationException("ENOENT");
+                    return Task.FromResult(new SystemOpenResult(true));
+                });
+            Require(fallbackResult.Opened && tried.SequenceEqual(["xdg-open", "gio"]),
+                "first throwing candidate should fall through to gio open");
+
+            var failedResult = await SystemFileLauncher.TryOpenWithCommandsAsync(
+                linuxCommands,
+                (cmd, _) => Task.FromResult(new SystemOpenResult(false,
+                    cmd[0] == "xdg-open" ? "exit 3" : "no handler")));
+            Require(!failedResult.Opened && !failedResult.Cancelled && failedResult.Error == "no handler",
+                $"expected last error to surface without throwing, got: {failedResult}");
+
+            var cancelCalls = 0;
+            var cancelledResult = await SystemFileLauncher.TryOpenWithCommandsAsync(
+                linuxCommands,
+                (_, _) =>
+                {
+                    cancelCalls++;
+                    return Task.FromResult(new SystemOpenResult(false, Cancelled: true));
+                });
+            Require(!cancelledResult.Opened && cancelledResult.Cancelled && cancelCalls == 1,
+                "cancelled result must stop immediately without trying subsequent candidates");
+
+            Require(SystemFileLauncher.IsExecutableTarget("Windows", @"C:\a\app.exe")
+                && SystemFileLauncher.IsExecutableTarget("Windows", @"C:\a\build.BAT")
+                && SystemFileLauncher.IsExecutableTarget("Windows", @"C:\a\script.ps1")
+                && SystemFileLauncher.IsExecutableTarget("macOS", "/a/run.command")
+                && SystemFileLauncher.IsExecutableTarget("macOS", "/a/setup.pkg")
+                && SystemFileLauncher.IsExecutableTarget("Linux", "/a/app.desktop")
+                && SystemFileLauncher.IsExecutableTarget("Linux", "/a/Tool.AppImage")
+                && SystemFileLauncher.IsExecutableTarget("Linux", "/a/tool", UnixFileMode.UserRead | UnixFileMode.UserExecute),
+                "executable or script targets were not flagged");
+
+            Require(!SystemFileLauncher.IsExecutableTarget("Windows", @"C:\a\doc.pdf")
+                && !SystemFileLauncher.IsExecutableTarget("Windows", @"C:\a\art.png")
+                && !SystemFileLauncher.IsExecutableTarget("Windows", @"C:\a\model.fbx")
+                && !SystemFileLauncher.IsExecutableTarget("Linux", "/a/video.mp4")
+                && !SystemFileLauncher.IsExecutableTarget("Linux", "/a/archive.zip")
+                && !SystemFileLauncher.IsExecutableTarget("Linux", "/a/data.bin", UnixFileMode.UserRead | UnixFileMode.UserWrite)
+                && !SystemFileLauncher.IsExecutableTarget("Linux", "/a/doc.pdf", UnixFileMode.UserRead | UnixFileMode.UserExecute),
+                "regular documents or non-executable binaries were falsely flagged as executable");
+
+            var invalidResult = await SystemFileLauncher.TryOpenAsync("\0invalid");
+            var missingResult = await SystemFileLauncher.TryOpenAsync(Path.Combine(folder, "missing-file.pdf"));
+            Require(!invalidResult.Opened && !invalidResult.Cancelled && !missingResult.Opened && !missingResult.Cancelled,
+                $"malformed or missing paths must fail without throwing: {invalidResult} / {missingResult}");
+        });
         Console.WriteLine($"RESULT: {passed}/{total} code workspace checks passed");
         if (passed != total) Environment.ExitCode = 1;
     }
