@@ -3355,13 +3355,11 @@ public partial class ChatPanel : UserControl
                 var billableSearches = apiCalls.Count(call => call!.Operation == "search" && call.Billable);
                 var billableFetches = apiCalls.Count(call => call!.Operation == "fetch" && call.Billable);
                 var estimated = (billableSearches + billableFetches) * 0.005m;
-                body.Children.Add(new TextBlock
-                {
-                    Classes = { "muted", "tool-result-line" },
-                    Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                body.Children.Add(SelectableTranscriptText(
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture,
                         HubStrings.Get("DeepSeekWebUsageFormat"), searchesCount, billableSearches,
                         fetchesCount, billableFetches, estimated),
-                });
+                    "muted", "tool-result-line"));
             }
         }
 
@@ -3371,10 +3369,14 @@ public partial class ChatPanel : UserControl
 
     /// <summary>The person's own words, as something they can select, copy and quote.</summary>
     private SelectableTextBlock OwnWordsBlock(string text)
+        => SelectableTranscriptText(text, "turn-text");
+
+    /// <summary>Read-only transcript text that supports drag selection, copy and quote while sharing one
+    /// selection owner across the conversation.</summary>
+    private SelectableTextBlock SelectableTranscriptText(string? text, params string[] classes)
     {
-        var block = new SelectableTextBlock { Classes = { "turn-text" }, Text = text };
-        // The same menu a rendered answer carries, read off the block instead of off a document: a plain turn is
-        // one string, so its selection needs no extractor.
+        var block = new SelectableTextBlock { Text = text ?? "" };
+        foreach (var cls in classes) block.Classes.Add(cls);
         SelectionMenu.Attach(block, () => block.SelectedText ?? "", QuoteIntoComposer);
         return block;
     }
@@ -3686,7 +3688,7 @@ public partial class ChatPanel : UserControl
     /// has nothing to remember it — stays out of that memory entirely.</summary>
     private ThoughtRowView BuildThoughtRow(string label, Action<bool>? onUserToggle)
     {
-        var text = new TextBlock { Classes = { "turn-reasoning" } };
+        var text = SelectableTranscriptText("", "turn-reasoning");
         var scroll = BoundedDetailScroll(text, ThoughtBodyMaxHeight, new Thickness(10, 8, 12, 8));
         var body = new Border { Classes = { "activity-detail" }, IsVisible = false, Child = scroll };
 
@@ -3967,9 +3969,7 @@ public partial class ChatPanel : UserControl
             Classes = { "activity-detail-label" },
             Text = HubStrings.Get("ActivityDetailWorkspace"),
         });
-        body.Children.Add(BoundedDetailScroll(
-            new TextBlock { Classes = { "activity-detail-body" }, Text = _chat.ActiveConversation?.WorkspaceRoot ?? "" },
-            60));
+        body.Children.Add(BoundedDetailScroll(_chat.ActiveConversation?.WorkspaceRoot ?? "", 60));
         body.Children.Add(new TextBlock
         {
             Classes = { "activity-detail-label" },
@@ -3981,7 +3981,7 @@ public partial class ChatPanel : UserControl
             Classes = { "activity-detail-label" },
             Text = HubStrings.Get("ActivityDetailCommandOutput"),
         });
-        var output = new TextBlock { Classes = { "activity-detail-body" } };
+        var output = SelectableTranscriptText("", "activity-detail-body");
         var outputScroll = BoundedDetailScroll(output, 180);
         body.Children.Add(outputScroll);
         var dropped = new TextBlock
@@ -4078,7 +4078,7 @@ public partial class ChatPanel : UserControl
         card.Dropped.IsVisible = dropped > 0;
     }
 
-    private static Border BuildActivityRowDetail(ChatTurn? call, ChatTurn result)
+    private Border BuildActivityRowDetail(ChatTurn? call, ChatTurn result)
     {
         var body = new StackPanel
         {
@@ -4206,12 +4206,9 @@ public partial class ChatPanel : UserControl
             : null);
         if (change is null)
         {
-            body.Children.Add(new TextBlock
-            {
-                Classes = { "activity-detail-body" },
-                Margin = new Thickness(10, 8),
-                Text = HubStrings.Get("InspectorDiffUnreadable"),
-            });
+            var unreadable = SelectableTranscriptText(HubStrings.Get("InspectorDiffUnreadable"), "activity-detail-body");
+            unreadable.Margin = new Thickness(10, 8);
+            body.Children.Add(unreadable);
             return body;
         }
 
@@ -4220,12 +4217,10 @@ public partial class ChatPanel : UserControl
         if (_chat is not null) diff = _chat.DiffForChange(change, conversationId, out state);
         if (diff is null)
         {
-            body.Children.Add(new TextBlock
-            {
-                Classes = { "activity-detail-body" },
-                Margin = new Thickness(10, 8),
-                Text = HubStrings.Get(InspectorPanel.DiffUnavailableKey(change, state)),
-            });
+            var unavailable = SelectableTranscriptText(
+                HubStrings.Get(InspectorPanel.DiffUnavailableKey(change, state)), "activity-detail-body");
+            unavailable.Margin = new Thickness(10, 8);
+            body.Children.Add(unavailable);
             return body;
         }
 
@@ -4243,7 +4238,7 @@ public partial class ChatPanel : UserControl
     /// <summary>One file of a patch, as the fold shows it: the path the envelope named, then the lines it moved in
     /// it. A move says where it goes; a delete says it is one, because the envelope spells no lines for a file it
     /// removes and an empty block would look like a failed read.</summary>
-    private static Control BuildPatchSection(PatchSection section)
+    private Control BuildPatchSection(PatchSection section)
     {
         var card = new StackPanel
         {
@@ -4261,12 +4256,9 @@ public partial class ChatPanel : UserControl
 
         if (section.Operation == PatchFileOperation.Delete)
         {
-            card.Children.Add(new TextBlock
-            {
-                Classes = { "activity-detail-body" },
-                Margin = new Thickness(10, 0, 10, 8),
-                Text = HubStrings.Get("PatchDeletedFile"),
-            });
+            var deleted = SelectableTranscriptText(HubStrings.Get("PatchDeletedFile"), "activity-detail-body");
+            deleted.Margin = new Thickness(10, 0, 10, 8);
+            card.Children.Add(deleted);
         }
         else if (section.Lines.Count > 0)
         {
@@ -4287,8 +4279,8 @@ public partial class ChatPanel : UserControl
     /// stderr or a peer session's transcript must not stretch the transcript, and clipping it silently would strand
     /// the part that matters — so the box holds still and its content scrolls inside it. Horizontal scrolling stays
     /// off, because the column is where the wrap happens.</summary>
-    private static ScrollViewer BoundedDetailScroll(string text, double maxHeight)
-        => BoundedDetailScroll(new TextBlock { Classes = { "activity-detail-body" }, Text = text }, maxHeight);
+    private ScrollViewer BoundedDetailScroll(string text, double maxHeight)
+        => BoundedDetailScroll(SelectableTranscriptText(text, "activity-detail-body"), maxHeight);
 
     /// <summary>The same window for content that is not a tool payload — a model's thinking, which wants the
     /// body's own face rather than the monospace the exchange is drawn in.</summary>
@@ -4619,7 +4611,7 @@ public partial class ChatPanel : UserControl
     /// <summary>What came back from one tool call, as a single muted line: the tool that answered, then the first
     /// line of its payload, trimmed and said to be trimmed. A result that failed is said so, because the line is
     /// otherwise the only place a refused or crashed call is visible at all.</summary>
-    private static TextBlock ToolResultLine(string? toolName, ChatTurn turn)
+    private SelectableTextBlock ToolResultLine(string? toolName, ChatTurn turn)
     {
         var firstLine = turn.Text.Replace("\r\n", "\n").Replace('\r', '\n');
         var lineBreak = firstLine.IndexOf('\n');
@@ -4637,29 +4629,21 @@ public partial class ChatPanel : UserControl
 
         // A refused or crashed call has no other trace once the card is gone, and the danger ink is the one the
         // shell already uses for it — same metrics as muted, so the line never re-wraps.
-        var block = new TextBlock
-        {
-            Classes = { turn.ToolFailed ? "danger" : "muted", "tool-result-line" },
-            Text = line.ToString(),
-        };
-        return block;
+        return SelectableTranscriptText(line.ToString(), turn.ToolFailed ? "danger" : "muted", "tool-result-line");
     }
 
     /// <summary>How much of a result's first line is worth a glance. Long enough to read a path or a status,
     /// short enough that the line stays one line at the chat column's width.</summary>
     private const int ResultLineCharacters = 120;
 
-    private static void AddApprovalDetail(StackPanel card, string labelKey, string? value)
+    private void AddApprovalDetail(StackPanel card, string labelKey, string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return;
         card.Children.Add(new TextBlock { Classes = { "approval-label" }, Text = HubStrings.Get(labelKey) });
-        card.Children.Add(new TextBlock
-        {
-            Classes = { "approval-detail" },
-            Text = value,
-            MaxHeight = 180,
-            TextWrapping = TextWrapping.Wrap,
-        });
+        var detail = SelectableTranscriptText(value, "approval-detail");
+        detail.MaxHeight = 180;
+        detail.TextWrapping = TextWrapping.Wrap;
+        card.Children.Add(detail);
     }
 
     /// <summary>The decided call, still in the record and no longer actionable: what became of it is the only
@@ -5103,7 +5087,7 @@ public partial class ChatPanel : UserControl
         NoticeHost.Children.Add(BuildNoticeRow(notice.Text, notice.Danger, actionName, actionIcon, action));
     }
 
-    private static Grid BuildNoticeRow(string text, bool danger, string? actionName, string? actionIcon, Action? action,
+    private Grid BuildNoticeRow(string text, bool danger, string? actionName, string? actionIcon, Action? action,
         bool active = false)
     {
         // The look is set here rather than through `Grid.notice` styles in XAML. This row is a tail: the transcript
@@ -5149,16 +5133,15 @@ public partial class ChatPanel : UserControl
         Grid.SetColumn(icon, 0);
         row.Children.Add(icon);
 
-        var label = new TextBlock
-        {
-            Text = text,
-            FontSize = 11,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(7, 0, 0, 0),
-            TextWrapping = TextWrapping.Wrap,
-        };
+        var label = SelectableTranscriptText(text);
+        label.FontSize = 11;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.Margin = new Thickness(7, 0, 0, 0);
+        label.TextWrapping = TextWrapping.Wrap;
         label.Bind(TextBlock.ForegroundProperty,
             new DynamicResourceExtension(danger ? "Hub.DangerText" : "Hub.TextSecondary"));
+        label.Bind(SelectableTextBlock.SelectionBrushProperty,
+            new DynamicResourceExtension("Hub.Selection"));
         Grid.SetColumn(label, 1);
         row.Children.Add(label);
 

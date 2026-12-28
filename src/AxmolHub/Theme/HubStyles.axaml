@@ -41,7 +41,7 @@
   </Style>
 
   <!-- WPF's Style x:Key="Muted" -->
-  <Style Selector="TextBlock.muted">
+  <Style Selector="TextBlock.muted, SelectableTextBlock.muted">
     <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
     <Setter Property="FontSize" Value="12" />
     <Setter Property="TextWrapping" Value="Wrap" />
@@ -51,7 +51,7 @@
        hue as the destructive button, so it reads as a warning without becoming a filled block. It
        shares muted's metrics deliberately: a status line that flips to an error must not change size
        or re-wrap the card. Callers swap .muted for .danger, never use both. -->
-  <Style Selector="TextBlock.danger">
+  <Style Selector="TextBlock.danger, SelectableTextBlock.danger">
     <Setter Property="Foreground" Value="{DynamicResource Hub.DangerText}" />
     <Setter Property="FontSize" Value="12" />
     <Setter Property="TextWrapping" Value="Wrap" />

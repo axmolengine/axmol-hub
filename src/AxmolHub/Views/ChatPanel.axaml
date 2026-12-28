@@ -175,11 +175,14 @@
       <Setter Property="FontSize" Value="11" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
     </Style>
-    <Style Selector="TextBlock.approval-detail">
+    <Style Selector=".approval-detail" x:SetterTargetType="TextBlock">
       <Setter Property="FontSize" Value="12" />
       <Setter Property="FontFamily" Value="{DynamicResource Hub.Font.Mono}" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
       <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="SelectableTextBlock.approval-detail">
+      <Setter Property="SelectionBrush" Value="{DynamicResource Hub.CodeSelection}" />
     </Style>
     <Style Selector="Button.approval-action">
       <Setter Property="Background" Value="{DynamicResource Hub.Surface}" />
@@ -887,21 +890,27 @@
       <Setter Property="TextWrapping" Value="NoWrap" />
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
-    <Style Selector="Border.activity-detail TextBlock.activity-detail-body">
+    <Style Selector="Border.activity-detail .activity-detail-body" x:SetterTargetType="TextBlock">
       <Setter Property="FontSize" Value="11" />
       <Setter Property="FontFamily" Value="{DynamicResource Hub.Font.Mono}" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
       <Setter Property="TextWrapping" Value="Wrap" />
       <Setter Property="Margin" Value="0,0,0,2" />
     </Style>
+    <Style Selector="Border.activity-detail SelectableTextBlock.activity-detail-body">
+      <Setter Property="SelectionBrush" Value="{DynamicResource Hub.CodeSelection}" />
+    </Style>
     <!-- The result line finally gets the style its class has asked for since it was written. Size, trim and
          wrap only: colour stays owned by the muted/danger classes in the row's class list, because this page's
          rules outrank the app-level .muted and that precedence is how the page is documented to work. -->
-    <Style Selector="TextBlock.tool-result-line">
+    <Style Selector=".tool-result-line" x:SetterTargetType="TextBlock">
       <Setter Property="FontSize" Value="12" />
       <Setter Property="TextWrapping" Value="NoWrap" />
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
       <Setter Property="MaxWidth" Value="760" />
+    </Style>
+    <Style Selector="SelectableTextBlock.tool-result-line">
+      <Setter Property="SelectionBrush" Value="{DynamicResource Hub.Selection}" />
     </Style>
 
     <!-- Floating "scroll to latest" affordance: a square plate with a down arrow, matching the other
@@ -1464,11 +1473,14 @@
          code editor per turn on text that arrives with no structure to honour. It reads at the body's own pitch
          so the two do not fight over line height when they sit one above the other, and one rung quieter so the
          answer stays the thing being looked at. -->
-    <Style Selector="TextBlock.turn-reasoning">
+    <Style Selector=".turn-reasoning" x:SetterTargetType="TextBlock">
       <Setter Property="FontSize" Value="13" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
       <Setter Property="TextWrapping" Value="Wrap" />
       <Setter Property="LineHeight" Value="21" />
+    </Style>
+    <Style Selector="SelectableTextBlock.turn-reasoning">
+      <Setter Property="SelectionBrush" Value="{DynamicResource Hub.Selection}" />
     </Style>
     <!-- How long a run took, said once at the end of the answer it belongs to. Quieter than the body, and
          deliberately not hover-revealed: the reader watched this number climb, so the moment it stops working is
