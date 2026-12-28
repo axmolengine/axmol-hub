@@ -274,7 +274,7 @@ public partial class MainWindow
         InspectorToggle.IsVisible = pageAllows;
         InspectorExpandToggle.IsVisible = show;
         ChatDetailsToggle.IsVisible = _currentKey == "Assistant" && !_inspectorExpanded;
-        if (!ChatDetailsToggle.IsVisible) ChatDetailsPopup.IsOpen = false;
+        if (!ChatDetailsToggle.IsVisible) CloseChatDetailsDrawer(animate: false);
         SyncPageHostMargin();
         SyncInspectorDrawerChrome();
     }

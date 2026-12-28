@@ -759,6 +759,7 @@ public partial class MainWindow : Window
         CloseSettings(restoreFocus: false);
         CloseNewWorkspace(restoreFocus: false);
         CloseGlobalSearch(restoreFocus: false);
+        CloseChatDetailsDrawer(animate: false);
 
         if (App.Options.IsAutomation) return;
         if (!SystemAttentionService.ShouldNotifyApproval(
@@ -843,6 +844,7 @@ public partial class MainWindow : Window
         if (NavTitle is null) return;
         UpdatePageTitle();
         OnChatNavigationStateChanged();
+        SyncChatDetailsForActiveConversation();
     }
 
     private void NotificationActivated(string conversationId)
@@ -1123,25 +1125,6 @@ public partial class MainWindow : Window
     /// <summary>The slot's one press: lift the popover that holds the rows, the measurements and the
     /// per-item cancel. Every other press the strip used to carry moved to the update button
     /// (see <see cref="OnUpdateActionClicked"/>).</summary>
-    private void ToggleChatDetailsDrawer()
-    {
-        if (ChatDetailsPopup.IsOpen)
-        {
-            ChatDetailsPopup.IsOpen = false;
-            return;
-        }
-        OpenChatDetailsDrawer();
-    }
-
-    private void OpenChatDetailsDrawer()
-    {
-        if (_currentKey != "Assistant" || !ChatDetailsToggle.IsVisible) return;
-        TaskPopup.IsOpen = false;
-        ChatDetailsDrawer.Bind(_chat);
-        ChatDetailsDrawer.RefreshAndShowOverview();
-        ChatDetailsPopup.IsOpen = true;
-    }
-
     private void OnTaskSlotClicked()
     {
         var action = TaskSlotStateFor(TaskQueue.Instance.Items).Action;
@@ -1769,6 +1752,7 @@ public partial class MainWindow : Window
         CloseSettings(restoreFocus: false);
         CloseNewWorkspace(restoreFocus: false);
         CloseGlobalSearch(restoreFocus: false);
+        CloseChatDetailsDrawer(animate: false);
         _recentWorkspaceFiles.Clear();
         _paletteFileCatalog = null;
         _settings = null;
@@ -1783,7 +1767,6 @@ public partial class MainWindow : Window
         // longer current. Rebuilding rather than re-pointing mirrors how the pages are handled.
         _chat.Dispose();
         _chat = new ChatWorkspace(StorageLayout(next.Store.Root));
-        ChatDetailsPopup.IsOpen = false;
         ChatDetailsDrawer.Bind(_chat);
         WireChatSeams();
         WireChatRuns();
@@ -2618,13 +2601,7 @@ public partial class MainWindow : Window
         TaskPopup.VerticalOffset = 6;
         TaskPopup.Opened += (_, _) => TaskSlot.Classes.Set("selected", true);
         TaskPopup.Closed += (_, _) => TaskSlot.Classes.Set("selected", false);
-        ChatDetailsDrawer.Bind(_chat);
-        ChatDetailsPopup.PlacementTarget = ChatDetailsToggle;
-        ChatDetailsPopup.Placement = PlacementMode.BottomEdgeAlignedRight;
-        ChatDetailsPopup.VerticalOffset = 6;
-        ChatDetailsPopup.Opened += (_, _) => ChatDetailsToggle.Classes.Set("selected", true);
-        ChatDetailsPopup.Closed += (_, _) => ChatDetailsToggle.Classes.Set("selected", false);
-        ChatDetailsToggle.Click += (_, _) => ToggleChatDetailsDrawer();
+        InitializeChatDetails();
         TaskDismissAllButton.Click += (_, _) => TaskQueue.Instance.DismissSettled();
         // The holder is installed once, for the reason recorded on _taskSlotTip: only its text moves.
         ToolTip.SetTip(TaskSlot, _taskSlotTip);

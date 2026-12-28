@@ -14,7 +14,7 @@ using Path = Avalonia.Controls.Shapes.Path;
 namespace AxmolHub;
 
 /// <summary>
-/// WeChat-inspired right-aligned popover for viewing and editing participants and settings of a normal
+/// WeChat-inspired right-edge slide-out drawer for viewing and editing participants and settings of a normal
 /// task session. Adding a second member upgrades the session to a group chat in place; removing down to
 /// one member returns it to an ordinary 1-on-1 session.
 /// </summary>
@@ -34,9 +34,12 @@ public partial class ChatDetailsDrawer : UserControl
     private bool _removeMode;
     private bool _suppressEvents;
     private string? _editingMemberId;
+    private string? _boundConversationId;
     private string _selectedMode = ChatModes.Agent;
     private ChatWorkspace.ChatModelOption[] _modelOptions = [];
     private ChatWorkspace.ChatModelOption? _selectedModel;
+
+    internal bool IsSavingMember { get; private set; }
 
     public ChatDetailsDrawer()
     {
@@ -67,6 +70,15 @@ public partial class ChatDetailsDrawer : UserControl
         _editingMemberId = null;
         ShowOverview();
     }
+
+    internal bool HandleEscape()
+    {
+        if (!EditorPanel.IsVisible) return false;
+        ShowOverview();
+        return true;
+    }
+
+    internal void CommitPendingEdits() => CommitTitle();
 
     private void ShowOverview()
     {
@@ -131,6 +143,7 @@ public partial class ChatDetailsDrawer : UserControl
         try
         {
             TitleSectionLabel.Text = Get(isGroup ? "ChatGroupName" : "ChatSessionName");
+            _boundConversationId = conv?.Id;
             TitleBox.Text = conv?.Title ?? "";
             TitleBox.IsEnabled = conv is not null && !archived;
             GroupOptionsPanel.IsVisible = isGroup;
@@ -329,16 +342,26 @@ public partial class ChatDetailsDrawer : UserControl
         if (nickname.Length > 0 && !GroupChatRules.ValidName(nickname)) { ShowEditorError(Get("ChatMemberNameInvalid")); return; }
         var conv = _chat.ActiveConversation;
         var existing = _editingMemberId is null ? null : conv?.Members?.FirstOrDefault(m => m.Id == _editingMemberId);
-        var saved = _chat.SaveConversationMember(conv?.Id, _editingMemberId, choice, nickname, _selectedMode,
-            existing?.ReasoningEffort ?? ChatReasoningEfforts.Default, RoleBox.Text,
-            setDefault: _editingMemberId is not null && DefaultMemberCheck.IsChecked == true);
+        ChatMember? saved;
+        IsSavingMember = true;
+        try
+        {
+            saved = _chat.SaveConversationMember(conv?.Id, _editingMemberId, choice, nickname, _selectedMode,
+                existing?.ReasoningEffort ?? ChatReasoningEfforts.Default, RoleBox.Text,
+                setDefault: _editingMemberId is not null && DefaultMemberCheck.IsChecked == true);
+        }
+        finally { IsSavingMember = false; }
         if (saved is null) { ShowEditorError(Get("ChatMemberSaveFailed")); return; }
         ShowOverview();
     }
 
     private void CommitTitle()
     {
-        if (_suppressEvents || _chat?.ActiveConversation is not { Archived: false } conv) return;
+        if (_suppressEvents || _chat?.ActiveConversation is not { Archived: false } conv
+            || !string.Equals(conv.Id, _boundConversationId, StringComparison.Ordinal))
+        {
+            return;
+        }
         var next = (TitleBox.Text ?? "").Trim();
         if (next.Length > 0 && !string.Equals(next, conv.Title, StringComparison.Ordinal))
             _chat.RenameConversation(conv.Id, next);

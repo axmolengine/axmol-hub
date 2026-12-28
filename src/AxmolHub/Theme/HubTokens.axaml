@@ -178,6 +178,8 @@
 
       <BoxShadows x:Key="Hub.Shadow.Card">0 6 20 0 #34000000</BoxShadows>
       <BoxShadows x:Key="Hub.Shadow.Popover">0 8 24 0 #38000000</BoxShadows>
+      <BoxShadows x:Key="Hub.Shadow.Drawer">-6 0 20 0 #38000000</BoxShadows>
+      <SolidColorBrush x:Key="Hub.DrawerBackdropScrim" Color="#33000000" />
       <BoxShadows x:Key="Hub.Shadow.Modal">0 12 32 0 #48000000</BoxShadows>
       <BoxShadows x:Key="Hub.Shadow.Toast">0 2 10 0 #44000000</BoxShadows>
 
@@ -354,6 +356,8 @@
       <!-- Lighter cool-slate shadows in Light theme so floating surfaces stay crisp instead of smudging white pages. -->
       <BoxShadows x:Key="Hub.Shadow.Card">0 4 14 0 #12182436</BoxShadows>
       <BoxShadows x:Key="Hub.Shadow.Popover">0 6 18 0 #18182436</BoxShadows>
+      <BoxShadows x:Key="Hub.Shadow.Drawer">-4 0 16 0 #18182436</BoxShadows>
+      <SolidColorBrush x:Key="Hub.DrawerBackdropScrim" Color="#1A182436" />
       <BoxShadows x:Key="Hub.Shadow.Modal">0 10 28 0 #20182436</BoxShadows>
       <BoxShadows x:Key="Hub.Shadow.Toast">0 2 10 0 #1A182436</BoxShadows>
 

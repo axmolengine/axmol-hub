@@ -5,15 +5,14 @@
              x:DataType="local:ChatDetailsDrawer">
 
   <UserControl.Styles>
-    <Style Selector="Border.chat-details-popover">
+    <Style Selector="Border.chat-details-drawer">
       <Setter Property="Background" Value="{DynamicResource Hub.PopupSurface}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="12" />
-      <Setter Property="Width" Value="308" />
-      <Setter Property="MaxHeight" Value="620" />
+      <Setter Property="BorderThickness" Value="1,1,0,1" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
       <Setter Property="ClipToBounds" Value="True" />
-      <Setter Property="BoxShadow" Value="{DynamicResource Hub.Shadow.Popover}" />
     </Style>
     <Style Selector="Border.details-divider">
       <Setter Property="Height" Value="1" />
@@ -124,7 +123,7 @@
     </Style>
   </UserControl.Styles>
 
-  <Border Classes="chat-details-popover">
+  <Border Classes="chat-details-drawer">
     <ScrollViewer x:Name="DrawerScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <Grid Margin="16">
 
@@ -166,7 +165,7 @@
           <StackPanel Spacing="5">
             <TextBlock Classes="details-label" Text="{DynamicResource ChatMemberModel}" />
             <Border Classes="details-inset" Padding="3">
-              <ScrollViewer x:Name="ModelListScroll" MaxHeight="156" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ScrollViewer x:Name="ModelListScroll" MaxHeight="184" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel x:Name="ModelList" Spacing="1" Margin="0,0,6,0" />
               </ScrollViewer>
             </Border>

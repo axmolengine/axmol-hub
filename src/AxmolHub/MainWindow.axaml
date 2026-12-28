@@ -556,6 +556,37 @@
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.PictureViewerStageBorder}" />
     </Style>
 
+    <!-- ==================== Chat details drawer ==================== -->
+    <Style Selector="Grid.chat-details-drawer-panel">
+      <Setter Property="RenderTransform" Value="translateX(308px)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:00:00.180" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Grid#ChatDetailsDrawerHost.drawer-open Grid.chat-details-drawer-panel">
+      <Setter Property="RenderTransform" Value="translateX(0px)" />
+    </Style>
+    <Style Selector="Border.chat-details-drawer-shadow">
+      <Setter Property="Background" Value="{DynamicResource Hub.PopupSurface}" />
+      <Setter Property="BoxShadow" Value="{DynamicResource Hub.Shadow.Drawer}" />
+    </Style>
+    <Style Selector="Border.chat-details-drawer-backdrop">
+      <Setter Property="Background" Value="{DynamicResource Hub.DrawerBackdropScrim}" />
+    </Style>
+    <Style Selector="Border.chat-details-drawer-shadow, Border.chat-details-drawer-backdrop">
+      <Setter Property="Opacity" Value="0" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:00:00.180" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Grid#ChatDetailsDrawerHost.drawer-open Border.chat-details-drawer-shadow, Grid#ChatDetailsDrawerHost.drawer-open Border.chat-details-drawer-backdrop">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+
     <!-- ==================== Settings overlay ====================
          The same overlay argument as the viewer's scrim: a Popup would be its own top-level and no screenshot of
          this window would ever show the settings surface, so it is a layer of the window and asserted as one.
@@ -1423,6 +1454,18 @@
       <ContentControl x:Name="PageHost" Grid.Row="1" Margin="24,14,24,0" />
     </Grid>
 
+    <!-- WeChat-style slide-out chat details drawer, anchored to the right edge of the chat area
+         (Column 1) and clipped to it so the slide transition never bleeds into the Inspector column. -->
+    <Grid x:Name="ChatDetailsDrawerHost" Grid.Row="1" Grid.Column="1"
+          IsVisible="False" ClipToBounds="True">
+      <Border x:Name="ChatDetailsBackdrop" Classes="chat-details-drawer-backdrop" />
+      <Grid x:Name="ChatDetailsDrawerFrame" Classes="chat-details-drawer-panel"
+            HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="308">
+        <Border Classes="chat-details-drawer-shadow" IsHitTestVisible="False" />
+        <local:ChatDetailsDrawer x:Name="ChatDetailsDrawer" />
+      </Grid>
+    </Grid>
+
     <!-- Draw the divider at the top of the status strip, spanning under both content and inspector. -->
     <Border x:Name="LogResizeGrip" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" IsVisible="False" Classes="pane-resize-divider"
             Classes.resize-hover="{Binding IsPointerOver, RelativeSource={RelativeSource Self}}"
@@ -1506,10 +1549,6 @@
         </Border>
       </Grid>
     </Border>
-
-    <Popup x:Name="ChatDetailsPopup" Grid.Row="0" Grid.ColumnSpan="3" IsLightDismissEnabled="True">
-      <local:ChatDetailsDrawer x:Name="ChatDetailsDrawer" />
-    </Popup>
 
     <!-- The queue's list, anchored under the title-bar task button. It is a Popup rather than a
          MenuFlyout because Avalonia 12's flyouts host menu items only, and a row here is a title, a
