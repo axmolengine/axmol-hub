@@ -1105,8 +1105,6 @@
   "ToolPermission": "Tool permission",
   "DefaultApprovalModeTitle": "Default approval mode",
   "ToolPermissionHint": "A single session can override this in the chat without changing it here.",
-  "CommitSummaryPrefixesTitle": "Commit summary prefixes",
-  "CommitSummaryPrefixesHint": "Comma-separated. Applies only to suggested commit titles. Enter your own title in Git changes.",
   "WorkspaceGitChanges": "Git changes",
   "GitStageFile": "Stage file",
   "GitUnstageFile": "Unstage file",

@@ -1105,8 +1105,6 @@
   "ToolPermission": "工具权限",
   "DefaultApprovalModeTitle": "默认审批档位",
   "ToolPermissionHint": "单个会话可以在聊天里改这一档，不影响这里。",
-  "CommitSummaryPrefixesTitle": "提交摘要前缀",
-  "CommitSummaryPrefixesHint": "用逗号分隔，只约束 Hub 建议的提交标题。在「Git 更改」中可以自行输入标题。",
   "WorkspaceGitChanges": "Git 更改",
   "GitStageFile": "暂存文件",
   "GitUnstageFile": "取消暂存文件",

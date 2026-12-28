@@ -4,42 +4,35 @@ internal static class AiCommitSummaryChecks
 {
     internal static async Task RunAsync(string root, string[] args)
     {
-        foreach (var title in new[] { "feat: add offline commit shortcut", "ver: 0.19.0" })
+        foreach (var title in new[] { "feat: add offline commit shortcut", "ver: 0.19.0", "chore: update dependencies", "整理发布流程" })
             if (CommitSummary.Parse("Done.\n\nCommit summary: " + title) != title)
                 throw new Exception("The explicit commit-summary marker did not yield its valid title: " + title);
-        if (CommitSummary.Parse("Commit summary: chore: update dependencies") is not null)
-            throw new Exception("A title with an unconfigured prefix was accepted.");
         if (CommitSummary.Parse("Commit summary: feat: first\nCommit summary: fix: second") is not null)
             throw new Exception("Ambiguous multiple summary markers were accepted.");
         if (CommitSummary.Parse("Ordinary prose mentions feat: something") is not null)
             throw new Exception("Ordinary prose was guessed as a commit title.");
-        var configured = CommitSummary.NormalizePrefixes(["feature", "repair:", " "]);
-        if (CommitSummary.Parse("Commit summary: feature: save staged files", configured)
-            != "feature: save staged files"
-            || CommitSummary.IsValid("feature: " + new string('x', 121), configured)
-            || CommitSummary.IsValid("ver: 0.19.0", configured))
-            throw new Exception("Custom prefixes or the title length bound were not enforced.");
-        // A user-entered commit title answers to its own project's convention: no prefix rule,
+        if (CommitSummary.Parse("Commit summary:   ") is not null
+            || CommitSummary.Parse("Commit summary: " + new string('x', 121)) is not null)
+            throw new Exception("An empty or overlong commit summary was accepted.");
+        foreach (var fenced in new[]
+                 {
+                     "```text\nCommit summary: fix: sample\n```",
+                     "~~~\nCommit summary: fix: sample\n~~~",
+                 })
+            if (CommitSummary.Parse(fenced) is not null)
+                throw new Exception("A commit summary inside a fenced code block was accepted: " + fenced);
+        // Commit titles answer to each workspace's own convention: no prefix rule,
         // only what a commit object cannot carry.
         if (!CommitSummary.IsWellFormedTitle("整理发布流程")
             || CommitSummary.IsWellFormedTitle("")
             || CommitSummary.IsWellFormedTitle("chore: two\nlines")
             || CommitSummary.IsWellFormedTitle(" padded ")
             || CommitSummary.IsWellFormedTitle(new string('x', 121)))
-            throw new Exception("A typed commit title was not judged by the commit-object limits alone.");
+            throw new Exception("A commit title was not judged by the commit-object limits alone.");
+        // Legacy preferences containing the retired CommitSummaryPrefixes field still load cleanly.
         var preferencesPath = Path.Combine(root, "commit-summary-preferences.json");
-        foreach (var (json, expected) in new (string, string[])[]
-        {
-            ("{}", CommitSummary.DefaultPrefixes),
-            ("{\"CommitSummaryPrefixes\":[\"feat:\",\"fix:\",\"docs:\",\"misc:\"]}", CommitSummary.DefaultPrefixes),
-            ("{\"CommitSummaryPrefixes\":[\"feature\",\"repair:\"]}", ["feature:", "repair:"]),
-        })
-        {
-            await File.WriteAllTextAsync(preferencesPath, json);
-            var preferences = new PreferencesStore(preferencesPath).Load();
-            if (!preferences.CommitSummaryPrefixes.SequenceEqual(expected, StringComparer.Ordinal))
-                throw new Exception("Commit prefixes did not upgrade former defaults or preserve a custom list: " + json);
-        }
+        await File.WriteAllTextAsync(preferencesPath, "{\"CommitSummaryPrefixes\":[\"feat:\",\"fix:\",\"docs:\",\"misc:\"]}");
+        _ = new PreferencesStore(preferencesPath).Load();
 
         var git = CommandShells.Resolve("git");
         if (git is not null)
@@ -83,7 +76,7 @@ internal static class AiCommitSummaryChecks
                     throw new Exception("Git fixture repository could not be read.");
                 await File.AppendAllTextAsync(Path.Combine(repo, "staged.txt"), "keep this unstaged\n");
                 var outcome = await GitRepository.CommitStagedAsync(repo, repositoryRoot,
-                    "feat: commit non-ignored changes", CommitSummary.DefaultPrefixes, runner);
+                    "feat: commit non-ignored changes", runner);
                 if (!outcome.Success) throw new Exception("Staged commit failed: " + outcome.FailureKey + " " + outcome.Detail);
                 var committed = await runner.RunAsync(git, ["show", "--format=", "--name-only", "HEAD"], repo);
                 var status = await GitRepository.ReadAsync(repo, runner);
@@ -91,24 +84,24 @@ internal static class AiCommitSummaryChecks
                     || (await runner.RunAsync(git, ["show", "HEAD:staged.txt"], repo)).Output.Trim() != "staged change")
                     throw new Exception("Commit included unstaged content or changed unrelated files.");
                 var noneStaged = await GitRepository.CommitStagedAsync(repo, repositoryRoot,
-                    "", ["feat:", "fix:"], runner);
+                    "", runner);
                 if (noneStaged.Success || noneStaged.FailureKey != "nothing-staged")
                     throw new Exception("Commit accepted an empty index.");
 
-                // A typed title outside the configured prefixes still commits when the caller says so.
+                // A title outside any fixed prefix list still commits.
                 await File.WriteAllTextAsync(Path.Combine(repo, "freeform.txt"), "typed title\n");
                 var staged = await GitRepository.ChangeIndexAsync(repo, repositoryRoot, "main", null, false, runner);
                 if (!staged.Success) throw new Exception("Explicit stage all failed: " + staged.Detail);
-                var freeform = await GitRepository.CommitStagedAsync(repo, repositoryRoot, "整理发布流程", null, runner);
+                var freeform = await GitRepository.CommitStagedAsync(repo, repositoryRoot, "整理发布流程", runner);
                 var freeformTitle = await runner.RunAsync(git, ["log", "-1", "--format=%s"], repo);
                 if (!freeform.Success || freeformTitle.Output.TrimEnd('\r', '\n') != "整理发布流程")
-                    throw new Exception("A typed title outside the configured prefixes was refused: "
+                    throw new Exception("A title without a conventional prefix was refused: "
                         + freeform.FailureKey + " " + freeform.Detail);
-                await File.WriteAllTextAsync(Path.Combine(repo, "freeform.txt"), "second typed title\n");
+                await File.WriteAllTextAsync(Path.Combine(repo, "freeform.txt"), "second title\n");
                 await RunGit("add", "freeform.txt");
-                var unfreeform = await GitRepository.CommitStagedAsync(repo, repositoryRoot, "整理发布流程", ["feat:"], runner);
-                if (unfreeform.Success || unfreeform.FailureKey != "invalid-summary")
-                    throw new Exception("The prefix rule stopped guarding summaries Hub proposes.");
+                var malformed = await GitRepository.CommitStagedAsync(repo, repositoryRoot, "two\nlines", runner);
+                if (malformed.Success || malformed.FailureKey != "invalid-summary")
+                    throw new Exception("A malformed multi-line commit title was not rejected.");
 
                 var remote = Path.Combine(Path.GetTempPath(), "axmol-hub-commit-remote-" + Guid.NewGuid().ToString("N") + ".git");
                 try
@@ -256,7 +249,7 @@ internal static class AiCommitSummaryChecks
                     await File.WriteAllTextAsync(bodyFile, "with body\n");
                     await RunGit("add", "body-commit.txt");
                     var withBody = await GitRepository.CommitStagedAsync(repo, repositoryRoot, "feat: add body",
-                        null, runner, expectedBranch: "main", body: "Line one\nLine two");
+                        runner, expectedBranch: "main", body: "Line one\nLine two");
                     var fullMsg = (await runner.RunAsync(git, ["log", "-1", "--format=%B"], repo)).Output.Trim();
                     if (!withBody.Success || !fullMsg.Contains("feat: add body", StringComparison.Ordinal)
                         || !fullMsg.Contains("Line one", StringComparison.Ordinal)

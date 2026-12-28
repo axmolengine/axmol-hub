@@ -359,7 +359,7 @@ internal sealed partial class ChatExecutionCoordinator
                             RunModel = memberResult == RunResult.Completed ? childRun.RequestSelection.Model : null,
                             RunReasoningEffort = memberResult == RunResult.Completed ? childRun.RequestSelection.Effort : null,
                             CommitSummary = memberResult == RunResult.Completed
-                                ? CommitSummary.Parse(reply, PreferencesProvider?.Invoke().CommitSummaryPrefixes)
+                                ? CommitSummary.Parse(reply)
                                 : null,
                             GitWorkspaceRoot = memberResult == RunResult.Completed ? opened.WorkspaceRoot : null,
                         };

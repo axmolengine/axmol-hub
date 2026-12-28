@@ -217,11 +217,7 @@
 
              Each tier's hint is a tooltip on its own dropdown item, not a paragraph under the picker: the
              composer's compact menu made the same call, and a three-mode picker with three explanations printed
-             under it is the wall of text that decision exists to avoid.
-
-             The commit-prefix group used to sit between that title and its picker, which is why the pane opened
-             with a sentence about "默认严格程度" and then showed an unrelated text box before the dropdown it was
-             describing. It is a commit-message convention, not a permission, so it follows the picker. -->
+             under it is the wall of text that decision exists to avoid. -->
         <StackPanel x:Name="PanePermission" Spacing="10" IsVisible="False">
           <TextBlock Text="{DynamicResource DefaultApprovalModeTitle}" FontSize="13" FontWeight="SemiBold"
                      ToolTip.Tip="{DynamicResource ToolPermissionHint}" />
@@ -239,12 +235,6 @@
             <ComboBoxItem Tag="fast" />
             <ComboBoxItem Tag="ultrafast" />
           </ComboBox>
-
-          <TextBlock Text="{DynamicResource CommitSummaryPrefixesTitle}" FontSize="13" FontWeight="SemiBold"
-                     Margin="0,12,0,0" />
-          <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource CommitSummaryPrefixesHint}" />
-          <TextBox x:Name="CommitSummaryPrefixesBox" Width="320" HorizontalAlignment="Left"
-                   PlaceholderText="feat:, fix:, docs:, misc:, ver:" />
 
           <!-- The 「以后都不问」 ledger. One header for all three lists: they answer one question — what the
                assistant will not ask about again — and this is a record, not an input. Nothing here can be

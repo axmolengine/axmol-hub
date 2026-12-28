@@ -154,8 +154,6 @@ internal static class GlobalSearchCatalog
             ["approval", "ask", "auto", "full", "mode", "审批", "默认审批", "自动"]),
         new("setting:speed-tier", "permission", "ToolPermission", "DefaultSpeedTierTitle", "DefaultSpeedTierPicker", "Hub.Icon.Speed",
             ["speed", "tier", "fast", "flex", "ultrafast", "速度", "档位"]),
-        new("setting:commit-prefix", "permission", "ToolPermission", "CommitSummaryPrefixesTitle", "CommitSummaryPrefixesBox", "Hub.Icon.Branch",
-            ["commit", "git", "prefix", "conventional", "提交", "前缀"]),
         new("setting:trust-grants", "permission", "ToolPermission", "TrustGrantsTitle", "TrustGrantsTitleLabel", "Hub.Icon.PermissionAuto",
             ["trust", "grant", "revoke", "always allow", "trusted", "信任", "授权", "撤销"]),
         new("setting:spawn", "permission", "ToolPermission", "AllowSpawnSessions", "SpawnCheck", "Hub.Icon.Branch",

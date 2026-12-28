@@ -103,7 +103,7 @@ internal static class WorkspaceGit
                 Stage("GitCommitting");
                 var stageAll = stageAllBeforeCommit || request.StageAll;
                 var result = await GitRepository.CommitStagedAsync(request.Workspace, request.Root, request.Title,
-                    null, runner, secrets, token, request.Branch, stageAll,
+                    runner, secrets, token, request.Branch, stageAll,
                     action == WorkspaceGitAction.CommitPush ? request.PushTarget : null, request.Body);
                 if (!(stageAll && action == WorkspaceGitAction.CommitPush && result.FailureKey == "nothing-staged"))
                 {

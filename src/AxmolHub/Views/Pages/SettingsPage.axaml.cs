@@ -211,7 +211,6 @@ public partial class SettingsPage : UserControl
             e.Handled = true;
         };
         ShowThinkingCheck.IsCheckedChanged += (_, _) => OnShowThinkingChanged();
-        CommitSummaryPrefixesBox.LostFocus += (_, _) => OnCommitSummaryPrefixesChanged();
         GitHubPushSignOutButton.Click += (_, _) =>
         {
             var result = _chat.SignOutGitHubPush();
@@ -493,7 +492,6 @@ public partial class SettingsPage : UserControl
             SelectWebSearchProvider(_preferences.WebSearchProvider);
             UpdateWebSearchProviderUi(clearStatus: true);
             ShowThinkingCheck.IsChecked = _preferences.ShowThinking;
-            CommitSummaryPrefixesBox.Text = string.Join(", ", CommitSummary.NormalizePrefixes(_preferences.CommitSummaryPrefixes));
             // Re-render the update card from the last known check: this re-localizes the status line
             // on a language switch (it is written imperatively) and reflects a check the shell already
             // ran at startup (the update dot and this card share UpdateService.Last).
@@ -1706,17 +1704,6 @@ public partial class SettingsPage : UserControl
     private void OnShowThinkingChanged()
         => ApplyBoolPreference(ShowThinkingCheck, () => _preferences.ShowThinking, v => _preferences.ShowThinking = v,
             _ => _chat.NotifyAppSettingsChanged());
-
-    private void OnCommitSummaryPrefixesChanged()
-    {
-        if (!_ready) return;
-        var parsed = CommitSummary.NormalizePrefixes((CommitSummaryPrefixesBox.Text ?? "")
-            .Split([',', ';', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        _preferences.CommitSummaryPrefixes = [.. parsed];
-        CommitSummaryPrefixesBox.Text = string.Join(", ", parsed);
-        _preferencesStore.Save(_preferences);
-        _chat.NotifyAppSettingsChanged();
-    }
 
     private void OnAutoDownloadChanged()
         => ApplyBoolPreference(AutoDownloadCheck, () => _preferences.AutoDownloadUpdates, v => _preferences.AutoDownloadUpdates = v, value =>

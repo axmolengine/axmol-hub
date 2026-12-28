@@ -189,9 +189,6 @@ public partial class ChatPanel
         };
     }
 
-    private string? ShortcutSummary(ChatTurn source)
-    {
-        var prefixes = _chat.PreferencesProvider?.Invoke().CommitSummaryPrefixes;
-        return CommitSummary.IsValid(source.CommitSummary, prefixes) ? source.CommitSummary : CommitSummary.Parse(source.Text, prefixes);
-    }
+    private static string? ShortcutSummary(ChatTurn source)
+        => CommitSummary.IsWellFormedTitle(source.CommitSummary) ? source.CommitSummary : CommitSummary.Parse(source.Text);
 }

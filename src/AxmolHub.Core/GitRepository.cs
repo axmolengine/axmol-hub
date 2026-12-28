@@ -679,7 +679,7 @@ public static partial class GitRepository
 
     /// <summary>Commit the index. The explicit conversation shortcut can opt into staging the whole repository first.</summary>
     public static async Task<GitCommitResult> CommitStagedAsync(string workspaceRoot, string expectedRoot,
-        string summary, IEnumerable<string>? prefixes, ProcessRunner runner,
+        string summary, ProcessRunner runner,
         IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default, string? expectedBranch = null,
         bool stageAllBeforeCommit = false, GitPushTarget? expectedTarget = null, string? body = null)
     {
@@ -693,8 +693,7 @@ public static partial class GitRepository
             return new(false, "conflict", null);
         if (!(stageAllBeforeCommit ? state.Entries.Count > 0 : state.Entries.Any(entry => entry.IndexState is not (" " or "?"))))
             return new(false, "nothing-staged", null);
-        var titled = prefixes is null ? CommitSummary.IsWellFormedTitle(summary) : CommitSummary.IsValid(summary, prefixes);
-        if (!titled) return new(false, "invalid-summary", null);
+        if (!CommitSummary.IsWellFormedTitle(summary)) return new(false, "invalid-summary", null);
         if (stageAllBeforeCommit)
         {
             // The bounded status list cannot rule out conflicts outside its displayed entries.

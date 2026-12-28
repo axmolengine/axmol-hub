@@ -591,9 +591,7 @@ internal sealed partial class ChatExecutionCoordinator
                 groupSection += "\nRole guidance (does not grant extra permissions): " + activeMember.RolePrompt.Trim();
         }
         var commit = conversation?.WorkspaceRoot is { Length: > 0 } && normalizedMode == ChatModes.Agent
-            ? "\n\n# Commit summary (local deterministic feature)\nWhen the user's task is fully completed and verified and meaningful repository changes were made, you may suggest a commit title using one standalone line in this form: `Commit summary: feat: concise imperative title`. Use one of these configured prefixes: "
-              + string.Join(", ", CommitSummary.NormalizePrefixes(PreferencesProvider?.Invoke().CommitSummaryPrefixes))
-              + ". Keep the title on one line and at most 120 characters. Do not include this line when the task failed, was cancelled, remains incomplete, or no meaningful repository change was made. This line is optional and never a prerequisite for goal completion. If included with a goal marker, put it before the final standalone goal marker. This is only a proposed title; never claim a commit was made."
+            ? "\n\n# Commit summary (local deterministic feature)\nWhen the user's task is fully completed and verified and meaningful repository changes were made, you may suggest a commit title using one standalone line in this form: `Commit summary: <concise commit title>`. Follow the workspace's own commit convention (for example in `AGENTS.md` or recent git history) when one is known; otherwise write a concise, clear single-line title. Keep the title on one line and at most 120 characters. Do not include this line when the task failed, was cancelled, remains incomplete, or no meaningful repository change was made. This line is optional and never a prerequisite for goal completion. If included with a goal marker, put it before the final standalone goal marker. This is only a proposed title; never claim a commit was made."
             : "";
         var goal = conversation?.Goal is { Length: > 0 } objective
                    && conversation.GoalState == ChatGoalStates.Active
@@ -4699,7 +4697,7 @@ internal sealed partial class ChatExecutionCoordinator
                     var final = opened.Messages[stamped];
                     opened.Messages[stamped] = final with
                     {
-                        CommitSummary = CommitSummary.Parse(final.Text, PreferencesProvider?.Invoke().CommitSummaryPrefixes),
+                        CommitSummary = CommitSummary.Parse(final.Text),
                         GitWorkspaceRoot = opened.WorkspaceRoot,
                     };
                 }

@@ -79,9 +79,6 @@ public sealed class HubPreferences
     /// </summary>
     public List<string> TrustedCommands { get; set; } = [];
 
-    /// <summary>Commit title prefixes accepted by the assistant's local commit-summary parser.</summary>
-    public List<string> CommitSummaryPrefixes { get; set; } = [.. CommitSummary.DefaultPrefixes];
-
     /// <summary>Executable identities permanently authorized for Computer Use.</summary>
     [System.Text.Json.Serialization.JsonInclude]
     [System.Text.Json.Serialization.JsonPropertyName("trustedComputerApplications")]
@@ -280,11 +277,6 @@ public sealed class PreferencesStore(string path)
         // And the command-verb list with the same care and the same reason: the shape rules live in CommandTrust so
         // the store, the card's verb button and the settings page cannot disagree about what a stored verb means.
         preferences.TrustedCommands = CommandTrust.Normalize(preferences.TrustedCommands);
-        var commitPrefixes = CommitSummary.NormalizePrefixes(preferences.CommitSummaryPrefixes);
-        // Upgrade only the former shipped default; a user's custom prefix list remains authoritative.
-        if (commitPrefixes.SequenceEqual(["feat:", "fix:", "docs:", "misc:"], StringComparer.OrdinalIgnoreCase))
-            commitPrefixes = CommitSummary.DefaultPrefixes;
-        preferences.CommitSummaryPrefixes = [.. commitPrefixes];
         preferences.WebAllowedDomains = preferences.WebAllowedDomains is null
             ? [.. WebDomainAllowlist.DefaultDomains]
             : WebDomainAllowlist.Normalize(preferences.WebAllowedDomains);
