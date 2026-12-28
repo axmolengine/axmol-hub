@@ -48,7 +48,8 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
         [EnumeratorCancellation] CancellationToken cancellationToken = default,
         AcpMcpLaunch? mcpLaunch = null,
         string? freshSessionHandoff = null,
-        string? contextText = null)
+        string? contextText = null,
+        IReadOnlyList<PlanTask>? planTasks = null)
     {
         if (pool is null)
             throw new InvalidOperationException("No ACP host pool is configured.");
@@ -126,6 +127,20 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 + "Hub permits read/search tools in Plan mode; if the agent cannot identify a tool as read-only, use the supplied overview or another available read-only tool. "
                 + "Do not repeatedly retry a denied command. "
                 + "If exploration tools are unavailable, use the supplied workspace structure and report any remaining limitation.\n\n" + promptText;
+
+        if (turnMode == AcpTurnMode.Agent
+            && mcp is { IsRejected: false }
+            && planTasks is { Count: > 0 }
+            && planTasks.Any(task => task.State != PlanTaskStates.Completed))
+        {
+            var taskLines = string.Join("\n", planTasks.Select(task => $"{task.Number}. [{task.State}] {task.Title}"));
+            promptText = "[Approved plan tasks in Axmol Hub]\n"
+                + "An approved plan task list is visible above the composer. If the agent offers hub-workspace MCP tools, "
+                + "use update_plan_task(task_number, status) to mark the current step in_progress before starting it, and "
+                + "completed only after its work and checks succeed; leave future steps pending. Do not mark every task "
+                + "complete at once.\n"
+                + taskLines + "\n\n" + promptText;
+        }
 
         callbacks.OnDiagnostic?.Invoke($"ACP workspace MCP: {mcp?.Status ?? "not configured"}.");
         mcp?.BeginTurn(turnMode, workspaceProvider ?? (() => workspace), callbacks.OnActivity, callbacks.OnDiagnostic, cancellationToken);

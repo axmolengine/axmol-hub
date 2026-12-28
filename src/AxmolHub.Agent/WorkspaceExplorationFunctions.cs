@@ -15,10 +15,10 @@ namespace AxmolHub.Agent;
 /// </summary>
 internal static class WorkspaceExplorationFunctions
 {
-    public static IReadOnlyList<AIFunction> Create(WorkspaceToolScope scope)
+    public static IReadOnlyList<AIFunction> Create(WorkspaceToolScope scope, bool includePlanTasks = true)
     {
         var tools = new WorkspaceTools(scope);
-        return
+        List<AIFunction> functions =
         [
             AIFunctionFactory.Create(
                 (Func<string>)(() => SnapshotJson(scope, snapshot => snapshot.Projects)),
@@ -49,14 +49,17 @@ internal static class WorkspaceExplorationFunctions
             // under an approval card. It is in this list because that is the only way an agent blocked by the
             // workspace boundary can ask for the directory the user named.
             AIFunctionFactory.Create(tools.FsRequestAccess, Options(ToolNames.FsRequestAccess)),
-            // Writing tools, for an agent turn only: a note, a message to another session, Hub's own browser. Each
-            // keeps the tier <c>ChatTools.RiskOf</c> grades it with natively, so a note and a browser tab cost what
-            // they cost there.
+            // Writing tools, for an agent turn only: a note, a message to another session, Hub's own browser, and
+            // plan task status updates. Each keeps the tier <c>ChatTools.RiskOf</c> grades it with natively, so a
+            // note, a plan task update and a browser tab cost what they cost there.
             AIFunctionFactory.Create(tools.MemoryWrite, Options(ToolNames.MemoryWrite)),
             AIFunctionFactory.Create(tools.SendToSession, Options(ToolNames.SendToSession)),
             AIFunctionFactory.Create(tools.BrowserOpenAsync, Options(ToolNames.BrowserOpen)),
             AIFunctionFactory.Create(tools.BrowserActAsync, Options(ToolNames.BrowserAct)),
         ];
+        if (includePlanTasks)
+            functions.Add(AIFunctionFactory.Create(tools.UpdatePlanTask, Options(ToolNames.UpdatePlanTask)));
+        return functions;
     }
 
     /// <summary>
@@ -74,7 +77,7 @@ internal static class WorkspaceExplorationFunctions
 
     /// <summary>The declarations that change something, and so are absent from a read-only turn.</summary>
     private static readonly string[] WriteToolNames =
-        [ToolNames.MemoryWrite, ToolNames.SendToSession, ToolNames.BrowserOpen, ToolNames.BrowserAct];
+        [ToolNames.MemoryWrite, ToolNames.SendToSession, ToolNames.BrowserOpen, ToolNames.BrowserAct, ToolNames.UpdatePlanTask];
 
     /// <summary>Every tool name Hub serves itself, read from the declarations above so the two cannot drift.</summary>
     public static IReadOnlySet<string> HubToolNames { get; } = Catalog

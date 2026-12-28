@@ -245,9 +245,10 @@ internal static class AcpChecks
             },
         };
 
+        IReadOnlyList<PlanTask> samplePlanTasks = [new PlanTask(1, "Update hello.txt")];
         await foreach (var text in runner.RunPooledTurnAsync(testProvider, workspaceDir, null, "default",
                            "propose the edit", [], scope, callbacks, AcpTurnMode.Plan, mcpLaunch: mcpLaunch,
-                           contextText: ProjectContext))
+                           contextText: ProjectContext, planTasks: samplePlanTasks))
             chunks.Append(text);
         if (boundSession is null || PlanTaskParser.Parse(chunks.ToString()).Count != 1 || permissionPrompted
             || observedWrites.Count != 0 || File.Exists(Path.Combine(workspaceDir, "hello.txt")))
@@ -274,7 +275,8 @@ internal static class AcpChecks
                            turnMode: AcpTurnMode.Agent,
                            requestedEffort: ChatReasoningEfforts.XHigh,
                            mcpLaunch: mcpLaunch,
-                           contextText: ProjectContext))
+                           contextText: ProjectContext,
+                           planTasks: samplePlanTasks))
         {
             chunks.Append(text);
         }
@@ -357,6 +359,34 @@ internal static class AcpChecks
             if (!planWrite.GetProperty("isError").GetBoolean()
                 || !planWrite.GetProperty("content")[0].GetProperty("text").GetString()!.Contains("not one of the tools", StringComparison.Ordinal))
                 throw new Exception("Plan mode offered a write tool over MCP.");
+            using var taskCall = JsonDocument.Parse("{\"name\":\"update_plan_task\",\"arguments\":{\"task_number\":1,\"status\":\"in_progress\"}}");
+            var planTaskWrite = JsonSerializer.SerializeToElement(await bridge.HandleRequestAsync("tools/call", taskCall.RootElement, default));
+            if (!planTaskWrite.GetProperty("isError").GetBoolean()
+                || !planTaskWrite.GetProperty("content")[0].GetProperty("text").GetString()!.Contains("not one of the tools", StringComparison.Ordinal))
+                throw new Exception("Plan mode offered update_plan_task over MCP.");
+            bridge.EndTurn();
+
+            var taskIdentity = AcpToolIdentity.Resolve("mcp_hub-workspace_update_plan_task", null, "other");
+            if (taskIdentity.ToolName != ToolNames.UpdatePlanTask
+                || taskIdentity.HubTool != AcpHubTool.Write
+                || taskIdentity.AllowedWhileReadOnly)
+                throw new Exception($"Unexpected identity for update_plan_task: {taskIdentity}");
+
+            (int Number, string Status)? updatedTask = null;
+            var taskScope = scope with
+            {
+                UpdatePlanTask = (number, status) =>
+                {
+                    updatedTask = (number, status);
+                    return $"Plan task {number} status set to {status}.";
+                },
+            };
+            bridge.BeginTurn(AcpTurnMode.Agent, () => taskScope, null, null, default);
+            var agentTaskWrite = JsonSerializer.SerializeToElement(await bridge.HandleRequestAsync("tools/call", taskCall.RootElement, default));
+            if (agentTaskWrite.GetProperty("isError").GetBoolean()
+                || updatedTask != (1, PlanTaskStates.InProgress)
+                || agentTaskWrite.GetProperty("content")[0].GetProperty("text").GetString() != "Plan task 1 status set to in_progress.")
+                throw new Exception("Agent mode failed to update plan task status over MCP.");
             bridge.EndTurn();
 
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -462,7 +492,7 @@ internal static class AcpChecks
                          ToolNames.WorkspaceMap, ToolNames.ProjectList, ToolNames.EngineList, ToolNames.ToolchainStatus,
                          ToolNames.ListSessions, ToolNames.ReadSession, ToolNames.BrowserRead, ToolNames.BrowserScreenshot,
                          ToolNames.FsRequestAccess, ToolNames.MemoryWrite, ToolNames.SendToSession,
-                         ToolNames.BrowserOpen, ToolNames.BrowserAct,
+                         ToolNames.BrowserOpen, ToolNames.BrowserAct, ToolNames.UpdatePlanTask,
                      })
                 if (!names.Contains(expected))
                     throw new Exception($"The MCP catalog is missing '{expected}'.");
@@ -693,6 +723,8 @@ internal static class AcpChecks
                     {
                         if (!mcpServers.TryGetValue(sid, out var server))
                             throw new AcpRpcException(-32000, "No Hub workspace MCP descriptor was supplied.");
+                        if (isPlan && promptText.Contains("[Approved plan tasks in Axmol Hub]", StringComparison.Ordinal))
+                            throw new AcpRpcException(-32000, "Plan turn must not include approved plan task update instructions.");
                         if (isPlan && (!promptText.Contains("layout/Inspector.cs", StringComparison.Ordinal)
                                        || !promptText.Contains(ProjectContext, StringComparison.Ordinal))
                             || isAsk && (!promptText.Contains(HostContext, StringComparison.Ordinal)
@@ -710,6 +742,7 @@ internal static class AcpChecks
                                          ("mcp_hub-workspace_fs_request_access", "other", "allow"),
                                          ("mcp_hub-workspace_memory_write", "other", "deny"),
                                          ("mcp_hub-workspace_browser_open", "other", "deny"),
+                                         ("mcp_hub-workspace_update_plan_task", "other", "deny"),
                                          ("some-other-server fs_read", "other", "deny"),
                                      })
                             {
@@ -772,11 +805,13 @@ internal static class AcpChecks
                         },
                     }, ct).ConfigureAwait(false);
 
-                    if (!isPlan && !isAsk && !promptText.Contains(ProjectContext, StringComparison.Ordinal))
+                    if (!isPlan && !isAsk && (!promptText.Contains(ProjectContext, StringComparison.Ordinal)
+                                              || !promptText.Contains("[Approved plan tasks in Axmol Hub]", StringComparison.Ordinal)
+                                              || !promptText.Contains("1. [pending] Update hello.txt", StringComparison.Ordinal)))
                     {
                         // The prior Ask created a new session in the fixture; loading the earlier Plan session
-                        // must restore its project context on the next Agent turn.
-                        throw new AcpRpcException(-32000, "Project context was not restored on session load.");
+                        // must restore its project context and approved plan tasks on the next Agent turn.
+                        throw new AcpRpcException(-32000, "Project context or approved plan tasks were not provided on Agent turn.");
                     }
                     if (isPlan)
                     {

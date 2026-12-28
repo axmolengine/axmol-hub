@@ -28,7 +28,7 @@ internal static class ChatTools
         ChatModes.Ask => [.. AskWebTools(scope)],
         ChatModes.Plan => [.. ReadOnlyHubTools(scope), .. WebTools(scope), .. SpawnTools(scope), .. AskingTools(scope)],
         _ => [.. WebTools(scope), .. HubTools(scope), .. ActingTools(scope),
-              .. SpawnTools(scope), .. AskingTools(scope), .. PlanTaskTools(scope)],
+              .. SpawnTools(scope), .. AskingTools(scope)],
     };
 
     /// <summary>
@@ -100,12 +100,6 @@ internal static class ChatTools
     /// a declared-but-ignored tool still gets called.</summary>
     private static IEnumerable<AITool> AskingTools(ChatToolScope scope)
         => scope.AskUserEnabled ? [new AskUserTool()] : [];
-
-    private static IEnumerable<AITool> PlanTaskTools(ChatToolScope scope)
-        => scope.PlanTasksEnabled
-            ? [AIFunctionFactory.Create(new WorkspaceTools(scope.Workspace).UpdatePlanTask,
-                Options(ToolNames.UpdatePlanTask))]
-            : [];
 
     /// <summary>
     /// Risk by name, arguments and the sandbox the call runs in. The arguments decide two of them: a memory note
@@ -408,7 +402,7 @@ internal static class ChatTools
     private static IReadOnlyList<AITool> HubTools(ChatToolScope scope)
     {
         RequireSnapshot(scope);
-        return WorkspaceExplorationFunctions.Create(scope.Workspace);
+        return WorkspaceExplorationFunctions.Create(scope.Workspace, includePlanTasks: scope.PlanTasksEnabled);
     }
 
     /// <summary>The same list on a read-only turn: no write, because a mode that cannot write must not offer it.</summary>

@@ -180,13 +180,15 @@ internal sealed partial class ChatExecutionCoordinator
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(run.Token, cancellationToken);
 
-        var (existingSessionId, groupDeltaPrompt) = await ReadOnUiAsync(() =>
+        var (existingSessionId, groupDeltaPrompt, approvedTasks) = await ReadOnUiAsync(() =>
         {
             var conv = Sessions.Registry.Peek(run.ConversationId);
-            if (conv is null) return ((string?)null, (string?)null);
+            if (conv is null) return ((string?)null, (string?)null, (IReadOnlyList<PlanTask>?)null);
+            var tasks = conv.Messages.LastOrDefault(turn => turn.Role == ChatRoles.Assistant
+                && turn.PlanApprovalState == PlanApprovalStates.Approved)?.Plan?.Tasks;
             if (run.MemberId is { Length: > 0 } memberId && conv.Members?.FirstOrDefault(m => m.Id == memberId) is { } member)
             {
-                if (string.IsNullOrEmpty(member.AcpSessionId)) return ((string?)null, (string?)null);
+                if (string.IsNullOrEmpty(member.AcpSessionId)) return ((string?)null, (string?)null, tasks);
                 // Deliver incremental group messages added since this ACP member last ran.
                 var start = Math.Clamp(member.AcpSyncedMessageCount, 0, conv.Messages.Count);
                 var delta = new StringBuilder();
@@ -209,12 +211,12 @@ internal sealed partial class ChatExecutionCoordinator
                         delta.Append('[').Append(who).Append("]: ").Append(turn.Text);
                     }
                 }
-                return (member.AcpSessionId, delta.Length > 0 ? delta.ToString() : null);
+                return (member.AcpSessionId, delta.Length > 0 ? delta.ToString() : null, tasks);
             }
             var sid = string.Equals(conv.AcpProviderId, request.Provider.Id, StringComparison.Ordinal)
                 ? conv.AcpSessionId
                 : null;
-            return (sid, (string?)null);
+            return (sid, (string?)null, tasks);
         }).ConfigureAwait(false);
 
         var cwd = request.Scope.Workspace.WorkspaceRoot is { Length: > 0 } root && Directory.Exists(root)
@@ -530,7 +532,8 @@ internal sealed partial class ChatExecutionCoordinator
                            cancellationToken: linked.Token,
                            mcpLaunch: AcpWorkspaceMcpLaunch(),
                            freshSessionHandoff: freshSessionHandoff,
-                           contextText: request.AcpContext).ConfigureAwait(false))
+                           contextText: request.AcpContext,
+                           planTasks: approvedTasks).ConfigureAwait(false))
         {
             yield return chunk;
         }

@@ -131,8 +131,9 @@ internal sealed class AcpWorkspaceMcp : IDisposable
                                    + "files; the project/engine/toolchain, session and browser-tab lists read Hub's own "
                                    + "records. Those tools are read-only; fs_request_access asks the person to open one "
                                    + "absolute path they named and changes no file. memory_write, send_to_session and the "
-                                   + "browser tools write, and run only in Agent mode, under Hub's approval cards. Do not "
-                                   + "guess paths.",
+                                   + "browser tools write, and run only in Agent mode, under Hub's approval cards. "
+                                   + "update_plan_task updates Hub's approved plan task status in Agent mode without an "
+                                   + "approval card. Do not guess paths.",
                 };
             case "ping":
                 return new { };
