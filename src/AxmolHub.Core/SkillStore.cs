@@ -261,6 +261,85 @@ public static partial class SkillStore
         return TryReadSafeText(skillDir, fullPath, out content, out error);
     }
 
+    internal sealed record ImportCandidateInspection(
+        string SkillId,
+        string Description,
+        string NormalizedSkillMarkdown,
+        string CandidateRoot,
+        IReadOnlyList<(string Full, string Relative)> Files,
+        long TotalBytes);
+
+    internal static bool TryInspectImportDirectory(
+        string sourceDirectory,
+        string? fallbackIdSource,
+        out ImportCandidateInspection? inspection,
+        out string error,
+        bool allowUnwrapSingleChild = true)
+    {
+        inspection = null;
+        if (string.IsNullOrWhiteSpace(sourceDirectory) || !Directory.Exists(sourceDirectory))
+        {
+            error = "Selected folder does not exist.";
+            return false;
+        }
+
+        var sourceFull = Path.GetFullPath(sourceDirectory);
+        if (IsReparsePoint(sourceFull))
+        {
+            error = "Symlinked folders are not supported.";
+            return false;
+        }
+
+        var candidate = allowUnwrapSingleChild
+            ? ResolveSkillRoot(sourceFull)
+            : File.Exists(Path.Combine(sourceFull, SkillFileName)) ? sourceFull : null;
+        if (candidate is null)
+        {
+            error = $"Selected folder must contain {SkillFileName}.";
+            return false;
+        }
+
+        var skillFile = Path.Combine(candidate, SkillFileName);
+        if (IsReparsePoint(skillFile))
+        {
+            error = $"{SkillFileName} cannot be a symlink.";
+            return false;
+        }
+
+        var snapshot = TextFile.Read(skillFile, MaxReadFileBytes);
+        if (snapshot.State != TextFileState.Text)
+        {
+            error = $"{SkillFileName} must be readable text under {MaxReadFileBytes / 1024} KiB.";
+            return false;
+        }
+
+        var normalizedSkill = TextEol.ToLf(snapshot.Text);
+        if (Encoding.UTF8.GetByteCount(normalizedSkill) > MaxReadFileBytes)
+        {
+            error = $"{SkillFileName} exceeds {MaxReadFileBytes / 1024} KiB after UTF-8 conversion.";
+            return false;
+        }
+
+        var meta = ParseSkillMarkdown(normalizedSkill);
+        var idFallback = string.Equals(candidate, sourceFull, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(fallbackIdSource)
+            ? fallbackIdSource
+            : Path.GetFileName(candidate);
+        var resolvedId = IsValidSkillId(meta.Name) ? meta.Name : SanitizeSkillId(idFallback);
+        if (resolvedId is null)
+        {
+            error = "Could not derive a valid kebab-case skill ID from frontmatter name or folder name.";
+            return false;
+        }
+
+        var files = new List<(string Full, string Relative)>();
+        if (!CollectImportFiles(candidate, files, out var totalBytes, out error))
+            return false;
+
+        inspection = new ImportCandidateInspection(resolvedId, meta.Description, normalizedSkill, candidate, files, totalBytes);
+        error = "";
+        return true;
+    }
+
     public static SkillImportResult ImportFolder(
         string dataRoot, string sourceDirectory, string? expectedOverwriteId = null, string? fallbackIdSource = null)
         => ImportFolderCore(dataRoot, sourceDirectory, expectedOverwriteId, fallbackIdSource, protectedSourcePath: null);
@@ -270,45 +349,19 @@ public static partial class SkillStore
     {
         if (string.IsNullOrWhiteSpace(dataRoot))
             return new(false, "", "No data root configured.");
-        if (string.IsNullOrWhiteSpace(sourceDirectory) || !Directory.Exists(sourceDirectory))
-            return new(false, "", "Selected folder does not exist.");
 
         string? staging = null;
         var skillId = "";
         try
         {
+            if (!TryInspectImportDirectory(sourceDirectory, fallbackIdSource, out var inspected, out var inspectError))
+                return new(false, "", inspectError);
+
             var sourceFull = Path.GetFullPath(sourceDirectory);
-            if (IsReparsePoint(sourceFull))
-                return new(false, "", "Symlinked folders are not supported.");
-
-            var candidate = ResolveSkillRoot(sourceFull);
-            if (candidate is null)
-                return new(false, "", $"Selected folder must contain {SkillFileName}.");
-
-            var skillFile = Path.Combine(candidate, SkillFileName);
-            if (IsReparsePoint(skillFile))
-                return new(false, "", $"{SkillFileName} cannot be a symlink.");
-
-            var snapshot = TextFile.Read(skillFile, MaxReadFileBytes);
-            if (snapshot.State != TextFileState.Text)
-                return new(false, "", $"{SkillFileName} must be readable text under {MaxReadFileBytes / 1024} KiB.");
-
-            var normalizedSkill = TextEol.ToLf(snapshot.Text);
-            if (Encoding.UTF8.GetByteCount(normalizedSkill) > MaxReadFileBytes)
-                return new(false, "", $"{SkillFileName} exceeds {MaxReadFileBytes / 1024} KiB after UTF-8 conversion.");
-
-            var meta = ParseSkillMarkdown(normalizedSkill);
-            var idFallback = string.Equals(candidate, sourceFull, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(fallbackIdSource)
-                ? fallbackIdSource
-                : Path.GetFileName(candidate);
-            var resolvedId = IsValidSkillId(meta.Name) ? meta.Name : SanitizeSkillId(idFallback);
-            if (resolvedId is null)
-                return new(false, "", "Could not derive a valid kebab-case skill ID from frontmatter name or folder name.");
-            skillId = resolvedId;
-
-            var files = new List<(string Full, string Relative)>();
-            if (!CollectImportFiles(candidate, files, out var collectError))
-                return new(false, skillId, collectError);
+            var candidate = inspected!.CandidateRoot;
+            var normalizedSkill = inspected.NormalizedSkillMarkdown;
+            var files = inspected.Files;
+            skillId = inspected.SkillId;
 
             var skillsRoot = GlobalRoot(dataRoot)!;
             Directory.CreateDirectory(skillsRoot);
@@ -380,9 +433,7 @@ public static partial class SkillStore
                 tempDir,
                 maxExpandedBytes: MaxImportBytes,
                 maxEntries: MaxImportFiles,
-                skipEntry: static name => name.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(Path.GetFileName(name.TrimEnd('/')), ".DS_Store", StringComparison.OrdinalIgnoreCase)
-                    || name.Split('/').Any(seg => string.Equals(seg, ".git", StringComparison.OrdinalIgnoreCase)));
+                skipEntry: IsIgnoredArchiveEntry);
             return ImportFolderCore(dataRoot, tempDir, expectedOverwriteId, Path.GetFileNameWithoutExtension(zipPath), protectedSourcePath: zipPath);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
@@ -535,9 +586,9 @@ public static partial class SkillStore
         return null;
     }
 
-    private static bool CollectImportFiles(string root, List<(string Full, string Relative)> files, out string error)
+    private static bool CollectImportFiles(string root, List<(string Full, string Relative)> files, out long totalBytes, out string error)
     {
-        long totalBytes = 0;
+        totalBytes = 0;
         var pending = new Stack<string>();
         pending.Push(root);
 
@@ -602,10 +653,15 @@ public static partial class SkillStore
     private static bool HasReparsePoint(string root, string path)
         => IsReparsePoint(path) || WorkspacePaths.ContainsReparsePoint(path, root);
 
-    private static bool IsReparsePoint(string path)
+    internal static bool IsIgnoredArchiveEntry(string normalizedName)
+        => normalizedName.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(Path.GetFileName(normalizedName.TrimEnd('/')), ".DS_Store", StringComparison.OrdinalIgnoreCase)
+           || normalizedName.Split('/').Any(seg => string.Equals(seg, ".git", StringComparison.OrdinalIgnoreCase));
+
+    internal static bool IsReparsePoint(string path)
         => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
 
-    private static void TryDeleteDirectory(string path)
+    internal static void TryDeleteDirectory(string path)
     {
         try
         {

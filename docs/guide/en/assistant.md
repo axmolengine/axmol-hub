@@ -103,7 +103,7 @@ Skills are reusable `SKILL.md` instruction folders (with optional read-only supp
   - `axmol-sprite-shader` — Sprite and custom shaders (v2 GLSL vs v3 HLSL).
   - `axmol-lua-input` — Lua bindings and input/event migration.
   - `axmol-build-cmake` — Build, CMake, and cross-platform Axmol CLI workflows.
-- **Global skills** — stored under `ai/skills/` in your Hub data directory and managed in **Settings → Skills**. Search installed and built-in skills, click **Import** to add a folder (**Import folder…**) or ZIP archive (**Import .zip…**), open the skills directory, toggle individual skills on or off, or delete installed skills (moved to the system recycle bin / trash).
+- **Global skills** — stored under `ai/skills/` in your Hub data directory and managed in **Settings → Skills**. Search installed and built-in skills, click **Install** to install from a GitHub repository, subfolder, `.zip`, or `SKILL.md` HTTPS link (**Install from URL…**) with pre-install `SKILL.md` and script-file review, or import a local folder (**Import folder…**) or ZIP archive (**Import .zip…**); open the skills directory, toggle individual skills on or off, or delete installed skills (moved to the system recycle bin / trash).
 - **Precedence** — if an installed global skill shares an ID with a built-in skill, the installed version takes precedence and the built-in entry is marked **Overridden**.
 
 ![Agent skills in Settings](assets/images/settings-skills.png)

@@ -388,7 +388,127 @@ internal static class AiWorkspaceChecks
             || Directory.Exists(Path.Combine(SkillStore.GlobalRoot(dataRoot)!, "zip-skill")))
             throw new Exception("SkillStore.ImportZip or DeleteGlobalAsync failed safety/lifecycle checks.");
 
-        Console.WriteLine("PASS: pluggable Agent Skills enforce frontmatter safety, bound overwrites, UTF-8 limits, Refused semantics, pagination, and zip filtering.");
+        // 6. Remote skill URL parsing, monorepo/subpath/raw SKILL.md preview, script detection, and HTTPS/zip-slip guards.
+        await CheckRemoteSkillInstallerAsync(dataRoot);
+
+        Console.WriteLine("PASS: pluggable Agent Skills enforce frontmatter safety, bound overwrites, UTF-8 limits, Refused semantics, pagination, zip filtering, and remote URL installation.");
+    }
+
+    private static async Task CheckRemoteSkillInstallerAsync(string dataRoot)
+    {
+        if (!SkillRemoteInstaller.TryParseTarget("anthropics/skills", out var repoTarget, out _)
+            || repoTarget is null || repoTarget.Kind != RemoteSkillSourceKind.Archive || repoTarget.SubPath is not null
+            || !SkillRemoteInstaller.TryParseTarget("https://github.com/openai/skills/tree/main/skills/.curated/gh-fix-ci", out var treeTarget, out _)
+            || treeTarget is null || treeTarget.SubPath != "skills/.curated/gh-fix-ci"
+            || !SkillRemoteInstaller.TryParseTarget("https://github.com/acme/repo/blob/main/my-tool/SKILL.md", out var blobTarget, out _)
+            || blobTarget is null || blobTarget.Kind != RemoteSkillSourceKind.SkillMarkdown
+            || blobTarget.CandidateUrls[0] != "https://raw.githubusercontent.com/acme/repo/main/my-tool/SKILL.md"
+            || SkillRemoteInstaller.TryParseTarget("http://example.com/skill.zip", out _, out _)
+            || SkillRemoteInstaller.TryParseTarget("file:///tmp/skill.zip", out _, out _)
+            || SkillRemoteInstaller.TryParseTarget("https://user:pass@github.com/a/b", out _, out _)
+            || SkillRemoteInstaller.TryParseTarget("owner/repo/../escape", out _, out _))
+            throw new Exception("SkillRemoteInstaller.TryParseTarget failed URL normalization or security rejection.");
+
+        static byte[] BuildZip(params (string Path, string Content)[] entries)
+        {
+            using var ms = new MemoryStream();
+            using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            {
+                foreach (var (path, content) in entries)
+                {
+                    var e = zip.CreateEntry(path);
+                    using var w = new StreamWriter(e.Open(), new System.Text.UTF8Encoding(false));
+                    w.Write(content);
+                }
+            }
+            return ms.ToArray();
+        }
+
+        var monorepoZip = BuildZip(
+            ("skills-main/README.md", "# Skills Monorepo"),
+            ("skills-main/skills/alpha-skill/SKILL.md", "---\nname: alpha-skill\ndescription: Alpha helper\n---\nAlpha body"),
+            ("skills-main/skills/alpha-skill/scripts/run.py", "print('hi')"),
+            ("skills-main/skills/alpha-skill/references/guide.md", "Guide text"),
+            ("skills-main/skills/.curated/beta-skill/SKILL.md", "---\nname: beta-skill\ndescription: Curated beta\n---\nBeta body"),
+            ("skills-main/skills/.curated/beta-skill/tools/check.sh", "echo ok"));
+
+        var slipZip = BuildZip(("../escape/SKILL.md", "---\nname: bad\n---\nBAD"));
+
+        using var http = new HttpClient(new RemoteSkillMockHandler(uri => uri.AbsoluteUri switch
+        {
+            "https://codeload.github.com/acme/skills/zip/HEAD" => (System.Net.HttpStatusCode.BadGateway, Array.Empty<byte>()),
+            "https://codeload.github.com/acme/skills/zip/refs/heads/main" => (System.Net.HttpStatusCode.OK, monorepoZip),
+            "https://raw.githubusercontent.com/acme/gists/main/gamma-skill/SKILL.md" =>
+                (System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("---\nname: gamma-skill\ndescription: Raw markdown skill\n---\nGamma body")),
+            "https://example.com/slip.zip" => (System.Net.HttpStatusCode.OK, slipZip),
+            _ => (System.Net.HttpStatusCode.NotFound, Array.Empty<byte>()),
+        }));
+
+        // Monorepo discovery (including .curated/) + script detection + install + staging cleanup.
+        var monoRes = await SkillRemoteInstaller.FetchPreviewAsync(http, "acme/skills");
+        if (!monoRes.Succeeded || monoRes.Preview is null || monoRes.Preview.Candidates.Count != 2)
+            throw new Exception("SkillRemoteInstaller monorepo discovery failed.");
+
+        string stagedDir;
+        using (var preview = monoRes.Preview)
+        {
+            var alpha = preview.Candidates.First(c => c.Id == "alpha-skill");
+            var beta = preview.Candidates.First(c => c.Id == "beta-skill");
+            stagedDir = alpha.SourceDirectory;
+            if (alpha.ScriptFiles.Count != 1 || alpha.ScriptFiles[0] != "scripts/run.py"
+                || beta.ScriptFiles.Count != 1 || beta.ScriptFiles[0] != "tools/check.sh")
+                throw new Exception("SkillRemoteInstaller script file detection failed.");
+
+            var installAlpha = SkillRemoteInstaller.InstallCandidate(dataRoot, alpha);
+            var installBeta = SkillRemoteInstaller.InstallCandidate(dataRoot, beta);
+            if (!installAlpha.Imported || !installBeta.Imported)
+                throw new Exception("SkillRemoteInstaller.InstallCandidate failed for monorepo candidates.");
+        }
+        if (Directory.Exists(stagedDir))
+            throw new Exception("RemoteSkillPreview.Dispose failed to clean up staging directory.");
+
+        // Targeted subpath install from GitHub /tree/ URL.
+        var subRes = await SkillRemoteInstaller.FetchPreviewAsync(http, "https://github.com/acme/skills/tree/main/skills/.curated/beta-skill");
+        using (var preview = subRes.Preview)
+        {
+            if (!subRes.Succeeded || preview is null || preview.Candidates.Count != 1 || preview.Candidates[0].Id != "beta-skill")
+                throw new Exception("SkillRemoteInstaller subpath extraction failed.");
+            var conflict = SkillRemoteInstaller.InstallCandidate(dataRoot, preview.Candidates[0], allowOverwrite: false);
+            var overwrite = SkillRemoteInstaller.InstallCandidate(dataRoot, preview.Candidates[0], allowOverwrite: true);
+            if (!conflict.AlreadyExists || !overwrite.Imported)
+                throw new Exception("SkillRemoteInstaller overwrite guard failed.");
+        }
+
+        // Direct SKILL.md HTTPS link.
+        var rawRes = await SkillRemoteInstaller.FetchPreviewAsync(http, "https://raw.githubusercontent.com/acme/gists/main/gamma-skill/SKILL.md");
+        using (var preview = rawRes.Preview)
+        {
+            if (!rawRes.Succeeded || preview is null || preview.Candidates.Count != 1 || preview.Candidates[0].Id != "gamma-skill")
+                throw new Exception("SkillRemoteInstaller raw SKILL.md fetch failed.");
+            var installed = SkillRemoteInstaller.InstallCandidate(dataRoot, preview.Candidates[0]);
+            if (!installed.Imported)
+                throw new Exception("SkillRemoteInstaller raw SKILL.md install failed.");
+        }
+
+        // Zip-slip rejection.
+        var badRes = await SkillRemoteInstaller.FetchPreviewAsync(http, "https://example.com/slip.zip");
+        badRes.Preview?.Dispose();
+        if (badRes.Succeeded)
+            throw new Exception("SkillRemoteInstaller failed to reject zip-slip archive.");
+    }
+
+    private sealed class RemoteSkillMockHandler(Func<Uri, (System.Net.HttpStatusCode Status, byte[] Body)> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var (status, body) = respond(request.RequestUri!);
+            var response = new HttpResponseMessage(status)
+            {
+                RequestMessage = request,
+                Content = new ByteArrayContent(body),
+            };
+            return Task.FromResult(response);
+        }
     }
 
     internal static async Task RunAsync(string root, string[] args)

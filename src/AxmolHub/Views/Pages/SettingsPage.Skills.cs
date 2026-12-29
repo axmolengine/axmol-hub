@@ -1,25 +1,64 @@
+using System.Net;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using AxmolHub.Core;
 
 namespace AxmolHub;
 
 public partial class SettingsPage
 {
+    private const string TrustedAnthropicSkillsSource = "anthropics/skills";
+    private static readonly HttpClient SkillRemoteHttp = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        AutomaticDecompression = DecompressionMethods.All,
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+        DefaultRequestVersion = HttpVersion.Version20,
+        DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+    };
+
     private MenuFlyout? _skillsImportMenu;
     private IReadOnlyList<SkillEntry> _cachedGlobalSkills = [];
     private bool _skillsDirty = true;
+
+    private CancellationTokenSource? _remoteSkillFetchCts;
+    private RemoteSkillPreview? _remoteSkillPreview;
+    private readonly HashSet<string> _selectedRemoteSkillIds = new(StringComparer.Ordinal);
+    private bool _installingRemoteSkills;
 
     private void WireSkills()
     {
         ImportSkillButton.Click += (_, _) => OpenSkillsImportMenu();
         OpenSkillsFolderButton.Click += async (_, _) => await OpenSkillsFolderAsync();
         RefreshSkillsButton.Click += (_, _) => RefreshSkillsFromDisk();
+        CloseSkillUrlPanelButton.Click += (_, _) => CloseSkillUrlPanel();
+        CancelRemoteInstallButton.Click += (_, _) => CloseSkillUrlPanel();
+        FetchSkillUrlButton.Click += async (_, _) => await FetchRemoteSkillsAsync();
+        SkillTrustedAnthropicButton.Click += async (_, _) =>
+        {
+            if (_installingRemoteSkills || !FetchSkillUrlButton.IsEnabled) return;
+            SkillUrlBox.Text = TrustedAnthropicSkillsSource;
+            await FetchRemoteSkillsAsync();
+        };
+        CancelSkillFetchButton.Click += (_, _) => CancelRemoteSkillFetch(clearStatus: true);
+        InstallRemoteSkillsButton.Click += async (_, _) => await InstallSelectedRemoteSkillsAsync();
+        SkillUrlBox.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Enter && FetchSkillUrlButton.IsEnabled)
+            {
+                e.Handled = true;
+                await FetchRemoteSkillsAsync();
+            }
+        };
         // Listen on TextProperty rather than TextChanged: Avalonia 12 does not raise TextChanged on
         // programmatic Text assignments used by automated checks.
         SkillSearchBox.PropertyChanged += (_, e) =>
@@ -30,31 +69,20 @@ public partial class SettingsPage
 
     private void OpenSkillsImportMenu()
     {
-        if (_skillsImportMenu is { IsOpen: true } open)
+        if (_skillsImportMenu is { IsOpen: true } open) { open.Hide(); return; }
+
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight, VerticalOffset = 4 };
+        void AddItem(string icon, string textKey, Func<Task> onClick)
         {
-            open.Hide();
-            return;
+            var item = new MenuItem { Header = MenuRow.Build(icon, HubStrings.Get(textKey), current: false, minWidth: 164, iconSize: 13) };
+            item.Click += async (_, _) => await onClick();
+            menu.Items.Add(item);
         }
 
-        var menu = new MenuFlyout
-        {
-            Placement = PlacementMode.BottomEdgeAlignedRight,
-            VerticalOffset = 4,
-        };
-
-        var folderItem = new MenuItem
-        {
-            Header = MenuRow.Build("Hub.Icon.Folder", HubStrings.Get("SkillsImportFolder"), current: false, minWidth: 156, iconSize: 13),
-        };
-        folderItem.Click += async (_, _) => await ImportSkillFolderAsync();
-        menu.Items.Add(folderItem);
-
-        var zipItem = new MenuItem
-        {
-            Header = MenuRow.Build("Hub.Icon.Installs", HubStrings.Get("SkillsImportZip"), current: false, minWidth: 156, iconSize: 13),
-        };
-        zipItem.Click += async (_, _) => await ImportSkillZipAsync();
-        menu.Items.Add(zipItem);
+        AddItem("Hub.Icon.Globe", "SkillsInstallFromUrl", () => { OpenSkillUrlPanel(); return Task.CompletedTask; });
+        menu.Items.Add(new Separator());
+        AddItem("Hub.Icon.Folder", "SkillsImportFolder", ImportSkillFolderAsync);
+        AddItem("Hub.Icon.Installs", "SkillsImportZip", ImportSkillZipAsync);
 
         _skillsImportMenu = menu;
         menu.ShowAt(ImportSkillButton);
@@ -65,7 +93,357 @@ public partial class SettingsPage
         if (_selectedCategory != "skills") return;
         if (_skillsDirty) RefreshSkillsFromDisk();
         else RenderSkills();
+        if (_remoteSkillPreview is not null) RenderRemoteSkillPreview();
     }
+
+    private void OpenSkillUrlPanel()
+    {
+        SkillUrlPanel.IsVisible = true;
+        Dispatcher.UIThread.Post(() => { SkillUrlBox.Focus(); SkillUrlBox.SelectAll(); }, DispatcherPriority.Input);
+    }
+
+    private void CloseSkillUrlPanel()
+    {
+        CancelRemoteSkillFetch(clearStatus: true);
+        ClearRemoteSkillPreview();
+        SkillUrlPanel.IsVisible = false;
+    }
+
+    private void CancelRemoteSkillFetch(bool clearStatus)
+    {
+        if (_remoteSkillFetchCts is { } cts)
+        {
+            _remoteSkillFetchCts = null;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            cts.Dispose();
+        }
+        SetRemoteSkillFetchBusy(false);
+        if (clearStatus) SetRemoteSkillStatus("", isError: false);
+    }
+
+    private void ClearRemoteSkillPreview()
+    {
+        var preview = _remoteSkillPreview;
+        _remoteSkillPreview = null;
+        // If Settings closes mid-install, defer staging cleanup to InstallSelectedRemoteSkillsAsync's finally block.
+        if (!_installingRemoteSkills) preview?.Dispose();
+        _selectedRemoteSkillIds.Clear();
+        SkillUrlReviewCard.IsVisible = false;
+        SkillUrlCandidatesHost.Children.Clear();
+    }
+
+    private void SetRemoteSkillFetchBusy(bool busy)
+    {
+        var idle = !busy && !_installingRemoteSkills;
+        SkillUrlBox.IsEnabled = idle;
+        FetchSkillUrlButton.IsEnabled = idle;
+        SkillTrustedAnthropicButton.IsEnabled = idle;
+        CloseSkillUrlPanelButton.IsEnabled = !_installingRemoteSkills;
+        CancelRemoteInstallButton.IsEnabled = !_installingRemoteSkills;
+        CancelSkillFetchButton.IsVisible = busy;
+    }
+
+    private void SetRemoteSkillStatus(string message, bool isError)
+    {
+        SkillUrlStatusText.Text = message;
+        SkillUrlStatusText.IsVisible = !string.IsNullOrWhiteSpace(message);
+        SkillUrlStatusText[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(isError ? "Hub.DangerText" : "Hub.TextSecondary");
+    }
+
+    private async Task FetchRemoteSkillsAsync()
+    {
+        if (_installingRemoteSkills) return;
+        if (!SkillRemoteInstaller.TryParseTarget(SkillUrlBox.Text, out var target, out var parseError) || target is null)
+        {
+            ClearRemoteSkillPreview();
+            SetRemoteSkillStatus(parseError, isError: true);
+            return;
+        }
+
+        CancelRemoteSkillFetch(clearStatus: false);
+        ClearRemoteSkillPreview();
+
+        var cts = new CancellationTokenSource();
+        _remoteSkillFetchCts = cts;
+        SetRemoteSkillFetchBusy(true);
+        SetRemoteSkillStatus(HubStrings.Get("SkillsUrlFetching"), isError: false);
+
+        try
+        {
+            var result = await SkillRemoteInstaller.FetchPreviewAsync(SkillRemoteHttp, target, cts.Token);
+            if (!ReferenceEquals(_remoteSkillFetchCts, cts))
+            {
+                result.Preview?.Dispose();
+                return;
+            }
+
+            _remoteSkillFetchCts = null;
+            cts.Dispose();
+            SetRemoteSkillFetchBusy(false);
+
+            if (!result.Succeeded || result.Preview is null)
+            {
+                SetRemoteSkillStatus(result.Error ?? HubStrings.Get("OperationFailed"), isError: true);
+                return;
+            }
+
+            _remoteSkillPreview = result.Preview;
+            // Pre-select a single skill directly; leave multi-skill repositories unchecked so users pick
+            // only what they want (for example, anthropics/skills contains ~20 sub-skills).
+            if (_remoteSkillPreview.Candidates.Count == 1)
+                _selectedRemoteSkillIds.Add(_remoteSkillPreview.Candidates[0].Id);
+
+            SetRemoteSkillStatus("", isError: false);
+            RenderRemoteSkillPreview();
+        }
+        catch (OperationCanceledException)
+        {
+            if (ReferenceEquals(_remoteSkillFetchCts, cts))
+            {
+                _remoteSkillFetchCts = null;
+                cts.Dispose();
+                SetRemoteSkillFetchBusy(false);
+                SetRemoteSkillStatus("", isError: false);
+            }
+        }
+    }
+
+    private void RenderRemoteSkillPreview()
+    {
+        if (_remoteSkillPreview is not { } preview || preview.Candidates.Count == 0)
+        {
+            ClearRemoteSkillPreview();
+            return;
+        }
+
+        var existingGlobal = new HashSet<string>(_cachedGlobalSkills.Select(s => s.Id), StringComparer.OrdinalIgnoreCase);
+        var builtInIds = new HashSet<string>(AxmolSkillCatalog.All.Select(s => s.Id), StringComparer.OrdinalIgnoreCase);
+        var multi = preview.Candidates.Count > 1;
+
+        SkillUrlReviewSourceText.Text = preview.DisplaySource;
+        SkillUrlReviewSummaryText.Text = multi
+            ? string.Format(HubStrings.Get("SkillsUrlFoundSummaryFormat"), preview.Candidates.Count)
+            : string.Format(HubStrings.Get("SkillsUrlMetaFormat"),
+                preview.Candidates[0].FileCount, FormatSkillByteSize(preview.Candidates[0].TotalBytes));
+
+        SkillUrlCandidatesHost.Children.Clear();
+        for (var i = 0; i < preview.Candidates.Count; i++)
+        {
+            var c = preview.Candidates[i];
+            var exists = existingGlobal.Contains(c.Id);
+            SkillUrlCandidatesHost.Children.Add(BuildRemoteCandidateRow(
+                c, multi, isLast: i == preview.Candidates.Count - 1, exists, overridesBuiltIn: !exists && builtInIds.Contains(c.Id)));
+        }
+
+        UpdateRemoteInstallActionState();
+        SkillUrlReviewCard.IsVisible = true;
+    }
+
+    private Control BuildRemoteCandidateRow(
+        RemoteSkillCandidate candidate, bool multi, bool isLast, bool existsGlobal, bool overridesBuiltIn)
+    {
+        var header = new WrapPanel { Orientation = Orientation.Horizontal };
+        header.Children.Add(new TextBlock
+        {
+            Text = candidate.Id, FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 1),
+        });
+        header.Children.Add(new TextBlock
+        {
+            Text = string.Format(HubStrings.Get("SkillsUrlMetaFormat"), candidate.FileCount, FormatSkillByteSize(candidate.TotalBytes)),
+            FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 1),
+            [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("Hub.TextTertiary"),
+        });
+        if (existsGlobal) header.Children.Add(BuildSkillTag(HubStrings.Get("SkillsUrlExistsTag"), "Hub.WarningText"));
+        else if (overridesBuiltIn) header.Children.Add(BuildSkillTag(HubStrings.Get("SkillsUrlOverridesBuiltInTag"), "Hub.Link"));
+
+        var body = new StackPanel { Spacing = 4 };
+        body.Children.Add(header);
+
+        if (candidate.Description.Length > 0)
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = candidate.Description, MaxLines = 2, FontSize = 12,
+                TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
+                [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("Hub.TextSecondary"),
+            });
+        }
+
+        if (candidate.ScriptFiles.Count > 0)
+        {
+            var sample = string.Join(", ", candidate.ScriptFiles.Take(3)) + (candidate.ScriptFiles.Count > 3 ? ", …" : "");
+            var warning = new TextBlock
+            {
+                Text = string.Format(HubStrings.Get("SkillsUrlScriptsWarningFormat"), candidate.ScriptFiles.Count, sample),
+                FontSize = 11.5, TextWrapping = TextWrapping.Wrap,
+                [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("Hub.WarningText"),
+            };
+            ToolTip.SetTip(warning, string.Join("\n", candidate.ScriptFiles));
+            body.Children.Add(warning);
+        }
+
+        // Toggle the SKILL.md preview in place instead of rebuilding the whole list so scroll position stays put.
+        TextBox? previewBox = null;
+        var previewToggle = new Button
+        {
+            Content = HubStrings.Get("SkillsUrlPreviewShow"),
+            Classes = { "quiet", "compact" }, Padding = new Thickness(4, 2), MinHeight = 0, FontSize = 11.5,
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-4, 0, 0, 0),
+            [!Button.ForegroundProperty] = new DynamicResourceExtension("Hub.Link"),
+        };
+        previewToggle.Click += (_, _) =>
+        {
+            if (previewBox is null)
+            {
+                previewBox = new TextBox
+                {
+                    Text = candidate.SkillMarkdown, IsReadOnly = true, AcceptsReturn = true,
+                    TextWrapping = TextWrapping.Wrap, MaxHeight = 180, FontSize = 11.5,
+                    FontFamily = new FontFamily("Cascadia Code, Consolas, Menlo, monospace"),
+                    Padding = new Thickness(8, 6), Margin = new Thickness(0, 2, 0, 0),
+                    [!TextBox.BackgroundProperty] = new DynamicResourceExtension("Hub.SurfaceSunken"),
+                    [!TextBox.BorderBrushProperty] = new DynamicResourceExtension("Hub.BorderSubtle"),
+                };
+                ScrollViewer.SetVerticalScrollBarVisibility(previewBox, ScrollBarVisibility.Auto);
+                body.Children.Add(previewBox);
+            }
+            else
+            {
+                previewBox.IsVisible = !previewBox.IsVisible;
+            }
+            previewToggle.Content = HubStrings.Get(previewBox.IsVisible ? "SkillsUrlPreviewHide" : "SkillsUrlPreviewShow");
+        };
+        body.Children.Add(previewToggle);
+
+        Control content = body;
+        if (multi)
+        {
+            var check = new CheckBox
+            {
+                IsChecked = _selectedRemoteSkillIds.Contains(candidate.Id),
+                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0),
+            };
+            check.IsCheckedChanged += (_, _) =>
+            {
+                if (check.IsChecked == true) _selectedRemoteSkillIds.Add(candidate.Id);
+                else _selectedRemoteSkillIds.Remove(candidate.Id);
+                UpdateRemoteInstallActionState();
+            };
+
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10 };
+            grid.Children.Add(check);
+            Grid.SetColumn(body, 1);
+            grid.Children.Add(body);
+            content = grid;
+        }
+
+        return new Border
+        {
+            Padding = new Thickness(10, 9),
+            BorderThickness = isLast ? new Thickness(0) : new Thickness(0, 0, 0, 1),
+            [!Border.BorderBrushProperty] = new DynamicResourceExtension("Hub.BorderSubtle"),
+            Child = content,
+        };
+    }
+
+    private static Control BuildSkillTag(string text, string foregroundResourceKey)
+        => new Border
+        {
+            CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1), Margin = new Thickness(0, 0, 6, 1),
+            VerticalAlignment = VerticalAlignment.Center, BorderThickness = new Thickness(1),
+            [!Border.BorderBrushProperty] = new DynamicResourceExtension("Hub.BorderSubtle"),
+            Child = new TextBlock { Text = text, FontSize = 11, [!TextBlock.ForegroundProperty] = new DynamicResourceExtension(foregroundResourceKey) },
+        };
+
+    private void UpdateRemoteInstallActionState()
+    {
+        if (_remoteSkillPreview is not { } preview)
+        {
+            InstallRemoteSkillsButton.IsEnabled = false;
+            return;
+        }
+
+        var selectedCount = preview.Candidates.Count(c => _selectedRemoteSkillIds.Contains(c.Id));
+        InstallRemoteSkillsButton.IsEnabled = selectedCount > 0 && !_installingRemoteSkills;
+        InstallRemoteSkillsButton.Content = preview.Candidates.Count > 1
+            ? string.Format(HubStrings.Get("SkillsUrlInstallSelectedFormat"), selectedCount)
+            : HubStrings.Get("SkillsUrlInstallAction");
+    }
+
+    private async Task InstallSelectedRemoteSkillsAsync()
+    {
+        if (_installingRemoteSkills || _remoteSkillPreview is not { } preview || TopLevel.GetTopLevel(this) is not { } top) return;
+        var owner = top as Window;
+
+        var chosen = preview.Candidates.Where(c => _selectedRemoteSkillIds.Contains(c.Id)).ToArray();
+        if (chosen.Length == 0) return;
+
+        var existingGlobal = new HashSet<string>(_cachedGlobalSkills.Select(s => s.Id), StringComparer.OrdinalIgnoreCase);
+        var conflicts = chosen.Where(c => existingGlobal.Contains(c.Id)).Select(c => c.Id).ToArray();
+        if (conflicts.Length > 0)
+        {
+            var message = conflicts.Length == 1
+                ? string.Format(HubStrings.Get("SkillOverwriteMessageFormat"), conflicts[0])
+                : string.Format(HubStrings.Get("SkillsUrlOverwriteMultiMessageFormat"), string.Join(", ", conflicts));
+            var answer = await HubDialog.ShowAsync(
+                owner, HubStrings.Get("SkillOverwriteTitle"), message,
+                HubDialogButtons.OkCancel, primaryCaption: HubStrings.Get("SkillOverwriteAction"));
+            if (answer != HubDialogResult.Ok || !ReferenceEquals(_remoteSkillPreview, preview)) return;
+        }
+
+        _installingRemoteSkills = true;
+        SetRemoteSkillFetchBusy(false);
+        UpdateRemoteInstallActionState();
+
+        var installedCount = 0;
+        var failures = new List<string>();
+        try
+        {
+            var dataRoot = _workspace.Store.Root;
+            var overwriteSet = new HashSet<string>(conflicts, StringComparer.OrdinalIgnoreCase);
+            await Task.Run(() =>
+            {
+                foreach (var candidate in chosen)
+                {
+                    var res = SkillRemoteInstaller.InstallCandidate(dataRoot, candidate, allowOverwrite: overwriteSet.Contains(candidate.Id));
+                    if (res.Imported) installedCount++;
+                    else failures.Add($"{candidate.Id} ({res.Message})");
+                }
+            });
+        }
+        finally
+        {
+            _installingRemoteSkills = false;
+            if (!ReferenceEquals(_remoteSkillPreview, preview))
+                preview.Dispose();
+        }
+
+        if (installedCount > 0)
+        {
+            CloseSkillUrlPanel();
+            if (!string.IsNullOrEmpty(SkillSearchBox.Text)) SkillSearchBox.Text = "";
+            RefreshSkillsFromDisk();
+        }
+        else
+        {
+            SetRemoteSkillFetchBusy(false);
+            UpdateRemoteInstallActionState();
+        }
+
+        if (failures.Count > 0)
+        {
+            var msg = installedCount > 0
+                ? string.Format(HubStrings.Get("SkillsUrlInstallPartialFailureFormat"), installedCount, string.Join("; ", failures))
+                : string.Join("\n", failures);
+            await HubDialog.ShowAsync(owner, HubStrings.Get("OperationFailed"), msg);
+        }
+    }
+
+    private static string FormatSkillByteSize(long bytes)
+        => bytes < 1024 ? $"{bytes} B"
+            : bytes < 1024 * 1024 ? $"{bytes / 1024.0:0.#} KiB"
+            : $"{bytes / (1024.0 * 1024.0):0.##} MiB";
 
     private void RefreshSkillsFromDisk()
     {
@@ -147,23 +525,7 @@ public partial class SettingsPage
             });
         }
         if (entry.Shadowed)
-        {
-            header.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(6, 1),
-                Margin = new Thickness(0, 0, 6, 1),
-                VerticalAlignment = VerticalAlignment.Center,
-                BorderThickness = new Thickness(1),
-                [!Border.BorderBrushProperty] = new DynamicResourceExtension("Hub.BorderSubtle"),
-                Child = new TextBlock
-                {
-                    Text = HubStrings.Get("SkillShadowedTag"),
-                    FontSize = 11,
-                    [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("Hub.TextTertiary"),
-                },
-            });
-        }
+            header.Children.Add(BuildSkillTag(HubStrings.Get("SkillShadowedTag"), "Hub.TextTertiary"));
 
         var textStack = new StackPanel { Spacing = 2 };
         textStack.Children.Add(header);

@@ -245,6 +245,7 @@ public partial class SettingsPage : UserControl
             OnWebAllowedDomainsChanged();
             _archivedScopeMenu?.Hide();
             _skillsImportMenu?.Hide();
+            CloseSkillUrlPanel();
             _skillsDirty = true;
             _chat.GitHubPushSignInChanged -= RefreshGitHubPushSignIn;
             _chat.Changed -= RebuildArchivedSessionsIfVisible;

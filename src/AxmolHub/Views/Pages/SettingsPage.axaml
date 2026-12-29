@@ -14,6 +14,21 @@
     <Style Selector="Border.skill-row:pointerover StackPanel.skill-row-actions, Border.skill-row:focus-within StackPanel.skill-row-actions">
       <Setter Property="Opacity" Value="1" />
     </Style>
+    <Style Selector="Button.skill-source-chip">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceAlt}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderSubtle}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="Padding" Value="9,2" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.skill-source-chip:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+    </Style>
     <Style Selector="TextBlock.settings-group-label">
       <Setter Property="FontSize" Value="11" />
       <Setter Property="FontWeight" Value="SemiBold" />
@@ -738,6 +753,95 @@
               </Button>
             </StackPanel>
           </Grid>
+
+          <Border x:Name="SkillUrlPanel" IsVisible="False"
+                  Background="{DynamicResource Hub.Surface}"
+                  BorderBrush="{DynamicResource Hub.BorderFocus}"
+                  BorderThickness="1" CornerRadius="8" Padding="12">
+            <StackPanel Spacing="10">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                  <Path Data="{StaticResource Hub.Icon.Globe}" Width="14" Height="14" Stretch="Uniform"
+                        Fill="Transparent" Stroke="{DynamicResource Hub.Link}"
+                        StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                  <TextBlock Text="{DynamicResource SkillsUrlPanelTitle}" FontWeight="SemiBold"
+                             VerticalAlignment="Center" />
+                </StackPanel>
+                <Button x:Name="CloseSkillUrlPanelButton" Grid.Column="1" Classes="quiet icon-square" Margin="0"
+                        ToolTip.Tip="{DynamicResource CloseWindow}"
+                        AutomationProperties.Name="{DynamicResource CloseWindow}">
+                  <Path Data="{StaticResource Hub.Icon.Close}" Width="11" Height="11" Stretch="Uniform"
+                        Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
+                        StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round" />
+                </Button>
+              </Grid>
+
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox x:Name="SkillUrlBox" Margin="0"
+                         PlaceholderText="{DynamicResource SkillsUrlPlaceholder}"
+                         AutomationProperties.Name="{DynamicResource SkillsUrlPanelTitle}" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Button x:Name="FetchSkillUrlButton" Classes="compact primary" Margin="0"
+                          Content="{DynamicResource SkillsUrlFetch}" />
+                  <Button x:Name="CancelSkillFetchButton" Classes="compact quiet" Margin="0" IsVisible="False"
+                          Content="{DynamicResource Cancel}" />
+                </StackPanel>
+              </Grid>
+
+              <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Classes="muted" FontSize="11.5" VerticalAlignment="Center"
+                           Margin="0,0,6,2" Text="{DynamicResource SkillsUrlTrustedSources}" />
+                <Button x:Name="SkillTrustedAnthropicButton" Classes="skill-source-chip" Margin="0,0,6,2"
+                        ToolTip.Tip="https://github.com/anthropics/skills">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <TextBlock Text="anthropics/skills" FontSize="11.5" VerticalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource SkillsUrlTrustedAnthropicNote}" Classes="muted"
+                               FontSize="11" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+              </WrapPanel>
+
+              <TextBlock Classes="muted" FontSize="11.5" TextWrapping="Wrap"
+                         Text="{DynamicResource SkillsUrlHint}" />
+
+              <TextBlock x:Name="SkillUrlStatusText" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+
+              <Border x:Name="SkillUrlReviewCard" IsVisible="False"
+                      Background="{DynamicResource Hub.SurfaceAlt}"
+                      BorderBrush="{DynamicResource Hub.BorderSubtle}"
+                      BorderThickness="1" CornerRadius="6">
+                <StackPanel>
+                  <Border Padding="10,8" BorderBrush="{DynamicResource Hub.BorderSubtle}" BorderThickness="0,0,0,1">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                      <TextBlock x:Name="SkillUrlReviewSourceText" FontSize="12" FontWeight="Medium"
+                                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <TextBlock x:Name="SkillUrlReviewSummaryText" Grid.Column="1" FontSize="11.5"
+                                 Classes="muted" VerticalAlignment="Center" />
+                    </Grid>
+                  </Border>
+
+                  <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto"
+                                HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="SkillUrlCandidatesHost" />
+                  </ScrollViewer>
+
+                  <Border Padding="10,8" Background="{DynamicResource Hub.Surface}"
+                          BorderBrush="{DynamicResource Hub.BorderSubtle}" BorderThickness="0,1,0,0"
+                          CornerRadius="0,0,5,5">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                      <TextBlock Classes="muted" FontSize="11.5" TextWrapping="Wrap" VerticalAlignment="Center"
+                                 Text="{DynamicResource SkillsUrlSecurityNote}" />
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button x:Name="CancelRemoteInstallButton" Classes="compact quiet" Margin="0"
+                                Content="{DynamicResource Cancel}" />
+                        <Button x:Name="InstallRemoteSkillsButton" Classes="compact primary" Margin="0" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </Border>
 
           <TextBlock x:Name="SkillsEmptyText" Classes="muted" TextWrapping="Wrap" IsVisible="False" />
           <StackPanel x:Name="SkillsListHost" Spacing="14" />
