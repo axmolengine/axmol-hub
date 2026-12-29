@@ -12,9 +12,9 @@ RELEASE PACKAGE INVENTORY
 • Avalonia.Controls.WebView 12.1.2 — MIT (Copyright (c) 2026 AvaloniaUI OÜ; shared MIT text below)
 • Avalonia.Desktop 12.2.2 — MIT
 • Avalonia.Themes.Fluent 12.2.2 — MIT
-• Markdig 1.6.0 — BSD-2-Clause
+• Markdig 1.8.0 — BSD-2-Clause
 • Markdown.Avalonia 12.0.2 — MIT
-• Svg.Controls.Avalonia 12.2.0.1 — MIT
+• Svg.Controls.Avalonia 12.2.0.2 — MIT
 • Velopack 1.3.39-g8d2844f — MIT (see the Velopack license text in Velopack.txt)
 • Avalonia.Angle.Windows.Natives 2.1.27548.20260419 — BSD-3-Clause variant (see ANGLE.txt)
 • Avalonia.AvaloniaEdit 12.0.0 — MIT
@@ -65,15 +65,15 @@ RELEASE PACKAGE INVENTORY
 • Microsoft.IO.RecyclableMemoryStream 3.0.1 — MIT
 • Newtonsoft.Json 13.0.3 — MIT
 • OpenAI 2.15.0 — MIT
-• ShimSkiaSharp 5.2.5 — MIT
+• ShimSkiaSharp 6.0.0 — MIT
 • SkiaSharp 3.119.4 — MIT (the package license; third-party notices are listed separately below)
 • SkiaSharp.NativeAssets.Linux 3.119.4 — MIT (the package license; third-party notices are listed separately below)
 • SkiaSharp.NativeAssets.macOS 3.119.4 — MIT (the package license; third-party notices are listed separately below)
 • SkiaSharp.NativeAssets.WebAssembly 3.119.4 — MIT (the package license; third-party notices are listed separately below)
 • SkiaSharp.NativeAssets.Win32 3.119.4 — MIT (the package license; third-party notices are listed separately below)
-• Svg.Custom 5.2.5 — MS-PL
-• Svg.Model 5.2.5 — MIT
-• Svg.SceneGraph 5.2.5 — MIT
+• Svg.Custom 6.0.0 — MS-PL
+• Svg.Model 6.0.0 — MIT
+• Svg.SceneGraph 6.0.0 — MIT
 • System.ClientModel 1.16.0 — MIT
 • System.CodeDom 7.0.0 — MIT
 • System.Collections.Immutable 9.0.0 — MIT
