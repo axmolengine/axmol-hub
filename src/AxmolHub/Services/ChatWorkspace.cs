@@ -623,10 +623,17 @@ public sealed partial class ChatWorkspace : IDisposable
     public IReadOnlyList<string> CachedModels(string providerId) => _providers.CachedModels(providerId);
     public static string? Validate(ModelProvider provider) => ChatProviderCoordinator.Validate(provider);
     /// <summary>The live "can I save yet" rule for the add/edit draft, on the fields collected so far.</summary>
-    public static string? ValidateDraft(string name, string baseUrl, string? headersJson = null) => ChatProviderCoordinator.ValidateDraft(name, baseUrl, headersJson);
+    public static string? ValidateDraft(
+        string name,
+        string baseUrl,
+        string? headersJson = null,
+        string? protocol = null,
+        string? acpCommand = null,
+        string? acpEnvJson = null)
+        => ChatProviderCoordinator.ValidateDraft(name, baseUrl, headersJson, protocol, acpCommand, acpEnvJson);
     /// <summary>
     /// Adds a custom provider (a user-supplied endpoint on any of the supported wire APIs — the path to a
-    /// local model or a self-hosted gateway) and
+    /// local model, a self-hosted gateway, or a custom ACP CLI) and
     /// returns it, or <c>null</c> when it was refused. The new provider becomes active: adding one is
     /// almost always followed by using it.
     /// </summary>
@@ -638,8 +645,9 @@ public sealed partial class ChatWorkspace : IDisposable
         string? apiKey,
         out string? problem,
         string? protocol = null,
-        IReadOnlyDictionary<string, string>? customHeaders = null)
-        => _providers.AddProvider(name, baseUrl, model, apiKey, out problem, protocol, customHeaders);
+        IReadOnlyDictionary<string, string>? customHeaders = null,
+        AiProviderAcp? acp = null)
+        => _providers.AddProvider(name, baseUrl, model, apiKey, out problem, protocol, customHeaders, acp);
     /// <summary>
     /// Updates an existing provider in place. Built-in providers may have their model changed, but their base
     /// URL and name stay the manifest's (editing them would silently diverge from what the review scanned for;
@@ -649,8 +657,9 @@ public sealed partial class ChatWorkspace : IDisposable
     /// <b>a new credential</b>, not as a field on the provider — which is now the same thing
     /// <see cref = "SetApiKey"/> does. Passing one rotates the active credential's secret rather than stacking a
     /// second entry, matching the "leave blank to keep the stored key" contract.</para>
-    /// <para>Custom endpoints may also change their wire API and headers. Null arguments preserve the saved
-    /// values; an empty header dictionary clears the custom headers. Built-in wire and headers stay unchanged.</para>
+    /// <para>Custom endpoints may also change their wire API, headers, and ACP CLI configuration. Null arguments
+    /// preserve the saved values; an empty header dictionary clears the custom headers. Built-in wire and headers
+    /// stay unchanged.</para>
     /// </summary>
     /// <param name = "problem">The text key of the refusal, or <c>null</c> when it was updated.</param>
     public bool UpdateProvider(
@@ -662,8 +671,9 @@ public sealed partial class ChatWorkspace : IDisposable
         out string? problem,
         string? protocol = null,
         IReadOnlyDictionary<string, string>? customHeaders = null,
-        string? acpCommandOverride = null)
-        => _providers.UpdateProvider(providerId, name, baseUrl, model, apiKey, out problem, protocol, customHeaders, acpCommandOverride);
+        string? acpCommandOverride = null,
+        AiProviderAcp? acp = null)
+        => _providers.UpdateProvider(providerId, name, baseUrl, model, apiKey, out problem, protocol, customHeaders, acpCommandOverride, acp);
     /// <summary>
     /// Removes a provider <b>and everything that hangs off it</b>: the record, its accounts and their secrets.
     ///

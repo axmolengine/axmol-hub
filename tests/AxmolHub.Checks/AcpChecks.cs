@@ -605,6 +605,62 @@ internal static class AcpChecks
         if (!recoveredProbe.Reachable || testProvider.AcpStatus is not { State: AcpProbeStates.Ready })
             throw new Exception($"ProbeAsync failed after AuthenticateAsync: '{recoveredProbe.Problem}'.");
         Console.WriteLine("PASS: ACP prompt-time 401 handling, probe preservation, and re-authenticate recovery.");
+
+        // 7. Custom ACP provider helpers, ProviderStore round-trip persistence, and capability source routing.
+        var parsedArgs = AiProviderAcp.ParseArguments("--acp --profile \"my profile\" --flag='a b'");
+        if (parsedArgs.Count != 4
+            || parsedArgs[0] != "--acp"
+            || parsedArgs[1] != "--profile"
+            || parsedArgs[2] != "my profile"
+            || parsedArgs[3] != "--flag=a b")
+            throw new Exception($"ParseArguments returned unexpected tokens: [{string.Join(", ", parsedArgs)}]");
+        var formattedArgs = AiProviderAcp.FormatArguments(parsedArgs);
+        if (!AiProviderAcp.ParseArguments(formattedArgs).SequenceEqual(parsedArgs, StringComparer.Ordinal))
+            throw new Exception($"FormatArguments round-trip failed: '{formattedArgs}'.");
+
+        if (!AiProviderAcp.TryParseEnv("{\"CUSTOM_ENV\":\"value\",\"REGION\":\"cn\"}", out var parsedEnv)
+            || parsedEnv.Count != 2
+            || parsedEnv["CUSTOM_ENV"] != "value"
+            || parsedEnv["REGION"] != "cn")
+            throw new Exception("TryParseEnv failed to parse valid JSON object.");
+        if (AiProviderAcp.TryParseEnv("[1, 2, 3]", out _) || AiProviderAcp.TryParseEnv("{\"NUM\":42}", out _))
+            throw new Exception("TryParseEnv should reject non-object JSON and non-string values.");
+
+        var customStoreDir = Path.Combine(acpRoot, "custom-acp-store");
+        Directory.CreateDirectory(customStoreDir);
+        var customStore = new ProviderStore(customStoreDir);
+        var customAcp = new ModelProvider
+        {
+            Id = "custom-acp-test",
+            Name = "My Local Agent",
+            IsCustom = true,
+            Protocol = ModelProtocols.Acp,
+            AuthMethods = [ProviderAuthMethods.None],
+            Acp = new AiProviderAcp
+            {
+                Command = "my-agent",
+                Args = ["--acp", "--stdio"],
+                LoginArgs = ["auth", "login"],
+                AuthMethodId = "oauth",
+                Env = new Dictionary<string, string>(StringComparer.Ordinal) { ["AGENT_REGION"] = "cn" },
+            },
+        };
+        customStore.Save([customAcp]);
+        var reloadedList = customStore.Load();
+        var reloaded = reloadedList.FirstOrDefault(p => p.Id == "custom-acp-test")
+            ?? throw new Exception("Custom ACP provider was not persisted by ProviderStore.");
+        if (!reloaded.IsCustom || !reloaded.IsAcp || reloaded.CanAuthenticate || reloaded.RequiresCredential)
+            throw new Exception("Reloaded custom ACP provider flags mismatch.");
+        if (reloaded.Acp is null
+            || reloaded.Acp.Command != "my-agent"
+            || !reloaded.Acp.Args.SequenceEqual(["--acp", "--stdio"], StringComparer.Ordinal)
+            || !reloaded.Acp.LoginArgs.SequenceEqual(["auth", "login"], StringComparer.Ordinal)
+            || reloaded.Acp.AuthMethodId != "oauth"
+            || !reloaded.Acp.Env.TryGetValue("AGENT_REGION", out var envRegion) || envRegion != "cn")
+            throw new Exception("Reloaded custom ACP configuration did not round-trip.");
+        if (ModelCapabilitySources.For(reloaded) is not AcpModelsSource)
+            throw new Exception($"ModelCapabilitySources.For(custom ACP) returned {ModelCapabilitySources.For(reloaded)?.GetType().Name ?? "null"} instead of AcpModelsSource.");
+        Console.WriteLine("PASS: Custom ACP helpers, ProviderStore persistence, and AcpModelsSource routing.");
     }
 
     private static async Task CheckWorkspaceMcpAsync(JsonElement server, bool ask, CancellationToken ct)

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using static AxmolHub.ChatSessionCoordinator;
 using static AxmolHub.ChatExecutionCoordinator;
 using AxmolHub.Agent;
@@ -904,6 +903,8 @@ internal sealed partial class ChatProviderCoordinator
 
         var catalogCredential = provider.Credential;
         var catalogBaseUrl = provider.BaseUrl;
+        var catalogAcpCommand = provider.EffectiveAcpCommand;
+        var catalogAcp = provider.Acp?.Clone();
         var catalogMode = ModelCacheId(providerId);
         var catalogAccount = catalogCredential?.AccountId;
 
@@ -932,7 +933,7 @@ internal sealed partial class ChatProviderCoordinator
             : await ModelList.FetchAsync(client, provider, cancellationToken);
         // An injected catalog transport keeps checks offline; those use the bundled or locally cached defaults.
         CustomModelDefaults? customDefaults = null;
-        if (provider.IsCustom && result.Reachable && result.Models.Count > 0)
+        if (provider.IsCustom && !provider.IsAcp && result.Reachable && result.Models.Count > 0)
         {
             try { customDefaults = await _customModelDefaults.LoadAsync(owned is null ? null : PublicDefaultsHttp, cancellationToken); }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -940,7 +941,9 @@ internal sealed partial class ChatProviderCoordinator
         }
         if (!_providerList.Contains(provider) || !ReferenceEquals(provider.Credential, catalogCredential)
             || ModelCacheId(providerId) != catalogMode || provider.Credential?.AccountId != catalogAccount
-            || provider.BaseUrl != catalogBaseUrl)
+            || provider.BaseUrl != catalogBaseUrl
+            || !string.Equals(provider.EffectiveAcpCommand, catalogAcpCommand, StringComparison.Ordinal)
+            || !AiProviderAcp.ConfigEquals(provider.Acp, catalogAcp))
             return LogFailure(ModelFetchResult.Unreachable("The provider settings changed during the catalog request. Retry the request."));
         if (!result.Reachable) return LogFailure(result);
 
@@ -955,7 +958,7 @@ internal sealed partial class ChatProviderCoordinator
         // An empty list is a real answer (rule 3 in ModelList): adopt it, so a provider that retired
         // everything shows nothing rather than showing what it used to serve.
         var previousModels = provider.Models.ToDictionary(model => model.Name, StringComparer.OrdinalIgnoreCase);
-        var defaults = provider.IsCustom
+        var defaults = provider.IsCustom && !provider.IsAcp
             ? customDefaults?.SelectNew(result.Models,
                 result.Models.Where(previousModels.ContainsKey).Concat(kept.Select(model => model.Name))) ?? []
             : PresetDefaultModelIds(provider, result.Models);
@@ -1094,7 +1097,8 @@ internal sealed partial class ChatProviderCoordinator
         string? apiKey,
         out string? problem,
         string? protocol = null,
-        IReadOnlyDictionary<string, string>? customHeaders = null)
+        IReadOnlyDictionary<string, string>? customHeaders = null,
+        AiProviderAcp? acp = null)
     {
         if (protocol is not null && !ModelProtocols.IsKnown(protocol))
         {
@@ -1102,15 +1106,18 @@ internal sealed partial class ChatProviderCoordinator
             return null;
         }
 
+        var isAcp = string.Equals(protocol, ModelProtocols.Acp, StringComparison.OrdinalIgnoreCase);
         var trimmedModel = model.Trim();
         var provider = new ModelProvider
         {
             Id = "custom-" + Guid.NewGuid().ToString("N")[..12],
             Name = name.Trim(),
             IsCustom = true,
-            BaseUrl = baseUrl.Trim(),
+            BaseUrl = isAcp ? "" : baseUrl.Trim(),
             Protocol = protocol,
-            CustomHeaders = customHeaders is null
+            Acp = isAcp ? AiProviderAcp.Normalize(acp) : null,
+            AcpCatalogProbe = isAcp ? AcpProcessHost.ProbeAsync : null,
+            CustomHeaders = isAcp || customHeaders is null
                 ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 : customHeaders.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
             // No model, no row: a blank ProviderModel would render as an empty row in the list and read as a
@@ -1121,7 +1128,7 @@ internal sealed partial class ChatProviderCoordinator
             // keeps the 「鉴权」 entrance while leaving the provider usable keyless (a local server). Browser
             // sign-in is deliberately absent: there is no server to sign in to, so the picker would otherwise
             // invent a button that cannot work.
-            AuthMethods = [ProviderAuthMethods.ApiKey],
+            AuthMethods = [isAcp ? ProviderAuthMethods.None : ProviderAuthMethods.ApiKey],
         };
 
         if ((problem = Validate(provider)) is not null) return null;
@@ -1132,7 +1139,7 @@ internal sealed partial class ChatProviderCoordinator
 
         // The key becomes a credential, exactly as it would for a built-in provider. A custom endpoint that
         // wants no key simply gets none — that is the keyless case, not an error.
-        if (!string.IsNullOrEmpty(apiKey))
+        if (!isAcp && !string.IsNullOrEmpty(apiKey))
         {
             var credential = AddCredential(provider.Id, "Default", apiKey, CredentialSources.ApiKey);
             // A platform without a secret store cannot persist a key; roll the provider back rather than
@@ -1159,7 +1166,8 @@ internal sealed partial class ChatProviderCoordinator
         out string? problem,
         string? protocol = null,
         IReadOnlyDictionary<string, string>? customHeaders = null,
-        string? acpCommandOverride = null)
+        string? acpCommandOverride = null,
+        AiProviderAcp? acp = null)
     {
         var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
         if (provider is null)
@@ -1175,6 +1183,13 @@ internal sealed partial class ChatProviderCoordinator
             return false;
         }
 
+        var wasAcp = provider.IsAcp;
+        var oldAcp = provider.Acp;
+        var targetProtocol = provider.IsCustom ? protocol ?? provider.Protocol : provider.Protocol;
+        var targetIsAcp = string.Equals(targetProtocol, ModelProtocols.Acp, StringComparison.OrdinalIgnoreCase);
+        var normalizedAcp = provider.IsCustom
+            ? (targetIsAcp ? AiProviderAcp.Normalize(acp ?? provider.Acp) : null)
+            : provider.Acp;
         var normalizedAcpCommand = acpCommandOverride is null
             ? provider.AcpCommandOverride
             : string.IsNullOrWhiteSpace(acpCommandOverride) ? null : acpCommandOverride.Trim();
@@ -1187,13 +1202,17 @@ internal sealed partial class ChatProviderCoordinator
             Id = provider.Id,
             Name = provider.IsCustom ? name.Trim() : provider.Name,
             IsCustom = provider.IsCustom,
-            BaseUrl = provider.IsCustom ? enteredUrl : urlOverride ?? presetUrl ?? provider.BaseUrl,
+            BaseUrl = provider.IsCustom ? (targetIsAcp ? "" : enteredUrl) : urlOverride ?? presetUrl ?? provider.BaseUrl,
             BaseUrlOverride = urlOverride,
-            Protocol = provider.IsCustom ? protocol ?? provider.Protocol : provider.Protocol,
-            Acp = provider.Acp,
-            AcpCommandOverride = provider.IsAcp ? normalizedAcpCommand : provider.AcpCommandOverride,
-            CustomHeaders = provider.IsCustom && customHeaders is not null
-                ? customHeaders.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase)
+            Protocol = targetProtocol,
+            Acp = normalizedAcp,
+            AcpCommandOverride = targetIsAcp ? normalizedAcpCommand : null,
+            CustomHeaders = provider.IsCustom
+                ? (targetIsAcp
+                    ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    : customHeaders is not null
+                        ? customHeaders.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase)
+                        : provider.CustomHeaders)
                 : provider.CustomHeaders,
         };
         if ((problem = Validate(edited)) is not null) return false;
@@ -1201,18 +1220,26 @@ internal sealed partial class ChatProviderCoordinator
 
         // Rotate through the existing credential path before changing configuration, so a refused key
         // cannot leave a half-applied endpoint edit. A blank key deliberately leaves the credential alone.
-        if (!string.IsNullOrEmpty(apiKey)
+        if (!edited.IsAcp && !string.IsNullOrEmpty(apiKey)
             && AddCredential(providerId, "", apiKey, CredentialSources.ApiKey) is null)
         {
             problem = "ApiKeyPlatformUnsupported";
             return false;
         }
 
+        var acpChanged = wasAcp != edited.IsAcp
+            || provider.AcpCommandOverride != edited.AcpCommandOverride
+            || !AiProviderAcp.ConfigEquals(oldAcp, edited.Acp);
+
         provider.Name = edited.Name;
         provider.BaseUrl = edited.BaseUrl;
         provider.BaseUrlOverride = edited.BaseUrlOverride;
         provider.Protocol = edited.Protocol;
-        if (provider.AcpCommandOverride != edited.AcpCommandOverride)
+        provider.Acp = edited.Acp;
+        provider.AcpCatalogProbe = edited.IsAcp ? AcpProcessHost.ProbeAsync : null;
+        if (provider.IsCustom)
+            provider.AuthMethods = [edited.IsAcp ? ProviderAuthMethods.None : ProviderAuthMethods.ApiKey];
+        if (acpChanged)
             provider.AcpStatus = null;
         provider.AcpCommandOverride = edited.AcpCommandOverride;
         provider.CustomHeaders = edited.CustomHeaders;
@@ -1239,6 +1266,10 @@ internal sealed partial class ChatProviderCoordinator
         }
 
         SaveProviders();
+        if (!wasAcp && provider.IsAcp && provider.Credential is not null)
+            DisconnectProvider(providerId);
+        if (acpChanged && (wasAcp || provider.IsAcp))
+            _ = Execution.EvictAcpProviderAsync(provider.Id);
         return true;
     }
 
@@ -1680,8 +1711,26 @@ internal sealed partial class ChatProviderCoordinator
     /// before there is a provider object to hand it. What it returns is what greys out 保存 and what the draft
     /// says out loud, so the field at fault is named while the person is still typing it.
     /// </summary>
-    internal static string? ValidateDraft(string name, string baseUrl, string? headersJson = null)
+    internal static string? ValidateDraft(
+        string name,
+        string baseUrl,
+        string? headersJson = null,
+        string? protocol = null,
+        string? acpCommand = null,
+        string? acpEnvJson = null)
     {
+        if (string.Equals(protocol, ModelProtocols.Acp, StringComparison.OrdinalIgnoreCase))
+        {
+            var acpProblem = Validate(new ModelProvider
+            {
+                Name = name.Trim(),
+                Protocol = ModelProtocols.Acp,
+                Acp = new AiProviderAcp { Command = (acpCommand ?? "").Trim() },
+            });
+            if (acpProblem is not null) return acpProblem;
+            return AiProviderAcp.TryParseEnv(acpEnvJson, out _) ? null : "ProviderAcpEnvInvalid";
+        }
+
         var problem = Validate(new ModelProvider
         {
             Name = name.Trim(),
@@ -1692,29 +1741,8 @@ internal sealed partial class ChatProviderCoordinator
     }
 
     /// <summary>Parses the optional JSON object of string-valued custom request headers.</summary>
-    internal static bool TryParseCustomHeaders(
-        string? json,
-        out Dictionary<string, string> headers)
-    {
-        headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(json)) return true;
-
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
-            foreach (var property in document.RootElement.EnumerateObject())
-            {
-                if (property.Value.ValueKind != JsonValueKind.String) return false;
-                headers[property.Name] = property.Value.GetString() ?? "";
-            }
-            return true;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-    }
+    internal static bool TryParseCustomHeaders(string? json, out Dictionary<string, string> headers)
+        => AiProviderManifest.TryParseStringMap(json, StringComparer.OrdinalIgnoreCase, rejectBlankKeys: false, out headers);
 
 
     /// <summary>

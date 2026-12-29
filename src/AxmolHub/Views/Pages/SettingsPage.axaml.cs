@@ -2499,6 +2499,7 @@ public partial class SettingsPage : UserControl
                 ModelProtocols.Responses => 1,
                 ModelProtocols.Messages => 2,
                 ModelProtocols.Gemini => 3,
+                ModelProtocols.Acp => 4,
                 _ => -1,
             },
             ItemsSource = new[]
@@ -2507,6 +2508,7 @@ public partial class SettingsPage : UserControl
                 new ComboBoxItem { Content = HubStrings.Get("ProviderWireResponses"), Tag = ModelProtocols.Responses },
                 new ComboBoxItem { Content = HubStrings.Get("ProviderWireMessages"), Tag = ModelProtocols.Messages },
                 new ComboBoxItem { Content = HubStrings.Get("ProviderWireGemini"), Tag = ModelProtocols.Gemini },
+                new ComboBoxItem { Content = HubStrings.Get("ProviderWireAcp"), Tag = ModelProtocols.Acp },
             },
         };
         var apiKey = new TextBox
@@ -2524,13 +2526,134 @@ public partial class SettingsPage : UserControl
             Text = provider?.CustomHeaders.Count > 0 ? JsonSerializer.Serialize(provider.CustomHeaders) : "",
             PlaceholderText = "{}",
         };
+        var acpCommand = new TextBox
+        {
+            Name = "ProviderDraftAcpCommand",
+            Text = provider?.Acp?.Command ?? "",
+            PlaceholderText = "my-agent",
+        };
+        var acpArgs = new TextBox
+        {
+            Name = "ProviderDraftAcpArgs",
+            Text = AiProviderAcp.FormatArguments(provider?.Acp?.Args),
+            PlaceholderText = "--acp",
+        };
+        var acpLoginArgs = new TextBox
+        {
+            Name = "ProviderDraftAcpLoginArgs",
+            Text = AiProviderAcp.FormatArguments(provider?.Acp?.LoginArgs),
+            PlaceholderText = "login",
+        };
+        var acpAuthMethodId = new TextBox
+        {
+            Name = "ProviderDraftAcpAuthMethodId",
+            Text = provider?.Acp?.AuthMethodId ?? "",
+            PlaceholderText = "oauth",
+        };
+        var acpEnv = new TextBox
+        {
+            Name = "ProviderDraftAcpEnv",
+            Text = provider?.Acp?.Env.Count > 0 ? JsonSerializer.Serialize(provider.Acp.Env) : "",
+            PlaceholderText = "{}",
+        };
 
-        stack.Children.Add(BuildField(HubStrings.Get("ProviderName"), name, HubStrings.Get("ProviderDisplayNameHint")));
-        stack.Children.Add(BuildField(HubStrings.Get("ProviderBaseUrl"), baseUrl, HubStrings.Get("ProviderBaseUrlHint")));
-        stack.Children.Add(BuildField(HubStrings.Get("ProviderWireApi"), wire, HubStrings.Get("ProviderWireApiHint")));
-        stack.Children.Add(BuildField(HubStrings.Get("ProviderApiKeyOptional"), apiKey,
-            HubStrings.Get(provider is null ? "ProviderApiKeyHint" : "ProviderApiKeyEditHint")));
-        stack.Children.Add(BuildField(HubStrings.Get("ProviderCustomHeaders"), customHeaders, HubStrings.Get("ProviderCustomHeadersHint")));
+        var nameField = BuildField(HubStrings.Get("ProviderName"), name, HubStrings.Get("ProviderDisplayNameHint"));
+        var baseUrlField = BuildField(HubStrings.Get("ProviderBaseUrl"), baseUrl, HubStrings.Get("ProviderBaseUrlHint"));
+        var wireField = BuildField(HubStrings.Get("ProviderWireApi"), wire, HubStrings.Get("ProviderWireApiHint"));
+        var apiKeyField = BuildField(HubStrings.Get("ProviderApiKeyOptional"), apiKey,
+            HubStrings.Get(provider is null ? "ProviderApiKeyHint" : "ProviderApiKeyEditHint"));
+        var headersField = BuildField(HubStrings.Get("ProviderCustomHeaders"), customHeaders, HubStrings.Get("ProviderCustomHeadersHint"));
+        var acpCommandField = BuildField(HubStrings.Get("ProviderAcpCommand"), acpCommand, HubStrings.Get("ProviderAcpCustomCommandHint"));
+        var acpArgsField = BuildField(HubStrings.Get("ProviderAcpArgs"), acpArgs, HubStrings.Get("ProviderAcpArgsHint"));
+        var acpLoginArgsField = BuildField(HubStrings.Get("ProviderAcpLoginArgs"), acpLoginArgs, HubStrings.Get("ProviderAcpLoginArgsHint"));
+        var acpAuthMethodField = BuildField(HubStrings.Get("ProviderAcpAuthMethodId"), acpAuthMethodId, HubStrings.Get("ProviderAcpAuthMethodIdHint"));
+        var acpEnvField = BuildField(HubStrings.Get("ProviderAcpEnv"), acpEnv, HubStrings.Get("ProviderAcpEnvHint"));
+
+        stack.Children.Add(nameField);
+        stack.Children.Add(baseUrlField);
+        stack.Children.Add(wireField);
+        stack.Children.Add(apiKeyField);
+        stack.Children.Add(headersField);
+        stack.Children.Add(acpCommandField);
+        stack.Children.Add(acpArgsField);
+        stack.Children.Add(acpLoginArgsField);
+        stack.Children.Add(acpAuthMethodField);
+        stack.Children.Add(acpEnvField);
+
+        Control[] httpFields = [baseUrlField, apiKeyField, headersField];
+        Control[] acpFields = [acpCommandField, acpArgsField, acpLoginArgsField, acpAuthMethodField, acpEnvField];
+
+        async Task CommitAsync()
+        {
+            if (_chat is null) return;
+            if (wire.SelectedItem is not ComboBoxItem { Tag: string protocol })
+            {
+                SetProviderStatus(true, HubStrings.Get("ProviderWireApiInvalid"));
+                return;
+            }
+
+            var isAcp = string.Equals(protocol, ModelProtocols.Acp, StringComparison.OrdinalIgnoreCase);
+            Dictionary<string, string>? parsedHeaders = null;
+            AiProviderAcp? acpConfig = null;
+            if (isAcp)
+            {
+                if (!AiProviderAcp.TryParseEnv(acpEnv.Text, out var parsedEnv))
+                {
+                    SetProviderStatus(true, HubStrings.Get("ProviderAcpEnvInvalid"));
+                    return;
+                }
+                acpConfig = new AiProviderAcp
+                {
+                    Command = (acpCommand.Text ?? "").Trim(),
+                    Args = AiProviderAcp.ParseArguments(acpArgs.Text),
+                    LoginArgs = AiProviderAcp.ParseArguments(acpLoginArgs.Text),
+                    AuthMethodId = string.IsNullOrWhiteSpace(acpAuthMethodId.Text) ? null : acpAuthMethodId.Text.Trim(),
+                    Env = parsedEnv,
+                };
+            }
+            else if (!ChatProviderCoordinator.TryParseCustomHeaders(customHeaders.Text, out parsedHeaders))
+            {
+                SetProviderStatus(true, HubStrings.Get("ProviderCustomHeadersInvalid"));
+                return;
+            }
+
+            var secret = isAcp || string.IsNullOrWhiteSpace(apiKey.Text) ? null : apiKey.Text;
+            ModelProvider? created;
+            try
+            {
+                if (provider is not null)
+                {
+                    if (!_chat.UpdateProvider(provider.Id, name.Text ?? "", isAcp ? "" : baseUrl.Text ?? "", provider.Model,
+                            secret, out var editProblem, protocol, parsedHeaders, acp: acpConfig))
+                    {
+                        SetProviderStatus(true, HubStrings.Get(editProblem ?? "ProviderSaveFailed"));
+                        return;
+                    }
+                    SetProviderStatus(false, HubStrings.Get("ProviderEditSaved"));
+                    CloseDraft();
+                    if (isAcp) StartAcpProbes(onlyUnprobed: true);
+                    return;
+                }
+
+                created = _chat.AddProvider(
+                    name.Text ?? "", isAcp ? "" : baseUrl.Text ?? "", "", secret, out var problem, protocol, parsedHeaders, acp: acpConfig);
+                if (created is null)
+                {
+                    SetProviderStatus(true, HubStrings.Get(problem ?? "ProviderSaveFailed"));
+                    return;
+                }
+            }
+            catch (Exception ex) when (IsProviderStorageError(ex))
+            {
+                SetProviderStatus(true, HubStrings.Get("ProviderSaveFailed") + " " + ex.Message);
+                return;
+            }
+
+            SetProviderStatus(false, HubStrings.Get("ProviderAdded"));
+            CloseDraft();
+            // Let the endpoint answer whether it needs a key. A failed catalog request leaves the provider saved.
+            await RefreshModelsAsync(created);
+        }
 
         var buttons = new StackPanel
         {
@@ -2550,15 +2673,9 @@ public partial class SettingsPage : UserControl
         };
         save.Click += async (_, _) =>
         {
-            if (provider is null)
-            {
-                _addProviderCommitTask = CommitCustomProviderDraft(null, name, baseUrl, wire, apiKey, customHeaders);
-                await _addProviderCommitTask;
-            }
-            else
-            {
-                await CommitCustomProviderDraft(provider, name, baseUrl, wire, apiKey, customHeaders);
-            }
+            var commit = CommitAsync();
+            if (provider is null) _addProviderCommitTask = commit;
+            await commit;
         };
         buttons.Children.Add(cancel);
         buttons.Children.Add(save);
@@ -2566,12 +2683,21 @@ public partial class SettingsPage : UserControl
 
         void RefreshDraft()
         {
-            var problem = ChatWorkspace.ValidateDraft(name.Text ?? "", baseUrl.Text ?? "", customHeaders.Text);
-            if (problem is null && wire.SelectedItem is not ComboBoxItem { Tag: string })
+            var protocol = (wire.SelectedItem as ComboBoxItem)?.Tag as string;
+            var isAcp = string.Equals(protocol, ModelProtocols.Acp, StringComparison.OrdinalIgnoreCase);
+
+            foreach (var field in httpFields) field.IsVisible = !isAcp;
+            foreach (var field in acpFields) field.IsVisible = isAcp;
+
+            var problem = ChatWorkspace.ValidateDraft(
+                name.Text ?? "", baseUrl.Text ?? "", customHeaders.Text, protocol, acpCommand.Text, acpEnv.Text);
+            if (problem is null && protocol is null)
                 problem = "ProviderWireApiInvalid";
             save.IsEnabled = problem is null;
-            var entered = !string.IsNullOrWhiteSpace(name.Text) || !string.IsNullOrWhiteSpace(baseUrl.Text)
-                          || !string.IsNullOrWhiteSpace(customHeaders.Text);
+            var entered = !string.IsNullOrWhiteSpace(name.Text)
+                          || (isAcp
+                              ? !string.IsNullOrWhiteSpace(acpCommand.Text) || !string.IsNullOrWhiteSpace(acpEnv.Text)
+                              : !string.IsNullOrWhiteSpace(baseUrl.Text) || !string.IsNullOrWhiteSpace(customHeaders.Text));
             if (problem is not null && entered)
                 SetProviderStatus(true, HubStrings.Get(problem));
             else
@@ -2581,66 +2707,11 @@ public partial class SettingsPage : UserControl
         name.TextChanged += (_, _) => RefreshDraft();
         baseUrl.TextChanged += (_, _) => RefreshDraft();
         customHeaders.TextChanged += (_, _) => RefreshDraft();
+        acpCommand.TextChanged += (_, _) => RefreshDraft();
+        acpEnv.TextChanged += (_, _) => RefreshDraft();
         wire.SelectionChanged += (_, _) => RefreshDraft();
         RefreshDraft();
         return stack;
-    }
-
-    private async Task CommitCustomProviderDraft(
-        ModelProvider? provider,
-        TextBox name,
-        TextBox baseUrl,
-        ComboBox wire,
-        TextBox apiKey,
-        TextBox customHeaders)
-    {
-        if (_chat is null) return;
-        if (!ChatProviderCoordinator.TryParseCustomHeaders(customHeaders.Text, out var parsedHeaders))
-        {
-            SetProviderStatus(true, HubStrings.Get("ProviderCustomHeadersInvalid"));
-            return;
-        }
-
-        if (wire.SelectedItem is not ComboBoxItem { Tag: string protocol })
-        {
-            SetProviderStatus(true, HubStrings.Get("ProviderWireApiInvalid"));
-            return;
-        }
-        var secret = string.IsNullOrWhiteSpace(apiKey.Text) ? null : apiKey.Text;
-        ModelProvider? created;
-        try
-        {
-            if (provider is not null)
-            {
-                if (!_chat.UpdateProvider(provider.Id, name.Text ?? "", baseUrl.Text ?? "", provider.Model,
-                        secret, out var editProblem, protocol, parsedHeaders))
-                {
-                    SetProviderStatus(true, HubStrings.Get(editProblem ?? "ProviderSaveFailed"));
-                    return;
-                }
-                SetProviderStatus(false, HubStrings.Get("ProviderEditSaved"));
-                CloseDraft();
-                return;
-            }
-
-            created = _chat.AddProvider(
-                name.Text ?? "", baseUrl.Text ?? "", "", secret, out var problem, protocol, parsedHeaders);
-            if (created is null)
-            {
-                SetProviderStatus(true, HubStrings.Get(problem ?? "ProviderSaveFailed"));
-                return;
-            }
-        }
-        catch (Exception ex) when (IsProviderStorageError(ex))
-        {
-            SetProviderStatus(true, HubStrings.Get("ProviderSaveFailed") + " " + ex.Message);
-            return;
-        }
-
-        SetProviderStatus(false, HubStrings.Get("ProviderAdded"));
-        CloseDraft();
-        // Let the endpoint answer whether it needs a key. A failed catalog request leaves the provider saved.
-        await RefreshModelsAsync(created);
     }
 
     /// <summary>
@@ -2700,7 +2771,7 @@ public partial class SettingsPage : UserControl
 
     /// <summary>
     /// Applies the built-in edit draft without touching its stored credential. Custom endpoints use
-    /// <see cref="CommitCustomProviderDraft"/> for their additional fields.
+    /// <see cref="BuildCustomProviderDraft"/> for their additional fields.
     /// </summary>
     private void CommitEditDraft(ModelProvider provider, string baseUrl, string? acpCommand)
     {

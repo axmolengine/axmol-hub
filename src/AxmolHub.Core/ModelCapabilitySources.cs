@@ -27,14 +27,15 @@ public static class ModelCapabilitySources
     public static IModelCapabilitySource For(ModelProvider? provider)
     {
         var id = provider?.CapabilitySource;
-        if (!string.IsNullOrWhiteSpace(id))
-            foreach (var source in All)
-                if (string.Equals(source.Id, id, StringComparison.OrdinalIgnoreCase))
-                    return source;
-        if (string.Equals(provider?.Protocol, ModelProtocols.Gemini, StringComparison.OrdinalIgnoreCase))
-            foreach (var source in All)
-                if (source is GeminiModelsSource)
-                    return source;
+        if (!string.IsNullOrWhiteSpace(id)
+            && All.FirstOrDefault(source => string.Equals(source.Id, id, StringComparison.OrdinalIgnoreCase)) is { } named)
+            return named;
+        if (string.Equals(provider?.Protocol, ModelProtocols.Gemini, StringComparison.OrdinalIgnoreCase)
+            && All.OfType<GeminiModelsSource>().FirstOrDefault() is { } gemini)
+            return gemini;
+        if (string.Equals(provider?.Protocol, ModelProtocols.Acp, StringComparison.OrdinalIgnoreCase)
+            && All.OfType<AcpModelsSource>().FirstOrDefault() is { } acp)
+            return acp;
         return All[0];
     }
 }

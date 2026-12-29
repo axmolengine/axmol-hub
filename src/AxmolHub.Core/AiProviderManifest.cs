@@ -275,6 +275,117 @@ public sealed class AiProviderAcp
         InstallCommandMac = InstallCommandMac,
         InstallCommandWin = InstallCommandWin,
     };
+
+    /// <summary>Splits a user-entered CLI argument string into tokens, honoring single/double quotes and backslash escapes.</summary>
+    public static List<string> ParseArguments(string? raw)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrWhiteSpace(raw)) return result;
+
+        var current = new System.Text.StringBuilder();
+        var inToken = false;
+        char quote = '\0';
+
+        for (var i = 0; i < raw.Length; i++)
+        {
+            var ch = raw[i];
+            if (quote != '\0')
+            {
+                if (ch == '\\' && quote == '"' && i + 1 < raw.Length && raw[i + 1] is '"' or '\\')
+                {
+                    current.Append(raw[++i]);
+                }
+                else if (ch == quote)
+                {
+                    quote = '\0';
+                }
+                else
+                {
+                    current.Append(ch);
+                }
+                continue;
+            }
+
+            if (char.IsWhiteSpace(ch))
+            {
+                if (inToken)
+                {
+                    result.Add(current.ToString());
+                    current.Clear();
+                    inToken = false;
+                }
+                continue;
+            }
+
+            if (ch is '"' or '\'')
+            {
+                quote = ch;
+                inToken = true;
+                continue;
+            }
+
+            current.Append(ch);
+            inToken = true;
+        }
+
+        if (inToken) result.Add(current.ToString());
+        return result;
+    }
+
+    /// <summary>Formats an argument list back into a single editable string, quoting tokens that contain whitespace or quotes.</summary>
+    public static string FormatArguments(IReadOnlyList<string>? args)
+    {
+        if (args is null || args.Count == 0) return "";
+        return string.Join(' ', args.Select(static arg =>
+        {
+            if (arg.Length == 0) return "\"\"";
+            if (!arg.Any(static c => char.IsWhiteSpace(c) || c is '"' or '\'')) return arg;
+            return "\"" + arg.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+        }));
+    }
+
+    /// <summary>Returns a trimmed copy of <paramref name="acp"/> with blank entries removed.</summary>
+    public static AiProviderAcp Normalize(AiProviderAcp? acp)
+    {
+        if (acp is null) return new AiProviderAcp();
+        var env = acp.Env
+            .Where(pair => !string.IsNullOrWhiteSpace(pair.Key))
+            .ToDictionary(pair => pair.Key.Trim(), pair => pair.Value ?? "", StringComparer.Ordinal);
+        return new AiProviderAcp
+        {
+            Command = acp.Command?.Trim() ?? "",
+            Args = acp.Args.Where(arg => !string.IsNullOrWhiteSpace(arg)).Select(arg => arg.Trim()).ToList(),
+            LoginArgs = acp.LoginArgs.Where(arg => !string.IsNullOrWhiteSpace(arg)).Select(arg => arg.Trim()).ToList(),
+            AuthMethodId = string.IsNullOrWhiteSpace(acp.AuthMethodId) ? null : acp.AuthMethodId.Trim(),
+            Env = env,
+            SetupUrl = string.IsNullOrWhiteSpace(acp.SetupUrl) ? null : acp.SetupUrl.Trim(),
+            InstallCommand = string.IsNullOrWhiteSpace(acp.InstallCommand) ? null : acp.InstallCommand.Trim(),
+            InstallCommandMac = string.IsNullOrWhiteSpace(acp.InstallCommandMac) ? null : acp.InstallCommandMac.Trim(),
+            InstallCommandWin = string.IsNullOrWhiteSpace(acp.InstallCommandWin) ? null : acp.InstallCommandWin.Trim(),
+        };
+    }
+
+    /// <summary>Compares the launch-affecting fields of two ACP configurations.</summary>
+    public static bool ConfigEquals(AiProviderAcp? a, AiProviderAcp? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        if (!string.Equals(a.Command, b.Command, StringComparison.Ordinal)) return false;
+        if (!string.Equals(a.AuthMethodId, b.AuthMethodId, StringComparison.Ordinal)) return false;
+        if (!a.Args.SequenceEqual(b.Args, StringComparer.Ordinal)) return false;
+        if (!a.LoginArgs.SequenceEqual(b.LoginArgs, StringComparer.Ordinal)) return false;
+        if (a.Env.Count != b.Env.Count) return false;
+        foreach (var (key, value) in a.Env)
+        {
+            if (!b.Env.TryGetValue(key, out var other) || !string.Equals(value, other, StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>Parses an optional JSON object of string-valued environment variables.</summary>
+    public static bool TryParseEnv(string? json, out Dictionary<string, string> env)
+        => AiProviderManifest.TryParseStringMap(json, StringComparer.Ordinal, rejectBlankKeys: true, out env);
 }
 
 /// <summary>Observed runtime probe states for an ACP CLI provider (transient, never persisted).</summary>
@@ -687,6 +798,35 @@ public static class AiProviderManifest
                     : null,
                 Acp = entry.Acp is { IsUsable: true } acp ? acp.Clone() : null,
             };
+    }
+
+    /// <summary>Parses an optional JSON object whose values are all strings into a dictionary.</summary>
+    public static bool TryParseStringMap(
+        string? json,
+        StringComparer comparer,
+        bool rejectBlankKeys,
+        out Dictionary<string, string> result)
+    {
+        result = new Dictionary<string, string>(comparer);
+        if (string.IsNullOrWhiteSpace(json)) return true;
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                var key = rejectBlankKeys ? property.Name.Trim() : property.Name;
+                if ((rejectBlankKeys && key.Length == 0) || property.Value.ValueKind != JsonValueKind.String)
+                    return false;
+                result[key] = property.Value.GetString() ?? "";
+            }
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

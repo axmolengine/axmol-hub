@@ -83,8 +83,8 @@ public sealed class ModelProvider
     /// <summary>OAuth configuration for a provider that offers browser sign-in; <c>null</c> otherwise.</summary>
     public AiProviderOAuth? OAuth { get; set; }
 
-    /// <summary>External ACP CLI configuration, refreshed from the manifest on load; <c>null</c> for HTTP providers.</summary>
-    [JsonIgnore]
+    /// <summary>External ACP CLI configuration. Persisted for custom ACP providers; refreshed from the manifest on load for built-in presets; <c>null</c> for HTTP providers.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AiProviderAcp? Acp { get; set; }
 
     /// <summary>Optional user-specified executable path overriding <see cref="AiProviderAcp.Command"/>.</summary>
@@ -295,9 +295,9 @@ public sealed class ModelProvider
     public bool RequiresCredential
         => !IsCustom && !ProviderAuthMethods.IsKeyless(EffectiveAuthMethods);
 
-    /// <summary>Whether the UI should offer a way to authenticate this provider at all.</summary>
+    /// <summary>Whether the UI should offer an HTTP credential / OAuth dialog for this provider (ACP providers use their own CLI sign-in flow).</summary>
     [JsonIgnore]
-    public bool CanAuthenticate => SupportsApiKeyMethod || SupportsOAuth;
+    public bool CanAuthenticate => !IsAcp && (SupportsApiKeyMethod || SupportsOAuth);
 
     /// <summary>
     /// The credential resolved for this provider in the current session, or <c>null</c> when it has none.
