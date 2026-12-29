@@ -84,10 +84,17 @@ public partial class MainWindow
     /// taken: it asks the shell to open folders, switch the data root and apply a theme rather than reaching
     /// around it, and <see cref="UseTheme"/> stays the only writer of the theme.</summary>
     private SettingsPage EnsureSettings()
-        => _settings ??= new SettingsPage(
+    {
+        if (_settings is not null) return _settings;
+        _settings = new SettingsPage(
             _workspace, _preferencesStore, _preferences, _chat,
             OpenPath, ApplyLanguage, SwitchDataRootAsync, UseTheme,
-            OpenArchivedConversation);
+            OpenArchivedConversation)
+        {
+            CategorySelected = key => _settingsCategory = key,
+        };
+        return _settings;
+    }
 
     private void OpenArchivedConversation(string conversationId)
     {

@@ -1883,9 +1883,10 @@ internal sealed class ShellLayoutChecks
         OpenSettingsOn(shell, "updates");
         Check(settings.SelectedCategory == "updates" && shell.SettingsCategoryForCheck == "updates",
             "按类别深链落到那一栏，不是开完再跳回第一栏");
+        settings.SelectCategoryForCheck("editors");
         shell.CloseSettings();
         OpenSettingsOn(shell, null);
-        Check(settings.SelectedCategory == "updates",
+        Check(settings.SelectedCategory == "editors" && shell.SettingsCategoryForCheck == "editors",
             "再开时回到上次那一栏：浮层关掉不等于把人读到哪里忘了");
 
         // A dropdown is its own top-level, so Escape belongs to it first. Without this guard the card vanishes

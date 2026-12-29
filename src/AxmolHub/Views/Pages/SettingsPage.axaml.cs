@@ -277,6 +277,10 @@ public partial class SettingsPage : UserControl
 
     private string _selectedCategory = DefaultCategory;
 
+    /// <summary>Notifies the shell whenever the active category changes so reopening without an explicit
+    /// deep link returns to the category the user actually left.</summary>
+    internal Action<string>? CategorySelected { get; set; }
+
     private void InitializeCategories()
     {
         _categories =
@@ -327,6 +331,7 @@ public partial class SettingsPage : UserControl
         }
 
         _selectedCategory = key;
+        CategorySelected?.Invoke(key);
         if (_categories.Length == 0)
         {
             // Constructed before the rail was paired — the constructor's own Reload lands here.
