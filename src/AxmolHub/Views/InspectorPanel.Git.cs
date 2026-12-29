@@ -83,7 +83,7 @@ internal sealed partial class InspectorPanel
     private readonly Button _gitBranchButton = new() { Name = "GitBranchButton", Classes = { "git-branch-trigger" }, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
     private readonly Avalonia.Controls.Shapes.Path _gitBranchCaret = Caret();
     private readonly Button _gitButton = new() { Classes = { "inspector-jump" }, Name = "GitMenuButton", MinHeight = 22, MinWidth = 32, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Flyout _gitTitleFlyout = new() { Placement = PlacementMode.BottomEdgeAlignedRight, FlyoutPresenterClasses = { "git-title" } };
+    private readonly Flyout _gitTitleFlyout = new() { Placement = PlacementMode.BottomEdgeAlignedRight, VerticalOffset = 6, FlyoutPresenterClasses = { "git-title" } };
 
     private void SyncGitHeaderInteractive(GitRepositoryState? state)
     {
@@ -176,13 +176,10 @@ internal sealed partial class InspectorPanel
         // Commit and sync
         var noChanges = !hasAnyChanges ? HubStrings.Get("GitCommitNothingToCommit") : null;
         var noUpstream = state.PushTarget is null ? HubStrings.Get("PushSummaryUpstreamUnavailable") : null;
-        Add("CommitSummaryAction", HubStrings.Get("CommitSummaryAction") + "…", hasAnyChanges, noChanges, true,
-            () => Dispatcher.UIThread.Post(() => OpenCommitFlyout(state, WorkspaceGitAction.Commit)));
-        var commitPushLabel = HubStrings.Get("CommitPushSummaryAction") + "…" + (state.PushTarget is { } ct ? " → " + ct.Display : "");
-        Add("CommitPushSummaryAction", commitPushLabel, hasAnyChanges && state.PushTarget is not null, noChanges ?? noUpstream, true,
-            () => Dispatcher.UIThread.Post(() => OpenCommitFlyout(state, WorkspaceGitAction.CommitPush)));
         Add("GitPull", HubStrings.Get("GitPull"), state.HasUpstream, HubStrings.Get("GitPullNoUpstream"), true,
             () => RequestGit(state, WorkspaceGitAction.Pull));
+        Add("CommitSummaryAction", HubStrings.Get("CommitSummaryAction") + "…", hasAnyChanges, noChanges, true,
+            () => Dispatcher.UIThread.Post(() => OpenCommitFlyout(state)));
         var pushKey = retry ? "GitRetryPush" : "PushSummaryAction";
         var pushLabel = HubStrings.Get(pushKey) + (state.PushTarget is { } pt ? " → " + pt.Display : "");
         Add(pushKey, pushLabel, state.CanPush, noUpstream ?? HubStrings.Get("PushSummaryNothingToPush"), true,
@@ -248,16 +245,20 @@ internal sealed partial class InspectorPanel
     }
 
     private void OnGitHeaderSizeChanged(object? sender, SizeChangedEventArgs e) { if (e.WidthChanged) SyncGitTitleWidth(); }
-    private void SyncGitTitleWidth() { if (_gitTitleFlyout.Popup.Child is { } presenter) presenter.Width = Math.Max(260, _gitHeader.Bounds.Width); }
+    private void SyncGitTitleWidth() { if (_gitTitleFlyout.Popup.Child is { } presenter) presenter.Width = Math.Clamp(_gitHeader.Bounds.Width, 300, 480); }
 
-    private void ShowGitFlyout(Control content, TextBox focusTarget)
+    private void ShowGitFlyout(Control content, TextBox focusTarget, Action? afterFocus = null)
     {
         _gitTitleFlyout.Content = content;
         _gitTitleFlyout.OverlayInputPassThroughElement = GitTitleResizeHandle?.Invoke();
         _gitTitleFlyout.ShowAt(_gitButton);
         Dispatcher.UIThread.Post(() =>
         {
-            if (_gitTitleFlyout.IsOpen && ReferenceEquals(_gitTitleFlyout.Content, content)) focusTarget.Focus();
+            if (_gitTitleFlyout.IsOpen && ReferenceEquals(_gitTitleFlyout.Content, content))
+            {
+                focusTarget.Focus();
+                afterFocus?.Invoke();
+            }
         }, DispatcherPriority.Input);
     }
 
@@ -276,30 +277,25 @@ internal sealed partial class InspectorPanel
         }, RoutingStrategies.Tunnel);
     }
 
-    private void OpenCommitFlyout(GitRepositoryState state, WorkspaceGitAction defaultAction)
+    private void OpenCommitFlyout(GitRepositoryState state)
     {
         if (!TryCurrentState(state, out var snapshot) || snapshot.Entries.Count == 0 || !_gitHeader.IsEffectivelyVisible) return;
         state = snapshot;
         var key = (state.Root!, state.Branch);
         var stagedCount = state.Entries.Count(e => e.IndexState is not (" " or "?"));
         var suggestion = SuggestedTitle?.Invoke();
+        var hasDraft = _gitDrafts.ContainsKey(key);
         var draftTitle = _gitDrafts.GetValueOrDefault(key) ?? (suggestion == _usedSuggestion.GetValueOrDefault(key) ? "" : suggestion ?? "");
-
-        var container = new StackPanel { Spacing = 6 };
-        CheckBox? stageAllBox = null;
-        if (stagedCount > 0)
-            container.Children.Add(Themed(new TextBlock { Text = string.Format(CultureInfo.CurrentCulture, HubStrings.Get("GitCommitStagedSummaryFormat"), stagedCount), FontSize = 11.5, Margin = new Thickness(4, 0) }, "Hub.TextSecondary"));
-        else
-            container.Children.Add(stageAllBox = new CheckBox
-            {
-                IsChecked = true,
-                FontSize = 11.5,
-                Margin = new Thickness(2, 0),
-                Content = new TextBlock { Text = string.Format(CultureInfo.CurrentCulture, HubStrings.Get("GitCommitStageAllOptionFormat"), state.Entries.Count), FontSize = 11.5, TextWrapping = TextWrapping.Wrap },
-            });
+        var isSuggestion = !hasDraft && !string.IsNullOrEmpty(draftTitle);
 
         var title = new TextBox { Name = "GitCommitTitleBox", Classes = { "git-title" }, PlaceholderText = HubStrings.Get("GitCommitMessage"), MaxLength = 120, Text = draftTitle };
-        var divider = new Border { Height = 1, Margin = new Thickness(2, 0) };
+        var titleCounter = new TextBlock { FontSize = 11, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
+        var titleRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        titleRow.Children.Add(title);
+        Grid.SetColumn(titleCounter, 1);
+        titleRow.Children.Add(titleCounter);
+
+        var divider = new Border { Height = 1, Margin = new Thickness(8, 0) };
         divider.Bind(Border.BackgroundProperty, new DynamicResourceExtension("Hub.BorderSubtle"));
         var body = new TextBox
         {
@@ -307,27 +303,75 @@ internal sealed partial class InspectorPanel
             PlaceholderText = string.Format(CultureInfo.CurrentCulture, HubStrings.Get("GitCommitBodyPlaceholder"), OperatingSystem.IsMacOS() ? "⌘" : "Ctrl"),
             Text = _gitBodyDrafts.GetValueOrDefault(key) ?? "",
         };
-        container.Children.Add(title);
-        container.Children.Add(divider);
-        container.Children.Add(body);
 
-        var commitButton = new Button { Tag = "GitCommitSubmit", Classes = { "git-submit" }, Content = HubStrings.Get("CommitSummaryAction") };
+        var editorStack = new StackPanel { Spacing = 0 };
+        editorStack.Children.Add(titleRow);
+        editorStack.Children.Add(divider);
+        editorStack.Children.Add(body);
+        var editorCard = new Border { Classes = { "git-commit-editor" }, Child = editorStack };
+
+        var footerRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10, Margin = new Thickness(0, 2, 0, 0) };
+        CheckBox? stageAllBox = null;
+        if (stagedCount > 0)
+        {
+            var summaryText = string.Format(CultureInfo.CurrentCulture, HubStrings.Get("GitCommitStagedSummaryFormat"), stagedCount);
+            var summary = Themed(new TextBlock { Text = summaryText, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }, "Hub.TextSecondary");
+            ToolTip.SetTip(summary, summaryText);
+            footerRow.Children.Add(summary);
+        }
+        else
+        {
+            stageAllBox = new CheckBox
+            {
+                Classes = { "git-stage-all" },
+                IsChecked = true,
+                Content = new TextBlock { Text = string.Format(CultureInfo.CurrentCulture, HubStrings.Get("GitCommitStageAllOptionFormat"), state.Entries.Count), TextWrapping = TextWrapping.Wrap },
+            };
+            footerRow.Children.Add(stageAllBox);
+        }
+
+        var commitButton = new Button { Tag = "GitCommitSubmit", Classes = { "git-submit", "primary" }, Content = HubStrings.Get("CommitSummaryAction") };
         Button? commitPushButton = state.PushTarget is not null
             ? new Button { Tag = "GitCommitPushSubmit", Classes = { "git-submit" }, Content = HubStrings.Get("CommitPushSummaryAction") }
             : null;
         if (commitPushButton is not null) ToolTip.SetTip(commitPushButton, HubStrings.Get("CommitPushSummaryAction") + " → " + state.PushTarget!.Display);
-        (defaultAction == WorkspaceGitAction.CommitPush && commitPushButton is not null ? commitPushButton : commitButton).Classes.Add("primary");
 
-        var actionsRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 6, Margin = new Thickness(0, 2, 0, 0) };
+        var actionsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         actionsRow.Children.Add(commitButton);
         if (commitPushButton is not null) actionsRow.Children.Add(commitPushButton);
-        container.Children.Add(actionsRow);
+        Grid.SetColumn(actionsRow, 1);
+        footerRow.Children.Add(actionsRow);
 
+        var container = new StackPanel { Spacing = 8 };
+        container.Children.Add(editorCard);
+        container.Children.Add(footerRow);
+
+        string? counterBrush = null;
+        void SyncTitleCounter()
+        {
+            var len = title.Text?.Length ?? 0;
+            if (len <= 72) { titleCounter.IsVisible = false; return; }
+            titleCounter.Text = $"{len}/120";
+            var brush = len >= 110 ? "Hub.WarningText" : "Hub.TextTertiary";
+            if (counterBrush != brush)
+            {
+                counterBrush = brush;
+                titleCounter.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension(brush));
+            }
+            titleCounter.IsVisible = true;
+        }
         bool CanSubmit() => CommitSummary.IsWellFormedTitle(title.Text) && (stagedCount > 0 || stageAllBox?.IsChecked == true);
-        void SyncEnabled() { var valid = CanSubmit(); commitButton.IsEnabled = valid; if (commitPushButton is not null) commitPushButton.IsEnabled = valid; }
-        title.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) { _gitDrafts[key] = title.Text ?? ""; SyncEnabled(); } };
+        void SyncEnabled()
+        {
+            var valid = CanSubmit();
+            commitButton.IsEnabled = valid;
+            if (commitPushButton is not null) commitPushButton.IsEnabled = valid;
+            if (stageAllBox is not null) ToolTip.SetTip(stageAllBox, stageAllBox.IsChecked == true ? null : HubStrings.Get("GitCommitStageAllRequiredTip"));
+        }
+        title.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) { _gitDrafts[key] = title.Text ?? ""; SyncTitleCounter(); SyncEnabled(); } };
         body.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) _gitBodyDrafts[key] = body.Text ?? ""; };
         if (stageAllBox is not null) stageAllBox.IsCheckedChanged += (_, _) => SyncEnabled();
+        SyncTitleCounter();
         SyncEnabled();
 
         void Confirm(WorkspaceGitAction chosen)
@@ -343,9 +387,13 @@ internal sealed partial class InspectorPanel
 
         commitButton.Click += (_, _) => Confirm(WorkspaceGitAction.Commit);
         if (commitPushButton is not null) commitPushButton.Click += (_, _) => Confirm(WorkspaceGitAction.CommitPush);
-        AttachFlyoutKeys(title, allowPlainEnter: true, () => Confirm(defaultAction));
-        AttachFlyoutKeys(body, allowPlainEnter: false, () => Confirm(defaultAction));
-        ShowGitFlyout(container, title);
+        AttachFlyoutKeys(title, allowPlainEnter: true, () => Confirm(WorkspaceGitAction.Commit));
+        AttachFlyoutKeys(body, allowPlainEnter: false, () => Confirm(WorkspaceGitAction.Commit));
+        ShowGitFlyout(container, title, () =>
+        {
+            if (isSuggestion) title.SelectAll();
+            else title.CaretIndex = title.Text?.Length ?? 0;
+        });
     }
 
     private void ShowPalette(PalettePickerOptions options)

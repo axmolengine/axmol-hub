@@ -158,12 +158,14 @@ internal sealed class ShellGitWorkflowChecks(CheckReport report, Action<bool, st
             await (TaskQueue.Instance.ActiveMutating ?? throw new Exception("No branch switch task")).Completion;
             await WaitForConditionAsync(() => chat.RepositoryFor(repo)?.State.Branch == "main");
 
-            Click("CommitPushSummaryAction");
+            Click("CommitSummaryAction");
             await WaitForConditionAsync(() => flyout.IsOpen && flyout.Content is Control);
             if (Title().Text != "Commit selection") throw new Exception("Draft lost between commit commands.");
             Key(Avalonia.Input.Key.ImeProcessed);
             if (!flyout.IsOpen || TaskQueue.Instance.ActiveMutating is not null) throw new Exception("Candidate confirmation submitted the draft.");
-            Key(Avalonia.Input.Key.Enter);
+            ((Control)flyout.Content!).GetLogicalDescendants().OfType<Button>()
+                .Single(b => b.Tag as string == "GitCommitPushSubmit")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var task = TaskQueue.Instance.ActiveMutating ?? throw new Exception("No Git task");
             shell.CloseInspector();
             check(task.StageKey == "GitCommitting" && task.Fill is null && !task.CanCancel && TaskQueue.Instance.Items.Contains(task) && Dot("Hub.StatusWorking"),

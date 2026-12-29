@@ -276,35 +276,67 @@
 
   <!-- The commit editor is a single compact card: the flyout supplies its only frame. -->
   <Style Selector="FlyoutPresenter.git-title">
-    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
+    <Setter Property="Background" Value="{DynamicResource Hub.PopupSurface}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Padding" Value="8,7" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="10,10,10,9" />
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="MaxWidth" Value="Infinity" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
   </Style>
+  <Style Selector="Border.git-commit-editor">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceSunken}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="7" />
+  </Style>
+  <Style Selector="Border.git-commit-editor:focus-within">
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderFocus}" />
+  </Style>
   <Style Selector="TextBox.git-title">
-    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="MinHeight" Value="32" />
     <Setter Property="Margin" Value="0" />
-    <Setter Property="Padding" Value="6,0" />
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Padding" Value="9,5" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="PlaceholderForeground" Value="{DynamicResource Hub.TextTertiary}" />
   </Style>
   <Style Selector="TextBox.git-body">
-    <Setter Property="MinHeight" Value="42" />
-    <Setter Property="MaxHeight" Value="84" />
+    <Setter Property="MinHeight" Value="52" />
+    <Setter Property="MaxHeight" Value="110" />
     <Setter Property="Margin" Value="0" />
-    <Setter Property="Padding" Value="6,4" />
-    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Padding" Value="9,6" />
+    <Setter Property="FontSize" Value="12" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="VerticalContentAlignment" Value="Top" />
     <Setter Property="PlaceholderForeground" Value="{DynamicResource Hub.TextTertiary}" />
+  </Style>
+  <Style Selector="CheckBox.git-stage-all">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="CheckBox.git-stage-all /template/ Border#Box">
+    <Setter Property="Width" Value="15" />
+    <Setter Property="Height" Value="15" />
+    <Setter Property="Margin" Value="0,0,7,0" />
+    <Setter Property="CornerRadius" Value="3.5" />
+  </Style>
+  <Style Selector="CheckBox.git-stage-all /template/ Path#Tick">
+    <Setter Property="Width" Value="9" />
+    <Setter Property="Height" Value="6.6" />
+    <Setter Property="Stretch" Value="Uniform" />
+  </Style>
+  <Style Selector="CheckBox.git-stage-all TextBlock">
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+  </Style>
+  <Style Selector="CheckBox.git-stage-all:not(:checked) TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Hub.WarningText}" />
   </Style>
   <Style Selector="Button.git-branch-trigger">
     <Setter Property="Background" Value="Transparent" />
@@ -328,14 +360,19 @@
 
   <Style Selector="Button.git-submit">
     <Setter Property="MinWidth" Value="0" />
-    <Setter Property="MinHeight" Value="22" />
-    <Setter Property="Padding" Value="9,1" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="11,0" />
     <Setter Property="Margin" Value="0" />
-    <Setter Property="FontSize" Value="11.5" />
-    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceAlt}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="FontSize" Value="12" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
-  <Style Selector="Button.git-submit:pointerover">
+  <Style Selector="Button.git-submit:not(.primary)">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+    <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+  </Style>
+  <Style Selector="Button.git-submit:not(.primary):pointerover">
     <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
   </Style>
 
