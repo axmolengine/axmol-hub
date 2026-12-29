@@ -60,7 +60,7 @@ public partial class SettingsPage
         if (_chat is null) return;
         var poolIdSet = new HashSet<string>(_chat.ProviderPoolIds, StringComparer.Ordinal);
         var addable = _chat.Providers
-            .Where(p => ProviderPoolRouter.IsPoolEligible(p) && !poolIdSet.Contains(p.Id))
+            .Where(p => !poolIdSet.Contains(p.Id))
             .ToArray();
 
         var menu = new MenuFlyout();
@@ -96,7 +96,7 @@ public partial class SettingsPage
 
     private void TryAddProviderPoolHeaderAction(StackPanel actions, ModelProvider provider)
     {
-        if (!ProviderPoolRouter.IsPoolEligible(provider) || _chat is null) return;
+        if (_chat is null) return;
 
         var inPool = _chat.IsInProviderPool(provider.Id);
         var poolBtn = BuildHeaderAction("");
@@ -205,7 +205,7 @@ public partial class SettingsPage
         ProviderPoolResetCooldownButton.IsVisible = statuses.Any(s => s.IsCoolingDown);
 
         var poolIdSet = new HashSet<string>(_chat.ProviderPoolIds, StringComparer.Ordinal);
-        var hasAddable = _chat.Providers.Any(p => ProviderPoolRouter.IsPoolEligible(p) && !poolIdSet.Contains(p.Id));
+        var hasAddable = _chat.Providers.Any(p => !poolIdSet.Contains(p.Id));
         ProviderPoolAddMoreButton.IsEnabled = hasAddable;
 
         ProviderPoolQueueList.Children.Clear();

@@ -145,7 +145,6 @@ public partial class ChatPanel
                     var primary = group.Candidates[0];
                     _firstVisibleModelChoice ??= (primary.Provider.Id, primary.ModelName);
                     var isSelected = selected is not null
-                        && ProviderPoolRouter.IsPoolEligible(selected.Provider)
                         && _chat.IsInProviderPool(selected.Provider.Id)
                         && ModelIdMatcher.Matches(selected.ModelName, group.CanonicalId);
                     ModelPickerList.Children.Add(BuildAggregatedPoolRow(group, isSelected));

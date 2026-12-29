@@ -212,7 +212,6 @@ public partial class ChatPanel
         strip.SelectedSpeedLabel.Text = showSpeedBadge ? HubStrings.Get(SpeedTierLabelKey(speedTier)) : "";
         ToolTip.SetTip(strip.SelectedSpeedBadge, showSpeedBadge ? HubStrings.Get(SpeedTierHintKey(speedTier)) : null);
         var poolEnabled = selected is not null
-            && ProviderPoolRouter.IsPoolEligible(selected.Provider)
             && _chat.ActiveProviderPoolEnabled
             && _chat.IsInProviderPool(selected.Provider.Id);
         strip.SelectedPoolIcon.IsVisible = poolEnabled;

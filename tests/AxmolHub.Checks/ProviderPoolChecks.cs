@@ -132,10 +132,8 @@ internal static class ProviderPoolChecks
         var acp = MakeProvider("p-acp", "Antigravity CLI", ["gemini-4-neon"], protocol: ModelProtocols.Acp);
         var disabled = MakeProvider("p-off", "Disabled", ["gemini-4-neon"], enabled: false);
 
-        if (!ProviderPoolRouter.IsPoolEligible(normal))
-            throw new Exception("Enabled HTTP provider should be pool-eligible.");
-        if (!ProviderPoolRouter.IsPoolEligible(acp))
-            throw new Exception("ACP CLI provider should be pool-eligible.");
+        if (!ProviderPoolRouter.IsRoutable(normal) || !ProviderPoolRouter.IsRoutable(acp) || ProviderPoolRouter.IsRoutable(disabled))
+            throw new Exception("Enabled HTTP and ACP providers should be routable while disabled providers are not.");
 
         var normalized = ProviderPoolRouter.NormalizePoolIds(["p-acp", "p1", "p1", "missing", "p-off"], [normal, acp, disabled]);
         if (normalized.Count != 3 || normalized[0] != "p-acp" || normalized[1] != "p1" || normalized[2] != "p-off")

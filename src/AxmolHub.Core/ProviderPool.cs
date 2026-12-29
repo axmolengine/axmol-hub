@@ -134,11 +134,8 @@ public sealed class ProviderPoolRouter
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
     }
 
-    public static bool IsPoolEligible(ModelProvider provider)
-        => provider is not null;
-
     public static bool IsRoutable(ModelProvider provider)
-        => provider.Enabled && provider.IsCallReady && IsPoolEligible(provider);
+        => provider.Enabled && provider.IsCallReady;
 
     public static IEnumerable<string> UsableModelNames(ModelProvider provider)
     {
@@ -174,20 +171,19 @@ public sealed class ProviderPoolRouter
         var result = new List<string>();
         if (ids is null) return result;
 
-        var providerMap = providers is not null ? IndexProviders(providers) : null;
+        HashSet<string>? validIds = null;
+        if (providers is not null)
+        {
+            validIds = new HashSet<string>(providers.Count, StringComparer.Ordinal);
+            foreach (var provider in providers) validIds.Add(provider.Id);
+        }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var raw in ids)
         {
             var trimmed = raw?.Trim();
             if (string.IsNullOrEmpty(trimmed) || !seen.Add(trimmed)) continue;
-            if (providerMap is not null)
-            {
-                if (!providerMap.TryGetValue(trimmed, out var provider) || !IsPoolEligible(provider))
-                {
-                    continue;
-                }
-            }
+            if (validIds is not null && !validIds.Contains(trimmed)) continue;
             result.Add(trimmed);
         }
         return result;
@@ -331,7 +327,7 @@ public sealed class ProviderPoolRouter
         {
             foreach (var id in poolIds)
             {
-                if (!providerById.TryGetValue(id, out var provider) || !IsPoolEligible(provider))
+                if (!providerById.TryGetValue(id, out var provider))
                 {
                     continue;
                 }

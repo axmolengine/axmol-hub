@@ -53,7 +53,7 @@ internal sealed partial class ChatExecutionCoordinator
     internal bool AddToProviderPool(string providerId)
     {
         var provider = Providers.Providers.FirstOrDefault(p => string.Equals(p.Id, providerId, StringComparison.Ordinal));
-        if (provider is null || !ProviderPoolRouter.IsPoolEligible(provider)) return false;
+        if (provider is null) return false;
 
         return UpdatePreferences(preferences =>
         {
@@ -176,7 +176,7 @@ internal sealed partial class ChatExecutionCoordinator
     /// </summary>
     internal ProviderPoolResolution ResolveProviderPoolForModel(ChatModelOption? choice)
     {
-        if (choice is null || !ProviderPoolRouter.IsPoolEligible(choice.Provider) || !IsInProviderPool(choice.Provider.Id))
+        if (choice is null || !IsInProviderPool(choice.Provider.Id))
             return new ProviderPoolResolution("", [], 0, 0, false);
 
         return _providerPoolRouter.ResolveCandidates(
@@ -197,9 +197,7 @@ internal sealed partial class ChatExecutionCoordinator
     private IReadOnlyList<ProviderPoolCandidate> ResolvePoolCandidatesForRun(
         string conversationId, ChatRequest primaryRequest)
     {
-        if (!ProviderPoolRouter.IsPoolEligible(primaryRequest.Provider)
-            || !IsProviderPoolEnabledFor(conversationId)
-            || !IsInProviderPool(primaryRequest.Provider.Id))
+        if (!IsProviderPoolEnabledFor(conversationId) || !IsInProviderPool(primaryRequest.Provider.Id))
         {
             return [];
         }
@@ -225,8 +223,7 @@ internal sealed partial class ChatExecutionCoordinator
     {
         var request = initialRequest;
         IReadOnlyList<ProviderPoolCandidate> candidates = [];
-        if (parallel is null && mayRecover && ProviderPoolRouter.IsPoolEligible(request.Provider)
-            && IsProviderPoolEnabledFor(run.ConversationId))
+        if (parallel is null && mayRecover && IsProviderPoolEnabledFor(run.ConversationId))
         {
             candidates = await ReadOnUiAsync(() => ResolvePoolCandidatesForRun(run.ConversationId, request))
                 .ConfigureAwait(false);
@@ -253,20 +250,19 @@ internal sealed partial class ChatExecutionCoordinator
         for (var attempt = 0; attempt < attempts; attempt++)
         {
             var hasNextCandidate = candidates.Count > 0 && attempt + 1 < attempts;
-            var speedProbe = ProviderPoolRouter.IsPoolEligible(request.Provider) ? new PoolSpeedProbe() : null;
+            var speedProbe = new PoolSpeedProbe();
             try
             {
                 await foreach (var chunk in StreamAsync(request, run, parallel?.Sink,
                         fastFailForPool: hasNextCandidate, speedProbe: speedProbe)
                     .ConfigureAwait(false))
                 {
-                    speedProbe?.NoteToken(chunk.Length);
+                    speedProbe.NoteToken(chunk.Length);
                     run.AppendText(chunk);
                     SchedulePaint(paintTarget);
                 }
 
-                if (speedProbe is not null
-                    && !run.StopRequested
+                if (!run.StopRequested
                     && run.Phase != RunPhase.AwaitingApproval
                     && (run.LiveText.Length > 0 || run.LiveReasoning.Length > 0 || run.SegmentToolCalls > 0))
                 {
@@ -287,7 +283,7 @@ internal sealed partial class ChatExecutionCoordinator
             catch (Exception ex) when (candidates.Count > 0
                 && !run.StopRequested
                 && run.Phase != RunPhase.AwaitingApproval
-                && ExtractFailoverCooldown(ex, run) is { } failover)
+                && ExtractFailoverCooldown(ex, run, request.Provider.IsAcp) is { } failover)
             {
                 _providerPoolRouter.RecordFailure(request.Provider.Id, failover.Cooldown, failover.Reason);
                 var exposed = run.LiveText.Length > 0 || run.LiveReasoning.Length > 0 || run.SegmentToolCalls > 0;
@@ -323,7 +319,8 @@ internal sealed partial class ChatExecutionCoordinator
         return request;
     }
 
-    private static (TimeSpan Cooldown, string Reason)? ExtractFailoverCooldown(Exception exception, ConversationRun run)
+    private static (TimeSpan Cooldown, string Reason)? ExtractFailoverCooldown(
+        Exception exception, ConversationRun run, bool isAcp)
     {
         if (exception is OperationCanceledException && !run.StopRequested && run.DeadlineFired)
             return (TimeSpan.FromSeconds(45), "timeout");
@@ -340,22 +337,30 @@ internal sealed partial class ChatExecutionCoordinator
                 : (TimeSpan.FromSeconds(45), "retry-exhausted");
         }
 
+        if (isAcp && (exception is FileNotFoundException
+            || (exception is InvalidOperationException
+                && (exception.Message.Contains("Failed to launch ACP CLI", StringComparison.OrdinalIgnoreCase)
+                    || exception.Message.Contains("not configured for ACP", StringComparison.OrdinalIgnoreCase)))))
+        {
+            return (TimeSpan.FromMinutes(5), "ACP launch");
+        }
+
         return ProviderFailure.FailoverCooldown(exception);
     }
 
     private sealed class PoolSpeedProbe
     {
-        private readonly Stopwatch _watch = Stopwatch.StartNew();
-        private double? _firstTokenMs;
-        private double _lastTokenMs;
+        private readonly long _startTicks = Stopwatch.GetTimestamp();
+        private long _firstTokenTicks;
+        private long _lastTokenTicks;
         private int _reportedOutputTokens;
         private int _estimatedChars;
 
         internal void NoteToken(int chars = 0)
         {
-            var elapsed = _watch.Elapsed.TotalMilliseconds;
-            _firstTokenMs ??= elapsed;
-            _lastTokenMs = elapsed;
+            var now = Stopwatch.GetTimestamp();
+            Interlocked.CompareExchange(ref _firstTokenTicks, now, 0);
+            Volatile.Write(ref _lastTokenTicks, now);
             if (chars > 0) Interlocked.Add(ref _estimatedChars, chars);
         }
 
@@ -364,14 +369,23 @@ internal sealed partial class ChatExecutionCoordinator
             if (outputTokens > 0) Volatile.Write(ref _reportedOutputTokens, outputTokens);
         }
 
-        internal double? FirstTokenMs => _firstTokenMs;
+        internal double? FirstTokenMs
+        {
+            get
+            {
+                var first = Volatile.Read(ref _firstTokenTicks);
+                return first == 0 ? null : Stopwatch.GetElapsedTime(_startTicks, first).TotalMilliseconds;
+            }
+        }
 
         internal double? TokensPerSecond
         {
             get
             {
-                if (_firstTokenMs is not { } first) return null;
-                var genSeconds = (_lastTokenMs - first) / 1000.0;
+                var first = Volatile.Read(ref _firstTokenTicks);
+                if (first == 0) return null;
+                var last = Volatile.Read(ref _lastTokenTicks);
+                var genSeconds = Stopwatch.GetElapsedTime(first, last).TotalSeconds;
                 if (genSeconds < 0.12) return null;
                 var reported = Volatile.Read(ref _reportedOutputTokens);
                 var tokens = reported > 0 ? reported : Volatile.Read(ref _estimatedChars) / 3.8;
