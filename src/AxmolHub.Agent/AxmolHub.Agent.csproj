@@ -24,10 +24,10 @@
     <ProjectReference Include="../AxmolHub.Core/AxmolHub.Core.csproj" />
     <!-- AI capability-layer dependencies go into Agent only: Core / Cli stay dependency-free and can cold-build offline. -->
     <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
-    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.26.0" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
-    <PackageReference Include="Anthropic" Version="13.22.0" />
-    <PackageReference Include="Google.GenAI" Version="2.6.0" />
+    <PackageReference Include="Anthropic" Version="13.25.0" />
+    <PackageReference Include="Google.GenAI" Version="2.7.0" />
     <!-- Windows-specific (DPAPI); macOS Keychain / Linux Secret Service use P/Invoke and need no package.
          Held at 10.0.16 instead of 11.x on purpose. 11.x dropped its net8.0 group, so a net8.0 target
          falls back to its netstandard2.0 assets and drags System.Memory 4.6.3 along — one more assembly in
