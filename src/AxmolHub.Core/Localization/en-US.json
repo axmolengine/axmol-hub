@@ -1164,7 +1164,7 @@
   "GitTimeYearsAgoFormat": "{0}y ago",
   "GitPull": "Pull",
   "GitFetch": "Fetch",
-  "GitFetching": "Fetching remotes",
+  "GitFetching": "Fetching remote",
   "GitFetchSucceeded": "Fetched remote updates.",
   "GitFetchFailed": "Fetch failed.",
   "GitFetchNoRemote": "No remotes are configured for this repository.",

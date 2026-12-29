@@ -723,7 +723,7 @@ public static partial class GitRepository
         return new(result.ExitCode == 0, result.ExitCode == 0 ? null : "pull-failed", FirstText(result.Error, result.Output));
     }
 
-    /// <summary>Fetch all remotes with pruning to refresh ahead/behind counts and remote refs.</summary>
+    /// <summary>Fetch the default remote with pruning to refresh ahead/behind counts and remote refs.</summary>
     public static async Task<GitCommitResult> FetchAsync(string workspace, string root, string branch, ProcessRunner runner,
         IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default)
     {
@@ -733,7 +733,7 @@ public static partial class GitRepository
             timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
         if (remotes.ExitCode != 0 || string.IsNullOrWhiteSpace(remotes.Output))
             return new(false, "fetch-no-remote", FirstText(remotes.Error, remotes.Output));
-        var result = await runner.RunAsync(git!, ["--no-pager", "fetch", "--all", "--prune"], root,
+        var result = await runner.RunAsync(git!, ["--no-pager", "fetch", "--prune"], root,
             timeout: PullIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
         return new(result.ExitCode == 0, result.ExitCode == 0 ? null : "fetch-failed", FirstText(result.Error, result.Output));
     }
