@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using AxmolHub.Core;
 
@@ -237,25 +238,27 @@ public partial class SettingsPage
             ColumnSpacing = 12,
         };
 
+        var rankText = new TextBlock
+        {
+            Text = (index + 1).ToString(CultureInfo.InvariantCulture),
+            FontSize = 11.5,
+            FontWeight = FontWeight.Medium,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        rankText.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+
         var rankBadge = new Border
         {
             Width = 24,
             Height = 24,
             CornerRadius = new CornerRadius(6),
-            Background = BrushOrNull("Hub.SurfaceSunken"),
-            BorderBrush = BrushOrNull("Hub.Border"),
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = (index + 1).ToString(CultureInfo.InvariantCulture),
-                FontSize = 11.5,
-                FontWeight = FontWeight.Medium,
-                Foreground = BrushOrNull("Hub.TextSecondary"),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
+            Child = rankText,
         };
+        rankBadge.Bind(Border.BackgroundProperty, new DynamicResourceExtension("Hub.SurfaceSunken"));
+        rankBadge.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("Hub.Border"));
         grid.Children.Add(rankBadge);
 
         var info = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
@@ -347,9 +350,9 @@ public partial class SettingsPage
         }
         else
         {
-            text = status.TtftEwmaMs is { } ms
+            text = status.TokensPerSecondEwma is { } tps
                 ? string.Format(CultureInfo.CurrentCulture,
-                    HubStrings.Get("SettingsProviderPoolStatusHealthyTtft"), (int)Math.Round(ms))
+                    HubStrings.Get("SettingsProviderPoolStatusHealthySpeed"), (int)Math.Round(tps))
                 : HubStrings.Get("SettingsProviderPoolStatusHealthy");
             dotBrush = "Hub.Success";
             textBrush = "Hub.SuccessText";
@@ -360,22 +363,21 @@ public partial class SettingsPage
         {
             Width = 6,
             Height = 6,
-            Fill = BrushOrNull(dotBrush),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        dot.Bind(Shape.FillProperty, new DynamicResourceExtension(dotBrush));
         var label = new TextBlock
         {
             Text = text,
             FontSize = 12,
             FontWeight = FontWeight.Medium,
-            Foreground = BrushOrNull(textBrush),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        label.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension(textBrush));
         var pill = new Border
         {
             CornerRadius = new CornerRadius(999),
             Padding = new Thickness(10, 4),
-            Background = BrushOrNull(bgBrush),
             VerticalAlignment = VerticalAlignment.Center,
             Child = new StackPanel
             {
@@ -385,8 +387,11 @@ public partial class SettingsPage
                 Children = { dot, label },
             },
         };
+        pill.Bind(Border.BackgroundProperty, new DynamicResourceExtension(bgBrush));
         if (routable && status.LastFailureReason is { Length: > 0 } reason)
             ToolTip.SetTip(pill, reason);
+        else if (routable && !cooling && ProviderPoolDisplay.SpeedLabel(status.TokensPerSecondEwma, status.TtftEwmaMs) is { Length: > 0 } speedTip)
+            ToolTip.SetTip(pill, speedTip);
         return pill;
     }
 
@@ -409,41 +414,51 @@ public partial class SettingsPage
 
     private Control BuildPoolCoverageRow(ProviderPoolCoverageGroup group)
     {
-        var root = new StackPanel { Spacing = 8 };
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
-        header.Children.Add(new TextBlock
-        {
-            Text = group.DisplayName,
-            FontSize = 13,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        });
-
-        var badge = ProviderPoolDisplay.BuildAvailabilityBadge(
-            group.AvailableCount, group.TotalCount, fontSize: 11, padding: new Thickness(8, 2));
-        Grid.SetColumn(badge, 1);
-        header.Children.Add(badge);
-        root.Children.Add(header);
-
         var expanded = _expandedCoverageModels.Contains(group.CanonicalId);
         var visibleCount = expanded || group.Candidates.Count <= 3 ? group.Candidates.Count : 3;
-        var chips = new WrapPanel { Orientation = Orientation.Horizontal };
-        for (var i = 0; i < visibleCount; i++)
+        var chainText = string.Join(" → ", group.Candidates.Take(visibleCount).Select(c =>
+            c.IsCoolingDown
+                ? $"{c.Provider.Name} ({HubStrings.Get("SettingsProviderPoolStatusCooldownShort")})"
+                : c.Provider.Name));
+
+        var grid = new Grid
         {
-            var candidate = group.Candidates[i];
-            var label = candidate.IsCoolingDown
-                ? $"{candidate.Provider.Name} ({HubStrings.Get("SettingsProviderPoolStatusCooldownShort")})"
-                : candidate.TtftEwmaMs is { } ms
-                    ? $"{candidate.Provider.Name} · {(int)Math.Round(ms)}ms"
-                    : candidate.Provider.Name;
-            var chip = Pill(
-                label,
-                candidate.IsCoolingDown ? BrushOrNull("Hub.PreviewBadgeBackground") : BrushOrNull("Hub.SurfaceSunken"),
-                candidate.IsCoolingDown ? BrushOrNull("Hub.WarningText") : BrushOrNull("Hub.TextSecondary"));
-            chip.Margin = new Thickness(0, 0, 6, 4);
-            chips.Children.Add(chip);
-        }
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = 12,
+        };
+
+        var modelLabel = new TextBlock
+        {
+            Text = group.DisplayName,
+            FontSize = 12.5,
+            FontWeight = FontWeight.Medium,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        modelLabel.Bind(TextBlock.FontFamilyProperty, new DynamicResourceExtension("Hub.Font.Mono"));
+        modelLabel.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextPrimary"));
+        grid.Children.Add(modelLabel);
+
+        var right = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        right.Children.Add(ProviderPoolDisplay.BuildAvailabilityBadge(
+            group.AvailableCount, group.TotalCount, fontSize: 11, padding: new Thickness(8, 2)));
+
+        var chainLabel = new TextBlock
+        {
+            Text = chainText,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = expanded ? TextTrimming.None : TextTrimming.CharacterEllipsis,
+            TextWrapping = expanded ? TextWrapping.Wrap : TextWrapping.NoWrap,
+            MaxWidth = expanded ? 420 : 340,
+        };
+        chainLabel.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextSecondary"));
+        right.Children.Add(chainLabel);
 
         if (group.Candidates.Count > 3)
         {
@@ -454,9 +469,10 @@ public partial class SettingsPage
                     : string.Format(CultureInfo.CurrentCulture,
                         HubStrings.Get("SettingsProviderPoolCoverageMore"), group.Candidates.Count - 3),
                 Classes = { "quiet", "compact" },
-                Padding = new Thickness(6, 2),
-                FontSize = 11.5,
-                Margin = new Thickness(0, 0, 0, 4),
+                CornerRadius = new CornerRadius(999),
+                Padding = new Thickness(7, 2),
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
             };
             var canonical = group.CanonicalId;
             toggle.Click += (_, _) =>
@@ -465,14 +481,19 @@ public partial class SettingsPage
                     _expandedCoverageModels.Remove(canonical);
                 RefreshProviderPoolPane();
             };
-            chips.Children.Add(toggle);
+            right.Children.Add(toggle);
         }
 
-        root.Children.Add(chips);
-        return new Border
+        Grid.SetColumn(right, 1);
+        grid.Children.Add(right);
+
+        var row = new Border
         {
             Classes = { "pool-channel-row" },
-            Child = root,
+            Padding = new Thickness(12, 9),
+            Child = grid,
         };
+        ToolTip.SetTip(row, ProviderPoolDisplay.CoverageTooltip(group));
+        return row;
     }
 }

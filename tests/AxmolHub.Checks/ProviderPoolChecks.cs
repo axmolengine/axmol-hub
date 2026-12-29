@@ -99,24 +99,30 @@ internal static class ProviderPoolChecks
 
         var p1 = MakeProvider("p1", "SlowOne", ["deepseek-v4.1-flash"]);
         var p2 = MakeProvider("p2", "FastOne", ["deepseek-v4.1-flash"]);
-        var p3 = MakeProvider("p3", "UntestedOne", ["deepseek-v4.1-flash"]);
-        var providers = new[] { p1, p2, p3 };
-        var poolIds = new[] { "p1", "p2", "p3" };
+        var p3 = MakeProvider("p3", "TtftOnlyOne", ["deepseek-v4.1-flash"]);
+        var p4 = MakeProvider("p4", "UntestedOne", ["deepseek-v4.1-flash"]);
+        var providers = new[] { p1, p2, p3, p4 };
+        var poolIds = new[] { "p1", "p2", "p3", "p4" };
 
-        router.RecordSuccess("p1", 1200);
-        router.RecordSuccess("p2", 300);
-        // Second sample for p2: EWMA = 0.3 * 400 + 0.7 * 300 = 330ms
-        router.RecordSuccess("p2", 400);
+        router.RecordSuccess("p1", ttftMs: 500, tokensPerSecond: 35);
+        router.RecordSuccess("p2", ttftMs: 300, tokensPerSecond: 100);
+        // Second sample for p2: EWMA = 0.3 * 80 + 0.7 * 100 = 94 tok/s; TTFT EWMA = 0.3 * 400 + 0.7 * 300 = 330ms
+        router.RecordSuccess("p2", ttftMs: 400, tokensPerSecond: 80);
+        router.RecordSuccess("p3", ttftMs: 250, tokensPerSecond: null);
 
         var res = router.ResolveCandidates("deepseek-v4.1-flash", providers, poolIds, ProviderPoolStrategies.Latency);
         if (res.Candidates[0].Provider.Id != "p2")
-            throw new Exception($"Latency routing should pick fastest provider p2 first, got {res.Candidates[0].Provider.Id}.");
+            throw new Exception($"Speed routing should pick highest tok/s provider p2 first, got {res.Candidates[0].Provider.Id}.");
         if (res.Candidates[1].Provider.Id != "p1")
-            throw new Exception($"Latency routing should place slower measured provider p1 second, got {res.Candidates[1].Provider.Id}.");
+            throw new Exception($"Speed routing should place slower tok/s provider p1 second, got {res.Candidates[1].Provider.Id}.");
         if (res.Candidates[2].Provider.Id != "p3")
-            throw new Exception($"Untested provider p3 should follow measured healthy providers, got {res.Candidates[2].Provider.Id}.");
+            throw new Exception($"TTFT-only provider p3 should follow tok/s-measured providers, got {res.Candidates[2].Provider.Id}.");
+        if (res.Candidates[3].Provider.Id != "p4")
+            throw new Exception($"Untested provider p4 should be last, got {res.Candidates[3].Provider.Id}.");
+        if (res.Candidates[0].TokensPerSecondEwma is not { } tps || Math.Abs(tps - 94.0) > 0.1)
+            throw new Exception($"tok/s EWMA mismatch: expected ~94, got {res.Candidates[0].TokensPerSecondEwma}.");
         if (res.Candidates[0].TtftEwmaMs is not { } ewma || Math.Abs(ewma - 330.0) > 0.1)
-            throw new Exception($"EWMA calculation mismatch: expected ~330ms, got {res.Candidates[0].TtftEwmaMs}.");
+            throw new Exception($"TTFT EWMA mismatch: expected ~330ms, got {res.Candidates[0].TtftEwmaMs}.");
     }
 
     private static void CheckAcpExclusionAndEligibility()

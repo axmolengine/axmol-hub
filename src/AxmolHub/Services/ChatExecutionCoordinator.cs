@@ -4375,7 +4375,7 @@ internal sealed partial class ChatExecutionCoordinator
     }
 
     private IAsyncEnumerable<string> StreamAsync(ChatRequest request, ConversationRun run,
-        ParallelStreamSink? parallel = null, bool fastFailForPool = false)
+        ParallelStreamSink? parallel = null, bool fastFailForPool = false, PoolSpeedProbe? speedProbe = null)
     {
         var isParallel = parallel is not null;
         var paintTarget = parallel?.ParentRun ?? run;
@@ -4556,6 +4556,7 @@ internal sealed partial class ChatExecutionCoordinator
             modelName: request.ModelName,
             onReasoning: thought =>
             {
+                speedProbe?.NoteToken(thought.Length);
                 run.AppendReasoning(thought);
                 SchedulePaint(paintTarget);
             },
@@ -4563,6 +4564,7 @@ internal sealed partial class ChatExecutionCoordinator
             onClaudeContent: blocks => run.LiveClaudeContent = blocks,
             onUsage: report =>
             {
+                speedProbe?.NoteUsage(report.OutputTokens);
                 if (!isParallel && report.Requests > loggedRequests)
                 {
                     Audit(run.ConversationId, $"Model usage: model={request.ModelName} request={report.Requests} "
@@ -4577,7 +4579,11 @@ internal sealed partial class ChatExecutionCoordinator
                     NoteContextUsage(run.ConversationId, request.Provider.Id, request.ModelName, report);
             },
             onFinishReason: reason => run.NoteFinishReason(reason),
-            onCallContent: name => run.NoteCallName(name),
+            onCallContent: name =>
+            {
+                speedProbe?.NoteToken();
+                run.NoteCallName(name);
+            },
             onServerSearch: notice =>
             {
                 run.RecordSearch(notice);

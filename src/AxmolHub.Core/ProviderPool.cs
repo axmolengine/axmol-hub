@@ -74,7 +74,8 @@ public sealed record ProviderPoolCandidate(
     double? TtftEwmaMs = null,
     bool IsCoolingDown = false,
     TimeSpan? CooldownRemaining = null,
-    string? LastFailureReason = null);
+    string? LastFailureReason = null,
+    double? TokensPerSecondEwma = null);
 
 public sealed record ProviderPoolResolution(
     string CanonicalId,
@@ -88,7 +89,8 @@ public sealed record ProviderPoolMemberStatus(
     double? TtftEwmaMs,
     bool IsCoolingDown,
     TimeSpan? CooldownRemaining,
-    string? LastFailureReason);
+    string? LastFailureReason,
+    double? TokensPerSecondEwma = null);
 
 public sealed record ProviderPoolCoverageGroup(
     string CanonicalId,
@@ -98,8 +100,8 @@ public sealed record ProviderPoolCoverageGroup(
     int TotalCount);
 
 /// <summary>
-/// Thread-safe runtime router for Provider Pool: tracks per-provider TTFT EWMA and temporary
-/// failover cooldowns, resolves same-model candidates in priority or latency order, and
+/// Thread-safe runtime router for Provider Pool: tracks per-provider throughput (tok/s) and TTFT EWMA
+/// plus temporary failover cooldowns, resolves same-model candidates in priority or speed order, and
 /// aggregates cross-provider model coverage.
 /// </summary>
 public sealed class ProviderPoolRouter
@@ -109,6 +111,7 @@ public sealed class ProviderPoolRouter
     private sealed class MemberState
     {
         public double? TtftMs;
+        public double? TokensPerSecond;
         public DateTimeOffset? CooldownUntil;
         public string? LastFailureReason;
     }
@@ -181,7 +184,7 @@ public sealed class ProviderPoolRouter
         return result;
     }
 
-    public void RecordSuccess(string providerId, double? ttftMs)
+    public void RecordSuccess(string providerId, double? ttftMs = null, double? tokensPerSecond = null)
     {
         if (string.IsNullOrWhiteSpace(providerId)) return;
         lock (_gate)
@@ -191,10 +194,17 @@ public sealed class ProviderPoolRouter
                 state = new MemberState();
                 _states[providerId] = state;
             }
-            if (ttftMs is { } sample && !double.IsNaN(sample) && !double.IsInfinity(sample))
+            if (ttftMs is { } ttftSample && !double.IsNaN(ttftSample) && !double.IsInfinity(ttftSample))
             {
-                var clamped = Math.Max(1.0, sample);
+                var clamped = Math.Max(1.0, ttftSample);
                 state.TtftMs = state.TtftMs is { } existing
+                    ? existing * (1.0 - EwmaAlpha) + clamped * EwmaAlpha
+                    : clamped;
+            }
+            if (tokensPerSecond is { } tpsSample && !double.IsNaN(tpsSample) && !double.IsInfinity(tpsSample) && tpsSample > 0)
+            {
+                var clamped = Math.Clamp(tpsSample, 0.5, 2000.0);
+                state.TokensPerSecond = state.TokensPerSecond is { } existing
                     ? existing * (1.0 - EwmaAlpha) + clamped * EwmaAlpha
                     : clamped;
             }
@@ -267,7 +277,8 @@ public sealed class ProviderPoolRouter
                     state?.TtftMs,
                     coolingDown,
                     remaining,
-                    coolingDown ? state?.LastFailureReason : null));
+                    coolingDown ? state?.LastFailureReason : null,
+                    state?.TokensPerSecond));
             }
         }
         return list;
@@ -317,7 +328,8 @@ public sealed class ProviderPoolRouter
                     state?.TtftMs,
                     coolingDown,
                     remaining,
-                    coolingDown ? state?.LastFailureReason : null);
+                    coolingDown ? state?.LastFailureReason : null,
+                    state?.TokensPerSecond);
                 items.Add((candidate, orderIndex++));
             }
         }
@@ -331,7 +343,8 @@ public sealed class ProviderPoolRouter
         IEnumerable<(ProviderPoolCandidate Candidate, int OrderIndex)> ordered =
             normalizedStrategy == ProviderPoolStrategies.Latency
                 ? items.OrderBy(i => i.Candidate.IsCoolingDown ? 1 : 0)
-                       .ThenBy(i => i.Candidate.TtftEwmaMs.HasValue ? 0 : 1)
+                       .ThenBy(i => i.Candidate.TokensPerSecondEwma.HasValue ? 0 : (i.Candidate.TtftEwmaMs.HasValue ? 1 : 2))
+                       .ThenByDescending(i => i.Candidate.TokensPerSecondEwma ?? 0.0)
                        .ThenBy(i => i.Candidate.TtftEwmaMs ?? double.MaxValue)
                        .ThenBy(i => i.OrderIndex)
                 : items.OrderBy(i => i.Candidate.IsCoolingDown ? 1 : 0)

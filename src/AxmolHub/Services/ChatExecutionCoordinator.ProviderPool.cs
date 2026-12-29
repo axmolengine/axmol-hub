@@ -234,32 +234,28 @@ internal sealed partial class ChatExecutionCoordinator
         for (var attempt = 0; attempt < attempts; attempt++)
         {
             var hasNextCandidate = candidates.Count > 0 && attempt + 1 < attempts;
-            var ttftWatch = candidates.Count > 0 ? Stopwatch.StartNew() : null;
-            var ttftRecorded = false;
+            var speedProbe = ProviderPoolRouter.IsPoolEligible(request.Provider) ? new PoolSpeedProbe() : null;
             try
             {
-                await foreach (var chunk in StreamAsync(request, run, parallel?.Sink, fastFailForPool: hasNextCandidate)
+                await foreach (var chunk in StreamAsync(request, run, parallel?.Sink,
+                        fastFailForPool: hasNextCandidate, speedProbe: speedProbe)
                     .ConfigureAwait(false))
                 {
-                    if (ttftWatch is not null && !ttftRecorded)
-                    {
-                        ttftRecorded = true;
-                        _providerPoolRouter.RecordSuccess(
-                            request.Provider.Id,
-                            run.SegmentToolCalls == 0 ? ttftWatch.Elapsed.TotalMilliseconds : null);
-                    }
+                    speedProbe?.NoteToken(chunk.Length);
                     run.AppendText(chunk);
                     SchedulePaint(paintTarget);
                 }
 
-                if (ttftWatch is not null && !ttftRecorded
+                if (speedProbe is not null
                     && !run.StopRequested
                     && run.Phase != RunPhase.AwaitingApproval
                     && (run.LiveText.Length > 0 || run.LiveReasoning.Length > 0 || run.SegmentToolCalls > 0))
                 {
+                    var pureGeneration = run.SegmentToolCalls == 0;
                     _providerPoolRouter.RecordSuccess(
                         request.Provider.Id,
-                        run.SegmentToolCalls == 0 ? ttftWatch.Elapsed.TotalMilliseconds : null);
+                        ttftMs: pureGeneration ? speedProbe.FirstTokenMs : null,
+                        tokensPerSecond: pureGeneration ? speedProbe.TokensPerSecond : null);
                 }
                 return request;
             }
@@ -321,6 +317,45 @@ internal sealed partial class ChatExecutionCoordinator
 
         return ProviderFailure.FailoverCooldown(exception);
     }
+
+    private sealed class PoolSpeedProbe
+    {
+        private readonly Stopwatch _watch = Stopwatch.StartNew();
+        private double? _firstTokenMs;
+        private double _lastTokenMs;
+        private int _reportedOutputTokens;
+        private int _estimatedChars;
+
+        internal void NoteToken(int chars = 0)
+        {
+            var elapsed = _watch.Elapsed.TotalMilliseconds;
+            _firstTokenMs ??= elapsed;
+            _lastTokenMs = elapsed;
+            if (chars > 0) Interlocked.Add(ref _estimatedChars, chars);
+        }
+
+        internal void NoteUsage(int outputTokens)
+        {
+            if (outputTokens > 0) Volatile.Write(ref _reportedOutputTokens, outputTokens);
+        }
+
+        internal double? FirstTokenMs => _firstTokenMs;
+
+        internal double? TokensPerSecond
+        {
+            get
+            {
+                if (_firstTokenMs is not { } first) return null;
+                var genSeconds = (_lastTokenMs - first) / 1000.0;
+                if (genSeconds < 0.3) return null;
+                var reported = Volatile.Read(ref _reportedOutputTokens);
+                var tokens = reported > 0 ? reported : Volatile.Read(ref _estimatedChars) / 3.8;
+                if (tokens < 20.0) return null;
+                var tps = tokens / genSeconds;
+                return tps is >= 0.5 and <= 2000.0 ? tps : null;
+            }
+        }
+    }
 }
 
 /// <summary>
@@ -365,10 +400,25 @@ internal static class ProviderPoolDisplay
         => string.Format(CultureInfo.CurrentCulture, HubStrings.Get("SettingsProviderPoolStatusCooldown"),
             Math.Max(1, (int)Math.Ceiling(remaining.TotalSeconds)));
 
-    internal static string TtftLabel(double? ttftMs)
-        => ttftMs is { } ms
-            ? string.Format(CultureInfo.CurrentCulture, HubStrings.Get("SettingsProviderPoolStatusTtft"), (int)Math.Round(ms))
-            : HubStrings.Get("SettingsProviderPoolStatusUntested");
+    internal static string SpeedLabel(double? tokensPerSecond, double? ttftMs)
+    {
+        var speed = tokensPerSecond is { } tps
+            ? string.Format(CultureInfo.CurrentCulture, HubStrings.Get("SettingsProviderPoolStatusSpeed"), (int)Math.Round(tps))
+            : null;
+        var ttft = ttftMs is { } ms
+            ? string.Format(CultureInfo.CurrentCulture, HubStrings.Get("SettingsProviderPoolStatusTtft"),
+                ms >= 1000.0
+                    ? string.Format(CultureInfo.CurrentCulture, "{0:0.0}s", ms / 1000.0)
+                    : string.Format(CultureInfo.CurrentCulture, "{0}ms", (int)Math.Round(ms)))
+            : null;
+        return (speed, ttft) switch
+        {
+            (not null, not null) => $"{speed} · {ttft}",
+            (not null, null) => speed,
+            (null, not null) => ttft,
+            _ => "",
+        };
+    }
 
     internal static string ModelCountLabel(int count)
         => string.Format(CultureInfo.CurrentCulture, HubStrings.Get("SettingsProviderPoolModelCount"), count);
@@ -389,10 +439,11 @@ internal static class ProviderPoolDisplay
         for (var i = 0; i < group.Candidates.Count; i++)
         {
             var c = group.Candidates[i];
+            var metric = SpeedLabel(c.TokensPerSecondEwma, c.TtftEwmaMs);
             var status = c.IsCoolingDown && c.CooldownRemaining is { } rem
                 ? CooldownLabel(rem)
-                : c.TtftEwmaMs is { } ms
-                    ? TtftLabel(ms)
+                : metric.Length > 0
+                    ? metric
                     : HubStrings.Get("SettingsProviderPoolStatusHealthy");
             lines.Add($"{i + 1}. {c.Provider.Name} ({c.ModelName}) — {status}");
         }
