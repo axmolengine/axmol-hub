@@ -51,16 +51,7 @@ public partial class InstallsPage : UserControl
         InitializeComponent();
 
         _workspace.Changed += Reload;
-        SearchBox.TextChanged += (_, _) =>
-        {
-            ClearSearchButton.IsVisible = !string.IsNullOrEmpty(SearchBox.Text);
-            ApplyView();
-        };
-        ClearSearchButton.Click += (_, _) =>
-        {
-            SearchBox.Text = "";
-            SearchBox.Focus();
-        };
+        SearchBox.TextChanged += (_, _) => ApplyView();
         ChannelFilter.SelectionChanged += (_, _) => ApplyView();
         SortButton.Click += (_, _) =>
         {
@@ -113,7 +104,6 @@ public partial class InstallsPage : UserControl
         ChannelFilter.SelectedItem = ChannelFilter.Items.Cast<EngineFilterChoice>()
             .FirstOrDefault(choice => choice.Value == previousChannel) ?? ChannelFilter.Items[0];
 
-        ClearSearchButton.IsVisible = !string.IsNullOrEmpty(SearchBox.Text);
         UpdateSortCaption();
         ApplyView();
     }

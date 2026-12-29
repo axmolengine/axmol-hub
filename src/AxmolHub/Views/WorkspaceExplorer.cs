@@ -43,7 +43,7 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
     private CancellationTokenSource? _catalogCancellation;
     private string? _catalogScope;
     private FileSystemWatcher? _searchWatcher;
-    private readonly TextBox _filter;
+    private readonly InlineSearchBox _filter;
     private string Query => _filter.Text?.Trim() ?? "";
     private readonly Button _close;
     private enum InlineEditKind { NewFile, NewFolder, Rename }
@@ -168,9 +168,13 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
         Grid.SetColumn(_close, 2);
         header.Children.Add(_close);
         Children.Add(header);
-        _filter = new TextBox { Name = "WorkspaceFileFilter", Margin = default, Height = 28, MinHeight = 0,
-            FontSize = 12, CornerRadius = new CornerRadius(8), Padding = new Thickness(26, 3, 28, 3),
-            VerticalContentAlignment = VerticalAlignment.Center };
+        _filter = new InlineSearchBox
+        {
+            Name = "WorkspaceFileFilter",
+            Classes = { "compact" },
+            Margin = new Thickness(8, 0, 8, 8),
+            IsVisible = _root is { Length: > 0 },
+        };
         _filter.Bind(TextBox.PlaceholderTextProperty, new DynamicResourceExtension("WorkspaceFilterFiles"));
         _searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _searchTimer.Tick += (_, _) => { _searchTimer.Stop(); _ = SearchAsync(); };
@@ -186,27 +190,8 @@ internal sealed class WorkspaceExplorer : Grid, IDisposable
             RenderRows();
             if (_active && Query.Length > 0) _searchTimer.Start();
         };
-        var search = new Grid { Margin = new Thickness(8, 0, 8, 8), IsVisible = _root is { Length: > 0 } };
-        search.Children.Add(_filter);
-        var searchIcon = HubActionIcon.Create("Hub.Icon.Search");
-        searchIcon.Width = searchIcon.Height = 12;
-        searchIcon.HorizontalAlignment = HorizontalAlignment.Left;
-        searchIcon.VerticalAlignment = VerticalAlignment.Center;
-        searchIcon.Margin = new Thickness(8, 0, 0, 0);
-        search.Children.Add(searchIcon);
-        var clear = ActionButton("ClearSearch", "Hub.Icon.Close");
-        clear.Name = "WorkspaceClearFileSearch";
-        clear.Width = clear.Height = 24;
-        clear.Padding = default;
-        clear.IsVisible = false;
-        clear.HorizontalAlignment = HorizontalAlignment.Right;
-        clear.VerticalAlignment = VerticalAlignment.Center;
-        clear.Margin = new Thickness(0, 0, 3, 0);
-        clear.Click += (_, _) => { _filter.Text = ""; FocusFilter(); };
-        _filter.TextChanged += (_, _) => clear.IsVisible = !string.IsNullOrEmpty(_filter.Text);
-        search.Children.Add(clear);
-        Grid.SetRow(search, 1);
-        Children.Add(search);
+        Grid.SetRow(_filter, 1);
+        Children.Add(_filter);
         _scroll = new ScrollViewer
         {
             Content = _rows,

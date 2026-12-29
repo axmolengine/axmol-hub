@@ -165,9 +165,15 @@
           <StackPanel Spacing="5">
             <TextBlock Classes="details-label" Text="{DynamicResource ChatMemberModel}" />
             <Border Classes="details-inset" Padding="3">
-              <ScrollViewer x:Name="ModelListScroll" MaxHeight="184" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="ModelList" Spacing="1" Margin="0,0,6,0" />
-              </ScrollViewer>
+              <StackPanel Spacing="0">
+                <local:InlineSearchBox x:Name="ModelSearchBox" Classes="inset" FontSize="12" Margin="0,1,0,1"
+                                       PlaceholderText="{DynamicResource ModelPickerSearchPlaceholder}"
+                                       ClearToolTip="{DynamicResource ModelPickerClearSearch}" />
+                <Border x:Name="ModelSearchDivider" Classes="details-divider" Margin="3,2,3,3" />
+                <ScrollViewer x:Name="ModelListScroll" MaxHeight="184" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel x:Name="ModelList" Spacing="1" Margin="0,0,6,0" />
+                </ScrollViewer>
+              </StackPanel>
             </Border>
           </StackPanel>
 

@@ -22,7 +22,7 @@ public partial class NewWorkspaceView : UserControl
         _close = close;
         _openWorkspace = openWorkspace;
         _projects = projects.OrderBy(project => project.Name, StringComparer.OrdinalIgnoreCase).ToArray();
-        ProjectSearchField.IsVisible = _projects.Length > 5;
+        ProjectSearchBox.IsVisible = _projects.Length > 5;
         ProjectSearchBox.PropertyChanged += (_, e) =>
         {
             if (e.Property == TextBox.TextProperty) RefreshProjects();
@@ -43,7 +43,7 @@ public partial class NewWorkspaceView : UserControl
 
     // Only the project list scrolls; a short catalog keeps the picker compact.
     internal double PreferredHeight => 150 + Math.Max(1, Math.Min(4, _projects.Length)) * 66
-        + (ProjectSearchField.IsVisible ? 46 : 0) + (ErrorLabel.IsVisible ? 72 : 0);
+        + (ProjectSearchBox.IsVisible ? 46 : 0) + (ErrorLabel.IsVisible ? 72 : 0);
 
     internal void FocusInitialControl()
     {

@@ -90,16 +90,7 @@ public partial class ProjectsPage : UserControl
         InitializeComponent();
         _workspace.Changed += Reload;
         _workspace.ProjectActionStateChanged += UpdateActionStates;
-        SearchBox.TextChanged += (_, _) =>
-        {
-            ClearSearchButton.IsVisible = !string.IsNullOrEmpty(SearchBox.Text);
-            ApplyView();
-        };
-        ClearSearchButton.Click += (_, _) =>
-        {
-            SearchBox.Text = "";
-            SearchBox.Focus();
-        };
+        SearchBox.TextChanged += (_, _) => ApplyView();
         EngineFilter.SelectionChanged += (_, _) => ApplyView();
         PlatformFilter.SelectionChanged += (_, _) => ApplyView();
         SortButton.Click += (_, _) =>

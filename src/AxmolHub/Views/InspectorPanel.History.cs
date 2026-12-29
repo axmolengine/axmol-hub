@@ -26,8 +26,8 @@ internal sealed partial class InspectorPanel
     private enum HistorySplitMode { Closed, Vertical, Horizontal }
 
     private Grid _historyHost = null!, _historySplitGrid = null!, _historyListPane = null!;
-    private TextBox _historySearchBox = null!;
-    private Button _historySearchClear = null!, _historyRefFilterButton = null!, _historyLoadMoreButton = null!;
+    private InlineSearchBox _historySearchBox = null!;
+    private Button _historyRefFilterButton = null!, _historyLoadMoreButton = null!;
     private TextBlock _historyRefFilterLabel = null!, _historyEmptyNotice = null!, _historyStatusText = null!;
     private DispatcherTimer _historySearchTimer = null!;
     private GridSplitter _historyColSplitter = null!, _historyRowSplitter = null!;
@@ -69,43 +69,28 @@ internal sealed partial class InspectorPanel
 
         // Search + branch/parent filter bar
         var filterBar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6, Margin = new Thickness(8, 2, 8, 6) };
-        _historySearchBox = new TextBox
+        _historySearchBox = new InlineSearchBox
         {
-            Name = "GitHistorySearchBox", Height = 28, MinHeight = 0, FontSize = 12,
-            CornerRadius = new CornerRadius(8), Padding = new Thickness(26, 3, 26, 3),
-            VerticalContentAlignment = VerticalAlignment.Center, Margin = default,
+            Name = "GitHistorySearchBox",
+            Classes = { "compact" },
         };
         _historySearchBox.Bind(TextBox.PlaceholderTextProperty, new DynamicResourceExtension("GitHistorySearchPlaceholder"));
-
-        var searchIcon = HubActionIcon.Create("Hub.Icon.Search", size: 12);
-        searchIcon.HorizontalAlignment = HorizontalAlignment.Left;
-        searchIcon.VerticalAlignment = VerticalAlignment.Center;
-        searchIcon.Margin = new Thickness(8, 0, 0, 0);
-
-        _historySearchClear = HistoryIconButton(HubActionIcon.Close(), "ClearSearch", () =>
-        {
-            _historySearchBox.Text = "";
-            _historySearchTimer.Stop();
-            _historySearchBox.Focus();
-            ReloadHistory(force: true);
-        }, size: 22);
-        _historySearchClear.Name = "GitHistorySearchClear";
-        _historySearchClear.IsVisible = false;
-        _historySearchClear.HorizontalAlignment = HorizontalAlignment.Right;
-        _historySearchClear.Margin = new Thickness(0, 0, 3, 0);
 
         _historySearchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _historySearchTimer.Tick += (_, _) => { _historySearchTimer.Stop(); ReloadHistory(force: true); };
         _historySearchBox.TextChanged += (_, _) =>
         {
-            _historySearchClear.IsVisible = !string.IsNullOrEmpty(_historySearchBox.Text);
             if (_suppressHistorySearch) return;
             _historySearchTimer.Stop();
             _historySearchTimer.Start();
         };
+        _historySearchBox.Cleared += (_, _) =>
+        {
+            _historySearchTimer.Stop();
+            ReloadHistory(force: true);
+        };
 
-        var searchWrap = new Grid { Children = { _historySearchBox, searchIcon, _historySearchClear } };
-        filterBar.Children.Add(searchWrap);
+        filterBar.Children.Add(_historySearchBox);
 
         _historyRefFilterLabel = Themed(new TextBlock
         {

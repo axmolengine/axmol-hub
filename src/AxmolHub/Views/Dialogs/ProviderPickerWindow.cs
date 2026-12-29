@@ -31,7 +31,7 @@ public sealed partial class ProviderPickerWindow : Window
     private const string CustomId = "\u0000custom";
 
     private readonly List<ModelProvider> _presets;
-    private readonly TextBox _search = new() { PlaceholderText = HubStrings.Get("ProviderSearchHint") };
+    private readonly InlineSearchBox _search = new() { PlaceholderText = HubStrings.Get("ProviderSearchHint") };
     private readonly ListBox _list = new()
     {
         Margin = new Thickness(0, 10, 0, 0),

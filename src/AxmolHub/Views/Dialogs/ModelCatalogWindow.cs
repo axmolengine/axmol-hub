@@ -18,7 +18,7 @@ public sealed partial class ModelCatalogWindow : Window
     private readonly Func<string, bool> _isEnabled;
     private readonly Func<string, bool> _enableModel;
     private readonly Func<Task<ModelFetchResult>> _refresh;
-    private readonly TextBox _search = new() { PlaceholderText = HubStrings.Get("Search") };
+    private readonly InlineSearchBox _search = new() { PlaceholderText = HubStrings.Get("Search"), CornerRadius = new CornerRadius(6) };
     private readonly ListBox _list = new() { Classes = { "model-catalog-list" }, Margin = new Thickness(0, 10, 0, 0) };
     private readonly TextBlock _empty = new()
     {
@@ -85,9 +85,8 @@ public sealed partial class ModelCatalogWindow : Window
         };
         layout.Children.Add(hint);
 
-        var searchFrame = BuildSearchField();
-        Grid.SetRow(searchFrame, 1);
-        layout.Children.Add(searchFrame);
+        Grid.SetRow(_search, 1);
+        layout.Children.Add(_search);
         var listArea = new Grid { RowDefinitions = new RowDefinitions("*") };
         listArea.Children.Add(_list);
         listArea.Children.Add(_empty);
@@ -155,58 +154,6 @@ public sealed partial class ModelCatalogWindow : Window
         if (!canRefresh && _models.Count == 0)
             _status.Text = HubStrings.Get("ModelCatalogRefreshUnavailable");
         Opened += (_, _) => _search.Focus();
-    }
-
-    private Border BuildSearchField()
-    {
-        _search.Background = Brushes.Transparent;
-        _search.BorderThickness = new Thickness(0);
-        _search.Padding = new Thickness(0);
-        _search.MinHeight = 0;
-        _search.Margin = new Thickness(0);
-        _search.VerticalContentAlignment = VerticalAlignment.Center;
-        _search.Bind(TextBox.PlaceholderForegroundProperty,
-            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Hub.TextSecondary"));
-
-        Avalonia.Controls.Shapes.Path Icon(string key)
-        {
-            var icon = new Avalonia.Controls.Shapes.Path();
-            icon.Classes.Add("field-glyph");
-            icon.Bind(Avalonia.Controls.Shapes.Path.DataProperty,
-                new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension(key));
-            return icon;
-        }
-
-        var clearSearch = new Button
-        {
-            Classes = { "quiet" },
-            Content = Icon("Hub.Icon.Close"),
-            Padding = new Thickness(0),
-            Width = 28,
-            Height = 28,
-            MinHeight = 0,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsVisible = false,
-        };
-        ToolTip.SetTip(clearSearch, HubStrings.Get("ClearSearch"));
-        clearSearch.Click += (_, _) =>
-        {
-            _search.Text = "";
-            _search.Focus();
-        };
-        _search.TextChanged += (_, _) => clearSearch.IsVisible = !string.IsNullOrEmpty(_search.Text);
-        // Same icon slot and clear slot as the engine and project fields: the glyphs themselves come from the
-        // shared Path.field-glyph class, so nothing here restates their size.
-        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("32,*,36") };
-        content.Children.Add(Icon("Hub.Icon.Search"));
-        Grid.SetColumn(_search, 1);
-        content.Children.Add(_search);
-        Grid.SetColumn(clearSearch, 2);
-        content.Children.Add(clearSearch);
-        var frame = new Border { Child = content };
-        frame.Bind(StyledElement.ThemeProperty,
-            new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("HubModelCatalogSearch"));
-        return frame;
     }
 
     private void UpdateCount()

@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="using:AxmolHub">
 
   <!--
     Avalonia equivalents of the full set of ControlTemplates from the WPF version's App.xaml.
@@ -186,16 +187,127 @@
     </Style>
   </ControlTheme>
 
-  <!-- The catalog search uses the same icon slots and field chrome as engine and project search. -->
-  <ControlTheme x:Key="HubModelCatalogSearch" TargetType="Border">
-    <Setter Property="Height" Value="{DynamicResource Hub.Control.Height}" />
-    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceSunken}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="6" />
-    <Style Selector="^:focus-within">
-      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Accent}" />
-      <Setter Property="BorderThickness" Value="2" />
+  <!-- ==================== InlineSearchBox ====================
+       Single-line search field inheriting from TextBox. Supports `.inset` (borderless inside
+       an existing frame such as a model picker) and `.compact` (28px toolbar filter). -->
+  <ControlTheme x:Key="{x:Type local:InlineSearchBox}" TargetType="local:InlineSearchBox"
+                BasedOn="{StaticResource {x:Type TextBox}}">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Padding" Value="9,0,4,0" />
+    <Setter Property="PlaceholderForeground" Value="{DynamicResource Hub.TextTertiary}" />
+    <Setter Property="ClearToolTip" Value="{DynamicResource ClearSearch}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <DataValidationErrors>
+          <Border Name="Frame"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+              <Path Name="PART_SearchIcon" Grid.Column="0"
+                    Width="12" Height="12" Stretch="Uniform"
+                    Data="{StaticResource Hub.Icon.Search}"
+                    Fill="Transparent" Stroke="{DynamicResource Hub.TextTertiary}"
+                    StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
+                    VerticalAlignment="Center" IsHitTestVisible="False" />
+              <ScrollViewer Name="PART_ScrollViewer" Grid.Column="1"
+                            HorizontalScrollBarVisibility="{TemplateBinding (ScrollViewer.HorizontalScrollBarVisibility)}"
+                            VerticalScrollBarVisibility="{TemplateBinding (ScrollViewer.VerticalScrollBarVisibility)}">
+                <Panel>
+                  <TextBlock Name="PART_Placeholder"
+                             Foreground="{TemplateBinding PlaceholderForeground}"
+                             Text="{TemplateBinding PlaceholderText}"
+                             TextAlignment="{TemplateBinding TextAlignment}"
+                             TextWrapping="{TemplateBinding TextWrapping}"
+                             HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                             VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                    <TextBlock.IsVisible>
+                      <MultiBinding Converter="{x:Static BoolConverters.And}">
+                        <Binding ElementName="PART_TextPresenter" Path="PreeditText" Converter="{x:Static StringConverters.IsNullOrEmpty}" />
+                        <Binding RelativeSource="{RelativeSource TemplatedParent}" Path="Text" Converter="{x:Static StringConverters.IsNullOrEmpty}" />
+                      </MultiBinding>
+                    </TextBlock.IsVisible>
+                  </TextBlock>
+                  <TextPresenter Name="PART_TextPresenter"
+                                 Text="{TemplateBinding Text, Mode=TwoWay}"
+                                 CaretBlinkInterval="{TemplateBinding CaretBlinkInterval}"
+                                 CaretIndex="{TemplateBinding CaretIndex}"
+                                 SelectionStart="{TemplateBinding SelectionStart}"
+                                 SelectionEnd="{TemplateBinding SelectionEnd}"
+                                 TextAlignment="{TemplateBinding TextAlignment}"
+                                 TextWrapping="{TemplateBinding TextWrapping}"
+                                 LineHeight="{TemplateBinding LineHeight}"
+                                 LetterSpacing="{TemplateBinding LetterSpacing}"
+                                 PasswordChar="{TemplateBinding PasswordChar}"
+                                 RevealPassword="{TemplateBinding RevealPassword}"
+                                 SelectionBrush="{TemplateBinding SelectionBrush}"
+                                 SelectionForegroundBrush="{TemplateBinding SelectionForegroundBrush}"
+                                 CaretBrush="{TemplateBinding CaretBrush}"
+                                 HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                 VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                </Panel>
+                <ScrollViewer.Styles>
+                  <Style Selector="ScrollContentPresenter#PART_ContentPresenter">
+                    <Setter Property="Cursor" Value="IBeam" />
+                  </Style>
+                </ScrollViewer.Styles>
+              </ScrollViewer>
+              <Button Name="PART_ClearButton" Grid.Column="2"
+                      Width="22" Height="22" MinWidth="22" MinHeight="22"
+                      Padding="0" Margin="0" CornerRadius="5"
+                      Background="Transparent" BorderThickness="0"
+                      Cursor="Hand" Focusable="False" FocusAdorner="{x:Null}"
+                      IsVisible="False" VerticalAlignment="Center"
+                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                      ToolTip.Tip="{TemplateBinding ClearToolTip}"
+                      Template="{StaticResource HubPlainButtonTemplate}">
+                <Path Name="PART_ClearGlyph" Width="9" Height="9" Stretch="Uniform"
+                      Data="{StaticResource Hub.Icon.Close}"
+                      Fill="Transparent" Stroke="{DynamicResource Hub.TextTertiary}"
+                      StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round" />
+              </Button>
+            </Grid>
+          </Border>
+        </DataValidationErrors>
+      </ControlTemplate>
+    </Setter>
+    <Style Selector="^ /template/ Button#PART_ClearButton:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+    </Style>
+    <Style Selector="^ /template/ Button#PART_ClearButton:pointerover Path#PART_ClearGlyph">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <Style Selector="^.inset">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="Padding" Value="5,0,2,0" />
+    </Style>
+    <Style Selector="^.inset:focus /template/ Border#Frame">
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="^.inset /template/ Button#PART_ClearButton">
+      <Setter Property="Width" Value="20" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="MinWidth" Value="20" />
+      <Setter Property="MinHeight" Value="20" />
+    </Style>
+    <Style Selector="^.compact">
+      <Setter Property="Height" Value="28" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="8,0,3,0" />
+    </Style>
+    <Style Selector="^.compact /template/ Button#PART_ClearButton">
+      <Setter Property="Width" Value="20" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="MinWidth" Value="20" />
+      <Setter Property="MinHeight" Value="20" />
     </Style>
   </ControlTheme>
 

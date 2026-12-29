@@ -14,17 +14,10 @@
       </Button>
     </Grid>
     <Grid Grid.Row="1" RowDefinitions="Auto,*,Auto" Margin="16,0,16,16" ClipToBounds="True">
-      <Border x:Name="ProjectSearchField" Margin="8,0,8,8"
-              Height="{DynamicResource Hub.Control.Height}" Background="{DynamicResource Hub.SurfaceSunken}"
-              BorderBrush="{DynamicResource Hub.BorderStrong}" BorderThickness="1" CornerRadius="6">
-        <Grid ColumnDefinitions="32,*">
-          <Path Classes="field-glyph" Data="{StaticResource Hub.Icon.Search}" />
-          <TextBox x:Name="ProjectSearchBox" Grid.Column="1" PlaceholderText="{DynamicResource WorkspaceProjectSearch}"
-                   PlaceholderForeground="{DynamicResource Hub.TextSecondary}"
-                   Background="Transparent" BorderThickness="0" Padding="0,0,10,0" MinHeight="0" Margin="0"
-                   VerticalContentAlignment="Center" />
-        </Grid>
-      </Border>
+      <local:InlineSearchBox x:Name="ProjectSearchBox" Margin="8,0,8,8"
+                             Height="{DynamicResource Hub.Control.Height}" CornerRadius="6"
+                             PlaceholderText="{DynamicResource WorkspaceProjectSearch}"
+                             PlaceholderForeground="{DynamicResource Hub.TextSecondary}" />
       <Grid Grid.Row="1" ClipToBounds="True">
         <ListBox x:Name="ProjectList" SelectionMode="Single" Background="Transparent"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"

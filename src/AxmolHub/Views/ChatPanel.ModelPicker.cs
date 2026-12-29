@@ -18,16 +18,7 @@ public partial class ChatPanel
     private void InitializeModelPicker()
     {
         ModelSettingsPopup.Closed += (_, _) => SetInlineModelPickerOpen(false);
-        ModelPickerSearchBox.TextChanged += (_, _) =>
-        {
-            ModelPickerClearButton.IsVisible = !string.IsNullOrEmpty(ModelPickerSearchBox.Text);
-            RebuildModelPickerList();
-        };
-        ModelPickerClearButton.Click += (_, _) =>
-        {
-            ModelPickerSearchBox.Text = "";
-            ModelPickerSearchBox.Focus();
-        };
+        ModelPickerSearchBox.TextChanged += (_, _) => RebuildModelPickerList();
         ModelPickerSearchBox.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -109,7 +100,6 @@ public partial class ChatPanel
         if (open)
         {
             ModelPickerSearchBox.Text = "";
-            ModelPickerClearButton.IsVisible = false;
             RebuildModelPickerList();
             ModelPickerPanel.IsVisible = true;
             OpenModelMenuChevron.Classes.Set("expanded", true);

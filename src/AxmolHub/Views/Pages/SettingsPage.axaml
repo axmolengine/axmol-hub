@@ -8,26 +8,6 @@
              x:DataType="local:SettingsPage">
 
   <UserControl.Styles>
-    <Style Selector="TextBox.settings-search">
-      <Setter Property="Margin" Value="0" />
-      <Setter Property="Padding" Value="32,0,10,0" />
-      <Setter Property="PlaceholderForeground" Value="{DynamicResource Hub.TextTertiary}" />
-    </Style>
-    <Style Selector="Path.settings-search-glyph">
-      <Setter Property="Data" Value="{StaticResource Hub.Icon.Search}" />
-      <Setter Property="Width" Value="13" />
-      <Setter Property="Height" Value="13" />
-      <Setter Property="Stretch" Value="Uniform" />
-      <Setter Property="Fill" Value="Transparent" />
-      <Setter Property="Stroke" Value="{DynamicResource Hub.TextTertiary}" />
-      <Setter Property="StrokeThickness" Value="1.5" />
-      <Setter Property="StrokeLineCap" Value="Round" />
-      <Setter Property="StrokeJoin" Value="Round" />
-      <Setter Property="HorizontalAlignment" Value="Left" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Margin" Value="11,0,0,0" />
-      <Setter Property="IsHitTestVisible" Value="False" />
-    </Style>
     <Style Selector="Border.skill-row StackPanel.skill-row-actions">
       <Setter Property="Opacity" Value="0" />
     </Style>
@@ -395,10 +375,9 @@
                 <ColumnDefinition Width="*" MaxWidth="282" />
                 <ColumnDefinition Width="Auto" />
               </Grid.ColumnDefinitions>
-              <TextBox x:Name="ProviderSearchBox" Classes="settings-search"
-                       PlaceholderText="{DynamicResource SearchConfiguredProviders}"
-                       AutomationProperties.Name="{DynamicResource SearchConfiguredProviders}" />
-              <Path Classes="settings-search-glyph" />
+              <local:InlineSearchBox x:Name="ProviderSearchBox"
+                                     PlaceholderText="{DynamicResource SearchConfiguredProviders}"
+                                     AutomationProperties.Name="{DynamicResource SearchConfiguredProviders}" />
             </Grid>
             <TextBlock x:Name="ProviderStatusLine" Grid.Column="2" Classes="muted" TextWrapping="Wrap"
                        MaxWidth="240" TextAlignment="Right" VerticalAlignment="Center" IsVisible="False" />
@@ -732,12 +711,9 @@
           <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource SkillsHint}" />
 
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-            <Grid>
-              <TextBox x:Name="SkillSearchBox" Classes="settings-search"
-                       PlaceholderText="{DynamicResource SearchSkills}"
-                       AutomationProperties.Name="{DynamicResource SearchSkills}" />
-              <Path Classes="settings-search-glyph" />
-            </Grid>
+            <local:InlineSearchBox x:Name="SkillSearchBox"
+                                   PlaceholderText="{DynamicResource SearchSkills}"
+                                   AutomationProperties.Name="{DynamicResource SearchSkills}" />
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <Button x:Name="ImportSkillButton" Classes="compact" Margin="0"
                       VerticalAlignment="Center">
@@ -943,11 +919,8 @@
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
         <Grid Grid.Column="0" ColumnDefinitions="*,Auto" ColumnSpacing="10">
-          <Grid>
-            <TextBox x:Name="ArchivedSearchBox" Classes="settings-search"
-                     PlaceholderText="{DynamicResource SearchArchivedSessions}" />
-            <Path Classes="settings-search-glyph" />
-          </Grid>
+          <local:InlineSearchBox x:Name="ArchivedSearchBox"
+                                 PlaceholderText="{DynamicResource SearchArchivedSessions}" />
 
           <Button Grid.Column="1" x:Name="ArchivedScopeButton"
                   MinHeight="{DynamicResource Hub.Control.Height}"

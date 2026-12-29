@@ -1145,29 +1145,6 @@
       <Setter Property="CornerRadius" Value="10" />
       <Setter Property="Padding" Value="8" />
     </Style>
-    <Style Selector="Border.model-picker-search-host">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderBrush" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="6" />
-      <Setter Property="Padding" Value="4,0,2,0" />
-      <Setter Property="MinHeight" Value="28" />
-    </Style>
-    <Style Selector="TextBox.model-picker-search">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderBrush" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="0" />
-      <Setter Property="Margin" Value="0" />
-      <Setter Property="Padding" Value="0" />
-      <Setter Property="MinHeight" Value="26" />
-      <Setter Property="FontSize" Value="12.5" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-      <Setter Property="PlaceholderForeground" Value="{DynamicResource Hub.TextTertiary}" />
-    </Style>
-    <Style Selector="TextBox.model-picker-search:focus /template/ Border#Frame">
-      <Setter Property="BorderBrush" Value="Transparent" />
-    </Style>
     <Style Selector="Button.model-picker-row">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderBrush" Value="Transparent" />
@@ -2093,21 +2070,9 @@
           </Button>
           <Border x:Name="ModelPickerPanel" Classes="model-picker-inline" IsVisible="False">
             <StackPanel Spacing="6">
-              <Border Classes="model-picker-search-host">
-                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                  <Path Width="13" Height="13" Stretch="Uniform"
-                        Data="{StaticResource Hub.Icon.Search}"
-                        Fill="Transparent" Stroke="{DynamicResource Hub.TextTertiary}"
-                        StrokeThickness="1.6" StrokeLineCap="Round" StrokeJoin="Round"
-                        VerticalAlignment="Center" />
-                  <TextBox x:Name="ModelPickerSearchBox" Grid.Column="1" Classes="model-picker-search"
-                           PlaceholderText="{DynamicResource ModelPickerSearchPlaceholder}" />
-                  <Button x:Name="ModelPickerClearButton" Grid.Column="2" Classes="model-settings-reset"
-                          VerticalAlignment="Center" IsVisible="False">
-                    <TextBlock Text="×" FontSize="14" VerticalAlignment="Center" HorizontalAlignment="Center" />
-                  </Button>
-                </Grid>
-              </Border>
+              <local:InlineSearchBox x:Name="ModelPickerSearchBox" Classes="inset" FontSize="12.5"
+                                     PlaceholderText="{DynamicResource ModelPickerSearchPlaceholder}"
+                                     ClearToolTip="{DynamicResource ModelPickerClearSearch}" />
               <Border Classes="model-settings-divider" Margin="0,0,0,1" />
               <ScrollViewer x:Name="ModelPickerScroll" Height="248"
                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

@@ -38,6 +38,7 @@ public partial class ChatDetailsDrawer : UserControl
     private string _selectedMode = ChatModes.Agent;
     private ChatWorkspace.ChatModelOption[] _modelOptions = [];
     private ChatWorkspace.ChatModelOption? _selectedModel;
+    private ChatWorkspace.ChatModelOption? _firstVisibleModel;
 
     internal bool IsSavingMember { get; private set; }
 
@@ -60,6 +61,21 @@ public partial class ChatDetailsDrawer : UserControl
         PresetBuilderButton.Click += (_, _) => ApplyPreset("ChatPresetBuilder", ChatModes.Agent);
         PresetReviewerButton.Click += (_, _) => ApplyPreset("ChatPresetReviewer", ChatModes.Plan);
         PresetPlannerButton.Click += (_, _) => ApplyPreset("ChatPresetPlanner", ChatModes.Plan);
+        ModelSearchBox.TextChanged += (_, _) =>
+        {
+            if (_suppressEvents) return;
+            var empty = string.IsNullOrWhiteSpace(ModelSearchBox.Text);
+            RenderModelList(scrollSelectedIntoView: empty);
+            if (!empty) ModelListScroll.Offset = Vector.Zero;
+        };
+        ModelSearchBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && _firstVisibleModel is { } first)
+            {
+                SelectModel(first);
+                e.Handled = true;
+            }
+        };
     }
 
     internal void Bind(ChatWorkspace chat) => _chat = chat;
@@ -74,6 +90,11 @@ public partial class ChatDetailsDrawer : UserControl
     internal bool HandleEscape()
     {
         if (!EditorPanel.IsVisible) return false;
+        if (ModelSearchBox.IsFocused && !string.IsNullOrEmpty(ModelSearchBox.Text))
+        {
+            ModelSearchBox.Text = "";
+            return true;
+        }
         ShowOverview();
         return true;
     }
@@ -246,12 +267,29 @@ public partial class ChatDetailsDrawer : UserControl
         DefaultMemberCheck.IsVisible = member is not null && _chat.ActiveConversation?.IsGroup == true;
         DefaultMemberCheck.IsChecked = member is not null
             && string.Equals(_chat.ActiveConversation?.DefaultMemberId, member.Id, StringComparison.Ordinal);
-        ShowEditorError(_modelOptions.Length == 0 ? Get("NoAvailableChatModels") : null);
-        EditorSaveButton.IsEnabled = _modelOptions.Length > 0;
+        var hasModels = _modelOptions.Length > 0;
+        ModelSearchBox.IsVisible = hasModels;
+        ModelSearchDivider.IsVisible = hasModels;
+        _suppressEvents = true;
+        try
+        {
+            ModelSearchBox.Text = "";
+        }
+        finally { _suppressEvents = false; }
+
+        ShowEditorError(hasModels ? null : Get("NoAvailableChatModels"));
+        EditorSaveButton.IsEnabled = hasModels;
         OverviewPanel.IsVisible = false;
         EditorPanel.IsVisible = true;
         DrawerScroll.Offset = Vector.Zero;
         RenderModelList(scrollSelectedIntoView: true);
+        if (member is null && hasModels)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (EditorPanel.IsVisible) ModelSearchBox.Focus();
+            }, DispatcherPriority.Input);
+        }
     }
 
     private void SelectMode(string mode)
@@ -269,12 +307,37 @@ public partial class ChatDetailsDrawer : UserControl
         RoleBox.Text = Get(key + "Prompt");
     }
 
+    private void SelectModel(ChatWorkspace.ChatModelOption option)
+    {
+        _selectedModel = option;
+        NicknameBox.PlaceholderText = GroupChatRules.ShortModelLabel(option.ModelName);
+        RenderModelList();
+    }
+
+    private static bool MatchesModelQuery(ChatWorkspace.ChatModelOption option, string query)
+    {
+        if (query.Length == 0) return true;
+        foreach (var token in query.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!option.ModelName.Contains(token, StringComparison.OrdinalIgnoreCase)
+                && !option.Provider.Name.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void RenderModelList(bool scrollSelectedIntoView = false)
     {
         ModelList.Children.Clear();
+        _firstVisibleModel = null;
+        var query = (ModelSearchBox.Text ?? "").Trim();
         Button? selectedButton = null;
         foreach (var option in _modelOptions)
         {
+            if (!MatchesModelQuery(option, query)) continue;
+            _firstVisibleModel ??= option;
             var isSelected = _selectedModel is not null
                 && _selectedModel.Provider.Id == option.Provider.Id
                 && string.Equals(_selectedModel.ModelName, option.ModelName, StringComparison.OrdinalIgnoreCase);
@@ -305,13 +368,42 @@ public partial class ChatDetailsDrawer : UserControl
                 selectedButton = button;
             }
             var captured = option;
-            button.Click += (_, _) =>
-            {
-                _selectedModel = captured;
-                NicknameBox.PlaceholderText = GroupChatRules.ShortModelLabel(captured.ModelName);
-                RenderModelList();
-            };
+            button.Click += (_, _) => SelectModel(captured);
             ModelList.Children.Add(button);
+        }
+
+        if (ModelList.Children.Count == 0 && query.Length > 0)
+        {
+            var clearBtn = new Button
+            {
+                Content = Get("ModelPickerClearSearch"),
+                Classes = { "quiet", "compact" },
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Padding = new Thickness(10, 4),
+            };
+            clearBtn.Click += (_, _) =>
+            {
+                ModelSearchBox.Text = "";
+                ModelSearchBox.Focus();
+            };
+            ModelList.Children.Add(new StackPanel
+            {
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 18, 0, 18),
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = Get("ModelPickerEmptySearch"),
+                        Classes = { "muted" },
+                        FontSize = 12,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                    },
+                    clearBtn,
+                },
+            });
         }
 
         if (scrollSelectedIntoView && selectedButton is not null)
