@@ -4381,7 +4381,7 @@ internal sealed partial class ChatExecutionCoordinator
         var isParallel = parallel is not null;
         var paintTarget = parallel?.ParentRun ?? run;
         if (request.Provider.IsAcp && ClientOverride is null)
-            return StreamAcpAsync(request, run, run.Token);
+            return StreamAcpAsync(request, run, speedProbe, run.Token);
 
         // One table per segment. It is rebuilt from the message list before every HTTP request the loop makes,
         // so it never has to outlive this call — and a second segment gets a fresh one because the persisted

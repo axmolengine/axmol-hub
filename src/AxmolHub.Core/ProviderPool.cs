@@ -135,7 +135,7 @@ public sealed class ProviderPoolRouter
     }
 
     public static bool IsPoolEligible(ModelProvider provider)
-        => !provider.IsAcp && !string.Equals(provider.Protocol, ModelProtocols.Acp, StringComparison.OrdinalIgnoreCase);
+        => provider is not null;
 
     public static bool IsRoutable(ModelProvider provider)
         => provider.Enabled && provider.IsCallReady && IsPoolEligible(provider);

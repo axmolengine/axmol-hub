@@ -36,14 +36,13 @@ public partial class ChatPanel
 
     private void UpdateProviderPoolSettingsSection(ChatModelOption? selected)
     {
-        var isAcp = selected is not null && !ProviderPoolRouter.IsPoolEligible(selected.Provider);
-        var poolEnabled = !isAcp && _chat.ActiveProviderPoolEnabled;
+        var poolEnabled = _chat.ActiveProviderPoolEnabled;
         var poolResolution = _chat.ResolveProviderPoolForModel(selected);
 
         _updatingReasoningControls = true;
         try
         {
-            ProviderPoolSwitch.IsEnabled = !isAcp;
+            ProviderPoolSwitch.IsEnabled = true;
             ProviderPoolSwitch.IsChecked = poolEnabled;
         }
         finally
@@ -56,10 +55,8 @@ public partial class ChatPanel
                 ? (poolResolution.TotalCount >= 2 && poolResolution.AvailableCount > 0 ? "Hub.Link" : "Hub.WarningText")
                 : "Hub.TextTertiary"));
 
-        ProviderPoolHintLabel.Text = isAcp
-            ? HubStrings.Get("ModelSettingsProviderPoolHintAcp")
-            : !poolEnabled
-                ? HubStrings.Get("ModelSettingsProviderPoolHintOff")
+        ProviderPoolHintLabel.Text = !poolEnabled
+            ? HubStrings.Get("ModelSettingsProviderPoolHintOff")
                 : poolResolution.TotalCount == 0
                     ? HubStrings.Get("ModelSettingsProviderPoolHintNone")
                     : poolResolution.TotalCount == 1

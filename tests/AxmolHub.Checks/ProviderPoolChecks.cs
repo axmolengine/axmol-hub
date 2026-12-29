@@ -9,7 +9,7 @@ internal static class ProviderPoolChecks
         CheckModelIdNormalization();
         CheckPriorityAndCooldownRouting();
         CheckLatencyEwmaRouting();
-        CheckAcpExclusionAndEligibility();
+        CheckAcpEligibilityAndRouting();
         CheckCoverageAggregation();
         CheckFailoverClassification();
         CheckPreferencesAndConversationRoundTrip();
@@ -126,25 +126,25 @@ internal static class ProviderPoolChecks
             throw new Exception($"TTFT EWMA mismatch: expected ~330ms, got {res.Candidates[0].TtftEwmaMs}.");
     }
 
-    private static void CheckAcpExclusionAndEligibility()
+    private static void CheckAcpEligibilityAndRouting()
     {
         var normal = MakeProvider("p1", "Normal", ["gemini-4-neon"]);
         var acp = MakeProvider("p-acp", "Antigravity CLI", ["gemini-4-neon"], protocol: ModelProtocols.Acp);
         var disabled = MakeProvider("p-off", "Disabled", ["gemini-4-neon"], enabled: false);
 
         if (!ProviderPoolRouter.IsPoolEligible(normal))
-            throw new Exception("Enabled non-ACP provider should be pool-eligible.");
-        if (ProviderPoolRouter.IsPoolEligible(acp))
-            throw new Exception("ACP CLI provider must NOT be pool-eligible.");
+            throw new Exception("Enabled HTTP provider should be pool-eligible.");
+        if (!ProviderPoolRouter.IsPoolEligible(acp))
+            throw new Exception("ACP CLI provider should be pool-eligible.");
 
-        var normalized = ProviderPoolRouter.NormalizePoolIds(["p1", "p-acp", "p1", "missing", "p-off"], [normal, acp, disabled]);
-        if (normalized.Count != 2 || normalized[0] != "p1" || normalized[1] != "p-off")
-            throw new Exception($"NormalizePoolIds should deduplicate and drop ACP/missing providers; got [{string.Join(", ", normalized)}].");
+        var normalized = ProviderPoolRouter.NormalizePoolIds(["p-acp", "p1", "p1", "missing", "p-off"], [normal, acp, disabled]);
+        if (normalized.Count != 3 || normalized[0] != "p-acp" || normalized[1] != "p1" || normalized[2] != "p-off")
+            throw new Exception($"NormalizePoolIds should deduplicate and retain ACP/HTTP providers; got [{string.Join(", ", normalized)}].");
 
         var router = new ProviderPoolRouter();
         var res = router.ResolveCandidates("gemini-4-neon", [normal, acp, disabled], normalized, ProviderPoolStrategies.Priority);
-        if (res.TotalCount != 1 || res.Candidates[0].Provider.Id != "p1")
-            throw new Exception("Disabled providers must not be returned as active candidates.");
+        if (res.TotalCount != 2 || res.Candidates[0].Provider.Id != "p-acp" || res.Candidates[1].Provider.Id != "p1")
+            throw new Exception("Expected ACP and HTTP providers to resolve together while excluding disabled providers.");
     }
 
     private static void CheckCoverageAggregation()
@@ -194,6 +194,26 @@ internal static class ProviderPoolChecks
 
         if (ProviderFailure.FailoverCooldown(new HttpRequestException("dns failed")) is null)
             throw new Exception("HttpRequestException should trigger failover.");
+
+        var acpQuota = new AxmolHub.Agent.Acp.AcpRpcException(-32000, "Usage limit has been reached for this billing period");
+        if (ProviderFailure.FailoverCooldown(acpQuota) is not { Reason: "ACP quota" })
+            throw new Exception("ACP quota exhaustion should trigger failover.");
+
+        var acpAuth = new AxmolHub.Agent.Acp.AcpRpcException(-32000, "Authentication required: please sign in");
+        if (ProviderFailure.FailoverCooldown(acpAuth) is not { Reason: "ACP auth" })
+            throw new Exception("ACP auth failure should trigger failover.");
+
+        var acpRateLimit = new AxmolHub.Agent.Acp.AcpRpcException(-32000, "HTTP 429 Too many requests");
+        if (ProviderFailure.FailoverCooldown(acpRateLimit) is not { Reason: "ACP 429" })
+            throw new Exception("ACP 429 rate limit should trigger failover.");
+
+        var acpRefusal = new AxmolHub.Agent.Acp.AcpRpcException(-32000, "Read refused (outside workspace): /etc/auth_quota_429.txt");
+        if (ProviderFailure.FailoverCooldown(acpRefusal) is not null)
+            throw new Exception("Local ACP workspace refusal must NOT trigger failover even with auth/quota/429 in path.");
+
+        var acpExited = new AxmolHub.Agent.Acp.AcpProcessExitedException("ACP process exited", exitCode: 1, stderrTail: "quota exceeded");
+        if (ProviderFailure.FailoverCooldown(acpExited) is not { Reason: "ACP quota" })
+            throw new Exception("ACP process exit with quota stderr should trigger failover.");
     }
 
     private static void CheckPreferencesAndConversationRoundTrip()

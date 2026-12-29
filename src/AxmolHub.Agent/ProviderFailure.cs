@@ -236,6 +236,16 @@ public static class ProviderFailure
             return null;
         }
 
+        if (exception is Acp.AcpRpcException acpRpc)
+        {
+            return ClassifyAcpRpcFailover(acpRpc);
+        }
+
+        if (exception is Acp.AcpProcessExitedException acpExited)
+        {
+            return ClassifyAcpProcessFailover(acpExited);
+        }
+
         if (QuotaExhausted(exception))
         {
             return (ClampFailoverCooldown(WaitFor(exception), TimeSpan.FromMinutes(5)), "quota");
@@ -373,6 +383,94 @@ public static class ProviderFailure
             return TimeSpan.FromSeconds(Math.Clamp((date - now).TotalSeconds, 0, 86400));
         return null;
     }
+
+    private static (TimeSpan Cooldown, string Reason)? ClassifyAcpRpcFailover(Acp.AcpRpcException ex)
+    {
+        var combined = string.IsNullOrEmpty(ex.ErrorData) ? ex.Message : $"{ex.Message}\n{ex.ErrorData}";
+
+        // Local workspace/permission/protocol refusals are not provider outages and must not fail over,
+        // even if a refused file path happens to contain words like "auth", "quota", or "429".
+        if (ex.Code is -32601 or -32602 || LooksLikeLocalAcpRefusal(combined))
+        {
+            return null;
+        }
+
+        if (Acp.AcpProcessHost.LooksLikeAuthRequired(ex))
+        {
+            return (TimeSpan.FromMinutes(5), "ACP auth");
+        }
+
+        if (ClassifyAcpErrorText(combined) is { } classified)
+        {
+            return classified;
+        }
+
+        if (ex.Code is -32603 or (<= -32000 and >= -32099))
+        {
+            return (TimeSpan.FromSeconds(45), $"ACP {ex.Code}");
+        }
+
+        return null;
+    }
+
+    private static (TimeSpan Cooldown, string Reason)? ClassifyAcpProcessFailover(Acp.AcpProcessExitedException ex)
+    {
+        var combined = string.IsNullOrEmpty(ex.StderrTail) ? ex.Message : $"{ex.Message}\n{ex.StderrTail}";
+        if (Acp.AcpProcessHost.LooksLikeAuthRequired(combined))
+        {
+            return (TimeSpan.FromMinutes(5), "ACP auth");
+        }
+
+        return ClassifyAcpErrorText(combined) ?? (TimeSpan.FromSeconds(45), "ACP exited");
+    }
+
+    private static (TimeSpan Cooldown, string Reason)? ClassifyAcpErrorText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+
+        if (QuotaExhausted(text)
+            || text.Contains("quota", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("usage limit", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("limit reached", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("limit exceeded", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("billing", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("credits", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("credit balance", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("insufficient credit", StringComparison.OrdinalIgnoreCase))
+        {
+            return (TimeSpan.FromMinutes(5), "ACP quota");
+        }
+
+        if (ContainsCodeToken(text, "429")
+            || text.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("rate_limit", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("too many requests", StringComparison.OrdinalIgnoreCase))
+        {
+            return (TimeSpan.FromSeconds(60), "ACP 429");
+        }
+
+        if (text.Contains("overloaded", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("capacity", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("service unavailable", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("temporarily unavailable", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("timed out", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("timeout", StringComparison.OrdinalIgnoreCase)
+            || ContainsCodeToken(text, "502")
+            || ContainsCodeToken(text, "503")
+            || ContainsCodeToken(text, "504"))
+        {
+            return (TimeSpan.FromSeconds(45), "ACP transient");
+        }
+
+        return null;
+    }
+
+    private static bool LooksLikeLocalAcpRefusal(string text)
+        => text.Contains("Read refused", StringComparison.OrdinalIgnoreCase)
+           || text.Contains("disabled in Hub", StringComparison.OrdinalIgnoreCase)
+           || text.Contains("No workspace is open", StringComparison.OrdinalIgnoreCase)
+           || text.Contains("File writes require Hub Agent mode", StringComparison.OrdinalIgnoreCase)
+           || text.Contains("Request does not belong to the active ACP session", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>A failure explicitly emitted by the model endpoint, not a local execution exception.

@@ -176,6 +176,7 @@ internal sealed partial class ChatExecutionCoordinator
     private async IAsyncEnumerable<string> StreamAcpAsync(
         ChatRequest request,
         ConversationRun run,
+        PoolSpeedProbe? speedProbe = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(run.Token, cancellationToken);
@@ -231,6 +232,7 @@ internal sealed partial class ChatExecutionCoordinator
             OnActivity = () => run.Touch(),
             OnReasoning = thought =>
             {
+                speedProbe?.NoteToken(thought.Length);
                 run.AppendReasoning(thought);
                 SchedulePaint(run);
             },
@@ -257,6 +259,7 @@ internal sealed partial class ChatExecutionCoordinator
             },
             OnToolStarted = async tc =>
             {
+                speedProbe?.NoteToken();
                 run.Touch();
                 run.NoteToolCall();
                 var toolName = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind).ToolName;
