@@ -222,7 +222,8 @@ internal sealed class ChatStreamCompatibilityPolicy(ReasoningTable? reasoning = 
         {
             public override int Read(byte[] buffer, int offset, int count)
             {
-                owner.activeToken.ThrowIfCancellationRequested();
+                var current = owner.activeToken;
+                current.ThrowIfCancellationRequested();
                 return Inner.Read(buffer, offset, count);
             }
 
