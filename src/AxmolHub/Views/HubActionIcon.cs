@@ -95,11 +95,8 @@ internal static class HubActionIcon
                 && resource is Geometry geometry)
             {
                 icon.Data = geometry;
-                // Avalonia's Path with Stretch.Uniform top-left aligns non-square geometries inside a square box.
-                // Fit Height for wide glyphs (e.g. Hub.Icon.Folder) so buttons and menus center the actual ink
-                // vertically while keeping the horizontal icon slot width unchanged.
-                if (stretch == Stretch.Uniform && height is null && geometry.Bounds is { Width: > 0, Height: > 0 } bounds && bounds.Width > bounds.Height)
-                    icon.Height = (size - strokeThickness) * (bounds.Height / bounds.Width) + strokeThickness;
+                if (stretch == Stretch.Uniform && height is null)
+                    FitBounds(icon, geometry, size, strokeThickness);
             }
             else
                 icon.Bind(Path.DataProperty, new DynamicResourceExtension(geometryKey));
@@ -107,6 +104,29 @@ internal static class HubActionIcon
         if (strokeKey is not null)
             icon.Bind(Path.StrokeProperty, new DynamicResourceExtension(strokeKey));
         return icon;
+    }
+
+    /// <summary>
+    /// Avalonia's Path with Stretch.Uniform top-left aligns non-square geometries inside a square box.
+    /// Fit the shorter axis to match the glyph's aspect ratio so buttons and menus center the actual ink
+    /// without leaving slack on the right or bottom.
+    /// </summary>
+    internal static void FitBounds(Path icon, Geometry? geometry, double size, double? strokeThickness = null)
+    {
+        icon.Width = size;
+        icon.Height = size;
+        if (geometry?.Bounds is not { Width: > 0, Height: > 0 } bounds) return;
+        var stroke = strokeThickness ?? icon.StrokeThickness;
+        if (bounds.Width > bounds.Height)
+        {
+            icon.Height = (size - stroke) * (bounds.Height / bounds.Width) + stroke;
+            icon.UseLayoutRounding = false;
+        }
+        else if (bounds.Height > bounds.Width)
+        {
+            icon.Width = (size - stroke) * (bounds.Width / bounds.Height) + stroke;
+            icon.UseLayoutRounding = false;
+        }
     }
 
     internal static Avalonia.Controls.Viewbox FromPathData(

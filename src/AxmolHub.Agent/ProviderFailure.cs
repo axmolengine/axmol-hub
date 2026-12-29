@@ -223,6 +223,88 @@ public static class ProviderFailure
 
     public static TimeSpan? WaitFor(Exception exception) => (exception as ProviderResponseException)?.RetryDelay;
 
+    /// <summary>
+    /// Determines whether an exception is eligible for Provider Pool failover
+    /// (assuming no visible output/tool calls have been emitted yet) and returns
+    /// the cooldown duration plus a short diagnostic reason.
+    /// </summary>
+    public static (TimeSpan Cooldown, string Reason)? FailoverCooldown(Exception exception)
+    {
+        if (exception is OperationCanceledException)
+        {
+            return null;
+        }
+
+        if (QuotaExhausted(exception))
+        {
+            return (ClampFailoverCooldown(WaitFor(exception), TimeSpan.FromMinutes(5)), "quota");
+        }
+
+        if (AuthenticationFailed(exception))
+        {
+            var authStatus = StatusOf(exception);
+            return (TimeSpan.FromMinutes(5), authStatus is int code ? $"HTTP {code}" : "auth");
+        }
+
+        var status = StatusOf(exception);
+        if (status == 429)
+        {
+            return (ClampFailoverCooldown(WaitFor(exception), TimeSpan.FromSeconds(60)), "HTTP 429");
+        }
+
+        if (status is >= 500 and <= 599 and not (501 or 505))
+        {
+            return (ClampFailoverCooldown(WaitFor(exception), TimeSpan.FromSeconds(45)), $"HTTP {status}");
+        }
+
+        if (status == 408)
+        {
+            return (TimeSpan.FromSeconds(45), "HTTP 408");
+        }
+
+        if (status == 404)
+        {
+            return (TimeSpan.FromMinutes(5), "HTTP 404");
+        }
+
+        if (exception is TimeoutException)
+        {
+            return (TimeSpan.FromSeconds(45), "timeout");
+        }
+
+        if (exception is System.Net.Http.HttpRequestException)
+        {
+            return (TimeSpan.FromSeconds(45), "network");
+        }
+
+        if (Recoverable(exception))
+        {
+            return (ClampFailoverCooldown(WaitFor(exception), TimeSpan.FromSeconds(45)), "transient");
+        }
+
+        return null;
+    }
+
+    private static TimeSpan ClampFailoverCooldown(TimeSpan? retryDelay, TimeSpan fallback)
+    {
+        if (retryDelay is not { } delay || delay <= TimeSpan.Zero)
+        {
+            return fallback;
+        }
+
+        if (delay < TimeSpan.FromSeconds(5))
+        {
+            return TimeSpan.FromSeconds(5);
+        }
+
+        if (delay > TimeSpan.FromMinutes(10))
+        {
+            return TimeSpan.FromMinutes(10);
+        }
+
+        return delay;
+    }
+
     public static ProviderResponseException FromStream(Microsoft.Extensions.AI.ErrorContent error)
     {
         TimeSpan? delay = null;

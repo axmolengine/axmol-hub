@@ -55,6 +55,15 @@ public sealed class HubPreferences
     /// </summary>
     public string DefaultSpeedTier { get; set; } = ChatSpeedTiers.Default;
 
+    /// <summary>Ordered provider IDs participating in the Provider Pool for same-model failover.</summary>
+    public List<string> ProviderPoolIds { get; set; } = [];
+
+    /// <summary>Routing strategy for the Provider Pool (<see cref="ProviderPoolStrategies.Priority"/> or <see cref="ProviderPoolStrategies.Latency"/>).</summary>
+    public string ProviderPoolStrategy { get; set; } = ProviderPoolStrategies.Priority;
+
+    /// <summary>Whether new conversations enable Provider Pool by default when <see cref="Conversation.ProviderPoolMode"/> is unset.</summary>
+    public bool DefaultProviderPoolEnabled { get; set; }
+
     /// <summary>
     /// Tools the user told Hub to stop asking about, for <b>every</b> session: the app-wide half of the grant a
     /// card's "Always allow" writes, kept beside the default mode because both are answers to "how much do I let this
@@ -267,6 +276,8 @@ public sealed class PreferencesStore(string path)
         // has to come back as "ask", never as "let it through".
         preferences.ToolApprovalMode = ToolApprovalModes.Normalize(preferences.ToolApprovalMode);
         preferences.DefaultSpeedTier = ChatSpeedTiers.Normalize(preferences.DefaultSpeedTier);
+        preferences.ProviderPoolIds = ProviderPoolRouter.NormalizePoolIds(preferences.ProviderPoolIds);
+        preferences.ProviderPoolStrategy = ProviderPoolStrategies.Normalize(preferences.ProviderPoolStrategy);
         preferences.WebSearchProvider = WebSearchProviders.Normalize(preferences.WebSearchProvider);
         // The trust list is read with the same care: a hand-edited or newer-Hub file can put anything in it, and
         // the shape rules belong to ToolTrust so the store, the card and the settings page cannot disagree about

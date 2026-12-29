@@ -40,6 +40,196 @@
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
       <Setter Property="Margin" Value="10,12,0,3" />
     </Style>
+    <Style Selector="Border.pool-nav-badge">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="CornerRadius" Value="999" />
+      <Setter Property="Padding" Value="7,1" />
+      <Setter Property="MinWidth" Value="22" />
+      <Setter Property="MinHeight" Value="18" />
+    </Style>
+    <Style Selector="Border.pool-nav-badge TextBlock">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
+    </Style>
+    <Style Selector="Border.pool-section-card">
+      <Setter Property="Background" Value="{DynamicResource Hub.Surface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="18,16" />
+    </Style>
+    <Style Selector="Button.pool-strategy-card">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceAlt}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="14,12" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Top" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusAdorner" Value="{x:Null}" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
+    </Style>
+    <Style Selector="Button.pool-strategy-card:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
+    </Style>
+    <Style Selector="Button.pool-strategy-card.active">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.GitBadgeHeadBorder}" />
+    </Style>
+    <Style Selector="Button.pool-strategy-card.active:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Link}" />
+    </Style>
+    <Style Selector="Border.pool-summary-strip">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderSubtle}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="14,10" />
+    </Style>
+    <Style Selector="Border.pool-summary-strip.active">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.GitBadgeHeadBorder}" />
+    </Style>
+    <Style Selector="Button.pool-summary-link">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="2,0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.Link}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusAdorner" Value="{x:Null}" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
+    </Style>
+    <Style Selector="Button.pool-summary-link Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.Link}" />
+    </Style>
+    <Style Selector="Button.pool-summary-link:pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource Hub.LinkHover}" />
+    </Style>
+    <Style Selector="Button.pool-summary-link:pointerover Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.LinkHover}" />
+    </Style>
+    <Style Selector="Button.pool-header-added">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.GitBadgeHeadBorder}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
+    </Style>
+    <Style Selector="Button.pool-header-added:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Link}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
+    </Style>
+    <Style Selector="Border.pool-strategy-badge">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="999" />
+      <Setter Property="Padding" Value="8,2" />
+    </Style>
+    <Style Selector="Border.pool-strategy-badge TextBlock">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+    </Style>
+    <Style Selector="Border.pool-strategy-badge.active">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.GitBadgeHeadBorder}" />
+    </Style>
+    <Style Selector="Border.pool-strategy-badge.active TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
+    </Style>
+    <Style Selector="Button.pool-header-btn">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12,6" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusAdorner" Value="{x:Null}" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
+    </Style>
+    <Style Selector="Button.pool-header-btn:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <Style Selector="Border.pool-channel-row">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceAlt}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderSubtle}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="12,10" />
+    </Style>
+    <Style Selector="Button.pool-row-icon-btn">
+      <Setter Property="Width" Value="28" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="MinWidth" Value="28" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceSunken}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusAdorner" Value="{x:Null}" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
+    </Style>
+    <Style Selector="Button.pool-row-icon-btn Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextSecondary}" />
+    </Style>
+    <Style Selector="Button.pool-row-icon-btn:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
+    </Style>
+    <Style Selector="Button.pool-row-icon-btn:pointerover Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <Style Selector="Button.pool-row-remove-btn">
+      <Setter Property="Width" Value="26" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="MinWidth" Value="26" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusAdorner" Value="{x:Null}" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
+    </Style>
+    <Style Selector="Button.pool-row-remove-btn Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextTertiary}" />
+    </Style>
+    <Style Selector="Button.pool-row-remove-btn:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.DangerHover}" />
+    </Style>
+    <Style Selector="Button.pool-row-remove-btn:pointerover Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.DangerText}" />
+    </Style>
   </UserControl.Styles>
 
   <!-- The settings card's content. It lives on the shell's own overlay layer (MainWindow.Settings.cs), which is
@@ -75,6 +265,16 @@
                  Text="{DynamicResource SettingsGroupAssistant}" />
       <RadioButton x:Name="CatProviders" Classes="settings-cat" GroupName="SettingsCat"
                    Content="{DynamicResource ModelProviders}" />
+      <RadioButton x:Name="CatProviderPool" Classes="settings-cat" GroupName="SettingsCat"
+                   HorizontalContentAlignment="Stretch">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <TextBlock Text="{DynamicResource SettingsProviderPool}" VerticalAlignment="Center" />
+          <Border x:Name="CatProviderPoolBadge" Grid.Column="1" Classes="pool-nav-badge"
+                  VerticalAlignment="Center" IsVisible="False">
+            <TextBlock x:Name="CatProviderPoolCount" VerticalAlignment="Center" HorizontalAlignment="Center" />
+          </Border>
+        </Grid>
+      </RadioButton>
       <RadioButton x:Name="CatPermission" Classes="settings-cat" GroupName="SettingsCat"
                    Content="{DynamicResource ToolPermission}" />
       <RadioButton x:Name="CatSkills" Classes="settings-cat" GroupName="SettingsCat"
@@ -204,9 +404,129 @@
                        MaxWidth="240" TextAlignment="Right" VerticalAlignment="Center" IsVisible="False" />
           </Grid>
 
+          <Border x:Name="ProviderPoolSummaryStrip" Classes="pool-summary-strip">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <TextBlock x:Name="ProviderPoolStripTitle" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Hub.TextPrimary}" VerticalAlignment="Center" />
+                <TextBlock x:Name="ProviderPoolStripText" Classes="muted" FontSize="12.5"
+                           VerticalAlignment="Center" TextWrapping="Wrap" />
+              </StackPanel>
+              <Button x:Name="ProviderPoolManageLinkButton" Grid.Column="1" Classes="pool-summary-link"
+                      VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                  <TextBlock Text="{DynamicResource SettingsProviderPoolManageLink}" VerticalAlignment="Center" />
+                  <Path Width="10" Height="7.84" Stretch="Uniform" UseLayoutRounding="False"
+                        Data="{StaticResource Hub.Icon.Forward}"
+                        Fill="Transparent"
+                        StrokeThickness="1.35" StrokeLineCap="Round" StrokeJoin="Round"
+                        VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </Grid>
+          </Border>
+
           <TextBlock x:Name="ProviderSearchEmpty" Classes="muted" TextWrapping="Wrap" IsVisible="False"
                      Text="{DynamicResource ConfiguredProviderSearchNoMatch}" />
           <StackPanel x:Name="ProviderGroupList" Spacing="12" />
+        </StackPanel>
+
+        <!-- ─────────────── Provider Pool ─────────────── -->
+        <StackPanel x:Name="PaneProviderPool" Spacing="16" IsVisible="False">
+          <TextBlock Classes="muted" FontSize="13" LineHeight="20" TextWrapping="Wrap"
+                     Text="{DynamicResource SettingsProviderPoolDescription}" />
+
+          <!-- Card 1: Routing Strategy -->
+          <Border Classes="pool-section-card">
+            <StackPanel Spacing="14">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="3" VerticalAlignment="Center">
+                  <TextBlock Text="{DynamicResource SettingsProviderPoolStrategyTitle}"
+                             FontSize="14.5" FontWeight="SemiBold" />
+                  <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                             Text="{DynamicResource SettingsProviderPoolStrategySubtitle}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
+                            ToolTip.Tip="{DynamicResource SettingsProviderPoolDefaultDesc}">
+                  <TextBlock Classes="muted" FontSize="12" VerticalAlignment="Center"
+                             Text="{DynamicResource SettingsProviderPoolDefaultCompact}" />
+                  <ToggleSwitch x:Name="ProviderPoolDefaultToggle"
+                                OnContent="" OffContent="" MinWidth="0" Padding="0" VerticalAlignment="Center" />
+                </StackPanel>
+              </Grid>
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <Button x:Name="ProviderPoolStrategyPriority" Classes="pool-strategy-card">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <TextBlock Text="{DynamicResource SettingsProviderPoolStrategyPriorityTitle}"
+                                 FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                      <Border x:Name="ProviderPoolPriorityBadge" Grid.Column="1" Classes="pool-strategy-badge"
+                              VerticalAlignment="Center">
+                        <TextBlock x:Name="ProviderPoolPriorityBadgeText"
+                                   Text="{DynamicResource SettingsProviderPoolStrategyCurrentBadge}" />
+                      </Border>
+                    </Grid>
+                    <TextBlock Classes="muted" FontSize="12" LineHeight="18" TextWrapping="Wrap"
+                               Text="{DynamicResource SettingsProviderPoolStrategyPriorityDesc}" />
+                  </StackPanel>
+                </Button>
+                <Button x:Name="ProviderPoolStrategyLatency" Grid.Column="1" Classes="pool-strategy-card">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <TextBlock Text="{DynamicResource SettingsProviderPoolStrategyLatencyTitle}"
+                                 FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                      <Border x:Name="ProviderPoolLatencyBadge" Grid.Column="1" Classes="pool-strategy-badge"
+                              VerticalAlignment="Center">
+                        <TextBlock x:Name="ProviderPoolLatencyBadgeText"
+                                   Text="{DynamicResource SettingsProviderPoolStrategyLatencyBadge}" />
+                      </Border>
+                    </Grid>
+                    <TextBlock Classes="muted" FontSize="12" LineHeight="18" TextWrapping="Wrap"
+                               Text="{DynamicResource SettingsProviderPoolStrategyLatencyDesc}" />
+                  </StackPanel>
+                </Button>
+              </Grid>
+            </StackPanel>
+          </Border>
+
+          <!-- Card 2: Pool Channels -->
+          <Border Classes="pool-section-card">
+            <StackPanel Spacing="14">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="3" VerticalAlignment="Center">
+                  <TextBlock x:Name="ProviderPoolQueueTitleText"
+                             Text="{DynamicResource SettingsProviderPoolQueueTitle}"
+                             FontSize="14.5" FontWeight="SemiBold" />
+                  <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                             Text="{DynamicResource SettingsProviderPoolQueueSubtitle}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button x:Name="ProviderPoolResetCooldownButton" Classes="pool-header-btn"
+                          Content="{DynamicResource SettingsProviderPoolResetCooldown}" IsVisible="False" />
+                  <Button x:Name="ProviderPoolAddMoreButton" Classes="pool-header-btn"
+                          Content="{DynamicResource SettingsProviderPoolAddMoreButton}" />
+                </StackPanel>
+              </Grid>
+              <TextBlock x:Name="ProviderPoolQueueEmpty" Classes="muted" FontSize="12.5" TextWrapping="Wrap" IsVisible="False"
+                         Text="{DynamicResource SettingsProviderPoolQueueEmpty}" />
+              <StackPanel x:Name="ProviderPoolQueueList" Spacing="8" />
+            </StackPanel>
+          </Border>
+
+          <!-- Card 3: Same-model failover coverage -->
+          <Border Classes="pool-section-card">
+            <StackPanel Spacing="12">
+              <StackPanel Spacing="3">
+                <TextBlock Text="{DynamicResource SettingsProviderPoolCoverageTitle}"
+                           FontSize="14.5" FontWeight="SemiBold" />
+                <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                           Text="{DynamicResource SettingsProviderPoolCoverageDesc}" />
+              </StackPanel>
+              <TextBlock x:Name="ProviderPoolCoverageEmpty" Classes="muted" FontSize="12.5" TextWrapping="Wrap" IsVisible="False"
+                         Text="{DynamicResource SettingsProviderPoolCoverageEmpty}" />
+              <StackPanel x:Name="ProviderPoolCoverageList" Spacing="8" />
+            </StackPanel>
+          </Border>
         </StackPanel>
 
         <!-- ─────────────── Tool permission ───────────────

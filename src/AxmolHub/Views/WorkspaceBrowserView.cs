@@ -207,12 +207,7 @@ internal sealed partial class WorkspaceBrowserView : Grid, IDisposable
         }
     }
 
-    private static Control BrowserIcon(string key)
-    {
-        var icon = HubActionIcon.Create(key);
-        icon.Width = icon.Height = 11;
-        return icon;
-    }
+    private static Control BrowserIcon(string key) => HubActionIcon.Create(key, size: 11);
 
     private static Button Action(string name, object content, System.Action click)
     {

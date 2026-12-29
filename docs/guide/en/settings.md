@@ -14,7 +14,7 @@ Open **Settings** from the sidebar gear icon or the bottom menu to configure int
 | Group | Categories |
 | --- | --- |
 | **General** | **Appearance**, **Software update** |
-| **AI Assistant** | **Model providers**, **Tool permission** *(includes **macOS system permissions** on macOS)*, **Skills**, **Archived sessions** |
+| **AI Assistant** | **Model providers**, **Provider Pool**, **Tool permission** *(includes **macOS system permissions** on macOS)*, **Skills**, **Archived sessions** |
 | **Workbench** | **Engine download source**, **Storage and projects**, **Code editor** |
 
 ![Settings panel with grouped navigation](assets/images/settings-providers.png)

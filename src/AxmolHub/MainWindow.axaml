@@ -1294,7 +1294,7 @@
                       <Grid x:Name="UpdateActionGlyph" Width="17" Height="17">
                         <Ellipse Stroke="{DynamicResource Hub.AccentBorder}" StrokeThickness="1.4" />
                         <Path Classes="icon" Data="{StaticResource Hub.Icon.ArrowDown}"
-                              Width="8" Height="8" Stretch="Uniform"
+                              Width="6.68" Height="8.5" Stretch="Uniform" UseLayoutRounding="False"
                               HorizontalAlignment="Center" VerticalAlignment="Center" />
                       </Grid>
                       <Path x:Name="UpdateRestartGlyph" Classes="icon" IsVisible="False"

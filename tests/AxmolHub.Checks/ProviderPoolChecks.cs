@@ -1,0 +1,228 @@
+using System.Net.Http;
+using AxmolHub.Agent;
+using AxmolHub.Core;
+
+internal static class ProviderPoolChecks
+{
+    internal static Task RunAsync()
+    {
+        CheckModelIdNormalization();
+        CheckPriorityAndCooldownRouting();
+        CheckLatencyEwmaRouting();
+        CheckAcpExclusionAndEligibility();
+        CheckCoverageAggregation();
+        CheckFailoverClassification();
+        CheckPreferencesAndConversationRoundTrip();
+        Console.WriteLine("Provider Pool checks passed.");
+        return Task.CompletedTask;
+    }
+
+    private static ModelProvider MakeProvider(string id, string name, string[] models, bool enabled = true, string? protocol = null)
+    {
+        var provider = new ModelProvider
+        {
+            Id = id,
+            Name = name,
+            IsCustom = true,
+            Enabled = enabled,
+            Protocol = protocol ?? ModelProtocols.Chat,
+            BaseUrl = "https://example.invalid/v1",
+            Models = models.Select(m => new ProviderModel { Name = m, Enabled = true }).ToList(),
+        };
+        if (models.Length > 0)
+        {
+            provider.Model = models[0];
+        }
+        return provider;
+    }
+
+    private static void CheckModelIdNormalization()
+    {
+        if (ModelIdMatcher.CanonicalId("  deepseek/deepseek-v4.1-flash-1214 ") != "deepseek-v4.1-flash-1214")
+            throw new Exception("CanonicalId failed to strip vendor prefix and normalize case/whitespace.");
+
+        if (ModelIdMatcher.CanonicalId("OpenAI/GPT-6.3-Astra") != "gpt-6.3-astra")
+            throw new Exception("CanonicalId failed to lowercase and strip vendor prefix.");
+
+        if (!ModelIdMatcher.Matches("deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1214"))
+            throw new Exception("ModelIdMatcher.Matches should match prefixed and unprefixed same-model IDs.");
+
+        if (ModelIdMatcher.Matches("deepseek-v4.1-flash-1214", "deepseek-v4.1-pro"))
+            throw new Exception("ModelIdMatcher.Matches must never match different models.");
+    }
+
+    private static void CheckPriorityAndCooldownRouting()
+    {
+        var now = new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        var router = new ProviderPoolRouter(() => now);
+
+        var p1 = MakeProvider("p1", "Xiaomi MiMo", ["mimo-v2.6-flash"]);
+        var p2 = MakeProvider("p2", "zhongkey", ["xiaomi/mimo-v2.6-flash", "gpt-6.3-astra"]);
+        var p3 = MakeProvider("p3", "OrcaRouter", ["mimo-v2.6-flash"]);
+        var providers = new[] { p1, p2, p3 };
+        var poolIds = new[] { "p1", "p2", "p3" };
+
+        var res = router.ResolveCandidates("mimo-v2.6-flash", providers, poolIds, ProviderPoolStrategies.Priority);
+        if (res.TotalCount != 3 || res.AvailableCount != 3)
+            throw new Exception($"Expected 3/3 available candidates, got {res.AvailableCount}/{res.TotalCount}.");
+        if (res.Candidates[0].Provider.Id != "p1" || res.Candidates[1].Provider.Id != "p2" || res.Candidates[2].Provider.Id != "p3")
+            throw new Exception("Priority order was not preserved.");
+        if (res.Candidates[1].ModelName != "xiaomi/mimo-v2.6-flash")
+            throw new Exception("Candidate wire ModelName should preserve provider's own native model name.");
+
+        // Put p1 on 60s cooldown -> p2 should become first, p1 moves to tail as cooling down.
+        router.RecordFailure("p1", TimeSpan.FromSeconds(60), "HTTP 429");
+        var resAfterFail = router.ResolveCandidates("mimo-v2.6-flash", providers, poolIds, ProviderPoolStrategies.Priority);
+        if (resAfterFail.AvailableCount != 2 || resAfterFail.TotalCount != 3)
+            throw new Exception($"Expected 2/3 available after cooldown, got {resAfterFail.AvailableCount}/{resAfterFail.TotalCount}.");
+        if (resAfterFail.Candidates[0].Provider.Id != "p2" || resAfterFail.Candidates[2].Provider.Id != "p1" || !resAfterFail.Candidates[2].IsCoolingDown)
+            throw new Exception("Cooling-down provider was not demoted to the tail.");
+
+        // Reset cooldowns restores p1 to the front.
+        router.ResetCooldowns();
+        var resAfterReset = router.ResolveCandidates("mimo-v2.6-flash", providers, poolIds, ProviderPoolStrategies.Priority);
+        if (resAfterReset.AvailableCount != 3 || resAfterReset.Candidates[0].Provider.Id != "p1")
+            throw new Exception("ResetCooldowns did not restore provider health.");
+
+        // Advancing clock past cooldown also auto-recovers.
+        router.RecordFailure("p1", TimeSpan.FromSeconds(30), "timeout");
+        now = now.AddSeconds(31);
+        var resAfterExpiry = router.ResolveCandidates("mimo-v2.6-flash", providers, poolIds, ProviderPoolStrategies.Priority);
+        if (resAfterExpiry.AvailableCount != 3 || resAfterExpiry.Candidates[0].Provider.Id != "p1")
+            throw new Exception("Expired cooldown did not auto-recover.");
+    }
+
+    private static void CheckLatencyEwmaRouting()
+    {
+        var now = new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        var router = new ProviderPoolRouter(() => now);
+
+        var p1 = MakeProvider("p1", "SlowOne", ["deepseek-v4.1-flash"]);
+        var p2 = MakeProvider("p2", "FastOne", ["deepseek-v4.1-flash"]);
+        var p3 = MakeProvider("p3", "UntestedOne", ["deepseek-v4.1-flash"]);
+        var providers = new[] { p1, p2, p3 };
+        var poolIds = new[] { "p1", "p2", "p3" };
+
+        router.RecordSuccess("p1", 1200);
+        router.RecordSuccess("p2", 300);
+        // Second sample for p2: EWMA = 0.3 * 400 + 0.7 * 300 = 330ms
+        router.RecordSuccess("p2", 400);
+
+        var res = router.ResolveCandidates("deepseek-v4.1-flash", providers, poolIds, ProviderPoolStrategies.Latency);
+        if (res.Candidates[0].Provider.Id != "p2")
+            throw new Exception($"Latency routing should pick fastest provider p2 first, got {res.Candidates[0].Provider.Id}.");
+        if (res.Candidates[1].Provider.Id != "p1")
+            throw new Exception($"Latency routing should place slower measured provider p1 second, got {res.Candidates[1].Provider.Id}.");
+        if (res.Candidates[2].Provider.Id != "p3")
+            throw new Exception($"Untested provider p3 should follow measured healthy providers, got {res.Candidates[2].Provider.Id}.");
+        if (res.Candidates[0].TtftEwmaMs is not { } ewma || Math.Abs(ewma - 330.0) > 0.1)
+            throw new Exception($"EWMA calculation mismatch: expected ~330ms, got {res.Candidates[0].TtftEwmaMs}.");
+    }
+
+    private static void CheckAcpExclusionAndEligibility()
+    {
+        var normal = MakeProvider("p1", "Normal", ["gemini-4-neon"]);
+        var acp = MakeProvider("p-acp", "Antigravity CLI", ["gemini-4-neon"], protocol: ModelProtocols.Acp);
+        var disabled = MakeProvider("p-off", "Disabled", ["gemini-4-neon"], enabled: false);
+
+        if (!ProviderPoolRouter.IsPoolEligible(normal))
+            throw new Exception("Enabled non-ACP provider should be pool-eligible.");
+        if (ProviderPoolRouter.IsPoolEligible(acp))
+            throw new Exception("ACP CLI provider must NOT be pool-eligible.");
+
+        var normalized = ProviderPoolRouter.NormalizePoolIds(["p1", "p-acp", "p1", "missing", "p-off"], [normal, acp, disabled]);
+        if (normalized.Count != 2 || normalized[0] != "p1" || normalized[1] != "p-off")
+            throw new Exception($"NormalizePoolIds should deduplicate and drop ACP/missing providers; got [{string.Join(", ", normalized)}].");
+
+        var router = new ProviderPoolRouter();
+        var res = router.ResolveCandidates("gemini-4-neon", [normal, acp, disabled], normalized, ProviderPoolStrategies.Priority);
+        if (res.TotalCount != 1 || res.Candidates[0].Provider.Id != "p1")
+            throw new Exception("Disabled providers must not be returned as active candidates.");
+    }
+
+    private static void CheckCoverageAggregation()
+    {
+        var router = new ProviderPoolRouter();
+        var p1 = MakeProvider("p1", "P1", ["mimo-v2.6-flash", "only-p1"]);
+        var p2 = MakeProvider("p2", "P2", ["xiaomi/mimo-v2.6-flash", "gpt-6.3-astra"]);
+        var p3 = MakeProvider("p3", "P3", ["mimo-v2.6-flash", "openai/gpt-6.3-astra"]);
+        var p4 = MakeProvider("p4", "P4", ["mimo-v2.6-flash"]);
+        var providers = new[] { p1, p2, p3, p4 };
+        var poolIds = new[] { "p1", "p2", "p3", "p4" };
+
+        var coverage = router.SummarizeCoverage(providers, poolIds, ProviderPoolStrategies.Priority);
+        if (coverage.Count != 2)
+            throw new Exception($"Expected 2 multi-provider models in coverage, got {coverage.Count}.");
+        // Ordered by candidate count desc: mimo-v2.6-flash (4) then gpt-6.3-astra (2)
+        if (coverage[0].CanonicalId != "mimo-v2.6-flash" || coverage[0].TotalCount != 4)
+            throw new Exception($"Expected mimo-v2.6-flash with 4 providers first, got {coverage[0].CanonicalId} ({coverage[0].TotalCount}).");
+        if (coverage[1].CanonicalId != "gpt-6.3-astra" || coverage[1].TotalCount != 2)
+            throw new Exception($"Expected gpt-6.3-astra with 2 providers second, got {coverage[1].CanonicalId} ({coverage[1].TotalCount}).");
+    }
+
+    private static void CheckFailoverClassification()
+    {
+        var rateLimited = new ProviderResponseException("HTTP 429 Too many requests", errorCode: "429", retryDelay: TimeSpan.FromSeconds(15), errorType: "rate_limit_error");
+        var rl = ProviderFailure.FailoverCooldown(rateLimited);
+        if (rl is null || rl.Value.Cooldown != TimeSpan.FromSeconds(15))
+            throw new Exception("429 RateLimited should trigger failover with Retry-After delay.");
+
+        var auth = new ProviderResponseException("HTTP 401 Invalid API key", errorCode: "401", errorType: "authentication_error");
+        if (ProviderFailure.FailoverCooldown(auth) is null)
+            throw new Exception("401 AuthenticationFailed should trigger failover.");
+
+        var server = new HttpRequestException("Service unavailable", null, System.Net.HttpStatusCode.ServiceUnavailable);
+        if (ProviderFailure.FailoverCooldown(server) is null)
+            throw new Exception("503 ServerError should trigger failover.");
+
+        var badReq = new ProviderResponseException("HTTP 400 Invalid parameter", errorCode: "invalid_request_error", errorType: "invalid_request_error");
+        if (ProviderFailure.FailoverCooldown(badReq) is not null)
+            throw new Exception("400 InvalidRequest must NOT trigger failover.");
+
+        if (ProviderFailure.FailoverCooldown(new OperationCanceledException()) is not null)
+            throw new Exception("OperationCanceledException must NOT trigger failover.");
+
+        if (ProviderFailure.FailoverCooldown(new TimeoutException("timed out")) is null)
+            throw new Exception("TimeoutException should trigger failover.");
+
+        if (ProviderFailure.FailoverCooldown(new HttpRequestException("dns failed")) is null)
+            throw new Exception("HttpRequestException should trigger failover.");
+    }
+
+    private static void CheckPreferencesAndConversationRoundTrip()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "axmol-hub-pool-check-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var store = new PreferencesStore(Path.Combine(tempDir, "preferences.json"));
+            var prefs = new HubPreferences
+            {
+                ProviderPoolIds = ["p1", "p2", "p1", "  "],
+                ProviderPoolStrategy = "LATENCY",
+                DefaultProviderPoolEnabled = true,
+            };
+            store.Save(prefs);
+
+            var loaded = store.Load();
+            if (loaded.ProviderPoolIds.Count != 2 || loaded.ProviderPoolIds[0] != "p1" || loaded.ProviderPoolIds[1] != "p2")
+                throw new Exception("PreferencesStore did not round-trip/normalize ProviderPoolIds.");
+            if (loaded.ProviderPoolStrategy != ProviderPoolStrategies.Latency)
+                throw new Exception("PreferencesStore did not normalize ProviderPoolStrategy.");
+            if (!loaded.DefaultProviderPoolEnabled)
+                throw new Exception("PreferencesStore did not round-trip DefaultProviderPoolEnabled.");
+
+            if (ProviderPoolModes.Normalize("ON") != ProviderPoolModes.On
+                || ProviderPoolModes.Normalize("off") != ProviderPoolModes.Off
+                || ProviderPoolModes.Normalize("unknown") is not null)
+                throw new Exception("ProviderPoolModes.Normalize failed.");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+}

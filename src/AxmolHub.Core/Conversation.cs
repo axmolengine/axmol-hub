@@ -779,6 +779,10 @@ public sealed class Conversation
     /// Values come from <see cref="ChatSpeedTiers"/>.</summary>
     public string? SpeedTier { get; set; }
 
+    /// <summary>Provider Pool override for this session, or <c>null</c> to follow <see cref="HubPreferences.DefaultProviderPoolEnabled"/>.
+    /// Values come from <see cref="ProviderPoolModes"/> (<c>"on"</c> or <c>"off"</c>).</summary>
+    public string? ProviderPoolMode { get; set; }
+
     /// <summary>Tools the user answered "always allow in this session" to. Persisted for the same reason a
     /// pending approval is: the grant outlives the window that made it.</summary>
     public List<string> AutoApprovedTools { get; set; } = [];

@@ -266,7 +266,7 @@ public partial class SettingsPage : UserControl
     /// <summary>Every category the rail can land on, in rail order. The shell holds the deep-link string, so
     /// this is the one list both sides agree on — a key that is not here is not a category.</summary>
     internal static readonly string[] CategoryKeys =
-        ["appearance", "updates", "providers", "permission", "skills", "archived", "engine", "storage", "editors"];
+        ["appearance", "updates", "providers", "provider-pool", "permission", "skills", "archived", "engine", "storage", "editors"];
 
     internal static bool IsCategory(string? key)
         => key is { Length: > 0 } && Array.IndexOf(CategoryKeys, key) >= 0;
@@ -284,6 +284,7 @@ public partial class SettingsPage : UserControl
             ("appearance", CatAppearance, PaneAppearance),
             ("updates", CatUpdates, PaneUpdates),
             ("providers", CatProviders, PaneProviders),
+            ("provider-pool", CatProviderPool, PaneProviderPool),
             ("permission", CatPermission, PanePermission),
             ("skills", CatSkills, PaneSkills),
             ("archived", CatArchived, PaneArchived),
@@ -291,6 +292,7 @@ public partial class SettingsPage : UserControl
             ("storage", CatStorage, PaneStorage),
             ("editors", CatEditors, PaneEditors),
         ];
+        InitializeProviderPoolControls();
 
         foreach (var (key, row, _) in _categories)
         {
@@ -347,6 +349,11 @@ public partial class SettingsPage : UserControl
         else if (key == "providers")
         {
             StartAcpProbes();
+            RefreshProviderPoolSummaryStrip();
+        }
+        else if (key == "provider-pool")
+        {
+            RefreshProviderPoolPane();
         }
         else if (key == "skills")
         {
@@ -2004,6 +2011,11 @@ public partial class SettingsPage : UserControl
             ProviderGroupList.Children.Add(card);
         }
         FilterProviderCards();
+        RefreshProviderPoolSummaryStrip();
+        if (_selectedCategory == "provider-pool")
+        {
+            RefreshProviderPoolPane();
+        }
 
         // One line for the whole card rather than one per provider: which backend holds the keys is a fact about
         // this machine, not about OrcaRouter. Windows says nothing, because DPAPI is the promise every install
@@ -2218,6 +2230,8 @@ public partial class SettingsPage : UserControl
                 actions.Children.Add(signIn);
             }
         }
+
+        TryAddProviderPoolHeaderAction(actions, provider);
 
         if (provider.IsCustom || provider.IsAcp || provider.EditablePresetBaseUrl is not null)
         {

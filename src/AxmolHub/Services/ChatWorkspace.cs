@@ -64,6 +64,9 @@ public sealed partial class ChatWorkspace : IDisposable
     /// after switching models (<c>isModelSwitch == true</c>) or after a runtime provider refusal.</summary>
     public event Action<string, string, bool>? SpeedTierFallback { add => _execution.SpeedTierFallback += value; remove => _execution.SpeedTierFallback -= value; }
 
+    /// <summary>Raised when Provider Pool fails over to the next provider before any visible output is emitted.</summary>
+    public event Action<string, string, string, string>? ProviderPoolSwitched { add => _execution.ProviderPoolSwitched += value; remove => _execution.ProviderPoolSwitched -= value; }
+
     /// <summary>A tool started or finished in a given session. The id travels because the status line a tool
     /// updates belongs to the session being looked at, and a background session's tool must not rewrite it.</summary>
     internal event Action<string, string, bool>? ToolActivityChanged { add => _execution.ToolActivityChanged += value; remove => _execution.ToolActivityChanged -= value; }
@@ -960,6 +963,24 @@ public sealed partial class ChatWorkspace : IDisposable
     public IReadOnlyList<string> SupportedSpeedTiers => _execution.SupportedSpeedTiers;
     public bool IsSpeedTierSupported(string tier) => _execution.IsSpeedTierSupported(tier);
     public bool SelectSpeedTier(string? tier) => _execution.SelectSpeedTier(tier);
+
+    public IReadOnlyList<string> ProviderPoolIds => _execution.ProviderPoolIds;
+    public bool IsInProviderPool(string providerId) => _execution.IsInProviderPool(providerId);
+    public bool AddToProviderPool(string providerId) => _execution.AddToProviderPool(providerId);
+    public bool RemoveFromProviderPool(string providerId) => _execution.RemoveFromProviderPool(providerId);
+    public bool MoveInProviderPool(string providerId, int delta) => _execution.MoveInProviderPool(providerId, delta);
+    public string ProviderPoolStrategy => _execution.ProviderPoolStrategy;
+    public bool SetProviderPoolStrategy(string strategy) => _execution.SetProviderPoolStrategy(strategy);
+    public bool DefaultProviderPoolEnabled => _execution.DefaultProviderPoolEnabled;
+    public bool SetDefaultProviderPoolEnabled(bool enabled) => _execution.SetDefaultProviderPoolEnabled(enabled);
+    public bool ActiveProviderPoolEnabled => _execution.ActiveProviderPoolEnabled;
+    public bool IsProviderPoolEnabledFor(string conversationId) => _execution.IsProviderPoolEnabledFor(conversationId);
+    public bool SelectProviderPoolEnabled(bool enabled) => _execution.SelectProviderPoolEnabled(enabled);
+    public void ResetProviderPoolCooldowns() => _execution.ResetProviderPoolCooldowns();
+    public IReadOnlyList<ProviderPoolMemberStatus> ProviderPoolMemberStatuses => _execution.ProviderPoolMemberStatuses;
+    public IReadOnlyList<ProviderPoolCoverageGroup> ProviderPoolCoverage => _execution.ProviderPoolCoverage;
+    public ProviderPoolResolution ResolveProviderPoolForActive() => _execution.ResolveProviderPoolForActive();
+    public ProviderPoolResolution ResolveProviderPoolForModel(ChatModelOption? choice) => _execution.ResolveProviderPoolForModel(choice);
     /// <summary>
     /// The tier a recorded call would be given right now, asked by the card that draws it. It runs through the same
     /// <see cref = "ChatTools.RiskOf"/> as the gate with this session's own scope, so a card cannot paint a reason

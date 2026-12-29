@@ -524,6 +524,7 @@ public partial class MainWindow : Window
         // buttons, which are wired straight to the two methods here (see InitializeInspector).
         panel.ShowPictureViewer = (set, index) => OpenPictureViewer(set, index);
         panel.OpenChatDetails = OpenChatDetailsDrawer;
+        panel.OpenSettingsCategory = category => OpenSettings(category);
         panel.StatusMessage = ShowFeedback;
         panel.OpenLocalFile = OpenMarkdownFile;
         panel.OpenInspector = (tab, turnIndex) => OpenInspector(tab, turnIndex);

@@ -1012,6 +1012,22 @@ internal sealed class ConversationRun : IDisposable
         staleIdle.Dispose();
     }
 
+    /// <summary>Replaces a fired idle deadline token so Provider Pool can fail over to the next candidate
+    /// with a fresh first-frame deadline after an endpoint hangs.</summary>
+    internal void RearmDeadlineForFailover()
+    {
+        if (!_idle.IsCancellationRequested || _stop.IsCancellationRequested) return;
+        var staleIdle = _idle;
+        var staleLinked = _linked;
+
+        _idle = new CancellationTokenSource();
+        _linked = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, _idle.Token, _suspend.Token);
+        BeginRound();
+
+        staleLinked.Dispose();
+        staleIdle.Dispose();
+    }
+
     internal void QueueSteer(string text, string? context, IReadOnlyList<byte[]>? pictures = null)
     {
         lock (_gate)

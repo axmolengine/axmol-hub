@@ -748,17 +748,16 @@ public partial class GlobalSearchView : UserControl
     {
         var path = new Path
         {
-            Width = 14,
-            Height = 14,
             Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
             Classes = { "palette-icon" },
         };
-        if (Application.Current?.TryFindResource(resourceKey, out var resource) == true
-            && resource is Geometry geometry)
-        {
-            path.Data = geometry;
-        }
-
+        var geometry = Application.Current?.TryFindResource(resourceKey, out var resource) == true
+            ? resource as Geometry
+            : null;
+        if (geometry is not null) path.Data = geometry;
+        HubActionIcon.FitBounds(path, geometry, size: 14, strokeThickness: 1.5);
         return path;
     }
 }

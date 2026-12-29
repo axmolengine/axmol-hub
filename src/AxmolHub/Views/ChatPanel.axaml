@@ -931,7 +931,7 @@
     </Style>
     <Style Selector="Button.scroll-bottom Path">
       <Setter Property="Stroke" Value="{DynamicResource Hub.TextSecondary}" />
-      <Setter Property="StrokeThickness" Value="1.8" />
+      <Setter Property="StrokeThickness" Value="1.5" />
       <Setter Property="StrokeLineCap" Value="Round" />
       <Setter Property="StrokeJoin" Value="Round" />
       <Setter Property="Fill" Value="Transparent" />
@@ -1137,6 +1137,129 @@
     </Style>
     <Style Selector="Button.mention-item:pointerover, Button.mention-item.selected">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+    </Style>
+    <Style Selector="Border.model-picker-inline">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceSunken}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="8" />
+    </Style>
+    <Style Selector="Border.model-picker-search-host">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="4,0,2,0" />
+      <Setter Property="MinHeight" Value="28" />
+    </Style>
+    <Style Selector="TextBox.model-picker-search">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="PlaceholderForeground" Value="{DynamicResource Hub.TextTertiary}" />
+    </Style>
+    <Style Selector="TextBox.model-picker-search:focus /template/ Border#Frame">
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.model-picker-row">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="Padding" Value="8,5" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusAdorner" Value="{x:Null}" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
+    </Style>
+    <Style Selector="Button.model-picker-row:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.model-picker-row:pointerover /template/ Border#Frame">
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Button.model-picker-row:focus-visible /template/ Border#Frame">
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.model-picker-row:pressed">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfacePressed}" />
+    </Style>
+    <Style Selector="Button.model-picker-row:pressed /template/ Border#Frame">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Button.model-picker-row.selected">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+    </Style>
+    <Style Selector="Button.model-picker-row.selected:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+    </Style>
+    <Style Selector="Button.provider-pool-title-pill">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderSubtle}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusAdorner" Value="{x:Null}" />
+      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
+    </Style>
+    <Style Selector="Button.provider-pool-title-pill Path.provider-pool-jump-icon">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextTertiary}" />
+    </Style>
+    <Style Selector="Button.provider-pool-title-pill:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+    </Style>
+    <Style Selector="Button.provider-pool-title-pill:pointerover TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <Style Selector="Button.provider-pool-title-pill:pointerover Path.provider-pool-jump-icon">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.Link}" />
+    </Style>
+    <Style Selector="Border.model-settings-pool-pill">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="Border.model-settings-pool-pill TextBlock">
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.TextSecondary}" />
+    </Style>
+    <Style Selector="Border.model-settings-pool-pill.active">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.GitBadgeHeadBorder}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="6,1" />
+    </Style>
+    <Style Selector="Border.model-settings-pool-pill.active TextBlock">
+      <Setter Property="FontSize" Value="11.5" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
+    </Style>
+    <Style Selector="Path.model-menu-chevron">
+      <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+      <Setter Property="RenderTransform" Value="rotate(0deg)" />
+    </Style>
+    <Style Selector="Path.model-menu-chevron.expanded">
+      <Setter Property="RenderTransform" Value="rotate(90deg)" />
     </Style>
     <Style Selector="TextBlock.model-settings-title">
       <Setter Property="FontSize" Value="14" />
@@ -1355,8 +1478,16 @@
     <Style Selector="Button.context-compress:pointerover">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
     </Style>
+    <Style Selector="Button.model-picker.pool-active">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.GitBadgeHeadBorder}" />
+    </Style>
     <Style Selector="Button.model-picker:pointerover">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+    </Style>
+    <Style Selector="Button.model-picker.pool-active:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Link}" />
     </Style>
     <Style Selector="Button.composer-plus:pointerover">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
@@ -1522,13 +1653,13 @@
       <Setter Property="ProgressBrush" Value="{DynamicResource Hub.Accent}" />
     </Style>
     <Style Selector="Button.send">
-      <Setter Property="Width" Value="34" />
-      <Setter Property="Height" Value="34" />
-      <Setter Property="MinWidth" Value="34" />
-      <Setter Property="MinHeight" Value="34" />
+      <Setter Property="Width" Value="30" />
+      <Setter Property="Height" Value="30" />
+      <Setter Property="MinWidth" Value="30" />
+      <Setter Property="MinHeight" Value="30" />
       <Setter Property="Padding" Value="0" />
       <Setter Property="Margin" Value="0" />
-      <Setter Property="CornerRadius" Value="17" />
+      <Setter Property="CornerRadius" Value="15" />
       <Setter Property="Background" Value="{DynamicResource Hub.Accent}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.AccentBorder}" />
       <Setter Property="BorderThickness" Value="1" />
@@ -1713,7 +1844,8 @@
           </Button>
           <Button x:Name="ScrollToBottomButton" Grid.Column="1" Classes="scroll-bottom" IsVisible="False">
             <Grid Width="26" Height="26">
-              <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource Hub.Icon.ArrowDown}" />
+              <Path Width="8.625" Height="11" Stretch="Uniform" UseLayoutRounding="False" Data="{StaticResource Hub.Icon.ArrowDown}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" />
               <local:ScrollAttentionMarquee x:Name="ScrollAttentionMarquee" IsActive="False" IsHitTestVisible="False" />
             </Grid>
           </Button>
@@ -1763,18 +1895,18 @@
                       HorizontalAlignment="Left" VerticalAlignment="Center"
                       HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                       ToolTip.Tip="{DynamicResource ChatAddContext}">
-                <Path Width="14" Height="14" Stretch="Uniform"
+                <Path Width="10" Height="10" Stretch="Uniform" UseLayoutRounding="False"
                       Data="{StaticResource Hub.Icon.Plus}"
                       Fill="Transparent" Stroke="{DynamicResource Hub.TextSecondary}"
-                      StrokeThickness="1.8" StrokeLineCap="Round" />
+                      StrokeThickness="1.45" StrokeLineCap="Round" />
               </Button>
               <!-- What the assistant may do without asking, named where the asking would happen. The label is
                    the *effective* mode, so a session that merely follows a permissive default reads as
                    permissive rather than looking safe. -->
               <Button x:Name="PermissionChip" Classes="chip permission-chip" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                  <Path x:Name="PermissionChipIcon" Width="13" Height="13" Stretch="Uniform"
-                        Fill="Transparent" StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round"
+                  <Path x:Name="PermissionChipIcon" Width="13" Height="13" Stretch="Uniform" UseLayoutRounding="False"
+                        Fill="Transparent" StrokeThickness="1.3" StrokeLineCap="Round" StrokeJoin="Round"
                         VerticalAlignment="Center" />
                   <TextBlock x:Name="PermissionChipLabel" VerticalAlignment="Center" />
                   <Path Classes="dropdown-caret chip-caret" />
@@ -1785,11 +1917,11 @@
                    rather than something to advertise. The × picks the default back. -->
               <Button x:Name="ModeIndicatorButton" Classes="mode-indicator"
                       VerticalAlignment="Center" IsVisible="False">
-                <Grid ColumnDefinitions="14,*">
+                <Grid ColumnDefinitions="14,*" ColumnSpacing="6">
                   <Path x:Name="ModeIndicatorIcon" Classes="mode-indicator-icon" Width="13" Height="13"
                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                        Stretch="Uniform" Fill="Transparent"
-                        Stroke="{DynamicResource Hub.TextSecondary}" StrokeThickness="1.7"
+                        Stretch="Uniform" UseLayoutRounding="False" Fill="Transparent"
+                        Stroke="{DynamicResource Hub.TextSecondary}" StrokeThickness="1.3"
                         StrokeLineCap="Round" StrokeJoin="Round" />
                   <TextBlock Classes="mode-indicator-close" Text="×" FontFamily="{DynamicResource Hub.Font.Ui}"
                              FontSize="15" TextAlignment="Center" Width="14" Height="18"
@@ -1805,6 +1937,11 @@
               <Button x:Name="ModelPicker" Classes="chip model-picker"
                       HorizontalAlignment="Left" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                  <Path x:Name="SelectedPoolIcon" Width="12" Height="12" Stretch="Uniform"
+                        Data="{StaticResource Hub.Icon.ProviderPool}"
+                        Fill="Transparent" Stroke="{DynamicResource Hub.Link}"
+                        StrokeThickness="1.2" StrokeLineCap="Round" StrokeJoin="Round"
+                        VerticalAlignment="Center" IsVisible="False" />
                   <TextBlock x:Name="SelectedModelLabel" MaxWidth="130"
                              TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                   <TextBlock x:Name="SelectedReasoningLabel" MaxWidth="76"
@@ -1833,7 +1970,7 @@
         <Button x:Name="WorkspaceChip" Grid.Column="0" Classes="workspace-chip" MaxWidth="160">
           <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <Path Width="12" Height="12" Stretch="Uniform" Data="{StaticResource Hub.Icon.Folder}"
-                  Fill="Transparent" StrokeThickness="1.7" StrokeLineCap="Round" StrokeJoin="Round"
+                  Fill="Transparent" StrokeThickness="1.3" StrokeLineCap="Round" StrokeJoin="Round"
                   VerticalAlignment="Center" />
             <TextBlock x:Name="WorkspaceChipLabel" VerticalAlignment="Center" MaxWidth="120"
                        TextTrimming="CharacterEllipsis" />
@@ -1907,12 +2044,39 @@
               <Grid x:Name="SpeedTierLabels" ColumnSpacing="2" />
             </Border>
           </StackPanel>
+          <StackPanel x:Name="ProviderPoolSettingsSection" Spacing="6">
+            <Border Classes="model-settings-divider" Margin="0,0,0,2" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <Button x:Name="ProviderPoolManageButton" Classes="provider-pool-title-pill"
+                      HorizontalAlignment="Left" VerticalAlignment="Center"
+                      ToolTip.Tip="{DynamicResource ModelSettingsProviderPoolManage}">
+                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                  <Path x:Name="ProviderPoolTitleIcon" Width="13" Height="13" Stretch="Uniform"
+                        Data="{StaticResource Hub.Icon.ProviderPool}"
+                        Fill="Transparent" Stroke="{DynamicResource Hub.TextTertiary}"
+                        StrokeThickness="1.25" StrokeLineCap="Round" StrokeJoin="Round"
+                        VerticalAlignment="Center" />
+                  <TextBlock Text="{DynamicResource ModelSettingsProviderPoolTitle}"
+                             Classes="model-settings-section-label" VerticalAlignment="Center" />
+                  <Path Classes="provider-pool-jump-icon" Width="8" Height="8" Stretch="Uniform"
+                        UseLayoutRounding="False" Data="{StaticResource Hub.Icon.ArrowUpRight}"
+                        Fill="Transparent" StrokeThickness="1.25" StrokeLineCap="Round" StrokeJoin="Round"
+                        VerticalAlignment="Center" Margin="1,0,0,0" />
+                </StackPanel>
+              </Button>
+              <ToggleSwitch x:Name="ProviderPoolSwitch" Grid.Column="1"
+                            OnContent="" OffContent="" MinWidth="0" Padding="0" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock x:Name="ProviderPoolHintLabel" Classes="context-popover-detail"
+                       FontSize="12" TextWrapping="Wrap" />
+          </StackPanel>
           <Button x:Name="OpenModelMenuButton" Classes="model-menu-button">
             <Grid ColumnDefinitions="*,Auto">
-              <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="5" VerticalAlignment="Center">
-                <TextBlock x:Name="ModelSettingsSelectedProvider" Grid.Column="0"
-                           FontSize="12.5" Foreground="{DynamicResource Hub.TextSecondary}"
-                           VerticalAlignment="Center" />
+              <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
+                <Border x:Name="ModelSettingsProviderPill" Grid.Column="0" Classes="model-settings-pool-pill"
+                        VerticalAlignment="Center">
+                  <TextBlock x:Name="ModelSettingsSelectedProvider" VerticalAlignment="Center" />
+                </Border>
                 <TextBlock x:Name="ModelSettingsSelectedSeparator" Grid.Column="1" Text="·"
                            FontSize="12.5" Foreground="{DynamicResource Hub.TextTertiary}"
                            VerticalAlignment="Center" />
@@ -1920,12 +2084,37 @@
                            FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Hub.TextPrimary}"
                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
               </Grid>
-              <Path Grid.Column="1" Width="9" Height="9" Stretch="Uniform"
+              <Path x:Name="OpenModelMenuChevron" Grid.Column="1" Classes="model-menu-chevron"
+                    Width="9" Height="9" Stretch="Uniform"
                     Data="{StaticResource Hub.Icon.ChevronRight}"
                     Fill="{DynamicResource Hub.TextTertiary}"
                     Margin="10,0,0,0" VerticalAlignment="Center" />
             </Grid>
           </Button>
+          <Border x:Name="ModelPickerPanel" Classes="model-picker-inline" IsVisible="False">
+            <StackPanel Spacing="6">
+              <Border Classes="model-picker-search-host">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                  <Path Width="13" Height="13" Stretch="Uniform"
+                        Data="{StaticResource Hub.Icon.Search}"
+                        Fill="Transparent" Stroke="{DynamicResource Hub.TextTertiary}"
+                        StrokeThickness="1.6" StrokeLineCap="Round" StrokeJoin="Round"
+                        VerticalAlignment="Center" />
+                  <TextBox x:Name="ModelPickerSearchBox" Grid.Column="1" Classes="model-picker-search"
+                           PlaceholderText="{DynamicResource ModelPickerSearchPlaceholder}" />
+                  <Button x:Name="ModelPickerClearButton" Grid.Column="2" Classes="model-settings-reset"
+                          VerticalAlignment="Center" IsVisible="False">
+                    <TextBlock Text="×" FontSize="14" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                  </Button>
+                </Grid>
+              </Border>
+              <Border Classes="model-settings-divider" Margin="0,0,0,1" />
+              <ScrollViewer x:Name="ModelPickerScroll" Height="248"
+                            VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="ModelPickerList" Spacing="2" Margin="0,1,2,1" />
+              </ScrollViewer>
+            </StackPanel>
+          </Border>
           <!-- What the answers here are billed against, in the one place a person already opens to tune the
                model. It replaces a permanent pill beside the send button that read as a usage meter while never
                showing a number: this note claims only what is true, and only while a plan model is selected. -->

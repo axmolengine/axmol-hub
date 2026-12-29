@@ -66,6 +66,7 @@ public partial class ChatPanel : UserControl
     /// are this page's business (the transcript's pictures, or this composer's draft).</summary>
     internal Action<IReadOnlyList<PictureRef>, int>? ShowPictureViewer { get; set; }
     internal Action? OpenChatDetails { get; set; }
+    internal Action<string>? OpenSettingsCategory { get; set; }
     internal Action<UserFeedback>? StatusMessage { get; set; }
     internal Action<string, string, int?, int?>? OpenLocalFile { get; set; }
 
@@ -380,8 +381,19 @@ public partial class ChatPanel : UserControl
                     HubStrings.Get("SpeedTierRuntimeFallbackFormat"), tierLabel);
             StatusMessage?.Invoke(UserFeedback.Warning(message, "speed-tier-fallback"));
         };
+        _chat.ProviderPoolSwitched += (conversationId, fromProvider, toProvider, reason) =>
+        {
+            if (_chat.ActiveConversation?.Id == conversationId)
+            {
+                var msg = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    HubStrings.Get("ProviderPoolSwitchedNotice"), fromProvider, toProvider, reason);
+                StatusMessage?.Invoke(UserFeedback.Info(msg, "provider-pool-switched"));
+                RefreshModelPicker();
+            }
+        };
         TurnChangesPill.Click += (_, _) => OpenTurnReview(_chat.ActiveConversation);
         InitializeComposerChoices();
+        InitializeModelPicker();
         ModelPicker.Click += (_, _) => ShowModelSettings(ModelPicker);
         ModelSettingsPopup.PlacementTarget = ModelPicker;
         ModelSettingsPopup.Placement = PlacementMode.TopEdgeAlignedRight;
@@ -393,16 +405,25 @@ public partial class ChatPanel : UserControl
             RefreshModelPicker();
             UpdateModelSettingsPopup();
         };
+        ProviderPoolSwitch.IsCheckedChanged += (_, _) =>
+        {
+            if (_updatingReasoningControls) return;
+            _chat.SelectProviderPoolEnabled(ProviderPoolSwitch.IsChecked == true);
+            RefreshModelPicker();
+            UpdateModelSettingsPopup();
+            if (ModelPickerPanel.IsVisible) RebuildModelPickerList();
+        };
+        ProviderPoolManageButton.Click += (_, _) =>
+        {
+            ModelSettingsPopup.IsOpen = false;
+            OpenSettingsCategory?.Invoke("provider-pool");
+        };
         SpeedResetButton.Click += (_, _) =>
         {
             _chat.SelectSpeedTier(ChatSpeedTiers.Default);
             RefreshModelPicker();
         };
-        OpenModelMenuButton.Click += (_, _) =>
-        {
-            ModelSettingsPopup.IsOpen = false;
-            ShowModelMenu(_modelMenuAnchor);
-        };
+        OpenModelMenuButton.Click += (_, _) => ToggleInlineModelPicker();
         ForkNotice.Click += (_, _) =>
         {
             if (ForkNotice.Tag is string sourceId) TryOpenConversation(sourceId);
@@ -769,6 +790,7 @@ public partial class ChatPanel : UserControl
         }
         _modelMenuAnchor = target;
         ModelSettingsPopup.PlacementTarget = target;
+        SetInlineModelPickerOpen(false);
         UpdateModelSettingsPopup();
         ModelSettingsPopup.IsOpen = true;
     }
@@ -1071,20 +1093,7 @@ public partial class ChatPanel : UserControl
         }
 
         UpdateSpeedSettingsSection(hasModel);
-        if (selected is null)
-        {
-            ModelSettingsSelectedProvider.IsVisible = false;
-            ModelSettingsSelectedSeparator.IsVisible = false;
-            ModelSettingsSelectedProvider.Text = "";
-            ModelSettingsSelectedModel.Text = HubStrings.Get("NoAvailableChatModels");
-        }
-        else
-        {
-            ModelSettingsSelectedProvider.IsVisible = true;
-            ModelSettingsSelectedSeparator.IsVisible = true;
-            ModelSettingsSelectedProvider.Text = selected.Provider.Name;
-            ModelSettingsSelectedModel.Text = selected.ModelName;
-        }
+        UpdateProviderPoolSettingsSection(selected);
         OpenModelMenuButton.IsEnabled = hasModel || _chat.AvailableChatModels.Count > 0;
         // Only a plan-backed model has something to say here, and it says exactly one true thing: whose quota pays
         // for the answers. The wording is the sentence the first sign-in dialog already uses, so the two surfaces
@@ -1817,7 +1826,7 @@ public partial class ChatPanel : UserControl
     private static Control BuildPermissionHeader(string mode, bool checkedItem)
     {
         var danger = mode == ToolApprovalModes.Full;
-        var icon = HubActionIcon.Create(ToolApprovalIconKey(mode), size: 15, strokeThickness: 1.5,
+        var icon = HubActionIcon.Create(ToolApprovalIconKey(mode), size: 15, strokeThickness: 1.3,
             strokeKey: danger ? "Hub.WarningText" : "Hub.TextSecondary");
         icon.VerticalAlignment = VerticalAlignment.Center;
         icon.Margin = new Thickness(0, 0, 10, 0);
@@ -2172,8 +2181,13 @@ public partial class ChatPanel : UserControl
 
     private static Avalonia.Controls.Shapes.Path BuildModeIcon(string mode, double size)
     {
-        var icon = HubActionIcon.Create(ComposerModeIconKey(mode), size, strokeThickness: 1.7);
+        var icon = HubActionIcon.Create(ComposerModeIconKey(mode), size, strokeThickness: 1.25);
         icon.VerticalAlignment = VerticalAlignment.Center;
+        if (icon.Width < size)
+        {
+            var pad = (size - icon.Width) / 2;
+            icon.Margin = new Thickness(pad, 0);
+        }
         return icon;
     }
 
@@ -2184,35 +2198,6 @@ public partial class ChatPanel : UserControl
         _ => "Hub.Icon.ChatModeGoal",
     };
 
-    private void ShowModelMenu(Control? anchor = null)
-    {
-        ShowMenu(BuildModelMenu(), anchor ?? ModelPicker);
-    }
-
-    private MenuFlyout BuildModelMenu()
-    {
-        var menu = new MenuFlyout();
-        var choices = _chat.AvailableChatModels;
-        var selected = _chat.SelectedChatModel;
-        foreach (var choice in choices)
-        {
-            var isSelected = selected is not null
-                && choice.Provider.Id == selected.Provider.Id
-                && string.Equals(choice.ModelName, selected.ModelName, StringComparison.OrdinalIgnoreCase);
-            var item = new MenuItem
-            {
-                Header = choice.Provider.Name + " · " + choice.ModelName,
-                ToggleType = MenuItemToggleType.Radio,
-                IsChecked = isSelected,
-                Tag = choice,
-            };
-            item.Click += (_, _) => _chat.SelectChatModel(choice.Provider.Id, choice.ModelName);
-
-            menu.Items.Add(item);
-        }
-
-        return menu;
-    }
 
     private static readonly (string Value, string LabelKey)[] ReasoningChoices =
     [
@@ -5266,25 +5251,36 @@ public partial class ChatPanel : UserControl
     /// captured there comes back null and the glyph would be invisible.</summary>
     private static Control BuildSendIcon(bool streaming)
     {
-        var path = new Avalonia.Controls.Shapes.Path
-        {
-            Width = 15,
-            Height = 15,
-            Stretch = Stretch.Uniform,
-        };
-        path.Data = ThemeGeometry(streaming ? "Hub.Icon.Stop" : "Hub.Icon.Send");
-
         if (streaming)
         {
+            var stop = new Avalonia.Controls.Shapes.Path
+            {
+                Width = 11,
+                Height = 11,
+                Stretch = Stretch.Uniform,
+                Data = ThemeGeometry("Hub.Icon.Stop"),
+            };
             // The stop square is solid; styled in ChatPanel.axaml so disabled/theme states follow automatically.
-            path.Classes.Add("send-stop");
-            return path;
+            stop.Classes.Add("send-stop");
+            return stop;
         }
 
+        // Hub.Icon.Send spans 9x12 (0.75 ratio) on the 24 grid; exact aspect-matched width with
+        // UseLayoutRounding=false prevents Avalonia from rounding Width up and shifting the arrow left.
+        var path = new Avalonia.Controls.Shapes.Path
+        {
+            Width = 8.625,
+            Height = 11,
+            Stretch = Stretch.Uniform,
+            UseLayoutRounding = false,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Data = ThemeGeometry("Hub.Icon.Send"),
+            StrokeThickness = 1.5,
+            StrokeLineCap = PenLineCap.Round,
+            StrokeJoin = PenLineJoin.Round,
+        };
         path.Classes.Add("send-arrow");
-        path.StrokeThickness = 2;
-        path.StrokeLineCap = PenLineCap.Round;
-        path.StrokeJoin = PenLineJoin.Round;
         return path;
     }
 

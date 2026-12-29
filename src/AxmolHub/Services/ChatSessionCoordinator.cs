@@ -62,6 +62,7 @@ internal sealed partial class ChatSessionCoordinator
     internal Conversation? Active => _active;
     internal string? SelectedApprovalMode { get => _selectedApprovalMode; set => _selectedApprovalMode = value; }
     internal string? SelectedSpeedTier { get => _selectedSpeedTier; set => _selectedSpeedTier = value; }
+    internal string? SelectedProviderPoolMode { get => _selectedProviderPoolMode; set => _selectedProviderPoolMode = value; }
     private readonly WorkspaceStore _workspaces;
     private Conversation? _active;
     private string _selectedMode = ChatModes.Ask;
@@ -70,6 +71,7 @@ internal sealed partial class ChatSessionCoordinator
     private string _selectedRouting = ChatRouting.Manual;
     private string? _selectedApprovalMode;
     private string? _selectedSpeedTier;
+    private string? _selectedProviderPoolMode;
     private string? _selectedWorkspaceRoot;
     internal Conversation? ActiveConversation => _active;
     internal string ActiveMode => _active is null ? _selectedMode : NormalizeMode(_active.Mode);
@@ -510,6 +512,8 @@ internal sealed partial class ChatSessionCoordinator
         _selectedApprovalMode = null;
         var speedTier = _active is null ? _selectedSpeedTier : null;
         _selectedSpeedTier = null;
+        var providerPoolMode = _active is null ? _selectedProviderPoolMode : null;
+        _selectedProviderPoolMode = null;
         // Same rule for the sandbox: a directory picked before the first message was meant for the session that
         // follows, and a session started from a live one gets its own.
         var workspaceRoot = _active is null ? _selectedWorkspaceRoot : null;
@@ -542,6 +546,7 @@ internal sealed partial class ChatSessionCoordinator
         _selectedReasoningEffort = conversation.ReasoningEffort;
         conversation.ApprovalMode = approvalMode;
         conversation.SpeedTier = speedTier;
+        conversation.ProviderPoolMode = providerPoolMode;
         conversation.WorkspaceRoot = workspaceRoot;
         _sessions.Adopt(conversation);
         _active = conversation;
@@ -1040,6 +1045,7 @@ internal sealed partial class ChatSessionCoordinator
             ModelName = source.ModelName,
             Mode = source.Mode,
             ReasoningEffort = source.ReasoningEffort,
+            ProviderPoolMode = source.ProviderPoolMode,
             // A derived session continues the same task, so it keeps the source's workspace and grants,
             // but deliberately does not inherit session-local approval mode or auto-approved tool grants.
             WorkspaceRoot = source.WorkspaceRoot,

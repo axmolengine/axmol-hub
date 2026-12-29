@@ -730,17 +730,17 @@
     <Setter Property="IsHitTestVisible" Value="False" />
   </Style>
 
-  <!-- Uniform stretch anchors the path at the top left. Match the geometry's 11×5.4 bounds
-       without layout rounding so the round caps and join extend equally above and below center. -->
+  <!-- Uniform stretch anchors the path at the top left. Match the geometry's 11×5.4 aspect ratio
+       with the 1.35 stroke and without layout rounding so the round caps and join stay crisp and centered. -->
   <Style Selector="Path.dropdown-caret">
     <Setter Property="Data" Value="{StaticResource Hub.Icon.Caret}" />
-    <Setter Property="Width" Value="11" />
-    <Setter Property="Height" Value="5.4" />
+    <Setter Property="Width" Value="8.5" />
+    <Setter Property="Height" Value="4.85" />
     <Setter Property="Stretch" Value="Uniform" />
     <Setter Property="UseLayoutRounding" Value="False" />
     <Setter Property="Fill" Value="Transparent" />
     <Setter Property="Stroke" Value="{DynamicResource Hub.TextSecondary}" />
-    <Setter Property="StrokeThickness" Value="1.5" />
+    <Setter Property="StrokeThickness" Value="1.35" />
     <Setter Property="StrokeLineCap" Value="Round" />
     <Setter Property="StrokeJoin" Value="Round" />
     <Setter Property="HorizontalAlignment" Value="Center" />

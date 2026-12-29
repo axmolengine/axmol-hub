@@ -150,6 +150,12 @@ internal static class Program
             return;
         }
 
+        if (args.Contains("--check-provider-pool"))
+        {
+            await ProviderPoolChecks.RunAsync();
+            return;
+        }
+
         if (args.Contains("--check-navigation-history"))
         {
             await NavigationHistoryChecks.RunAsync();

@@ -104,9 +104,12 @@
   <!-- A clean clockwise circular arrow = refresh / check for updates. Square-bounded (4.5..19.5) on 24x24. -->
   <StreamGeometry x:Key="Hub.Icon.Refresh">M19.5 12A7.5 7.5 0 1 1 17.3 6.7L19.5 8.8 M19.5 4.5V8.8H15.2</StreamGeometry>
 
-  <!-- Browser history arrows: mirrored, square-bounded outlines for the shared small action slot. -->
-  <StreamGeometry x:Key="Hub.Icon.Back">M18 12H6 M12 6L6 12L12 18</StreamGeometry>
-  <StreamGeometry x:Key="Hub.Icon.Forward">M6 12H18 M12 6L18 12L12 18</StreamGeometry>
+  <!-- Directional arrows: unified balanced proportions (12x9 horizontal, 9x12 vertical on the 24 grid) with
+       4.5-unit 45-degree wings. Pair with HubActionIcon.Create or aspect-matched Path Width/Height so
+       Stretch="Uniform" stays dead-centred. -->
+  <StreamGeometry x:Key="Hub.Icon.Back">M18 12H6 M10.5 7.5L6 12L10.5 16.5</StreamGeometry>
+  <StreamGeometry x:Key="Hub.Icon.Forward">M6 12H18 M13.5 7.5L18 12L13.5 16.5</StreamGeometry>
+  <StreamGeometry x:Key="Hub.Icon.ArrowUpRight">M7 17L17 7 M11 7H17V13</StreamGeometry>
 
   <!-- Corner-up-left arrow for returning from a spawned subagent to its parent session. -->
   <StreamGeometry x:Key="Hub.Icon.ReturnToParent">M9 14L4 9L9 4 M4 9H14.5A5.5 5.5 0 0 1 20 14.5V19</StreamGeometry>
@@ -145,17 +148,9 @@
   <!-- A speech bubble outline with a clean inner spark = AI assistant. -->
   <StreamGeometry x:Key="Hub.Icon.Assistant">M5.5 4.5H18.5A2 2 0 0 1 20.5 6.5V14.5A2 2 0 0 1 18.5 16.5H10.5L6.5 20V16.5H5.5A2 2 0 0 1 3.5 14.5V6.5A2 2 0 0 1 5.5 4.5Z M12 7.8L12.8 9.7L14.7 10.5L12.8 11.3L12 13.2L11.2 11.3L9.3 10.5L11.2 9.7Z</StreamGeometry>
 
-  <!-- An upward arrow = send. Drawn as an open path so it is stroked, not filled: a filled arrowhead at
-       15px reads as a solid blob, while the caret-plus-stem shape stays legible on the small round button.
-       The bounding box is deliberately SQUARE (12x12, centred on the 24 grid): the glyph sits in a square
-       slot with Stretch=Uniform, and any leftover axis keeps that slack — which Avalonia leaves on the
-       right, so a taller-than-wide arrow renders visibly off-centre. Hub.Icon.Stop keeps its box square for
-       the same reason; only its corners are cut. -->
-  <StreamGeometry x:Key="Hub.Icon.Send">M12 18V6M6 12L12 6L18 12</StreamGeometry>
-
-  <!-- A downward arrow = scroll to the latest message, the vertical mirror of the send glyph. Stroked, and
-       square-bounded (12x12 centred) for the same reason Send is. -->
-  <StreamGeometry x:Key="Hub.Icon.ArrowDown">M12 6V18M6 12L12 18L18 12</StreamGeometry>
+  <!-- Upward and downward arrows matching Hub.Icon.Back / Hub.Icon.Forward (9x12 on the 24 grid). -->
+  <StreamGeometry x:Key="Hub.Icon.Send">M12 18V6 M7.5 10.5L12 6L16.5 10.5</StreamGeometry>
+  <StreamGeometry x:Key="Hub.Icon.ArrowDown">M12 6V18 M7.5 13.5L12 18L16.5 13.5</StreamGeometry>
 
   <!-- A solid rounded square = stop, the same button's other state. It contrasts with the arrow by fill rather
        than by colour, so the two states are distinguishable even in a monochrome screenshot. The corners are
@@ -228,18 +223,18 @@
   <!-- A four-point sparkle = neutral notice (e.g. model changed). Filled. -->
   <StreamGeometry x:Key="Hub.Icon.Notice">M12 5.5 L13.4 10.6 L18.5 12 L13.4 13.4 L12 18.5 L10.6 13.4 L5.5 12 L10.6 10.6 Z</StreamGeometry>
 
-  <!-- Chat modes: a question bubble, a checked plan, and a bullseye goal. -->
-  <StreamGeometry x:Key="Hub.Icon.ChatModeAsk">M5 5.5A2.5 2.5 0 0 1 7.5 3H16.5A2.5 2.5 0 0 1 19 5.5V13.5A2.5 2.5 0 0 1 16.5 16H10L6 20V16H7.5A2.5 2.5 0 0 1 5 13.5ZM9.6 8.1A2.1 2.1 0 1 1 12 10.2C11.1 10.7 10.8 11.2 10.8 12.1M10.8 14.1V14.2</StreamGeometry>
+  <!-- Chat modes: a circle-question mark (ask), a checked plan, and a bullseye goal. -->
+  <StreamGeometry x:Key="Hub.Icon.ChatModeAsk">M12 4A8 8 0 1 0 12 20A8 8 0 1 0 12 4Z M9.7 9.8A2.3 2.3 0 1 1 13.5 11.6C12.7 12.2 12 12.8 12 14 M12 16.5V16.6</StreamGeometry>
   <StreamGeometry x:Key="Hub.Icon.ChatModePlan">M7 4.5H17A1.5 1.5 0 0 1 18.5 6V18A1.5 1.5 0 0 1 17 19.5H7A1.5 1.5 0 0 1 5.5 18V6A1.5 1.5 0 0 1 7 4.5ZM8 9L9 10L11 8M12.5 9H16M8 14L9 15L11 13M12.5 14H16M9 4.5V3.5H15V4.5</StreamGeometry>
   <StreamGeometry x:Key="Hub.Icon.ChatModeGoal">M12 4A8 8 0 1 0 12 20A8 8 0 1 0 12 4ZM12 7A5 5 0 1 0 12 17A5 5 0 1 0 12 7ZM12 10A2 2 0 1 0 12 14A2 2 0 1 0 12 10Z</StreamGeometry>
   <StreamGeometry x:Key="Hub.Icon.Close">M6.5 6.5L17.5 17.5M17.5 6.5L6.5 17.5</StreamGeometry>
 
-  <!-- Tool permission tiers: a shield (it asks), a play mark (it runs on its own), a rounded warning triangle
-       (it never asks). Drawn on the same 24 grid as the chat-mode icons so they sit on one baseline in the menu. -->
+  <!-- Tool permission tiers: a shield (it asks), a circle-check (auto-approved), a rounded warning triangle
+       (full access). Drawn on the same 24 grid as the chat-mode icons so they sit on one baseline in the menu. -->
   <StreamGeometry x:Key="Hub.Icon.PermissionAsk">M12 3.8L18.5 6.2V11.3C18.5 15.5 15.7 18.8 12 20.2C8.3 18.8 5.5 15.5 5.5 11.3V6.2Z M9.5 11.8L11.3 13.6L14.8 10.1</StreamGeometry>
   <!-- Elevated process badge shield: plain outline without inner mark so it stays crisp at 10 DIP in the title bar. -->
   <StreamGeometry x:Key="Hub.Icon.AdminShield">M12 4.5L18.5 6.8V11.6C18.5 15.5 15.7 18.4 12 19.8C8.3 18.4 5.5 15.5 5.5 11.6V6.8Z</StreamGeometry>
-  <StreamGeometry x:Key="Hub.Icon.PermissionAuto">M12 4A8 8 0 1 0 12 20A8 8 0 1 0 12 4Z M10.3 9L15.3 12L10.3 15Z</StreamGeometry>
+  <StreamGeometry x:Key="Hub.Icon.PermissionAuto">M12 4A8 8 0 1 0 12 20A8 8 0 1 0 12 4Z M8.8 12.2L11 14.4L15.4 9.8</StreamGeometry>
   <StreamGeometry x:Key="Hub.Icon.PermissionFull">M10.45 5.15L4.1 16.55A1.8 1.8 0 0 0 5.65 19.25H18.35A1.8 1.8 0 0 0 19.9 16.55L13.55 5.15A1.8 1.8 0 0 0 10.45 5.15Z M12 9.8V13.6 M12 16.4V16.5</StreamGeometry>
 
   <!-- The session's sandbox: the directory the assistant may read, write and run commands in. Stroked, on the
@@ -280,5 +275,7 @@
   <!-- Global task queue icon, authored 1:1 in a 16x16 box for Stretch="None" so the three rows stay
        optically centered inside the 24x24 title-bar hover plate without uniform-stretch slack. -->
   <StreamGeometry x:Key="Hub.Icon.Tasks">M2 3.5H2.1 M5.5 3.5H14 M2 8H2.1 M5.5 8H14 M2 12.5H2.1 M5.5 12.5H14</StreamGeometry>
+  <!-- Rounded-loop repeat arrows for Provider Pool (square-ish 4..20 x 3.5..20.5 on the 24 grid). -->
+  <StreamGeometry x:Key="Hub.Icon.ProviderPool">M16.5 3.5L20 7L16.5 10.5 M4 11V10A3 3 0 0 1 7 7H20 M7.5 20.5L4 17L7.5 13.5 M20 13V14A3 3 0 0 1 17 17H4</StreamGeometry>
 
 </ResourceDictionary>

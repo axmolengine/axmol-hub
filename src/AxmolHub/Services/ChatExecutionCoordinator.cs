@@ -3686,21 +3686,13 @@ internal sealed partial class ChatExecutionCoordinator
             return (RunResult.Failed, "NoAvailableChatModels", true, null);
         }
 
-        run.SetRequestSelection(request.Value.Provider.Name + " · " + request.Value.ModelName,
-            request.Value.Reasoning ?? ChatReasoningEfforts.Default);
-        if (isParallel) SchedulePaint(paintTarget);
         // The retry records its own reply, so the segment that retried must not append a second copy of the same
         // text the call below already wrote to the transcript.
         var replyRecorded = false;
         try
         {
-            await foreach (var chunk in StreamAsync(request.Value, run, parallel?.Sink).ConfigureAwait(false))
-            {
-                // No deadline re-arm beside this chunk: `StreamAsync`'s `onActivity` already re-armed it for the
-                // frame the chunk arrived in, and a text-only re-arm is what left a thinking model looking dead.
-                run.AppendText(chunk);
-                SchedulePaint(paintTarget);
-            }
+            request = await StreamWithProviderPoolAsync(request.Value, run, paintTarget, mayRecover, parallel)
+                .ConfigureAwait(false);
 
             // Either the stream ran out or the gate parked it and the enumeration stopped without throwing; the
             // run's phase is what tells those apart, and a parked run must not be reported as an answer that end.
@@ -4053,16 +4045,17 @@ internal sealed partial class ChatExecutionCoordinator
     }
 
     private ChatRequest? PrepareRequest(string conversationId, int steers = 0,
-        ChatMember? memberOverride = null, IReadOnlyList<ChatTurn>? historyOverride = null)
+        ChatMember? memberOverride = null, IReadOnlyList<ChatTurn>? historyOverride = null,
+        ChatModelOption? modelOverride = null)
     {
         var conversation = Sessions.Registry.Peek(conversationId);
         var activeRun = RunFor(conversationId);
         var activeMember = memberOverride ?? (conversation is { IsGroup: true } && activeRun?.MemberId is { Length: > 0 } memberId
             ? conversation.Members!.FirstOrDefault(m => m.Id == memberId)
             : null);
-        var choice = activeMember is not null
+        var choice = modelOverride ?? (activeMember is not null
             ? ResolveGroupMemberModel(activeMember)
-            : Providers.ModelFor(conversationId);
+            : Providers.ModelFor(conversationId));
         if (conversation is null || choice is null) return null;
 
         // A tool result recorded anywhere other than beside the call it answers invalidates the entire request,
@@ -4288,8 +4281,23 @@ internal sealed partial class ChatExecutionCoordinator
         // Most requests keep their selection. Read the durable pair under its gate; only legacy/auto
         // fallback names need catalog resolution on the UI thread.
         var selected = Sessions.Registry.ModelSelection(conversationId);
-        if (selected is null || selected.Value.ProviderId != providerId)
+        if (selected is null)
             throw new ModelSelectionChangedException();
+        if (selected.Value.ProviderId != providerId)
+        {
+            var allowedByPool = await ReadOnUiAsync(() =>
+            {
+                var selectedModel = string.IsNullOrWhiteSpace(selected.Value.ModelName)
+                    ? Providers.ModelFor(conversationId)?.ModelName
+                    : selected.Value.ModelName;
+                return IsProviderPoolEnabledFor(conversationId)
+                    && IsInProviderPool(selected.Value.ProviderId)
+                    && IsInProviderPool(providerId)
+                    && ModelIdMatcher.Matches(selectedModel, modelName);
+            }).ConfigureAwait(false);
+            if (allowedByPool) return;
+            throw new ModelSelectionChangedException();
+        }
         if (string.Equals(selected.Value.ModelName, modelName, StringComparison.OrdinalIgnoreCase)) return;
         var current = await ReadOnUiAsync(() => Providers.ModelFor(conversationId)).ConfigureAwait(false);
         if (current is null || current.Provider.Id != providerId
@@ -4365,7 +4373,7 @@ internal sealed partial class ChatExecutionCoordinator
     }
 
     private IAsyncEnumerable<string> StreamAsync(ChatRequest request, ConversationRun run,
-        ParallelStreamSink? parallel = null)
+        ParallelStreamSink? parallel = null, bool fastFailForPool = false)
     {
         var isParallel = parallel is not null;
         var paintTarget = parallel?.ParentRun ?? run;
@@ -4380,7 +4388,7 @@ internal sealed partial class ChatExecutionCoordinator
             GoalState: ChatGoalStates.Active or ChatGoalStates.Waiting or ChatGoalStates.BudgetLimited };
         var retry = new RequestRetryOptions
         {
-            MaxRetries = PreferencesProvider?.Invoke().ProviderMaxRetries ?? ProviderRetryDefaults.MaxRetries,
+            MaxRetries = fastFailForPool ? 0 : (PreferencesProvider?.Invoke().ProviderMaxRetries ?? ProviderRetryDefaults.MaxRetries),
             OnWait = (attempt, delay) =>
             {
                 if (isParallel)

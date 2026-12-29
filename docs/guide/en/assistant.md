@@ -125,6 +125,14 @@ Open **Settings → Model providers** to manage endpoints and API keys. Clicking
 
 You can also add a custom provider: enter its base URL, pick the **Wire API** its endpoint supports (**OpenAI Chat Completions**, **OpenAI Responses**, **Anthropic Messages**, or **Google Gemini**), and add an API key if needed (leave blank when no auth is required). Each session chooses its own model independently from the composer model selector; Hub automatically compacts earlier history when approaching the context limit.
 
+### Provider Pool (automatic failover)
+
+When you have multiple channels configured for the same model (for example, several API hosts or separate quota accounts), **Provider Pool** adds automatic failover and latency-aware routing:
+
+- **Configure & prioritize**: Click **+ Add to pool** on any built-in provider card under **Settings → Model providers** (or open **Settings → Provider Pool** from the top summary strip) to reorder failover priority, choose a routing strategy (**Priority** or **Lowest latency / TTFT**), toggle the default for new sessions, and inspect live channel health, cooldowns, and cross-provider model coverage. External ACP agents are excluded from pooling.
+- **Per-session toggle & aggregated model picker**: Open the composer's model settings popup to toggle **Provider Pool** for the current session (click the **Provider Pool** pill to jump straight to Settings). When enabled, the inline searchable model picker groups matching pooled models into unified entries with live availability badges (for example, `2/3 available`).
+- **Pre-output failover & cooldown**: If a channel fails with `429` rate limits, `5xx` errors, timeouts, or network errors before any text or tool call is emitted, Hub places that channel on cooldown and switches automatically to the next healthy candidate. Explicitly choosing a provider outside the pool keeps requests direct.
+
 ### Routing, speed, and thinking display
 
 - **Routing** — defaults to **Manual** (Hub uses the model and reasoning tier you picked). Switching a session to **Auto** lets Hub choose per request within the **Max auto effort** ceiling configured in Settings.

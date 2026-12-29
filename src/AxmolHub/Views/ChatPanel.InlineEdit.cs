@@ -24,6 +24,7 @@ public partial class ChatPanel
         Avalonia.Controls.Shapes.Path ModeIndicatorIcon,
         TextBlock ModeIndicatorLabel,
         Button ModelPicker,
+        Avalonia.Controls.Shapes.Path SelectedPoolIcon,
         TextBlock SelectedModelLabel,
         TextBlock SelectedReasoningLabel,
         StackPanel SelectedSpeedBadge,
@@ -86,6 +87,7 @@ public partial class ChatPanel
             ModeIndicatorIcon,
             ModeIndicatorLabel,
             ModelPicker,
+            SelectedPoolIcon,
             SelectedModelLabel,
             SelectedReasoningLabel,
             SelectedSpeedBadge,
@@ -163,6 +165,9 @@ public partial class ChatPanel
         {
             var members = groupConv.Members!;
             var primary = members.FirstOrDefault(m => m.Id == groupConv.DefaultMemberId) ?? members[0];
+            strip.SelectedPoolIcon.IsVisible = false;
+            strip.ModelPicker.Classes.Set("pool-active", false);
+            ToolTip.SetTip(strip.SelectedPoolIcon, null);
             strip.SelectedModelLabel.Text = "@" + primary.DisplayName;
             strip.SelectedReasoningLabel.IsVisible = true;
             strip.SelectedReasoningLabel.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
@@ -206,6 +211,32 @@ public partial class ChatPanel
         strip.SelectedSpeedBadge.Classes.Set("ultrafast", speedTier == ChatSpeedTiers.Ultrafast);
         strip.SelectedSpeedLabel.Text = showSpeedBadge ? HubStrings.Get(SpeedTierLabelKey(speedTier)) : "";
         ToolTip.SetTip(strip.SelectedSpeedBadge, showSpeedBadge ? HubStrings.Get(SpeedTierHintKey(speedTier)) : null);
+        var poolEnabled = selected is not null
+            && ProviderPoolRouter.IsPoolEligible(selected.Provider)
+            && _chat.ActiveProviderPoolEnabled
+            && _chat.IsInProviderPool(selected.Provider.Id);
+        strip.SelectedPoolIcon.IsVisible = poolEnabled;
+        strip.ModelPicker.Classes.Set("pool-active", poolEnabled);
+        if (poolEnabled)
+        {
+            var pool = _chat.ResolveProviderPoolForModel(selected);
+            var healthy = pool.TotalCount >= 2 && pool.AvailableCount > 0;
+            strip.SelectedPoolIcon.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty,
+                new DynamicResourceExtension(healthy ? "Hub.Link" : "Hub.WarningText"));
+            var tip = pool.TotalCount >= 2 && pool.AvailableCount == 0
+                ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    HubStrings.Get("ModelPickerPoolTooltipAllCooldown"), pool.TotalCount)
+                : pool.TotalCount >= 2
+                    ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                        HubStrings.Get("ModelPickerPoolTooltipActive"), pool.AvailableCount, pool.TotalCount)
+                    : string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                        HubStrings.Get("ModelPickerPoolTooltipWarning"), pool.AvailableCount);
+            ToolTip.SetTip(strip.SelectedPoolIcon, tip);
+        }
+        else
+        {
+            ToolTip.SetTip(strip.SelectedPoolIcon, null);
+        }
         strip.ModelPicker.IsEnabled = choices.Length > 0;
         ToolTip.SetTip(strip.ModelPicker, selected is null
             ? HubStrings.Get("NoAvailableChatModels")
@@ -225,7 +256,9 @@ public partial class ChatPanel
             var goalSelected = GoalDraftSelectedForActiveConversation && mode == ChatModes.Agent;
             strip.ModeIndicatorButton.IsVisible = goalSelected || mode is ChatModes.Ask or ChatModes.Plan;
             var indicatorMode = goalSelected ? ChatModes.Agent : mode;
-            strip.ModeIndicatorIcon.Data = ThemeGeometry(ComposerModeIconKey(indicatorMode));
+            var modeGeometry = ThemeGeometry(ComposerModeIconKey(indicatorMode));
+            strip.ModeIndicatorIcon.Data = modeGeometry;
+            HubActionIcon.FitBounds(strip.ModeIndicatorIcon, modeGeometry, size: 13);
             strip.ModeIndicatorLabel.Text = HubStrings.Get(goalSelected ? "ChatModeGoal" : mode switch
             {
                 ChatModes.Ask => "ChatModeAsk",
@@ -670,7 +703,7 @@ public partial class ChatPanel
     private (Grid Toolbar, ComposerChoiceStrip Strip) BuildInlineComposerToolbar(
         ComposerTarget target, Button cancelButton, Button confirmButton)
     {
-        var plusIcon = HubActionIcon.Create("Hub.Icon.Plus", size: 14, strokeThickness: 1.8);
+        var plusIcon = HubActionIcon.Create("Hub.Icon.Plus", size: 10, strokeThickness: 1.45);
         var plusButton = new Button
         {
             Classes = { "composer-plus" },
@@ -683,7 +716,7 @@ public partial class ChatPanel
         ToolTip.SetTip(plusButton, HubStrings.Get("ChatAddContext"));
         plusButton.Click += (_, _) => ShowMenu(BuildComposerMenu(target), plusButton);
 
-        var permissionIcon = HubActionIcon.Create(null, size: 13, strokeThickness: 1.7, strokeKey: null);
+        var permissionIcon = HubActionIcon.Create(null, size: 13, strokeThickness: 1.3, strokeKey: null);
         permissionIcon.VerticalAlignment = VerticalAlignment.Center;
         var permissionLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
         var permissionChip = new Button
@@ -700,7 +733,7 @@ public partial class ChatPanel
         };
         permissionChip.Click += (_, _) => ShowMenu(BuildPermissionMenu(), permissionChip);
 
-        var modeIcon = HubActionIcon.Create(null, size: 13, strokeThickness: 1.7);
+        var modeIcon = HubActionIcon.Create(null, size: 13, strokeThickness: 1.3);
         modeIcon.Classes.Add("mode-indicator-icon");
         modeIcon.HorizontalAlignment = HorizontalAlignment.Center;
         modeIcon.VerticalAlignment = VerticalAlignment.Center;
@@ -731,6 +764,7 @@ public partial class ChatPanel
             Content = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("14,*"),
+                ColumnSpacing = 6,
                 Children = { modeIcon, modeClose, modeLabel },
             },
         };
@@ -767,6 +801,9 @@ public partial class ChatPanel
             IsVisible = false,
             Children = { speedIcon, speedLabel },
         };
+        var poolIcon = HubActionIcon.Create("Hub.Icon.ProviderPool", size: 12, strokeThickness: 1.2, strokeKey: "Hub.Link");
+        poolIcon.VerticalAlignment = VerticalAlignment.Center;
+        poolIcon.IsVisible = false;
         var modelPicker = new Button
         {
             Classes = { "chip", "model-picker" },
@@ -777,7 +814,7 @@ public partial class ChatPanel
                 Orientation = Orientation.Horizontal,
                 Spacing = 7,
                 VerticalAlignment = VerticalAlignment.Center,
-                Children = { modelLabel, reasoningLabel, speedBadge, BuildChipCaret() },
+                Children = { poolIcon, modelLabel, reasoningLabel, speedBadge, BuildChipCaret() },
             },
         };
         modelPicker.Click += (_, _) => ShowModelSettings(modelPicker);
@@ -807,6 +844,7 @@ public partial class ChatPanel
             modeIcon,
             modeLabel,
             modelPicker,
+            poolIcon,
             modelLabel,
             reasoningLabel,
             speedBadge,
