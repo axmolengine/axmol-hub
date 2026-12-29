@@ -194,13 +194,13 @@ $taskExists = $LASTEXITCODE -eq 0
 $taskPublishDraft = $false
 if ($taskExists) {
     Write-Warning "Release $taskTag already exists; uploading into it."
-    if ($NotesFile) {
-        & gh release edit $taskTag --repo $taskSlug --notes-file $NotesFile
-        if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with $LASTEXITCODE." }
-    }
+    $taskEditArgs = @('release', 'edit', $taskTag, '--repo', $taskSlug, '--title', $taskTag)
+    if ($NotesFile) { $taskEditArgs += @('--notes-file', $NotesFile) }
+    & gh @taskEditArgs
+    if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with $LASTEXITCODE." }
     Set-GitHubReleasePrerelease -RepoSlug $taskSlug -Tag $taskTag -Prerelease $taskIsPrerelease
 } else {
-    $taskCreateArgs = @('release', 'create', $taskTag, '--repo', $taskSlug, '--title', "Axmol Hub $Version", '--draft')
+    $taskCreateArgs = @('release', 'create', $taskTag, '--repo', $taskSlug, '--title', $taskTag, '--draft')
     if ($TargetCommit) { $taskCreateArgs += @('--target', $TargetCommit) }
     if ($taskIsPrerelease) { $taskCreateArgs += '--prerelease' }
     if ($NotesFile) {

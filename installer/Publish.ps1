@@ -229,7 +229,7 @@ if ($Stage -in @('All', 'Upload')) {
     if ($taskExists) {
         Write-Warning "Release $taskTag already exists; uploading into it."
     } else {
-        $taskCreateArgs = @('release', 'create', $taskTag, '--repo', $taskSlug, '--title', "Axmol Hub $Version", '--generate-notes')
+        $taskCreateArgs = @('release', 'create', $taskTag, '--repo', $taskSlug, '--title', $taskTag, '--generate-notes')
         if ($taskIsPrerelease) { $taskCreateArgs += '--prerelease' }
         & gh @taskCreateArgs
         if ($LASTEXITCODE -ne 0) { throw "gh release create failed with $LASTEXITCODE." }
