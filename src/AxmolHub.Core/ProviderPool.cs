@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace AxmolHub.Core;
 
 public static class ProviderPoolStrategies
@@ -99,6 +101,11 @@ public sealed record ProviderPoolCoverageGroup(
     int AvailableCount,
     int TotalCount);
 
+public sealed record ProviderPoolMetricSnapshot(
+    double? TtftMs,
+    double? TokensPerSecond,
+    DateTimeOffset UpdatedAt);
+
 /// <summary>
 /// Thread-safe runtime router for Provider Pool: tracks per-provider throughput (tok/s) and TTFT EWMA
 /// plus temporary failover cooldowns, resolves same-model candidates in priority or speed order, and
@@ -107,11 +114,13 @@ public sealed record ProviderPoolCoverageGroup(
 public sealed class ProviderPoolRouter
 {
     private const double EwmaAlpha = 0.3;
+    public static readonly TimeSpan DefaultMetricTtl = TimeSpan.FromDays(7);
 
     private sealed class MemberState
     {
         public double? TtftMs;
         public double? TokensPerSecond;
+        public DateTimeOffset? UpdatedAt;
         public DateTimeOffset? CooldownUntil;
         public string? LastFailureReason;
     }
@@ -194,12 +203,14 @@ public sealed class ProviderPoolRouter
                 state = new MemberState();
                 _states[providerId] = state;
             }
+            var updated = false;
             if (ttftMs is { } ttftSample && !double.IsNaN(ttftSample) && !double.IsInfinity(ttftSample))
             {
                 var clamped = Math.Max(1.0, ttftSample);
                 state.TtftMs = state.TtftMs is { } existing
                     ? existing * (1.0 - EwmaAlpha) + clamped * EwmaAlpha
                     : clamped;
+                updated = true;
             }
             if (tokensPerSecond is { } tpsSample && !double.IsNaN(tpsSample) && !double.IsInfinity(tpsSample) && tpsSample > 0)
             {
@@ -207,9 +218,65 @@ public sealed class ProviderPoolRouter
                 state.TokensPerSecond = state.TokensPerSecond is { } existing
                     ? existing * (1.0 - EwmaAlpha) + clamped * EwmaAlpha
                     : clamped;
+                updated = true;
+            }
+            if (updated)
+            {
+                state.UpdatedAt = _clock();
             }
             state.CooldownUntil = null;
             state.LastFailureReason = null;
+        }
+    }
+
+    public Dictionary<string, ProviderPoolMetricSnapshot> ExportMetrics(TimeSpan? maxAge = null)
+    {
+        var ttl = maxAge ?? DefaultMetricTtl;
+        var now = _clock();
+        var result = new Dictionary<string, ProviderPoolMetricSnapshot>(StringComparer.Ordinal);
+        lock (_gate)
+        {
+            foreach (var (providerId, state) in _states)
+            {
+                if (state.TtftMs is null && state.TokensPerSecond is null) continue;
+                var updatedAt = state.UpdatedAt ?? now;
+                if (ttl > TimeSpan.Zero && now - updatedAt > ttl) continue;
+                result[providerId] = new ProviderPoolMetricSnapshot(state.TtftMs, state.TokensPerSecond, updatedAt);
+            }
+        }
+        return result;
+    }
+
+    public void ImportMetrics(IReadOnlyDictionary<string, ProviderPoolMetricSnapshot>? snapshots, TimeSpan? maxAge = null)
+    {
+        if (snapshots is null || snapshots.Count == 0) return;
+        var ttl = maxAge ?? DefaultMetricTtl;
+        var now = _clock();
+        lock (_gate)
+        {
+            foreach (var (rawId, snapshot) in snapshots)
+            {
+                var providerId = rawId?.Trim();
+                if (string.IsNullOrEmpty(providerId) || snapshot is null) continue;
+                if (ttl > TimeSpan.Zero && now - snapshot.UpdatedAt > ttl) continue;
+
+                double? ttft = snapshot.TtftMs is { } t && !double.IsNaN(t) && !double.IsInfinity(t) && t > 0
+                    ? Math.Max(1.0, t)
+                    : null;
+                double? tps = snapshot.TokensPerSecond is { } s && !double.IsNaN(s) && !double.IsInfinity(s) && s > 0
+                    ? Math.Clamp(s, 0.5, 2000.0)
+                    : null;
+                if (ttft is null && tps is null) continue;
+
+                if (!_states.TryGetValue(providerId, out var state))
+                {
+                    state = new MemberState();
+                    _states[providerId] = state;
+                }
+                state.TtftMs = ttft;
+                state.TokensPerSecond = tps;
+                state.UpdatedAt = snapshot.UpdatedAt;
+            }
         }
     }
 
@@ -443,5 +510,49 @@ public sealed class ProviderPoolRouter
             fallback ??= rawName;
         }
         return fallback;
+    }
+}
+
+public static class ProviderPoolMetricsStore
+{
+    public const string FileName = "provider-pool-metrics.json";
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    public static string PathFor(string dataRoot) => Path.Combine(dataRoot, FileName);
+
+    public static Dictionary<string, ProviderPoolMetricSnapshot> Load(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return [];
+            return JsonSerializer.Deserialize<Dictionary<string, ProviderPoolMetricSnapshot>>(File.ReadAllText(path))
+                   ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    public static void Save(string path, IReadOnlyDictionary<string, ProviderPoolMetricSnapshot> metrics)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        string? temp = null;
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(metrics, JsonOptions));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            // Best-effort telemetry cache; never fail chat execution on disk I/O errors.
+            if (temp is not null)
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
+        }
     }
 }

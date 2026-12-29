@@ -19,6 +19,7 @@ internal sealed partial class ChatExecutionCoordinator
     internal ChatExecutionCoordinator(string dataRoot)
     {
         _dataRoot = dataRoot;
+        LoadProviderPoolMetrics();
         HostOsContext.WarmUp();
     }
 

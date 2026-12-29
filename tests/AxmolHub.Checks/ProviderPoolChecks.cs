@@ -13,6 +13,7 @@ internal static class ProviderPoolChecks
         CheckCoverageAggregation();
         CheckFailoverClassification();
         CheckPreferencesAndConversationRoundTrip();
+        CheckMetricsPersistenceRoundTripAndExpiry();
         Console.WriteLine("Provider Pool checks passed.");
         return Task.CompletedTask;
     }
@@ -222,6 +223,60 @@ internal static class ProviderPoolChecks
                 || ProviderPoolModes.Normalize("off") != ProviderPoolModes.Off
                 || ProviderPoolModes.Normalize("unknown") is not null)
                 throw new Exception("ProviderPoolModes.Normalize failed.");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private static void CheckMetricsPersistenceRoundTripAndExpiry()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "axmol-hub-pool-metrics-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var now = new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+            var router = new ProviderPoolRouter(() => now);
+            var p1 = MakeProvider("p1", "Fast", ["gpt-6.3-astra"]);
+            var p2 = MakeProvider("p2", "ShortReply", ["gpt-6.3-astra"]);
+            var p3 = MakeProvider("p3", "Cooling", ["gpt-6.3-astra"]);
+            var providers = new[] { p1, p2, p3 };
+            var poolIds = new[] { "p1", "p2", "p3" };
+
+            router.RecordSuccess("p1", ttftMs: 420, tokensPerSecond: 95.5);
+            router.RecordFailure("p1", TimeSpan.FromMinutes(2), "rate_limit");
+            router.RecordSuccess("p2", ttftMs: 1350, tokensPerSecond: null);
+            router.RecordFailure("p3", TimeSpan.FromMinutes(2), "timeout");
+
+            var path = ProviderPoolMetricsStore.PathFor(tempDir);
+            ProviderPoolMetricsStore.Save(path, router.ExportMetrics());
+
+            // Reload 2 days later: metrics survive, cooldowns do not.
+            var freshNow = now.AddDays(2);
+            var reloaded = new ProviderPoolRouter(() => freshNow);
+            reloaded.ImportMetrics(ProviderPoolMetricsStore.Load(path));
+            var statuses = reloaded.GetMemberStatuses(providers, poolIds);
+            if (statuses[0].TokensPerSecondEwma is not { } tps || Math.Abs(tps - 95.5) > 0.01
+                || statuses[0].TtftEwmaMs is not { } ttft1 || Math.Abs(ttft1 - 420) > 0.01
+                || statuses[0].IsCoolingDown)
+                throw new Exception("Expected p1 metrics to round-trip without persisting cooldown.");
+            if (statuses[1].TokensPerSecondEwma is not null
+                || statuses[1].TtftEwmaMs is not { } ttft2 || Math.Abs(ttft2 - 1350) > 0.01)
+                throw new Exception("Expected p2 TTFT-only metric to round-trip.");
+            if (statuses[2].TokensPerSecondEwma is not null || statuses[2].TtftEwmaMs is not null || statuses[2].IsCoolingDown)
+                throw new Exception("Expected failure-only p3 not to persist metrics or cooldown.");
+
+            // Reload 8 days later (> 7d TTL): stale metrics are dropped.
+            var staleNow = now.AddDays(8);
+            var staleRouter = new ProviderPoolRouter(() => staleNow);
+            staleRouter.ImportMetrics(ProviderPoolMetricsStore.Load(path));
+            var staleStatuses = staleRouter.GetMemberStatuses(providers, poolIds);
+            if (staleStatuses.Any(s => s.TokensPerSecondEwma is not null || s.TtftEwmaMs is not null))
+                throw new Exception("Expected metrics older than 7 days to expire on import.");
         }
         finally
         {

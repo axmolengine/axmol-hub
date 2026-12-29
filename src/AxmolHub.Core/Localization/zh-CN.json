@@ -1733,7 +1733,7 @@
   "SettingsProviderPoolMoveDownTooltip": "下移优先级",
   "SettingsProviderPoolStatusHealthy": "正常",
   "SettingsProviderPoolStatusHealthySpeed": "正常 · {0} tok/s",
-  "SettingsProviderPoolStatusHealthyTtft": "正常 · {0}ms",
+  "SettingsProviderPoolStatusHealthyTtft": "正常 · {0}",
   "SettingsProviderPoolStatusCooldown": "冷却中（剩余 {0}s）",
   "SettingsProviderPoolStatusCooldownCompact": "冷却 · {0}s",
   "SettingsProviderPoolStatusSpeed": "{0} tok/s",

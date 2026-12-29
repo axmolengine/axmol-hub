@@ -14,6 +14,25 @@ namespace AxmolHub;
 internal sealed partial class ChatExecutionCoordinator
 {
     private readonly ProviderPoolRouter _providerPoolRouter = new();
+    private readonly object _poolMetricsSaveGate = new();
+
+    private void LoadProviderPoolMetrics()
+    {
+        if (string.IsNullOrWhiteSpace(_dataRoot)) return;
+        var loaded = ProviderPoolMetricsStore.Load(ProviderPoolMetricsStore.PathFor(_dataRoot));
+        if (loaded.Count > 0) _providerPoolRouter.ImportMetrics(loaded);
+    }
+
+    private void SaveProviderPoolMetrics()
+    {
+        if (string.IsNullOrWhiteSpace(_dataRoot)) return;
+        var path = ProviderPoolMetricsStore.PathFor(_dataRoot);
+        lock (_poolMetricsSaveGate)
+        {
+            var snapshot = _providerPoolRouter.ExportMetrics();
+            ProviderPoolMetricsStore.Save(path, snapshot);
+        }
+    }
 
     /// <summary>
     /// Raised when Provider Pool automatically fails over from one provider to another
@@ -252,10 +271,16 @@ internal sealed partial class ChatExecutionCoordinator
                     && (run.LiveText.Length > 0 || run.LiveReasoning.Length > 0 || run.SegmentToolCalls > 0))
                 {
                     var pureGeneration = run.SegmentToolCalls == 0;
+                    var ttftMs = pureGeneration ? speedProbe.FirstTokenMs : null;
+                    var tokensPerSecond = pureGeneration ? speedProbe.TokensPerSecond : null;
                     _providerPoolRouter.RecordSuccess(
                         request.Provider.Id,
-                        ttftMs: pureGeneration ? speedProbe.FirstTokenMs : null,
-                        tokensPerSecond: pureGeneration ? speedProbe.TokensPerSecond : null);
+                        ttftMs: ttftMs,
+                        tokensPerSecond: tokensPerSecond);
+                    if (ttftMs.HasValue || tokensPerSecond.HasValue)
+                    {
+                        SaveProviderPoolMetrics();
+                    }
                 }
                 return request;
             }
@@ -347,10 +372,10 @@ internal sealed partial class ChatExecutionCoordinator
             {
                 if (_firstTokenMs is not { } first) return null;
                 var genSeconds = (_lastTokenMs - first) / 1000.0;
-                if (genSeconds < 0.3) return null;
+                if (genSeconds < 0.12) return null;
                 var reported = Volatile.Read(ref _reportedOutputTokens);
                 var tokens = reported > 0 ? reported : Volatile.Read(ref _estimatedChars) / 3.8;
-                if (tokens < 20.0) return null;
+                if (tokens < 12.0) return null;
                 var tps = tokens / genSeconds;
                 return tps is >= 0.5 and <= 2000.0 ? tps : null;
             }
@@ -400,16 +425,18 @@ internal static class ProviderPoolDisplay
         => string.Format(CultureInfo.CurrentCulture, HubStrings.Get("SettingsProviderPoolStatusCooldown"),
             Math.Max(1, (int)Math.Ceiling(remaining.TotalSeconds)));
 
+    internal static string FormatDuration(double ms)
+        => ms >= 1000.0
+            ? string.Format(CultureInfo.CurrentCulture, "{0:0.0}s", ms / 1000.0)
+            : string.Format(CultureInfo.CurrentCulture, "{0}ms", (int)Math.Round(ms));
+
     internal static string SpeedLabel(double? tokensPerSecond, double? ttftMs)
     {
         var speed = tokensPerSecond is { } tps
             ? string.Format(CultureInfo.CurrentCulture, HubStrings.Get("SettingsProviderPoolStatusSpeed"), (int)Math.Round(tps))
             : null;
         var ttft = ttftMs is { } ms
-            ? string.Format(CultureInfo.CurrentCulture, HubStrings.Get("SettingsProviderPoolStatusTtft"),
-                ms >= 1000.0
-                    ? string.Format(CultureInfo.CurrentCulture, "{0:0.0}s", ms / 1000.0)
-                    : string.Format(CultureInfo.CurrentCulture, "{0}ms", (int)Math.Round(ms)))
+            ? string.Format(CultureInfo.CurrentCulture, HubStrings.Get("SettingsProviderPoolStatusTtft"), FormatDuration(ms))
             : null;
         return (speed, ttft) switch
         {

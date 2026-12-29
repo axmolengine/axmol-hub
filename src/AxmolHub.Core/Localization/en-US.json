@@ -1733,7 +1733,7 @@
   "SettingsProviderPoolMoveDownTooltip": "Move down",
   "SettingsProviderPoolStatusHealthy": "Healthy",
   "SettingsProviderPoolStatusHealthySpeed": "Healthy · {0} tok/s",
-  "SettingsProviderPoolStatusHealthyTtft": "Healthy · {0}ms",
+  "SettingsProviderPoolStatusHealthyTtft": "Healthy · {0}",
   "SettingsProviderPoolStatusCooldown": "Cooling down ({0}s left)",
   "SettingsProviderPoolStatusCooldownCompact": "Cooldown · {0}s",
   "SettingsProviderPoolStatusSpeed": "{0} tok/s",

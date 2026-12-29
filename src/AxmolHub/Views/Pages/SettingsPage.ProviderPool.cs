@@ -353,7 +353,10 @@ public partial class SettingsPage
             text = status.TokensPerSecondEwma is { } tps
                 ? string.Format(CultureInfo.CurrentCulture,
                     HubStrings.Get("SettingsProviderPoolStatusHealthySpeed"), (int)Math.Round(tps))
-                : HubStrings.Get("SettingsProviderPoolStatusHealthy");
+                : status.TtftEwmaMs is { } ms
+                    ? string.Format(CultureInfo.CurrentCulture,
+                        HubStrings.Get("SettingsProviderPoolStatusHealthyTtft"), ProviderPoolDisplay.FormatDuration(ms))
+                    : HubStrings.Get("SettingsProviderPoolStatusHealthy");
             dotBrush = "Hub.Success";
             textBrush = "Hub.SuccessText";
             bgBrush = "Hub.DiffAddSurface";
