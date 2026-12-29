@@ -1510,6 +1510,7 @@
   "ProviderNothingToDisconnect": "This provider has no saved key.",
   "Authenticate": "Authenticate",
   "DisconnectProvider": "Disconnect",
+  "ReAuthenticate": "Re-authenticate",
   "AuthDialogTitle": "Authenticate {0}",
   "AuthMethodLoginOption": "Sign in with {0}",
   "AuthMethodLoginHint": "Sign in in your browser — no API key needed.",

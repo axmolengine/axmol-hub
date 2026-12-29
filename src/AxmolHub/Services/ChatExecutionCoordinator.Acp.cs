@@ -218,9 +218,7 @@ internal sealed partial class ChatExecutionCoordinator
             return (sid, (string?)null, tasks);
         }).ConfigureAwait(false);
 
-        var cwd = request.Scope.Workspace.WorkspaceRoot is { Length: > 0 } root && Directory.Exists(root)
-            ? root
-            : Environment.CurrentDirectory;
+        var cwd = AcpProcessHost.ResolveWorkingDirectory(request.Scope.Workspace.WorkspaceRoot);
 
         var (promptText, promptImages, freshSessionHandoff) = BuildAcpPrompt(request);
         if (groupDeltaPrompt is { Length: > 0 }) promptText = groupDeltaPrompt;

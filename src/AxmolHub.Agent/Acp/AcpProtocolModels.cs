@@ -333,11 +333,8 @@ public static class AcpParsers
                     currentModel ??= TryString(opt, "currentValue");
                     if (TryArray(opt, "options", out var choices))
                     {
-                        foreach (var choice in choices.EnumerateArray())
-                        {
-                            var id = TryOptionId(choice);
-                            if (!string.IsNullOrWhiteSpace(id) && seen.Add(id)) models.Add(id);
-                        }
+                        foreach (var id in EnumerateOptionIds(choices))
+                            if (seen.Add(id)) models.Add(id);
                     }
                 }
                 else if (string.Equals(category, "mode", StringComparison.OrdinalIgnoreCase)
@@ -354,25 +351,44 @@ public static class AcpParsers
                         currentEffort = currentVal!.ToLowerInvariant();
                     if (TryArray(opt, "options", out var effortChoices))
                     {
-                        foreach (var choice in effortChoices.EnumerateArray())
+                        foreach (var level in EnumerateOptionIds(effortChoices))
                         {
-                            if (TryOptionId(choice) is { Length: > 0 } level
-                                && ChatReasoningEfforts.IsTier(level.ToLowerInvariant())
-                                && seenEfforts.Add(level.ToLowerInvariant()))
-                                efforts.Add(level.ToLowerInvariant());
+                            var normalized = level.ToLowerInvariant();
+                            if (ChatReasoningEfforts.IsTier(normalized) && seenEfforts.Add(normalized))
+                                efforts.Add(normalized);
                         }
                     }
                 }
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(currentModel) && seen.Add(currentModel))
-            models.Insert(0, currentModel);
+        if (!string.IsNullOrWhiteSpace(currentModel))
+        {
+            var existingIndex = models.FindIndex(id => string.Equals(id, currentModel, StringComparison.OrdinalIgnoreCase));
+            var preferred = existingIndex >= 0 ? models[existingIndex] : currentModel;
+            if (existingIndex > 0) models.RemoveAt(existingIndex);
+            if (existingIndex != 0) models.Insert(0, preferred);
+        }
 
         if (mode is null && TryObject(root, "modes", out var legacy) && TryArray(legacy, "availableModes", out var availableModes))
             mode = FindPlanningMode(null, TryString(legacy, "currentModeId"), availableModes);
 
         return new AcpSessionInfo(sessionId, models, currentModel, thoughtLevelConfigId, efforts, currentEffort, mode);
+    }
+
+    private static IEnumerable<string> EnumerateOptionIds(JsonElement choices)
+    {
+        foreach (var choice in choices.EnumerateArray())
+        {
+            if (TryArray(choice, "options", out var group))
+            {
+                foreach (var nested in EnumerateOptionIds(group))
+                    yield return nested;
+                continue;
+            }
+            var id = TryOptionId(choice);
+            if (!string.IsNullOrWhiteSpace(id)) yield return id;
+        }
     }
 
     private static string? TryOptionId(JsonElement choice, string primaryKey = "value")

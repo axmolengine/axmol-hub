@@ -37,7 +37,44 @@ internal static class AcpChecks
         catch (InvalidOperationException) { refused = true; }
         if (!refused)
             throw new Exception("ChatClientFactory.Create must refuse ACP providers.");
-        Console.WriteLine("PASS: antigravity-cli-acp manifest preset and HTTP client refusal.");
+        foreach (var (id, cmd, expectedArgs, expectedEnvKey, expectedEnvVal) in new (string, string, string[], string?, string?)[]
+                 {
+                     ("github-copilot-cli-acp", "copilot", ["--acp"], null, null),
+                     ("codex-cli-acp", "codex-acp", [], null, null),
+                     ("codebuddy-cli-acp", "codebuddy", ["--acp"], null, null),
+                     ("codebuddy-cn-cli-acp", "codebuddy", ["--acp"], "CODEBUDDY_INTERNET_ENVIRONMENT", "internal"),
+                     ("qoder-cli-acp", "qoder", ["--acp"], null, null),
+                 })
+        {
+            var extraPreset = AiProviderManifest.CreateBuiltIn(id)
+                              ?? throw new Exception($"{id} preset missing from ai-providers.json.");
+            if (!extraPreset.IsAcp || extraPreset.EffectiveAcpCommand != cmd || extraPreset.RequiresCredential
+                || !extraPreset.Acp!.Args.SequenceEqual(expectedArgs)
+                || string.IsNullOrWhiteSpace(extraPreset.Acp.EffectiveInstallCommand))
+                throw new Exception($"{id} preset did not assemble expected ACP launch config.");
+            if (expectedEnvKey is not null
+                && (!extraPreset.Acp.Env.TryGetValue(expectedEnvKey, out var actualVal) || actualVal != expectedEnvVal))
+                throw new Exception($"{id} preset did not carry expected env {expectedEnvKey}={expectedEnvVal}.");
+        }
+        var pickedAuth = AcpProcessHost.SelectAuthMethodId([
+            new AcpAuthMethod("api-key", "API Key", null),
+            new AcpAuthMethod("chat-gpt", "Sign in with ChatGPT", null),
+        ]);
+        if (pickedAuth != "chat-gpt")
+            throw new Exception($"Expected SelectAuthMethodId to prefer interactive 'chat-gpt' over 'api-key', got '{pickedAuth}'.");
+        var codebuddyMethods = new[]
+        {
+            new AcpAuthMethod("iOA", "Login with iOA", null),
+            new AcpAuthMethod("external", "Login with Google/Github", null),
+            new AcpAuthMethod("internal", "Login with WeChat", null),
+            new AcpAuthMethod("selfhosted", "Login with Enterprise Domain", null),
+        };
+        var codebuddyCn = AiProviderManifest.CreateBuiltIn("codebuddy-cn-cli-acp")!;
+        var codebuddyGlobal = AiProviderManifest.CreateBuiltIn("codebuddy-cli-acp")!;
+        if (AcpProcessHost.SelectAuthMethodId(codebuddyMethods, codebuddyCn.Acp!.AuthMethodId) != "internal"
+            || AcpProcessHost.SelectAuthMethodId(codebuddyMethods, codebuddyGlobal.Acp!.AuthMethodId) != "external")
+            throw new Exception("CodeBuddy CN and Global presets must select 'internal' and 'external' auth methods respectively.");
+        Console.WriteLine("PASS: built-in ACP manifest presets (agy, copilot, codex, codebuddy global/CN, qoder) and auth method selection.");
 
         // 2. Permission policy: Ask vs AutoApprove on low-risk edit/read vs execute vs path escape.
         var workspaceDir = Path.Combine(acpRoot, "workspace");
@@ -536,6 +573,38 @@ internal static class AcpChecks
         if (!authOk || testProvider.AcpStatus is not { State: AcpProbeStates.Ready, SupportsLogout: true } || !testProvider.IsCallReady)
             throw new Exception($"Expected ACP authenticate RPC to succeed and restore Ready, got: {authErr}");
         Console.WriteLine("PASS: ACP probe (model + thought_level xhigh + auth.logout), logout RPC, and authenticate RPC.");
+
+        // 6. Prompt-time 401 auth failure must recycle the host, classify as auth failure, and survive session/new probe.
+        var fallbackCwd = AcpProcessHost.ResolveWorkingDirectory(null);
+        if (string.IsNullOrWhiteSpace(fallbackCwd) || !Directory.Exists(fallbackCwd)
+            || string.Equals(Path.GetPathRoot(fallbackCwd), fallbackCwd, StringComparison.OrdinalIgnoreCase))
+            throw new Exception($"Expected non-root fallback cwd, got '{fallbackCwd}'.");
+        if (!AcpProcessHost.LooksLikeAuthRequired(new AcpRpcException(-32000, "Request failed", "{\"statusCode\":401}")))
+            throw new Exception("Expected LooksLikeAuthRequired to detect JSON statusCode 401.");
+
+        AcpRpcException? promptAuthEx = null;
+        try
+        {
+            await foreach (var _ in runner.RunPooledTurnAsync(testProvider, workspaceDir, boundSession, "default",
+                               "force-prompt-auth-error", [], scope, new AcpTurnCallbacks(), AcpTurnMode.Ask, mcpLaunch: mcpLaunch)) { }
+        }
+        catch (AcpRpcException ex) { promptAuthEx = ex; }
+        if (promptAuthEx is null || !ProviderFailure.AuthenticationFailed(promptAuthEx)
+            || testProvider.AcpStatus is not { State: AcpProbeStates.AuthRequired, AuthFailedOnPrompt: true } || testProvider.IsCallReady)
+            throw new Exception($"Prompt 401 did not enter AuthRequired/AuthFailedOnPrompt: ex='{promptAuthEx?.Message}' state='{testProvider.AcpStatus?.State}'.");
+
+        var preservedProbe = await AcpProcessHost.ProbeAsync(testProvider);
+        if (preservedProbe.Reachable || testProvider.AcpStatus is not { State: AcpProbeStates.AuthRequired, AuthFailedOnPrompt: true } || testProvider.IsCallReady)
+            throw new Exception($"session/new probe overwrote prompt 401 state: reachable={preservedProbe.Reachable} state='{testProvider.AcpStatus?.State}'.");
+
+        var (reauthOk, reauthErr) = await AcpProcessHost.AuthenticateAsync(testProvider);
+        if (!reauthOk || testProvider.AcpStatus is not { State: AcpProbeStates.Ready, AuthFailedOnPrompt: false } || !testProvider.IsCallReady)
+            throw new Exception($"AuthenticateAsync did not clear AuthFailedOnPrompt: ok={reauthOk} err='{reauthErr}'.");
+
+        var recoveredProbe = await AcpProcessHost.ProbeAsync(testProvider);
+        if (!recoveredProbe.Reachable || testProvider.AcpStatus is not { State: AcpProbeStates.Ready })
+            throw new Exception($"ProbeAsync failed after AuthenticateAsync: '{recoveredProbe.Problem}'.");
+        Console.WriteLine("PASS: ACP prompt-time 401 handling, probe preservation, and re-authenticate recovery.");
     }
 
     private static async Task CheckWorkspaceMcpAsync(JsonElement server, bool ask, CancellationToken ct)
@@ -739,6 +808,9 @@ internal static class AcpChecks
                         foreach (var block in blocks.EnumerateArray())
                             promptText += AcpParsers.TryString(block, "text") ?? "";
                     }
+
+                    if (promptText.Contains("force-prompt-auth-error", StringComparison.Ordinal))
+                        throw new AcpRpcException(-32000, "Authentication required", "{\"statusCode\":401,\"category\":\"auth\"}");
 
                     if (promptText.Contains("hang-until-cancel", StringComparison.Ordinal))
                     {

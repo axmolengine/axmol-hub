@@ -137,6 +137,7 @@ public static class ProviderFailure
         => StatusOf(exception) is 401 or 403
            || exception is ProviderResponseException stream
               && (IsAuthCode(stream.ErrorCode) || IsAuthCode(stream.ErrorType))
+           || (exception is Acp.AcpRpcException acp && Acp.AcpProcessHost.LooksLikeAuthRequired(acp))
            || IsGoogleApiKeyRejected(exception);
 
     private static bool IsAuthCode(string? code)

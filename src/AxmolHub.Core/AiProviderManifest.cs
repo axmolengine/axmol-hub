@@ -232,6 +232,12 @@ public sealed class AiProviderAcp
     /// <summary>Optional CLI arguments that launch interactive browser sign-in when ACP <c>authenticate</c> is unavailable (for example <c>["acp", "--login"]</c>).</summary>
     public List<string> LoginArgs { get; set; } = [];
 
+    /// <summary>Optional ACP <c>authenticate</c> <c>methodId</c> to prefer when the CLI advertises multiple sign-in methods (for example <c>internal</c> vs <c>external</c>).</summary>
+    public string? AuthMethodId { get; set; }
+
+    /// <summary>Optional environment variables injected into the ACP CLI child process (for example region selectors).</summary>
+    public Dictionary<string, string> Env { get; set; } = [];
+
     /// <summary>Optional HTTPS documentation/install page shown when the CLI is missing or needs sign-in.</summary>
     public string? SetupUrl { get; set; }
 
@@ -262,6 +268,8 @@ public sealed class AiProviderAcp
         Command = Command,
         Args = [.. Args],
         LoginArgs = [.. LoginArgs],
+        AuthMethodId = AuthMethodId,
+        Env = new Dictionary<string, string>(Env, StringComparer.Ordinal),
         SetupUrl = SetupUrl,
         InstallCommand = InstallCommand,
         InstallCommandMac = InstallCommandMac,
@@ -279,7 +287,7 @@ public static class AcpProbeStates
 }
 
 /// <summary>Latest observed probe outcome for an ACP CLI provider.</summary>
-public sealed record AcpProbeStatus(string State, string? Message = null, bool SupportsLogout = false);
+public sealed record AcpProbeStatus(string State, string? Message = null, bool SupportsLogout = false, bool AuthFailedOnPrompt = false);
 
 /// <summary>Model-specific reasoning metadata and request-body fields declared by a built-in provider manifest.</summary>
 public sealed class AiModelReasoning

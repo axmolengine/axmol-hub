@@ -135,6 +135,109 @@
       }
     },
     {
+      "id": "github-copilot-cli-acp",
+      "name": "GitHub Copilot CLI (ACP)",
+      "description": "GitHub's official Copilot CLI over the open Agent Client Protocol (ACP). Uses your local copilot installation and GitHub login (including Copilot Free monthly allowance and paid plans) without Hub handling credentials.",
+      "descriptionZh": "通过官方开放的 Agent Client Protocol (ACP) 接入本机 GitHub Copilot CLI。复用本机 copilot 的 GitHub 登录与订阅额度（含 Copilot Free 每月免费额度及付费套餐），Hub 不接触或保存任何凭据。",
+      "baseUrl": "",
+      "maxContextTokens": 500000,
+      "protocol": "acp",
+      "capabilitySource": "acp-agent",
+      "authMethods": ["none"],
+      "acp": {
+        "command": "copilot",
+        "args": ["--acp"],
+        "loginArgs": ["login", "--web-flow"],
+        "setupUrl": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server",
+        "installCommand": "curl -fsSL https://gh.io/copilot-install | bash",
+        "installCommandMac": "brew install copilot-cli",
+        "installCommandWin": "winget install GitHub.Copilot"
+      }
+    },
+    {
+      "id": "codex-cli-acp",
+      "name": "Codex CLI (ACP)",
+      "description": "OpenAI Codex CLI via the official Agent Client Protocol adapter (codex-acp). Reuses your local ChatGPT / Codex login and Codex agent runtime without Hub handling OpenAI credentials.",
+      "descriptionZh": "通过官方 Agent Client Protocol 适配器（codex-acp）接入本机 OpenAI Codex CLI。复用本机 ChatGPT / Codex 登录与订阅额度，Hub 不接触或保存任何 OpenAI 凭据。",
+      "baseUrl": "",
+      "maxContextTokens": 500000,
+      "protocol": "acp",
+      "capabilitySource": "acp-agent",
+      "authMethods": ["none"],
+      "acp": {
+        "command": "codex-acp",
+        "args": [],
+        "loginArgs": [],
+        "setupUrl": "https://github.com/agentclientprotocol/codex-acp",
+        "installCommand": "npm install -g @agentclientprotocol/codex-acp"
+      }
+    },
+    {
+      "id": "codebuddy-cli-acp",
+      "name": "CodeBuddy / WorkBuddy (ACP)",
+      "description": "Tencent's official CodeBuddy Code CLI (International, codebuddy.ai / workbuddy.ai) over the open Agent Client Protocol (ACP). Shares account, credits, and free quota with WorkBuddy without Hub handling any credentials. Note: signing in uses the CLI's own flow; avoid running the desktop app simultaneously on the same account.",
+      "descriptionZh": "通过官方开放的 Agent Client Protocol (ACP) 接入本机腾讯 CodeBuddy Code CLI（国际版，codebuddy.ai / workbuddy.ai，与 WorkBuddy 共享账号、积分与免费额度）。Hub 不接触或保存任何凭据；首次使用需先完成 CLI 登录，且尽量避免与 WorkBuddy 桌面端同时在线以免互踢。",
+      "baseUrl": "",
+      "maxContextTokens": 500000,
+      "protocol": "acp",
+      "capabilitySource": "acp-agent",
+      "authMethods": ["none"],
+      "acp": {
+        "command": "codebuddy",
+        "args": ["--acp"],
+        "loginArgs": [],
+        "authMethodId": "external",
+        "setupUrl": "https://www.codebuddy.ai/docs/cli/installation",
+        "installCommand": "curl -fsSL https://copilot.tencent.com/cli/install.sh | bash",
+        "installCommandMac": "brew install Tencent-CodeBuddy/tap/codebuddy-code",
+        "installCommandWin": "irm https://copilot.tencent.com/cli/install.ps1 | iex"
+      }
+    },
+    {
+      "id": "codebuddy-cn-cli-acp",
+      "name": "CodeBuddy / WorkBuddy CN (ACP)",
+      "description": "Tencent's official CodeBuddy Code CLI (China site, codebuddy.cn / workbuddy.cn) over the open Agent Client Protocol (ACP). Sets CODEBUDDY_INTERNET_ENVIRONMENT=internal automatically and shares account, credits, and free quota with WorkBuddy CN without Hub handling credentials. Avoid running the desktop app simultaneously on the same account.",
+      "descriptionZh": "通过官方开放的 Agent Client Protocol (ACP) 接入本机腾讯 CodeBuddy Code CLI（中国版，codebuddy.cn / workbuddy.cn）。自动注入 CODEBUDDY_INTERNET_ENVIRONMENT=internal 并使用中国站微信登录，与 WorkBuddy 中国版共享账号、积分与免费额度，Hub 不接触或保存任何凭据；尽量避免与桌面端同时在线以免互踢。",
+      "baseUrl": "",
+      "maxContextTokens": 500000,
+      "protocol": "acp",
+      "capabilitySource": "acp-agent",
+      "authMethods": ["none"],
+      "acp": {
+        "command": "codebuddy",
+        "args": ["--acp"],
+        "loginArgs": [],
+        "authMethodId": "internal",
+        "env": {
+          "CODEBUDDY_INTERNET_ENVIRONMENT": "internal"
+        },
+        "setupUrl": "https://www.codebuddy.cn/docs/cli/installation",
+        "installCommand": "curl -fsSL https://copilot.tencent.com/cli/install.sh | bash",
+        "installCommandMac": "brew install Tencent-CodeBuddy/tap/codebuddy-code",
+        "installCommandWin": "irm https://copilot.tencent.com/cli/install.ps1 | iex"
+      }
+    },
+    {
+      "id": "qoder-cli-acp",
+      "name": "Qoder CLI (ACP)",
+      "description": "Alibaba's official Qoder CLI over the open Agent Client Protocol (ACP). Uses your local qoder installation and browser sign-in without Hub handling any credentials.",
+      "descriptionZh": "通过官方开放的 Agent Client Protocol (ACP) 接入本机 Qoder CLI。复用本机 qoder 的登录态与额度，Hub 不接触或保存任何凭据。",
+      "baseUrl": "",
+      "maxContextTokens": 500000,
+      "protocol": "acp",
+      "capabilitySource": "acp-agent",
+      "authMethods": ["none"],
+      "acp": {
+        "command": "qoder",
+        "args": ["--acp"],
+        "loginArgs": ["login"],
+        "setupUrl": "https://docs.qoder.com/zh/cli/acp",
+        "installCommand": "curl -fsSL https://qoder.com/install | bash",
+        "installCommandMac": "brew install qoderai/qoder/qodercli --cask",
+        "installCommandWin": "npm install -g @qoder-ai/qodercli"
+      }
+    },
+    {
       "id": "deepseek",
       "name": "DeepSeek",
       "description": "DeepSeek's OpenAI-compatible API. The model list is read from the endpoint after you authenticate.",

@@ -3833,6 +3833,8 @@ internal sealed partial class ChatExecutionCoordinator
         catch (Exception ex) when (ProviderFailure.AuthenticationFailed(ex))
         {
             Audit(run.ConversationId, $"Provider authentication failed: {ex.Message}");
+            if (request.Value.Provider.IsAcp)
+                await ApplyOnUiAsync(() => Changed?.Invoke()).ConfigureAwait(false);
             return (RunResult.Failed, "ChatAuthExpired", true, ex.Message);
         }
         catch (Exception ex) when (!isParallel && mayRecover && ChatPipeline.ShouldFallbackSpeedTier(ex, request.Value.SpeedTier))

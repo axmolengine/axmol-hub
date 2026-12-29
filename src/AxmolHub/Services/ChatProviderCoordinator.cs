@@ -1002,7 +1002,17 @@ internal sealed partial class ChatProviderCoordinator
     }
 
     private static HashSet<string> PresetDefaultModelIds(ModelProvider provider, IReadOnlyList<string> reported)
-        => new(provider.EnableAllModelsByDefault ? reported : provider.DefaultEnabledModels, StringComparer.OrdinalIgnoreCase);
+    {
+        if (provider.EnableAllModelsByDefault)
+            return new(reported, StringComparer.OrdinalIgnoreCase);
+        if (provider.DefaultEnabledModels.Count > 0)
+            return new(provider.DefaultEnabledModels, StringComparer.OrdinalIgnoreCase);
+        // ACP presets without a curated default list auto-enable only the CLI's active/first model on first
+        // refresh, keeping the rest of the catalog opt-in without cluttering the chat model picker.
+        if (provider.IsAcp && reported.Count > 0)
+            return new([reported[0]], StringComparer.OrdinalIgnoreCase);
+        return new(StringComparer.OrdinalIgnoreCase);
+    }
 
     internal IReadOnlyList<string> CachedModels(string providerId)
         => _modelLists.Load().FirstOrDefault(entry => entry.Id == ModelCacheId(providerId))?.Models ?? [];

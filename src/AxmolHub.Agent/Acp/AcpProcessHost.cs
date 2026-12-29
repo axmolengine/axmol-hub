@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using AxmolHub.Core;
 
 namespace AxmolHub.Agent.Acp;
@@ -132,11 +133,21 @@ public sealed class AcpProcessHost : IAsyncDisposable
         return File.Exists(basePath) ? Path.GetFullPath(basePath) : null;
     }
 
-    private static void ApplyChildEnvironment(ProcessStartInfo startInfo, string resolvedExecutable, string? engineRoot)
+    private static void ApplyChildEnvironment(
+        ProcessStartInfo startInfo,
+        string resolvedExecutable,
+        string? engineRoot,
+        IReadOnlyDictionary<string, string>? extraEnv = null)
     {
         HostEnvironment.ApplyTo(startInfo.Environment);
         HostEnvironment.AppendPathDirectory(startInfo.Environment, Path.GetDirectoryName(resolvedExecutable));
         HostEnvironment.ApplyWorkspaceEngine(startInfo.Environment, engineRoot);
+        if (extraEnv is null) return;
+        foreach (var (key, value) in extraEnv)
+        {
+            if (!string.IsNullOrWhiteSpace(key) && value is not null)
+                startInfo.Environment[key.Trim()] = value;
+        }
     }
 
     private static ProcessStartInfo CreateProcessStartInfo(
@@ -144,7 +155,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
         IReadOnlyList<string> args,
         string workingDirectory,
         bool redirectStandardInput,
-        string? engineRoot = null)
+        string? engineRoot = null,
+        IReadOnlyDictionary<string, string>? extraEnv = null)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -159,7 +171,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
         };
         if (redirectStandardInput)
             startInfo.StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        ApplyChildEnvironment(startInfo, resolvedExecutable, engineRoot);
+        ApplyChildEnvironment(startInfo, resolvedExecutable, engineRoot, extraEnv);
 
         if (OperatingSystem.IsWindows()
             && (resolvedExecutable.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
@@ -214,7 +226,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
         string workingDirectory,
         bool enableFsCapabilities,
         CancellationToken cancellationToken = default,
-        string? engineRoot = null)
+        string? engineRoot = null,
+        IReadOnlyDictionary<string, string>? extraEnv = null)
     {
         await HostEnvironment.EnsureAsync(cancellationToken).ConfigureAwait(false);
         var resolved = ResolveExecutable(command);
@@ -223,11 +236,9 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 $"ACP CLI executable '{command}' was not found on PATH or common install locations.",
                 command);
 
-        var cwd = !string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory)
-            ? workingDirectory
-            : Environment.CurrentDirectory;
+        var cwd = ResolveWorkingDirectory(workingDirectory);
 
-        var startInfo = CreateProcessStartInfo(resolved, args, cwd, redirectStandardInput: true, engineRoot);
+        var startInfo = CreateProcessStartInfo(resolved, args, cwd, redirectStandardInput: true, engineRoot, extraEnv);
 
         var process = new Process { StartInfo = startInfo };
         if (!process.Start())
@@ -292,6 +303,19 @@ public sealed class AcpProcessHost : IAsyncDisposable
         }
     }
 
+    private static Task<AcpProcessHost> StartControlAsync(
+        AiProviderAcp acp,
+        string command,
+        CancellationToken cancellationToken,
+        string? cwd = null)
+        => StartAsync(
+            command,
+            acp.Args,
+            cwd ?? ResolveWorkingDirectory(),
+            enableFsCapabilities: false,
+            cancellationToken,
+            extraEnv: acp.Env);
+
     /// <summary>
     /// Runs a short-lived ACP probe for <see cref="AcpModelsSource"/> to verify CLI availability,
     /// report setup/sign-in issues cleanly, and discover advertised models (always keeping <c>default</c>).
@@ -316,12 +340,9 @@ public sealed class AcpProcessHost : IAsyncDisposable
 
         try
         {
-            await using var host = await StartAsync(
-                command,
-                acp.Args,
-                Environment.CurrentDirectory,
-                enableFsCapabilities: false,
-                cancellationToken).ConfigureAwait(false);
+            var probeCwd = ResolveWorkingDirectory();
+            var authHint = $"'{command}' is not signed in yet. Use browser sign-in below or run '{command}' in a terminal.";
+            await using var host = await StartControlAsync(acp, command, cancellationToken, probeCwd).ConfigureAwait(false);
 
             var supportsLogout = host.InitializeResult.AgentCapabilities.SupportsLogout;
             var models = new List<string>();
@@ -333,10 +354,10 @@ public sealed class AcpProcessHost : IAsyncDisposable
             try
             {
                 using var probeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                probeTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+                probeTimeout.CancelAfter(TimeSpan.FromSeconds(20));
                 var sessionJson = await host.Connection.SendRequestAsync(AcpProtocol.MethodSessionNew, new
                 {
-                    cwd = Environment.CurrentDirectory,
+                    cwd = probeCwd,
                     mcpServers = Array.Empty<object>(),
                 }, probeTimeout.Token).ConfigureAwait(false);
 
@@ -344,9 +365,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 foreach (var modelId in probedSession.AvailableModels)
                     if (seen.Add(modelId)) models.Add(modelId);
             }
-            catch (AcpRpcException ex) when (LooksLikeAuthRequired(ex.Message))
+            catch (AcpRpcException ex) when (LooksLikeAuthRequired(ex))
             {
-                var authHint = $"'{command}' is not signed in yet. Use browser sign-in below or run '{command}' in a terminal.";
                 RecordStatus(new AcpProbeStatus(AcpProbeStates.AuthRequired, authHint, supportsLogout));
                 return ModelCapabilityBatch.Unreachable(authHint);
             }
@@ -354,6 +374,15 @@ public sealed class AcpProcessHost : IAsyncDisposable
             {
                 // Some ACP agents reject session/new outside a project directory; initialize succeeded,
                 // so fall back to the default model entry below.
+            }
+
+            if (provider.AcpStatus is { State: AcpProbeStates.AuthRequired, AuthFailedOnPrompt: true } priorAuth)
+            {
+                // Preserve a confirmed runtime prompt 401: CLIs such as CodeBuddy still succeed on session/new
+                // while holding a dead local session file.
+                var hint = priorAuth.Message ?? authHint;
+                RecordStatus(new AcpProbeStatus(AcpProbeStates.AuthRequired, hint, supportsLogout, AuthFailedOnPrompt: true));
+                return ModelCapabilityBatch.Unreachable(hint);
             }
 
             if (models.Count == 0)
@@ -420,61 +449,37 @@ public sealed class AcpProcessHost : IAsyncDisposable
 
         try
         {
-            await using var host = await StartAsync(
-                command,
-                acp.Args,
-                Environment.CurrentDirectory,
-                enableFsCapabilities: false,
-                cancellationToken).ConfigureAwait(false);
-
-            var methodId = SelectAuthMethodId(host.InitializeResult.AuthMethods);
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(TimeSpan.FromMinutes(3));
-
-            try
+            await using var host = await StartControlAsync(acp, command, cancellationToken).ConfigureAwait(false);
+            if (host.InitializeResult.AuthMethods.Count > 0 || acp.LoginArgs.Count == 0)
             {
-                await host.Connection.SendRequestAsync(AcpProtocol.MethodAuthenticate, new
-                {
-                    methodId,
-                }, deadline.Token).ConfigureAwait(false);
-
-                provider.AcpStatus = new AcpProbeStatus(
-                    AcpProbeStates.Ready,
-                    SupportsLogout: host.InitializeResult.AgentCapabilities.SupportsLogout);
+                var methodId = SelectAuthMethodId(host.InitializeResult.AuthMethods, acp.AuthMethodId);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                deadline.CancelAfter(TimeSpan.FromMinutes(3));
+                await host.Connection.SendRequestAsync(AcpProtocol.MethodAuthenticate, new { methodId }, deadline.Token).ConfigureAwait(false);
+                provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.Ready, SupportsLogout: host.InitializeResult.AgentCapabilities.SupportsLogout);
                 return (true, null);
             }
-            catch (AcpRpcException ex) when (ex.Code is -32601 or -32602 && acp.LoginArgs.Count > 0)
-            {
-                // Fall back to the CLI's native browser login subcommand (for example `agy acp --login`).
-            }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            return (false, "Sign-in was cancelled.");
-        }
-        catch (Exception ex) when (acp.LoginArgs.Count == 0)
-        {
-            return (false, ex.Message);
-        }
-        catch
-        {
-            // Fall through to LoginArgs fallback when configured.
-        }
+        catch (AcpRpcException ex) when (ex.Code is -32601 or -32602 && acp.LoginArgs.Count > 0) { }
+        catch (AcpProcessExitedException) when (acp.LoginArgs.Count > 0) { }
+        catch (OperationCanceledException) { return (false, cancellationToken.IsCancellationRequested ? "Sign-in was cancelled." : "Sign-in timed out."); }
+        catch (Exception ex) { return (false, ex.Message); }
 
-        return await RunLoginSubcommandAsync(provider, command, acp.LoginArgs, cancellationToken).ConfigureAwait(false);
+        return await RunLoginSubcommandAsync(provider, command, acp.LoginArgs, acp.Env, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<(bool Ok, string? Error)> RunLoginSubcommandAsync(
         ModelProvider provider,
         string command,
         IReadOnlyList<string> loginArgs,
+        IReadOnlyDictionary<string, string>? extraEnv,
         CancellationToken cancellationToken)
     {
         await HostEnvironment.EnsureAsync(cancellationToken).ConfigureAwait(false);
         var resolved = ResolveExecutable(command);
         if (resolved is null) return (false, $"ACP CLI '{command}' was not found.");
 
-        var startInfo = CreateProcessStartInfo(resolved, loginArgs, Environment.CurrentDirectory, redirectStandardInput: false);
+        var startInfo = CreateProcessStartInfo(resolved, loginArgs, ResolveWorkingDirectory(), redirectStandardInput: false, extraEnv: extraEnv);
 
         using var process = new Process { StartInfo = startInfo };
         try
@@ -504,10 +509,10 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 ? $"Sign-in exited with code {process.ExitCode}."
                 : detail);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             KillProcessTree(process);
-            return (false, "Sign-in was cancelled.");
+            return (false, cancellationToken.IsCancellationRequested ? "Sign-in was cancelled." : "Sign-in timed out.");
         }
         catch (Exception ex)
         {
@@ -531,12 +536,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
 
         try
         {
-            await using var host = await StartAsync(
-                command,
-                acp.Args,
-                Environment.CurrentDirectory,
-                enableFsCapabilities: false,
-                cancellationToken).ConfigureAwait(false);
+            await using var host = await StartControlAsync(acp, command, cancellationToken).ConfigureAwait(false);
 
             if (!host.InitializeResult.AgentCapabilities.SupportsLogout)
                 return (false, $"ACP CLI '{command}' does not support logout.");
@@ -561,16 +561,63 @@ public sealed class AcpProcessHost : IAsyncDisposable
         }
     }
 
-    internal static string SelectAuthMethodId(IReadOnlyList<AcpAuthMethod> methods)
+    internal static string SelectAuthMethodId(IReadOnlyList<AcpAuthMethod> methods, string? preferredMethodId = null)
     {
+        static bool ContainsAny(string text, params string[] terms)
+            => terms.Any(t => text.Contains(t, StringComparison.OrdinalIgnoreCase));
+        static bool IsApiKey(AcpAuthMethod m) => ContainsAny(m.Id, "api-key", "apikey", "api_key");
+
+        var preferred = preferredMethodId?.Trim();
+        if (!string.IsNullOrEmpty(preferred))
+        {
+            var matched = methods.FirstOrDefault(m => string.Equals(m.Id, preferred, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null) return matched.Id;
+            if (methods.Count == 0) return preferred;
+        }
         if (methods.Count == 0) return "oauth-personal";
-        var exact = methods.FirstOrDefault(m => string.Equals(m.Id, "oauth-personal", StringComparison.OrdinalIgnoreCase));
-        if (exact is not null) return exact.Id;
-        var oauth = methods.FirstOrDefault(m =>
-            m.Id.Contains("oauth", StringComparison.OrdinalIgnoreCase)
-            || m.Name.Contains("google", StringComparison.OrdinalIgnoreCase)
-            || m.Name.Contains("personal", StringComparison.OrdinalIgnoreCase));
-        return oauth?.Id ?? methods[0].Id;
+        return methods.FirstOrDefault(m => m.Id.Equals("oauth-personal", StringComparison.OrdinalIgnoreCase)
+                                           || m.Id.Equals("chat-gpt", StringComparison.OrdinalIgnoreCase))?.Id
+               ?? methods.FirstOrDefault(m => !IsApiKey(m)
+                                              && (ContainsAny(m.Id, "oauth", "chatgpt", "chat-gpt", "browser")
+                                                  || ContainsAny(m.Name, "google", "chatgpt", "personal")))?.Id
+               ?? methods.FirstOrDefault(m => !IsApiKey(m))?.Id
+               ?? methods[0].Id;
+    }
+
+    /// <summary>Returns a user-owned working directory for ACP processes. Packaged macOS apps launch with cwd '/', which CLIs such as Copilot reject on session/new.</summary>
+    public static string ResolveWorkingDirectory(string? preferred = null)
+    {
+        if (!string.IsNullOrWhiteSpace(preferred) && Directory.Exists(preferred))
+            return preferred;
+
+        var current = Environment.CurrentDirectory;
+        if (!string.IsNullOrWhiteSpace(current)
+            && Directory.Exists(current)
+            && !string.Equals(Path.GetPathRoot(current), current, StringComparison.OrdinalIgnoreCase))
+        {
+            return current;
+        }
+
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(home) && Directory.Exists(home))
+            return home;
+
+        return Path.GetTempPath();
+    }
+
+    internal static bool LooksLikeAuthRequired(AcpRpcException ex)
+    {
+        if (LooksLikeAuthRequired(ex.Message)) return true;
+        if (ex.ErrorData is not { Length: > 0 } data) return false;
+        if (LooksLikeAuthRequired(data)) return true;
+        try
+        {
+            using var doc = JsonDocument.Parse(data);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                   && (AcpParsers.TryInt(doc.RootElement, "statusCode") == 401
+                       || AcpParsers.TryInt(doc.RootElement, "code") == 401);
+        }
+        catch (JsonException) { return false; }
     }
 
     internal static bool LooksLikeAuthRequired(string message)

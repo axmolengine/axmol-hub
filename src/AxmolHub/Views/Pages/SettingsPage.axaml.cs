@@ -2213,27 +2213,17 @@ public partial class SettingsPage : UserControl
             }
         }
 
-        if (provider.IsAcp)
+        if (provider.IsAcp && EffectiveAcpState(provider) is var acpState && acpState != AcpProbeStates.MissingCli)
         {
-            var acpState = EffectiveAcpState(provider);
-            if (acpState == AcpProbeStates.Ready)
-            {
-                if (provider.AcpStatus?.SupportsLogout == true)
-                {
-                    var disconnect = BuildHeaderAction(HubStrings.Get("DisconnectProvider"));
-                    disconnect.Tag = SectionTags.AuthButton;
-                    disconnect.Click += async (_, _) => await DisconnectAcpAsync(provider, disconnect);
-                    actions.Children.Add(disconnect);
-                }
-            }
-            else if (acpState != AcpProbeStates.MissingCli)
-            {
-                var signIn = BuildHeaderAction(HubStrings.Get("Authenticate"));
-                signIn.Tag = SectionTags.AuthButton;
-                signIn.IsEnabled = acpState != AcpCheckingState;
-                signIn.Click += async (_, _) => await SignInAcpAsync(provider, signIn);
-                actions.Children.Add(signIn);
-            }
+            var disconnect = acpState == AcpProbeStates.Ready && provider.AcpStatus?.SupportsLogout == true;
+            var labelKey = disconnect ? "DisconnectProvider"
+                : acpState == AcpProbeStates.Ready ? "ReAuthenticate"
+                : "Authenticate";
+            var button = BuildHeaderAction(HubStrings.Get(labelKey));
+            button.Tag = SectionTags.AuthButton;
+            button.IsEnabled = disconnect || acpState != AcpCheckingState;
+            button.Click += async (_, _) => await (disconnect ? DisconnectAcpAsync(provider, button) : SignInAcpAsync(provider, button));
+            actions.Children.Add(button);
         }
 
         TryAddProviderPoolHeaderAction(actions, provider);
@@ -3860,6 +3850,9 @@ public partial class SettingsPage : UserControl
             if (provider.AcpStatus?.State == AcpProbeStates.MissingCli)
                 provider.AcpStatus = null;
 
+            // Do not re-run a session/new-only probe over a confirmed prompt-time auth failure;
+            // it would flicker the sign-in action back to "Checking…" without checking the real auth state.
+            if (provider.AcpStatus is { State: AcpProbeStates.AuthRequired, AuthFailedOnPrompt: true }) continue;
             if (onlyUnprobed && provider.AcpStatus is not null) continue;
             if (provider.AcpStatus is null) needsInitialRepaint = true;
             candidates.Add(provider);
@@ -3918,11 +3911,19 @@ public partial class SettingsPage : UserControl
         CancelAcpProbes();
         if (trigger is not null) trigger.IsEnabled = false;
         SetProviderStatus(false, HubStrings.Get("AcpSignInStarting"));
+        var reprobeAfterFailedReauth = false;
         try
         {
             var (ok, error) = await _chat.AuthenticateAcpAsync(provider.Id);
             if (!ok)
             {
+                // Some CLIs (for example CodeBuddy) sign out before opening the browser; re-probe so a
+                // cancelled or failed re-authentication does not leave a stale Ready badge.
+                if (provider.AcpStatus?.State == AcpProbeStates.Ready)
+                {
+                    provider.AcpStatus = null;
+                    reprobeAfterFailedReauth = true;
+                }
                 SetProviderStatus(true, HubStrings.Get("AcpSignInFailed") + (error ?? "Unknown error"));
                 return;
             }
@@ -3933,6 +3934,7 @@ public partial class SettingsPage : UserControl
         {
             if (trigger is not null) trigger.IsEnabled = true;
             RebuildProviderGroups();
+            if (reprobeAfterFailedReauth) StartAcpProbes(onlyUnprobed: true);
         }
     }
 

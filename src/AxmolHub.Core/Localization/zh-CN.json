@@ -1510,6 +1510,7 @@
   "ProviderNothingToDisconnect": "该提供商没有已保存的密钥。",
   "Authenticate": "鉴权",
   "DisconnectProvider": "断开鉴权",
+  "ReAuthenticate": "重新鉴权",
   "AuthDialogTitle": "鉴权 {0}",
   "AuthMethodLoginOption": "使用 {0} 账号登录",
   "AuthMethodLoginHint": "通过浏览器登录账号，无需填写 API Key。",

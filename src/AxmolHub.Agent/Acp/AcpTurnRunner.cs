@@ -63,6 +63,16 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
         var mcp = lease.WorkspaceMcp;
         var servers = mcp is not null && mcpLaunch is not null ? new[] { mcp.Definition(mcpLaunch) } : Array.Empty<object>();
 
+        void MarkAuthRequired(string message, bool onPrompt = false)
+        {
+            lease.MarkForRecycle();
+            provider.AcpStatus = new AcpProbeStatus(
+                AcpProbeStates.AuthRequired,
+                message,
+                lease.Host.InitializeResult.AgentCapabilities.SupportsLogout,
+                onPrompt);
+        }
+
         AcpSessionInfo session;
         try
         {
@@ -74,16 +84,10 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 servers,
                 callbacks.OnDiagnostic,
                 cancellationToken).ConfigureAwait(false);
-            provider.AcpStatus = new AcpProbeStatus(
-                AcpProbeStates.Ready,
-                SupportsLogout: lease.Host.InitializeResult.AgentCapabilities.SupportsLogout);
         }
-        catch (AcpRpcException ex) when (AcpProcessHost.LooksLikeAuthRequired(ex.Message))
+        catch (AcpRpcException ex) when (AcpProcessHost.LooksLikeAuthRequired(ex))
         {
-            provider.AcpStatus = new AcpProbeStatus(
-                AcpProbeStates.AuthRequired,
-                ex.Message,
-                lease.Host.InitializeResult.AgentCapabilities.SupportsLogout);
+            MarkAuthRequired(ex.Message);
             throw;
         }
 
@@ -148,7 +152,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
         mcp?.BeginTurn(turnMode, workspaceProvider ?? (() => workspace), callbacks.OnActivity, callbacks.OnDiagnostic, cancellationToken);
         try
         {
-            await foreach (var chunk in RunOnConnectionAsync(
+            await using (var enumerator = RunOnConnectionAsync(
                                lease.Host.Connection,
                                lease.Host.InitializeResult.AgentCapabilities,
                                session,
@@ -161,10 +165,27 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                                onRecycleNeeded: () => lease.MarkForRecycle(),
                                requestedEffort: requestedEffort,
                                workspaceProvider: workspaceProvider,
-                               cancellationToken: cancellationToken).ConfigureAwait(false))
+                               cancellationToken: cancellationToken).GetAsyncEnumerator(cancellationToken))
             {
-                yield return chunk;
+                while (true)
+                {
+                    bool moved;
+                    try
+                    {
+                        moved = await enumerator.MoveNextAsync().ConfigureAwait(false);
+                    }
+                    catch (AcpRpcException ex) when (AcpProcessHost.LooksLikeAuthRequired(ex))
+                    {
+                        MarkAuthRequired(ex.Message, onPrompt: true);
+                        throw;
+                    }
+                    if (!moved) break;
+                    yield return enumerator.Current;
+                }
             }
+            provider.AcpStatus = new AcpProbeStatus(
+                AcpProbeStates.Ready,
+                SupportsLogout: lease.Host.InitializeResult.AgentCapabilities.SupportsLogout);
             if (includeMap) lease.HasWorkspaceMap = true;
             if (includeContext) lease.LastContext = contextText;
             callbacks.OnDiagnostic?.Invoke($"ACP workspace MCP after prompt: {mcp?.Status ?? "not configured"}.");
@@ -197,7 +218,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 onSessionBound?.Invoke(persistedSessionId);
                 return lease.HydrateSession(AcpParsers.ParseSessionResult(loaded, persistedSessionId), fromLoad: true);
             }
-            catch (AcpRpcException ex) when (!AcpProcessHost.LooksLikeAuthRequired(ex.Message))
+            catch (AcpRpcException ex) when (!AcpProcessHost.LooksLikeAuthRequired(ex))
             {
                 diagnostic?.Invoke("ACP session/load refused; binding a fresh session.");
             }
@@ -226,7 +247,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
 
     // Only retry session setup, never an executing prompt. Authentication and unrelated failures must surface.
     private static bool IsMcpSetupRejection(AcpRpcException ex)
-        => !AcpProcessHost.LooksLikeAuthRequired(ex.Message)
+        => !AcpProcessHost.LooksLikeAuthRequired(ex)
            && (ex.Code is -32601 or -32602 || ex.Message.Contains("MCP", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>

@@ -85,7 +85,8 @@ public sealed class AcpHostPool : IAsyncDisposable, IDisposable
                     normalizedCwd,
                     enableFsCapabilities: true,
                     cancellationToken,
-                    string.IsNullOrEmpty(normalizedEngine) ? null : normalizedEngine).ConfigureAwait(false);
+                    string.IsNullOrEmpty(normalizedEngine) ? null : normalizedEngine,
+                    acp.Env).ConfigureAwait(false);
                 ObjectDisposedException.ThrowIf(_disposed != 0, this);
             }
 
@@ -152,9 +153,9 @@ public sealed class AcpHostPool : IAsyncDisposable, IDisposable
 
     private static string NormalizeCwd(string workingDirectory)
     {
-        if (string.IsNullOrWhiteSpace(workingDirectory)) return Environment.CurrentDirectory;
-        try { return Path.GetFullPath(workingDirectory); }
-        catch { return workingDirectory; }
+        var resolved = AcpProcessHost.ResolveWorkingDirectory(workingDirectory);
+        try { return Path.GetFullPath(resolved); }
+        catch { return resolved; }
     }
 
     public async ValueTask DisposeAsync()
