@@ -33,15 +33,28 @@ internal static class DarkSyntax
         var well = Well();
 
         lock (Cache)
-        {
-            if (Originals.TryGetValue(definition, out var original)) definition = original;
-            if (!Cache.TryGetValue((definition, well), out var adapted))
-            {
-                adapted = Build(definition, well);
-                Cache[(definition, well)] = adapted;
-            }
+            return ForBackdropLocked(definition, well, null);
+    }
 
+    private static IHighlightingDefinition ForBackdropLocked(
+        IHighlightingDefinition definition,
+        Color well,
+        HashSet<IHighlightingDefinition>? active)
+    {
+        if (Originals.TryGetValue(definition, out var original)) definition = original;
+        if (Cache.TryGetValue((definition, well), out var adapted)) return adapted ?? definition;
+
+        active ??= new HashSet<IHighlightingDefinition>(ReferenceEqualityComparer.Instance);
+        if (!active.Add(definition)) return definition;
+        try
+        {
+            adapted = Build(definition, well, active);
+            Cache[(definition, well)] = adapted;
             return adapted ?? definition;
+        }
+        finally
+        {
+            active.Remove(definition);
         }
     }
 
@@ -53,7 +66,10 @@ internal static class DarkSyntax
         lock (Cache) return Produced.Contains(definition);
     }
 
-    private static IHighlightingDefinition? Build(IHighlightingDefinition original, Color well)
+    private static IHighlightingDefinition? Build(
+        IHighlightingDefinition original,
+        Color well,
+        HashSet<IHighlightingDefinition> active)
     {
         var xml = CodeSyntax.SourceFor(original) ?? BuiltIns().FirstOrDefault(built
             => string.Equals(built.Name, original.Name, StringComparison.OrdinalIgnoreCase)).Xml;
@@ -62,7 +78,7 @@ internal static class DarkSyntax
         using var reader = XmlReader.Create(new StringReader(Transform(xml, well)), StrictReader);
         try
         {
-            var definition = HighlightingLoader.Load(reader, HighlightingManager.Instance);
+            var definition = HighlightingLoader.Load(reader, new BackdropResolver(well, active));
             Produced.Add(definition);
             Originals[definition] = original;
             return definition;
@@ -73,6 +89,15 @@ internal static class DarkSyntax
             // taking the message flow down for: leave the block to the palette it arrived with.
             return null;
         }
+    }
+
+    private sealed class BackdropResolver(Color well, HashSet<IHighlightingDefinition> active)
+        : IHighlightingDefinitionReferenceResolver
+    {
+        public IHighlightingDefinition? GetDefinition(string name)
+            => HighlightingManager.Instance.GetDefinition(name) is { } target
+                ? ForBackdropLocked(target, well, active)
+                : null;
     }
 
     /// <summary>The built-in syntax files, read once out of the editor assembly.</summary>
@@ -135,26 +160,31 @@ internal static class DarkSyntax
     {
         var name = string.Join(" ", element.AncestorsAndSelf().SelectMany(e =>
             new[] { e.Attribute("name")?.Value, e.Attribute("color")?.Value }).Where(s => s is not null)).ToLowerInvariant();
-        if (name.Contains("comment") || name.Contains("doc")) return "comment";
+        if (name.Contains("comment") || name.Contains("doc") || name.Contains("blockquote")
+            || name.Contains("horizontalrule")) return "comment";
         if (name.Contains("string") || name.Contains("char") || name.Contains("regex")
-            || name.Contains("attributevalue") || name.Contains("addedtext")) return "string";
+            || name.Contains("attributevalue") || name.Contains("addedtext")
+            || name.Contains("code")) return "string";
         if (name.Contains("jump") || name.Contains("selection") || name.Contains("iteration")
             || name.Contains("loop") || name.Contains("control") || name.Contains("goto")
-            || name.Contains("exception") || name.Contains("removedtext")) return "control";
+            || name.Contains("exception") || name.Contains("removedtext")
+            || name.Contains("listmarker") || name.Contains("strikethrough")) return "control";
         if (name.Contains("number") || name.Contains("digit") || name.Contains("literal")
             || name.Contains("constant") || name.Contains("truefalse") || name.Contains("bool")
-            || name.Contains("null")) return "number";
+            || name.Contains("null") || name.Contains("strong") || name.Contains("bold")) return "number";
         if (name.Contains("method") || name.Contains("functioncall") || name.Contains("globalfunction")
-            || name.Contains("command")) return "method";
+            || name.Contains("command") || name.Contains("link")) return "method";
         if (name.Contains("namespacekeyword")) return "keyword";
         if (name.Contains("type") || name.Contains("class") || name.Contains("tag")
             || name.Contains("void") || name.Contains("namespace") || name.Contains("package")
-            || name.Contains("entit")) return "type";
+            || name.Contains("entit") || name.Contains("image") || name.Contains("admonition")
+            || name.Contains("fence")) return "type";
         if (name.Contains("attribute") || name.Contains("variable") || name.Contains("preprocessor")
             || name.Contains("this") || name.Contains("property") || name.Contains("field")
             || name.Contains("heading")) return "variable";
         if (name.Contains("keyword") || name.Contains("modifier") || name.Contains("visibility")
-            || name.Contains("access") || name.Contains("operator") || name.Contains("getset")) return "keyword";
+            || name.Contains("access") || name.Contains("operator") || name.Contains("getset")
+            || name.Contains("emphasis") || name.Contains("italic")) return "keyword";
 
         var (hue, saturation, _) = ToHsl(original);
         return saturation < 0.18 ? "comment"

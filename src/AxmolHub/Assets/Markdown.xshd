@@ -1,0 +1,64 @@
+<SyntaxDefinition name="Markdown" extensions=".md;.markdown;.mdown;.mkd"
+                  xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="#99A6BA" fontStyle="italic" />
+  <Color name="BlockQuote" foreground="#99A6BA" fontStyle="italic" />
+  <Color name="HorizontalRule" foreground="#99A6BA" />
+  <Color name="Heading" foreground="#E8C97E" fontWeight="bold" />
+  <Color name="StrongEmphasis" foreground="#F0AF74" fontWeight="bold" />
+  <Color name="Emphasis" foreground="#C9A0FA" fontStyle="italic" />
+  <Color name="Code" foreground="#9ED58A" />
+  <Color name="CodeBlock" foreground="#9ED58A" />
+  <Color name="Fence" foreground="#6BD6CC" />
+  <Color name="Link" foreground="#7DBBFF" />
+  <Color name="Image" foreground="#6BD6CC" />
+  <Color name="Admonition" foreground="#6BD6CC" />
+  <Color name="HtmlTag" foreground="#6BD6CC" />
+  <Color name="ListMarker" foreground="#F78DA7" />
+  <Color name="Strikethrough" foreground="#F78DA7" />
+  <RuleSet>
+    <!-- HTML comments -->
+    <Span color="Comment" begin="&lt;!--" end="--&gt;" multiline="true" />
+    <!-- Fenced code blocks (no embedded C# ruleSet; indented prose stays Markdown) -->
+    <Span color="CodeBlock" multiline="true">
+      <Begin color="Fence">^[ ]*````[^`]*$</Begin>
+      <End color="Fence">^[ ]*````[ \t]*$</End>
+    </Span>
+    <Span color="CodeBlock" multiline="true">
+      <Begin color="Fence">^[ ]*```[^`]*$</Begin>
+      <End color="Fence">^[ ]*```[ \t]*$</End>
+    </Span>
+    <Span color="CodeBlock" multiline="true">
+      <Begin color="Fence">^[ ]*~~~[^~]*$</Begin>
+      <End color="Fence">^[ ]*~~~[ \t]*$</End>
+    </Span>
+    <!-- Headings without fontSize overrides so line numbers and zoom stay aligned -->
+    <Rule color="Heading">^[ ]{0,3}\#{1,6}(?:[ \t]+.*|[ \t]*)$</Rule>
+    <!-- Blockquotes -->
+    <Span color="BlockQuote" begin="^[ ]{0,3}&gt;" />
+    <!-- MkDocs admonitions -->
+    <Rule color="Admonition">^[ ]{0,3}(?:!!!|\?\?\?\+?)[ \t]+[A-Za-z0-9_-]+.*$</Rule>
+    <!-- Horizontal rules (before list markers) -->
+    <Rule color="HorizontalRule">^[ ]{0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$</Rule>
+    <!-- Link reference definitions -->
+    <Rule color="Link">^[ ]{0,3}\[[^\]\r\n]+\]:[ \t]+\S+.*$</Rule>
+    <!-- List markers and optional task checkboxes -->
+    <Rule color="ListMarker">^[ ]*(?:[-*+]|\d+[.)])(?:[ \t]+\[[ xX]\])?(?=[ \t]+)</Rule>
+    <!-- Inline code (double and single backticks, non-greedy) -->
+    <Rule color="Code">``(?:[^`\r\n]|`(?!`))+``|`[^`\r\n]+`</Rule>
+    <!-- Images (before links so the leading ! is included) -->
+    <Rule color="Image">!\[[^\]\r\n]*\](?:\([^)\r\n]*\)|\[[^\]\r\n]*\])</Rule>
+    <!-- Links (inline, reference, autolink) -->
+    <Rule color="Link">\[[^\]\r\n]+\](?:\([^)\r\n]*\)|\[[^\]\r\n]*\])|&lt;(?:https?://|mailto:)[^&gt;\s]+&gt;</Rule>
+    <!-- HTML tags (after autolinks) -->
+    <Rule color="HtmlTag">&lt;/?[A-Za-z][A-Za-z0-9-]*(?:\s+[^&gt;\r\n]*)?/?&gt;</Rule>
+    <!-- Strong emphasis (non-greedy, identifier-safe for __) -->
+    <Rule color="StrongEmphasis">\*\*\*(?!\s)[^*\r\n]+?(?&lt;!\s)\*\*\*</Rule>
+    <Rule color="StrongEmphasis">\*\*(?!\s)(?:[^*\r\n]|\*(?!\*))+?(?&lt;!\s)\*\*</Rule>
+    <Rule color="StrongEmphasis">(?&lt;![\p{L}\p{N}_])__(?!\s)(?:[^_\r\n]|_(?!_))+?(?&lt;!\s)__(?![\p{L}\p{N}_])</Rule>
+    <!-- Emphasis (non-greedy, math-safe and identifier-safe) -->
+    <Rule color="Emphasis">(?&lt;!\*)\*(?!\s|\*)[^*\r\n]+?(?&lt;!\s)\*(?!\*)</Rule>
+    <Rule color="Emphasis">(?&lt;![\p{L}\p{N}_])_(?!\s|_)[^_\r\n]+?(?&lt;!\s)_(?![\p{L}\p{N}_])</Rule>
+    <!-- Strikethrough -->
+    <Rule color="Strikethrough">~~(?!\s)[^~\r\n]+?(?&lt;!\s)~~</Rule>
+  </RuleSet>
+</SyntaxDefinition>

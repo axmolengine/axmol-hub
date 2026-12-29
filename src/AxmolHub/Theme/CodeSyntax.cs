@@ -10,21 +10,21 @@ namespace AxmolHub;
 /// code block and the code editor ask the same question and two tables drift apart one alias at a time: the block
 /// said <c>cpp</c> and got the repository's palette, the editor opened <c>main.cpp</c> and got the library's
 /// white-page one. Definitions Hub ships itself come first — the library has a <c>C++</c> of its own, and none at
-/// all for Lua or CMake, which in a v3 project are the two languages a reader actually opens — then the library's
-/// own table answers, by extension and by name.
+/// all for Lua or CMake, which in a v3 project are the two languages a reader actually opens, and the built-in
+/// Markdown definition is broken for modern docs — then the library's own table answers, by extension and by name.
 ///
 /// <para>What comes back is the definition as written, not a palette: <see cref="DarkSyntax.ForBackdrop"/> is what
 /// decides whether a definition can be read in the well it is about to be drawn in, so each caller applies it once
 /// it knows where the code is going.</para></summary>
 internal static class CodeSyntax
 {
-    /// <summary>The three definitions Hub answers for on its own: the library ships a <c>C++</c> of its own and
-    /// nothing at all for Lua or CMake, and in a v3 project those are the files a reader actually opens.</summary>
+    /// <summary>The four definitions Hub answers for on its own: C++, Lua, CMake, and Markdown.</summary>
     private static readonly string[] ShippedAssets =
     [
         "avares://AxmolHub/Assets/Cpp.xshd",
         "avares://AxmolHub/Assets/Lua.xshd",
         "avares://AxmolHub/Assets/CMake.xshd",
+        "avares://AxmolHub/Assets/Markdown.xshd",
     ];
 
     private static readonly XmlReaderSettings StrictReader = new() { XmlResolver = null };
@@ -109,7 +109,7 @@ internal static class CodeSyntax
             catch (Exception ex) when (ex is XmlException or HighlightingDefinitionInvalidException)
             {
                 // A definition nobody can read costs a block its colours and nothing else. What proves these
-                // three load is the check suite, which asserts each one resolves, not a throw out of a render.
+                // four load is the check suite, which asserts each one resolves, not a throw out of a render.
             }
         }
 
