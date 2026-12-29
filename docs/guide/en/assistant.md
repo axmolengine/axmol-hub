@@ -29,15 +29,18 @@ Pick a mode from the composer toolbar:
 | **Session handoff** | Summarize a long conversation into a fresh session starting from turn 1 (labeled **Continued from …**) via the session `⋯` menu (**Summarize into new session**), or click **Summarize and continue in a new session** next to the notice when hitting a model provider's turn limit. Not supported for group chats or external ACP agents (switch to a built-in model first for ACP). |
 | **Subagents (helpers)** | Enable under **Settings → Tool permission**. Spawned helpers stay out of the left sidebar in a collapsible panel above the parent composer and show a **Back to parent** badge when opened. **Max spawned helpers per turn** (1–10, default 3; up to 3 running at once, rest queued) applies to helpers only and does not block manual main sessions. |
 | **Composer screenshots** | Open the composer attachment menu's **Screenshot** submenu to choose **Capture region…** or **Capture window…**, and toggle **Hide main window while capturing** to capture content behind Hub. |
+| **Transcript selection & quit guard** | Assistant transcript blocks support direct text selection and copy. Quitting Hub while sessions are running or workspace files have unsaved edits prompts for confirmation first. |
 
 ## Group chat
 
 Any regular workspace session can be upgraded in place into a multi-model group chat, reusing the same workspace, transcript, approval cards, and inspector:
 
-- **Create & manage**: Click `···` in the top-right title bar of a session and choose **+ Add** to invite additional models or roles (up to 8 members). Removing members down to 1 automatically returns the session to a normal 1-on-1 chat.
-- **Roles & modes**: Each member has its own display name, model, mode (`Ask` / `Plan` / `Agent`), and optional role guidance. Use the **Builder / Reviewer / Planner** presets for quick setup (**Reviewer** defaults to read-only `Plan` so it can inspect workspace files directly).
+- **Create & manage**: Click `···` in the top-right title bar of a session to open the **right-edge slide-out drawer**, then choose **+ Add** to invite additional models or roles (up to 8 members). Removing members down to 1 automatically returns the session to a normal 1-on-1 chat.
+- **Roles & modes**: Each member has its own display name, model, mode (`Ask` / `Plan` / `Agent`), and optional role guidance. Use the **Builder / Reviewer / Planner** presets for quick setup (**Reviewer** defaults to read-only `Plan` so it can inspect workspace files directly). In a group chat, the single-session mode pill is hidden from the composer because each member uses its own configured mode.
 - **`@` mentions & auto-relay**: Type `@` in the composer to pick `@member` or `@All` (`@all`). Messages without an `@` mention go to the default responder (switchable from the bottom model chip). When **Auto-relay** is enabled, a member can hand off a follow-up by mentioning another `@member` (up to 4 hops; `@all` in AI replies never broadcasts).
 - **Automatic parallel vs. serial execution**: When every member in a multi-member wave is read-only (`Ask` or `Plan`), backed by a built-in provider, and network approval is off, members run **in parallel** against a shared snapshot (up to 4 concurrent overall and 2 per provider) and each reply lands as soon as it finishes. Waves involving `Agent`, external ACP agents, or network approval run **serially** with a live queue label to avoid workspace write conflicts and approval ambiguity.
+
+![Multi-model group chat](assets/images/ai-group-chat.png)
 
 ## Approval modes and safeguards
 
@@ -64,9 +67,9 @@ Control how much the assistant can do without asking, either globally in **Setti
 
 The right-hand inspector column keeps reviews alongside your chat without covering the composer:
 
-- **Plan** — view and review the current session's plan checklist generated in Plan mode.
+- **Plan** — view and review the current session's plan checklist generated in Plan mode (external ACP agents can also update plan tasks via workspace MCP).
 - **Changes** — inspect per-turn file diffs, compare branches or tags, stage or discard changes, and browse commits; see [Git operations](#git-operations) for details.
-- **Built-in editor** — open and edit workspace text files directly, or expand the inspector to fill the window. In the workspace file tree, **New File**, **New Folder**, and **Rename** edit inline.
+- **Built-in editor** — open and edit workspace text files directly, or expand the inspector to fill the window. In the workspace file tree, **New File**, **New Folder**, and **Rename** edit inline. Unsupported non-text or binary files automatically fall back to opening in the system default application.
 
 Pending approval cards, plan reviews, and prompts appear **above** the composer so text you are typing is never covered or lost.
 
@@ -78,8 +81,11 @@ Pending approval cards, plan reviews, and prompts appear **above** the composer 
 
 - **Branches & tags** — use the searchable **Checkout to** palette to switch local or remote branches and tags, **Create new branch…**, **Create new branch from…**, or **Checkout detached…**, and compare diffs across branches or tags.
 - **Stage & discard** — stage or unstage individual files (or **Unstage all**), or use **Discard changes** (untracked files are moved to the system recycle bin / trash) with confirmation.
-- **Commit & undo** — the commit flyout supports a commit title and an optional multi-line description, with an option to stage all changes and commit when nothing is staged yet. Use **Undo last commit (Soft)** to roll back the latest unpushed local commit while keeping its changes staged.
+- **Commit & undo** — the Git menu provides a unified **Commit…** entry (with **Pull** ordered above it). The commit flyout supports a commit title, an optional multi-line description, and a **Stage all** checkbox in the footer row when nothing is staged yet. Use **Undo last commit (Soft)** to roll back the latest unpushed local commit while keeping its changes staged.
+- **Commit history** — switch to the **History** scope in the Changes inspector (or choose **Git → Commit History**) to browse a paginated, virtualized commit graph. Filter by message, SHA, `author:`, branch/tag, or first-parent only; inspect commit details with a List/Tree diff toggle; copy SHA or message; create a branch from a commit; checkout detached; or compare a commit with the working tree.
 - **Remote actions** — open the **Remote** submenu to **Fetch** updates, or copy or open a remote URL.
+
+![Git commit history](assets/images/git-history.png)
 
 ### AI-assisted Git & approvals
 
@@ -119,7 +125,14 @@ Open **Settings → Model providers** to manage endpoints and API keys. Clicking
 | **Xiaomi MiMo** / **Xiaomi MiMo Token Plan (CN)** | API key |
 | **GitHub Copilot** | OAuth or API key |
 | **Antigravity CLI (ACP)** | Local CLI (no Hub key required) |
+| **GitHub Copilot CLI (ACP)** | Local CLI (no Hub key required) |
+| **Codex CLI (ACP)** | Local CLI via `codex-acp` (no Hub key required) |
+| **CodeBuddy / WorkBuddy (ACP)** / **CN (ACP)** | Local CLI (no Hub key required) |
+| **Qoder CLI (ACP)** | Local CLI (no Hub key required) |
 | **Ollama (local)** | Local endpoint (no key required) |
+
+!!! note "Local ACP CLI authentication"
+    External ACP CLI agents reuse each CLI's own local login, so Hub never stores their credentials. If a prompt fails with a `401` authentication error, click **Re-authenticate** on that provider card in **Settings → Model providers** (or sign in again in the CLI) to recover.
 
 ### Custom providers
 
@@ -127,11 +140,13 @@ You can also add a custom provider: enter its base URL, pick the **Wire API** it
 
 ### Provider Pool (automatic failover)
 
-When you have multiple channels configured for the same model (for example, several API hosts or separate quota accounts), **Provider Pool** adds automatic failover and latency-aware routing:
+When you have multiple channels configured for the same model (for example, several API hosts or separate quota accounts), **Provider Pool** adds automatic failover and speed-aware routing:
 
-- **Configure & prioritize**: Click **+ Add to pool** on any built-in provider card under **Settings → Model providers** (or open **Settings → Provider Pool** from the top summary strip) to reorder failover priority, choose a routing strategy (**Priority order** or **Fastest throughput / tok/s**), toggle the default for new sessions, and inspect live channel health, cooldowns, and cross-provider model coverage. External ACP agents are excluded from pooling.
+- **Configure & prioritize**: Click **+ Add to pool** on any built-in provider card under **Settings → Model providers** (or open **Settings → Provider Pool** from the top summary strip) to reorder failover priority, choose a routing strategy (**Priority order** or **Fastest throughput / tok/s**), toggle the default for new sessions, and inspect live channel health, cooldowns, and cross-provider model coverage. Measured throughput (`tok/s`) and first-token latency (TTFT) metrics persist across restarts (TTFT displays in `ms` under 1s and in `s` at or above 1s). External ACP agents are excluded from pooling.
 - **Per-session toggle & aggregated model picker**: Open the composer's model settings popup to toggle **Provider Pool** for the current session (click the **Provider Pool** pill to jump straight to Settings). When enabled, the inline searchable model picker groups matching pooled models into unified entries with live availability badges (for example, `2/3 available`).
 - **Pre-output failover & cooldown**: If a channel fails with `429` rate limits, `5xx` errors, timeouts, or network errors before any text or tool call is emitted, Hub places that channel on cooldown and switches automatically to the next healthy candidate. Explicitly choosing a provider outside the pool keeps requests direct.
+
+![Provider Pool in Settings](assets/images/settings-provider-pool.png)
 
 ### Routing, speed, and thinking display
 

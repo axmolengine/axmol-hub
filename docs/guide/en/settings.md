@@ -25,7 +25,7 @@ Hub separates movable data from your platform user/authentication directory:
 
 | Purpose | Default location | Notes |
 | --- | --- | --- |
-| **Data root** | `~/.axmolhub` *(new installs)* | Holds installed engines, chat sessions, plans, skills (`ai/skills/`), and logs. Existing installs keep their previous default path. |
+| **Data root** | `~/.axmolhub` *(new installs)* | Holds installed engines, chat sessions, plans, durable global & workspace memory (`ai/memory/` — never written into user workspaces), skills (`ai/skills/`), and logs. Existing installs keep their previous default path. |
 | **User & auth directory** | Windows: `%LocalAppData%\AxmolHub`<br>macOS: `~/Library/Application Support/AxmolHub`<br>Linux: `~/.local/share/AxmolHub` | Fixed per platform and independent of the data root. Stores settings, provider/engine/project configurations, and secure credentials. |
 
 When you change the data directory in Settings, Hub does **not** delete original data; global credentials, providers, and engine/project configurations are preserved.

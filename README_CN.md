@@ -25,6 +25,18 @@ Axmol Hub 是一款支持 Windows、Linux 和 macOS 的桌面应用。你可以�
 
 ![AI 辅助 Git 操作](docs/images/ai-git-ops.png)
 
+### Git 提交历史
+
+![Git 提交历史](docs/images/git-history.png)
+
+### 多角色群聊
+
+![多角色群聊](docs/images/ai-group-chat.png)
+
+### 提供商池
+
+![设置中的提供商池](docs/images/settings-provider-pool.png)
+
 ### 创建项目
 
 ![新建项目设置](docs/images/proj-new.png)
@@ -49,7 +61,7 @@ Axmol Hub 是一款支持 Windows、Linux 和 macOS 的桌面应用。你可以�
 
 ## 核心功能
 
-- **AI 助手** — 可查看工作区、编辑文件和执行命令，不限于 Axmol 项目。支持提问、计划和代理模式，并提供操作审批和工作区保护。
+- **AI 助手** — 可查看工作区、编辑文件和执行命令，不限于 Axmol 项目。支持提问、计划和代理模式、多角色群聊、提供商池自动故障转移，并提供操作审批和工作区保护。
 - **引擎与项目** — 下载或导入 Axmol 引擎，创建 C++ 或 C++ + Lua 项目。
 - **构建与工具链** — 检查并准备开发工具，再通过 Axmol CLI 构建、运行和部署项目。
 - **设置与日志** — 配置模型提供商、语言、目录和编辑器，在应用内查看构建和运行日志。

@@ -29,7 +29,7 @@ Read and edit code, run commands, or build C++ and Lua games and apps in one pla
 ## Guide contents
 
 - **[Getting started](getting-started.md)** — installation, platform notes, initial setup, and your first build.
-- **[AI assistant](assistant.md)** — Ask, Plan, Agent, and Goal modes, session handoff, approvals, inspector review, Git, skills, providers, and web search.
+- **[AI assistant](assistant.md)** — Ask, Plan, Agent, and Goal modes, session handoff, multi-model group chat, approvals, inspector review, Git & commit history, skills, providers, Provider Pool, and web search.
 - **[Engines & toolchains](engines-toolchains.md)** — installing or importing engines, version locking, and platform prerequisites.
 - **[Build & release](build-release.md)** — supported targets by host OS, Android device runs, Android release signing, WebAssembly, and Apple platforms.
 - **[Settings & data](settings.md)** — interface options, storage directories, privacy, logs, updates, and uninstalling.

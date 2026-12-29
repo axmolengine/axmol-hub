@@ -19,6 +19,7 @@ Use this table to resolve common setup, authentication, and build issues.
 | **Browser does not open during sign-in or when clicking links** | Copy and open the manual link shown by Hub in your browser. On Linux, check that `$BROWSER`, `xdg-open`, or `gio open` is available and points to a working browser. |
 | **Secure secret storage unavailable (Linux / headless)** | No desktop keyring was detected, so API keys cannot be saved securely (keyless local web search still works). Run inside a desktop session with a keyring, or check permissions on your user storage directory. |
 | **Session reaches the model provider's turn limit** | Click **Summarize and continue in a new session** next to the notice (or choose **Summarize into new session** from the session `⋯` menu) to carry a summary into a fresh session starting from turn 1. For external ACP agents, switch to a built-in model first. |
+| **External ACP CLI returns an authentication (401) error** | Open **Settings → Model providers** and click **Re-authenticate** on that provider (or sign in again through the CLI itself), then retry your message. |
 
 ### Engines, toolchains & builds
 

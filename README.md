@@ -25,6 +25,18 @@ Axmol Hub is a desktop app for general-purpose AI-assisted programming and Axmol
 
 ![AI-assisted Git operations](docs/images/ai-git-ops.png)
 
+### Git commit history
+
+![Git commit history](docs/images/git-history.png)
+
+### Multi-model group chat
+
+![Multi-model group chat](docs/images/ai-group-chat.png)
+
+### Provider Pool
+
+![Provider Pool in Settings](docs/images/settings-provider-pool.png)
+
 ### Create a project
 
 ![New project setup](docs/images/proj-new.png)
@@ -49,7 +61,7 @@ Axmol Hub is a desktop app for general-purpose AI-assisted programming and Axmol
 
 ## Features
 
-- **AI assistant** — inspect workspaces, edit files, and run commands with Ask, Plan, and Agent modes, approval controls, and workspace safeguards. Not limited to Axmol projects.
+- **AI assistant** — inspect workspaces, edit files, and run commands with Ask, Plan, and Agent modes, multi-model group chat, Provider Pool failover, approval controls, and workspace safeguards. Not limited to Axmol projects.
 - **Engines and projects** — download or import Axmol engines and create C++ or C++ + Lua projects.
 - **Build and toolchains** — detect and prepare development tools; build, run, and deploy through Axmol's CLI.
 - **Settings and logs** — configure AI providers, language, directories, and editor; view build and run logs in-app.

@@ -17,10 +17,13 @@ $sharedImages = @(
   'toolchain-verify.png',
   'ai-ask.png',
   'ai-plan.png',
+  'ai-group-chat.png',
   'code-editor.png',
   'ai-git-ops.png',
+  'git-history.png',
   'android-release.png',
   'settings-providers.png',
+  'settings-provider-pool.png',
   'settings-skills.png'
 )
 
