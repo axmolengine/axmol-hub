@@ -413,6 +413,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                                 : string.IsNullOrWhiteSpace(tc.RawInputJson) ? previous.RawInputJson : tc.RawInputJson,
                             OutputText = string.IsNullOrWhiteSpace(tc.OutputText) ? previous.OutputText : tc.OutputText,
                             Locations = tc.Locations is { Count: > 0 } ? tc.Locations : previous.Locations,
+                            Diffs = MergeDiffs(previous.Diffs, tc.Diffs),
                         };
                     toolStates[tc.ToolCallId] = tc;
                     if (isNew && callbacks.OnToolStarted is { } onStart)
@@ -428,9 +429,11 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                     var status = tc.Status?.Trim().ToLowerInvariant();
                     if (status is "completed" or "failed" or "cancelled" or "error")
                     {
-                        // A terminal update may arrive before its output. Notify again only when the
-                        // recorded result actually changes, not for later metadata-only updates.
-                        if ((previous?.Status != tc.Status || previous?.OutputText != tc.OutputText)
+                        // A terminal update may arrive before its output or diff blocks. Notify again only when
+                        // the recorded result or newly arrived diffs change, not for later metadata-only updates.
+                        if ((previous?.Status != tc.Status
+                             || previous?.OutputText != tc.OutputText
+                             || (tc.Diffs?.Count ?? 0) > (previous?.Diffs?.Count ?? 0))
                             && callbacks.OnToolCompleted is { } onComplete)
                             await onComplete(tc).ConfigureAwait(false);
                     }
@@ -587,4 +590,20 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
     private static string PlanChecklist(IReadOnlyList<AcpPlanEntry> entries)
         => "## Implementation tasks\n" + string.Join("\n", entries.Select(entry =>
             $"- [{(string.Equals(entry.Status, "completed", StringComparison.OrdinalIgnoreCase) ? "x" : " ")}] {entry.Content}"));
+
+    /// <summary>Accumulates structured diff blocks across multiple <c>tool_call_update</c> frames for the same
+    /// call without dropping earlier frames or duplicating re-sent blocks.</summary>
+    internal static IReadOnlyList<AcpToolDiff>? MergeDiffs(
+        IReadOnlyList<AcpToolDiff>? previous,
+        IReadOnlyList<AcpToolDiff>? incoming)
+    {
+        if (incoming is not { Count: > 0 }) return previous;
+        if (previous is not { Count: > 0 }) return incoming;
+        var merged = new List<AcpToolDiff>(previous.Count + incoming.Count);
+        merged.AddRange(previous);
+        foreach (var diff in incoming)
+            if (!merged.Contains(diff))
+                merged.Add(diff);
+        return merged;
+    }
 }

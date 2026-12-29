@@ -114,6 +114,10 @@ public sealed record AcpPermissionOutcome(string? SelectedOptionId, bool Cancell
         : new { outcome = new { outcome = "selected", optionId = SelectedOptionId } };
 }
 
+/// <summary>Structured file diff reported inside an ACP <c>tool_call</c> or <c>tool_call_update</c>
+/// <c>content</c> array (<c>{ type: "diff", path, oldText?, newText }</c>).</summary>
+public sealed record AcpToolDiff(string Path, string? OldText, string NewText);
+
 public sealed record AcpToolCallUpdate(
     string ToolCallId,
     string? Title,
@@ -124,7 +128,8 @@ public sealed record AcpToolCallUpdate(
     bool IsStart,
     string? Name = null,
     string? WireFields = null,
-    IReadOnlyList<string>? Locations = null)
+    IReadOnlyList<string>? Locations = null,
+    IReadOnlyList<AcpToolDiff>? Diffs = null)
 {
     /// <summary>Whether the terminal status is a failure. Only a failure marks the row failed — a completed call
     /// that carried no output is a different thing, and saying so is the difference between a report someone can
@@ -455,6 +460,7 @@ public static class AcpParsers
                 var rawInput = TryRawJson(update, "rawInput");
                 var output = ExtractToolOutput(update);
                 var locations = ParseLocations(update);
+                var diffs = ExtractToolDiffs(update);
                 // Kept so a terminal update with no output can say what the frame did carry. It is the one
                 // question a report of "the agent did not report output" cannot answer on its own.
                 var wireFields = string.Join(",", update.EnumerateObject().Select(property => property.Name));
@@ -463,7 +469,9 @@ public static class AcpParsers
                     kind,
                     null,
                     new AcpToolCallUpdate(callId, title, toolKind, status, rawInput, output, kind == "tool_call",
-                        TryString(update, "name"), wireFields, locations.Count > 0 ? locations : null));
+                        TryString(update, "name"), wireFields,
+                        locations.Count > 0 ? locations : null,
+                        diffs.Count > 0 ? diffs : null));
             }
 
             // A plan is how an agent in a planning mode delivers its answer; dropping it leaves the turn silent.
@@ -919,6 +927,25 @@ public static class AcpParsers
             if (text is { Length: > 0 }) parts.Add(text);
         }
         return parts.Count > 0 ? string.Join("\n", parts) : null;
+    }
+
+    private static List<AcpToolDiff> ExtractToolDiffs(JsonElement update)
+    {
+        var diffs = new List<AcpToolDiff>();
+        if (!TryArray(update, "content", out var content)) return diffs;
+        foreach (var block in content.EnumerateArray())
+        {
+            if (block.ValueKind != JsonValueKind.Object) continue;
+            if (!string.Equals(TryString(block, "type"), "diff", StringComparison.Ordinal)) continue;
+            if (TryString(block, "path") is not { Length: > 0 } path) continue;
+            if (!block.TryGetProperty("newText", out var newTextProp) || newTextProp.ValueKind != JsonValueKind.String)
+                continue;
+            string? oldText = null;
+            if (block.TryGetProperty("oldText", out var oldTextProp) && oldTextProp.ValueKind == JsonValueKind.String)
+                oldText = oldTextProp.GetString();
+            diffs.Add(new AcpToolDiff(path, oldText, newTextProp.GetString()!));
+        }
+        return diffs;
     }
 
     /// <summary>A tool result: its content blocks first, then the raw output a CLI may report instead.</summary>

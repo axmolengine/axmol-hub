@@ -9,7 +9,9 @@ public sealed record AcpFileWriteObservation(
     string Path,
     string Result,
     ChangeLineCounts? Lines,
-    bool Failed);
+    bool Failed,
+    string? FullPath = null,
+    string? ContentLf = null);
 
 /// <summary>
 /// Handles ACP client filesystem callbacks (<c>fs/read_text_file</c>, <c>fs/write_text_file</c>)
@@ -101,8 +103,12 @@ public sealed class AcpWorkspaceFileBridge
         var tools = new WorkspaceTools(isolatedContext);
         var result = tools.FsWrite(path, content, overwrite: true);
         var failed = IsWriteRefusal(result);
+        var fullPath = !failed
+            ? WorkspacePaths.ResolveWrite(workspace.Sandbox, path, workspace.Guards).Full
+            : null;
 
-        _onFileWritten?.Invoke(new AcpFileWriteObservation(path, result, capturedLines, failed));
+        _onFileWritten?.Invoke(new AcpFileWriteObservation(
+            path, result, capturedLines, failed, fullPath, failed ? null : TextEol.ToLf(content)));
 
         if (failed)
             throw new AcpRpcException(-32000, result);

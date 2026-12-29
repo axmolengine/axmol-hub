@@ -5212,13 +5212,7 @@ internal sealed partial class ChatExecutionCoordinator
                 .Where(revision => revision is { State: ChatChangeStore.Complete })
                 .Select(revision => new ChatChangeReference(
                     ChatChangeStore.RelativeToRoot(revision!.Path, revision.Root), revision.Id, revision.Lines)).ToArray();
-            var at = conversation.IndexOfToolCall(callId);
-            if (at < 0 || references.Length == 0) return;
-            conversation.Messages[at] = conversation.Messages[at] with
-            { ChangeId = references[0].RevisionId, ChangeRefs = references, ChangeLines = lines };
-            foreach (var reference in references)
-                if (!conversation.ChangeHistoryIds.Contains(reference.RevisionId, StringComparer.Ordinal))
-                    conversation.ChangeHistoryIds.Add(reference.RevisionId);
+            AttachChangeRefs(conversation, callId, references, lines);
             return;
         }
         if (!ChatChanges.IsSingleFileWrite(toolName)) return;
@@ -5233,6 +5227,29 @@ internal sealed partial class ChatExecutionCoordinator
         };
         if (changeId is { Length: > 0 } && !conversation.ChangeHistoryIds.Contains(changeId, StringComparer.Ordinal))
             conversation.ChangeHistoryIds.Add(changeId);
+    }
+
+    private static void AttachChangeRefs(Conversation conversation, string callId, ChatChangeReference[] references,
+        ChangeLineCounts? lines = null)
+    {
+        if (references.Length == 0) return;
+        var at = conversation.IndexOfToolCall(callId);
+        if (at < 0) return;
+        var existing = conversation.Messages[at];
+        var combined = existing.ChangeRefs.Count == 0
+            ? references
+            : existing.ChangeRefs.Concat(references)
+                .DistinctBy(reference => reference.RevisionId, StringComparer.Ordinal)
+                .ToArray();
+        conversation.Messages[at] = existing with
+        {
+            ChangeId = combined[0].RevisionId,
+            ChangeRefs = combined,
+            ChangeLines = lines ?? ChangeLineCounts.Sum(combined.Select(reference => reference.Lines)),
+        };
+        foreach (var reference in combined)
+            if (!conversation.ChangeHistoryIds.Contains(reference.RevisionId, StringComparer.Ordinal))
+                conversation.ChangeHistoryIds.Add(reference.RevisionId);
     }
     private readonly record struct ApprovedCall(string Name, string ArgumentsJson, string Mode, string CallId, bool Asking,
         string? WriteFingerprint, string? AccessKind, bool CacheBreak, bool ExplicitlyApproved);

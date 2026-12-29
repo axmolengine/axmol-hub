@@ -152,7 +152,7 @@ public static class ChatChanges
                 }
                 continue;
             }
-            if (turn.Role == ChatRoles.Assistant && turn.ToolName == ToolNames.FsReplace
+            if (turn.Role == ChatRoles.Assistant && !IsManagement(turn.ToolName) && !IsSingleFileWrite(turn.ToolName)
                 && turn.ToolCallId is { Length: > 0 } batchCall && turn.ChangeRefs.Count > 0)
             {
                 var batchResult = results.GetValueOrDefault(batchCall) ?? "";
@@ -216,8 +216,9 @@ public static class ChatChanges
                 changes.AddRange(ManagedRows(turn, managementCall, index, results.GetValueOrDefault(managementCall) ?? "", dataRoot));
                 continue;
             }
-            if (turn.Role == ChatRoles.Assistant && turn.ToolName == ToolNames.FsReplace
-                && turn.ToolCallId is { Length: > 0 } batchCall && callIds.Contains(batchCall))
+            if (turn.Role == ChatRoles.Assistant && !IsManagement(turn.ToolName) && !IsSingleFileWrite(turn.ToolName)
+                && turn.ToolCallId is { Length: > 0 } batchCall && callIds.Contains(batchCall)
+                && turn.ChangeRefs.Count > 0)
             {
                 var batchResult = results.GetValueOrDefault(batchCall) ?? "";
                 foreach (var reference in turn.ChangeRefs)

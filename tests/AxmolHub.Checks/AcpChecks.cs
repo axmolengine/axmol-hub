@@ -661,6 +661,79 @@ internal static class AcpChecks
         if (ModelCapabilitySources.For(reloaded) is not AcpModelsSource)
             throw new Exception($"ModelCapabilitySources.For(custom ACP) returned {ModelCapabilitySources.For(reloaded)?.GetType().Name ?? "null"} instead of AcpModelsSource.");
         Console.WriteLine("PASS: Custom ACP helpers, ProviderStore persistence, and AcpModelsSource routing.");
+
+        // 8. Structured ACP diff block parsing + TurnReview / ChatChanges integration for non-fs_write turns.
+        using (var diffDoc = JsonDocument.Parse("""
+        {
+          "sessionId": "s-diff",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call-diff-1",
+            "title": "Edit src/hello.txt",
+            "kind": "edit",
+            "status": "completed",
+            "content": [
+              { "type": "diff", "path": "src/hello.txt", "oldText": "line1\nline2\n", "newText": "line1\nline2-updated\nline3\n" },
+              { "type": "diff", "path": "src/new.txt", "oldText": null, "newText": "created\n" }
+            ]
+          }
+        }
+        """))
+        {
+            var evt = AcpParsers.ParseSessionUpdate(diffDoc.RootElement)
+                ?? throw new Exception("ParseSessionUpdate returned null for diff tool_call_update.");
+            var tc = evt.ToolCall ?? throw new Exception("Parsed ToolCall was null.");
+            if (tc.Diffs is not { Count: 2 })
+                throw new Exception($"Expected 2 parsed ACP diffs, got {tc.Diffs?.Count ?? 0}.");
+            if (tc.Diffs[0].Path != "src/hello.txt" || tc.Diffs[0].OldText != "line1\nline2\n"
+                || tc.Diffs[0].NewText != "line1\nline2-updated\nline3\n")
+                throw new Exception("First parsed ACP diff mismatch.");
+            if (tc.Diffs[1].Path != "src/new.txt" || tc.Diffs[1].OldText is not null || tc.Diffs[1].NewText != "created\n")
+                throw new Exception("Second (created-file) parsed ACP diff mismatch.");
+            if (tc.OutputText != "Updated src/hello.txt\nUpdated src/new.txt")
+                throw new Exception($"Unexpected OutputText for diff update: {tc.OutputText}");
+        }
+
+        var diffDataRoot = Path.Combine(acpRoot, "diff-data");
+        var diffWorkspace = Path.Combine(acpRoot, "diff-workspace");
+        Directory.CreateDirectory(diffDataRoot);
+        Directory.CreateDirectory(diffWorkspace);
+        var editedPath = Path.Combine(diffWorkspace, "hello.txt");
+        File.WriteAllText(editedPath, "line1\nline2-updated\nline3\n");
+        var convId = "conv-acp-diff";
+        var rev = ChatChangeStore.Prepare(diffDataRoot, convId, editedPath, diffWorkspace,
+            "line1\nline2\n", "line1\nline2-updated\nline3\n", out var revLease);
+        using (revLease)
+            ChatChangeStore.CompleteRevision(diffDataRoot, rev);
+        var diffConv = new Conversation { Id = convId, WorkspaceRoot = diffWorkspace };
+        diffConv.Append(ChatTurn.User("edit hello.txt"));
+        diffConv.Append(ChatTurn.FunctionCall("call-diff-1", "edit", """{"title":"Edit hello.txt"}""") with
+        {
+            ChangeId = rev.Id,
+            ChangeRefs = [new ChatChangeReference("hello.txt", rev.Id, rev.Lines)],
+            ChangeLines = rev.Lines,
+        });
+        diffConv.AppendFunctionResult(ChatTurn.FunctionResult("call-diff-1", "Updated hello.txt", false));
+        diffConv.Append(ChatTurn.Assistant("Done editing hello.txt."));
+
+        var review = TurnReview.Of(diffConv, diffConv.Messages.Count - 1, diffDataRoot);
+        if (review.Files.Count != 1 || review.Files[0].RelativePath != "hello.txt"
+            || review.Added != 2 || review.Removed != 1)
+            throw new Exception($"Unexpected TurnReview for ACP diff turn: files={review.Files.Count} +{review.Added} -{review.Removed}");
+        var changes = ChatChanges.Of(diffConv);
+        if (changes.Count != 1 || changes[0].RelativePath != "hello.txt")
+            throw new Exception($"ChatChanges.Of did not surface non-fs_write ChangeRefs turn (count={changes.Count}).");
+        var callChanges = ChatChanges.ForCalls(diffConv, new HashSet<string>(StringComparer.Ordinal) { "call-diff-1" }, diffDataRoot);
+        if (callChanges.Count != 1 || callChanges[0].RelativePath != "hello.txt")
+            throw new Exception($"ChatChanges.ForCalls did not surface non-fs_write ChangeRefs turn (count={callChanges.Count}).");
+
+        // Multi-frame diff accumulation preserves earlier frames and deduplicates re-sent blocks.
+        var frame1 = new[] { new AcpToolDiff("a.txt", "1", "2") };
+        var frame2 = new[] { new AcpToolDiff("a.txt", "1", "2"), new AcpToolDiff("b.txt", null, "new") };
+        var mergedDiffs = AcpTurnRunner.MergeDiffs(frame1, frame2);
+        if (mergedDiffs is not { Count: 2 } || mergedDiffs[0].Path != "a.txt" || mergedDiffs[1].Path != "b.txt")
+            throw new Exception($"AcpTurnRunner.MergeDiffs returned unexpected count={mergedDiffs?.Count ?? 0}.");
+        Console.WriteLine("PASS: ACP diff block parsing, multi-frame merge, and TurnReview / ChatChanges integration.");
     }
 
     private static async Task CheckWorkspaceMcpAsync(JsonElement server, bool ask, CancellationToken ct)

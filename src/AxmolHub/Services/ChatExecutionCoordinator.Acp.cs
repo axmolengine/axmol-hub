@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Avalonia.Threading;
@@ -226,6 +227,8 @@ internal sealed partial class ChatExecutionCoordinator
         var runner = new AcpTurnRunner(_acpHostPool);
         var recordedCalls = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var completedCalls = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+        var recordedDiffKeys = new ConcurrentDictionary<(string ToolCallId, string PathKey), byte>();
+        var fsWrittenKeys = new Dictionary<(string PathKey, string AfterHash), int>();
 
         var callbacks = new AcpTurnCallbacks
         {
@@ -308,10 +311,18 @@ internal sealed partial class ChatExecutionCoordinator
                 var resultText = string.IsNullOrWhiteSpace(tc.OutputText)
                     ? tc.NoOutputText
                     : ToolResultCap.ApplyTokenBudget(tc.OutputText!, 12000);
+                ChatChangeReference[] diffRefs = [];
+                if (!failed && tc.Diffs is { Count: > 0 })
+                {
+                    var liveWorkspace = await ReadOnUiAsync(() => ScopeFor(run.ConversationId).Workspace)
+                        .ConfigureAwait(false);
+                    diffRefs = CaptureAcpToolDiffs(run.ConversationId, tc.ToolCallId, liveWorkspace, tc.Diffs,
+                        recordedDiffKeys, fsWrittenKeys);
+                }
                 if (!completedCalls.TryAdd(tc.ToolCallId, 0))
                 {
-                    // ACP notifications can supply output after the terminal status. Update the existing
-                    // result instead of recording another tool completion or replacing its timing/identity.
+                    // ACP notifications can supply output or diff blocks after the terminal status. Update the
+                    // existing result/revisions instead of recording another tool completion or replacing timing.
                     await ApplyOnUiAsync(() =>
                     {
                         Sessions.Registry.TryUpdate(run.ConversationId, opened =>
@@ -319,6 +330,8 @@ internal sealed partial class ChatExecutionCoordinator
                             var at = opened.Messages.FindLastIndex(t => t.Role == ChatRoles.Tool && t.ToolCallId == tc.ToolCallId);
                             if (at >= 0 && (opened.Messages[at].Text != resultText || opened.Messages[at].ToolFailed != failed))
                                 opened.Messages[at] = opened.Messages[at] with { Text = resultText, ToolFailed = failed };
+                            if (diffRefs.Length > 0)
+                                AttachChangeRefs(opened, tc.ToolCallId, diffRefs);
                         });
                         Changed?.Invoke();
                     }).ConfigureAwait(false);
@@ -346,6 +359,8 @@ internal sealed partial class ChatExecutionCoordinator
                                 SpeakerName = run.MemberName,
                             });
                         opened.AppendFunctionResult(resultTurn);
+                        if (diffRefs.Length > 0)
+                            AttachChangeRefs(opened, tc.ToolCallId, diffRefs);
                     });
                     ToolActivityChanged?.Invoke(run.ConversationId, toolName, true);
                     Changed?.Invoke();
@@ -355,6 +370,13 @@ internal sealed partial class ChatExecutionCoordinator
             {
                 // Record fs/write_text_file writes as standard fs_write turns so Changes / Diff / Undo
                 // reflect external ACP edits identically to native Hub file writes.
+                if (!obs.Failed && ChatChangeStore.IdFromResult(obs.Result) is not null
+                    && obs.FullPath is { Length: > 0 } fullPath && obs.ContentLf is not null)
+                {
+                    var key = (NormalizePathKey(fullPath), HashAcpText(obs.ContentLf));
+                    lock (fsWrittenKeys)
+                        fsWrittenKeys[key] = fsWrittenKeys.GetValueOrDefault(key) + 1;
+                }
                 var syntheticId = "acp-write-" + Guid.NewGuid().ToString("N")[..12];
                 var argsJson = JsonSerializer.Serialize(new { path = obs.Path });
                 var callTurn = ChatTurn.FunctionCall(syntheticId, ToolNames.FsWrite, argsJson) with
@@ -674,4 +696,116 @@ internal sealed partial class ChatExecutionCoordinator
         }
         return sb.ToString();
     }
+
+    private ChatChangeReference[] CaptureAcpToolDiffs(
+        string conversationId,
+        string toolCallId,
+        WorkspaceToolScope workspace,
+        IReadOnlyList<AcpToolDiff> diffs,
+        ConcurrentDictionary<(string ToolCallId, string PathKey), byte> recordedDiffKeys,
+        Dictionary<(string PathKey, string AfterHash), int> fsWrittenKeys)
+    {
+        if (string.IsNullOrWhiteSpace(_dataRoot) || string.IsNullOrWhiteSpace(workspace.WorkspaceRoot) || diffs.Count == 0)
+            return [];
+
+        // Collapse sequential diffs for the same file within one tool call (A->B then B->C becomes A->C)
+        // before checking against disk so multi-hunk calls keep the true pre-image and net line counts.
+        var grouped = new Dictionary<string, (WorkspacePath Resolved, List<(string? OldLf, string NewLf)> Steps)>(StringComparer.Ordinal);
+        var order = new List<string>();
+        foreach (var diff in diffs)
+        {
+            if (string.IsNullOrWhiteSpace(diff.Path)) continue;
+            var resolved = WorkspacePaths.ResolveWrite(workspace.Sandbox, diff.Path, workspace.Guards);
+            if (!resolved.IsAllowed)
+            {
+                Audit(conversationId, $"ACP diff refused ({resolved.Verdict}): {resolved.Display}.");
+                continue;
+            }
+            var pathKey = NormalizePathKey(resolved.Full);
+            if (!grouped.TryGetValue(pathKey, out var entry))
+            {
+                entry = (resolved, []);
+                grouped[pathKey] = entry;
+                order.Add(pathKey);
+            }
+            entry.Steps.Add((diff.OldText is null ? null : TextEol.ToLf(diff.OldText), TextEol.ToLf(diff.NewText)));
+        }
+
+        var refs = new List<ChatChangeReference>(order.Count);
+        foreach (var pathKey in order)
+        {
+            var (resolved, steps) = grouped[pathKey];
+            if (recordedDiffKeys.ContainsKey((toolCallId, pathKey))) continue;
+
+            var oldLf = steps[0].OldLf;
+            var newLf = steps[0].NewLf;
+            var chained = true;
+            for (var i = 1; i < steps.Count; i++)
+            {
+                if (!string.Equals(steps[i].OldLf, newLf, StringComparison.Ordinal))
+                {
+                    chained = false;
+                    break;
+                }
+                newLf = steps[i].NewLf;
+            }
+            if (!chained)
+            {
+                Audit(conversationId, $"ACP diff skipped for {resolved.Display} (non-contiguous multi-diff sequence).");
+                continue;
+            }
+            if (string.Equals(oldLf, newLf, StringComparison.Ordinal)) continue;
+
+            var newHash = HashAcpText(newLf);
+            if (TryConsumeFsWritten(fsWrittenKeys, pathKey, newHash)) continue;
+
+            // Guard against partial-snippet diffs corrupting Undo: only record a full-file revision when the
+            // reported newText matches the file currently on disk.
+            var snapshot = TextFile.Read(resolved.Full, TextFile.MaxWriteBytes);
+            if (snapshot.State != TextFileState.Text
+                || !string.Equals(TextEol.ToLf(snapshot.Text), newLf, StringComparison.Ordinal))
+            {
+                Audit(conversationId,
+                    $"ACP diff skipped for {resolved.Display} (disk content does not match reported newText).");
+                continue;
+            }
+
+            try
+            {
+                var revision = ChatChangeStore.Prepare(_dataRoot, conversationId, resolved.Full,
+                    workspace.WorkspaceRoot, oldLf, newLf, out var lease);
+                using (lease)
+                    ChatChangeStore.CompleteRevision(_dataRoot, revision);
+                recordedDiffKeys.TryAdd((toolCallId, pathKey), 0);
+                refs.Add(new ChatChangeReference(
+                    ChatChangeStore.RelativeToRoot(revision.Path, revision.Root), revision.Id, revision.Lines));
+            }
+            catch (IOException ex)
+            {
+                Audit(conversationId, $"ACP diff snapshot failed for {resolved.Display}: {ex.Message}");
+            }
+        }
+        return refs.ToArray();
+    }
+
+    private static bool TryConsumeFsWritten(
+        Dictionary<(string PathKey, string AfterHash), int> fsWrittenKeys,
+        string pathKey,
+        string afterHash)
+    {
+        var key = (pathKey, afterHash);
+        lock (fsWrittenKeys)
+        {
+            if (!fsWrittenKeys.TryGetValue(key, out var count) || count <= 0) return false;
+            if (count == 1) fsWrittenKeys.Remove(key);
+            else fsWrittenKeys[key] = count - 1;
+            return true;
+        }
+    }
+
+    private static string NormalizePathKey(string fullPath)
+        => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? fullPath.ToUpperInvariant() : fullPath;
+
+    private static string HashAcpText(string lfText)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(lfText)));
 }
