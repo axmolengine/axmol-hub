@@ -123,7 +123,6 @@ Axmol Hub 内置的 AI 助手是一个**通用的编程与调试助手**，可�
 | **Google Gemini** | API 密钥 *（部分发行版本亦支持 Google 账号登录）* |
 | **DeepSeek** | API 密钥 |
 | **Xiaomi MiMo** / **Xiaomi MiMo Token Plan (CN)** | API 密钥 |
-| **GitHub Copilot** | OAuth 登录或 API 密钥 |
 | **Antigravity CLI (ACP)** | 本地 CLI（无需在 Hub 配置密钥） |
 | **GitHub Copilot CLI (ACP)** | 本地 CLI（无需在 Hub 配置密钥） |
 | **Codex CLI (ACP)** | 本地 CLI，通过 `codex-acp` 接入（无需在 Hub 配置密钥） |

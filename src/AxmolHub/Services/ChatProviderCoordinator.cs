@@ -618,7 +618,7 @@ internal sealed partial class ChatProviderCoordinator
 
     internal IReadOnlyList<ModelProvider> AvailablePresets()
         => AiProviderManifest.Load()
-            .Where(entry => _providerList.All(provider => provider.Id != entry.Id))
+            .Where(entry => !entry.Hidden && _providerList.All(provider => provider.Id != entry.Id))
             .Select(entry => AiProviderManifest.CreateBuiltIn(entry.Id))
             .OfType<ModelProvider>()
             .ToList();

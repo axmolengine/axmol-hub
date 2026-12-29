@@ -267,12 +267,13 @@ internal sealed class ShellProvidersChecks
         Check(picker.RowTemplateSurvivesNullItemForCheck(),
             "行模板扛得住空项：列表回收滚出视野的容器时就是这么调它的，曾经一滚就崩");
 
-        // The query is a product name no other preset's description mentions. "deep" used to be here, and it
-        // stopped isolating one row the day a preset legitimately described itself as fronting DeepSeek models —
-        // which is the feature the description search exists for, so the assertion was the thing that was wrong.
+        // The direct github-copilot HTTP preset stays hidden from the public picker pending GitHub policy
+        // confirmation; searching "copilot" should surface only the official ACP CLI preset.
+        Check(presets.All(preset => preset.Id != "github-copilot"),
+            "隐藏的直连 github-copilot 预设不出现在公开预设目录中");
         picker.SearchForCheck("copilot");
         Dispatcher.UIThread.RunJobs();
-        Check(picker.VisiblePresetIdsForCheck.Length == 1 && picker.VisiblePresetIdsForCheck[0] == "github-copilot",
+        Check(picker.VisiblePresetIdsForCheck.Length == 1 && picker.VisiblePresetIdsForCheck[0] == "github-copilot-cli-acp",
             "搜索按名称过滤（实际 [" + string.Join(",", picker.VisiblePresetIdsForCheck) + "]）");
         Check(picker.CustomRowVisibleForCheck == false, "不相关的查询会隐藏「自定义接口」行");
 

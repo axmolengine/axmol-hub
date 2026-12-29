@@ -467,6 +467,16 @@ public sealed class AiProviderEntry
     /// <summary>Whether users can point this preset at another deployment without changing its protocol.</summary>
     public bool AllowBaseUrlOverride { get; set; }
 
+    /// <summary>
+    /// Whether this preset is hidden from the "Add provider" preset picker.
+    ///
+    /// <para>A hidden entry remains resolvable via <see cref="AiProviderManifest.Find"/> and
+    /// <see cref="AiProviderManifest.CreateBuiltIn"/> so existing user configurations, shared OAuth metadata
+    /// (such as GitHub push sign-in), and compatibility checks continue working without offering the preset for
+    /// new adoptions.</para>
+    /// </summary>
+    public bool Hidden { get; set; }
+
     public int? MaxContextTokens { get; set; }
 
     /// <summary>
@@ -720,7 +730,9 @@ public static class AiProviderManifest
         if (entries is null || entries.Count == 0) return null;
 
         var declared = document!.DefaultProvider;
-        return entries.Any(entry => entry.Id == declared) ? declared : entries[0].Id;
+        return entries.Any(entry => entry.Id == declared)
+            ? declared
+            : entries.FirstOrDefault(entry => !entry.Hidden)?.Id ?? entries[0].Id;
     }
 
     /// <summary>Finds a built-in provider by id; <c>null</c> when it is not declared.</summary>

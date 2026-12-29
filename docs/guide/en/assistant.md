@@ -123,7 +123,6 @@ Open **Settings → Model providers** to manage endpoints and API keys. Clicking
 | **Google Gemini** | API key *(Google sign-in where available)* |
 | **DeepSeek** | API key |
 | **Xiaomi MiMo** / **Xiaomi MiMo Token Plan (CN)** | API key |
-| **GitHub Copilot** | OAuth or API key |
 | **Antigravity CLI (ACP)** | Local CLI (no Hub key required) |
 | **GitHub Copilot CLI (ACP)** | Local CLI (no Hub key required) |
 | **Codex CLI (ACP)** | Local CLI via `codex-acp` (no Hub key required) |

@@ -286,6 +286,8 @@
     {
       "id": "github-copilot",
       "name": "GitHub Copilot",
+      "hidden": true,
+      "_hiddenNote": "Hidden from the public preset picker pending GitHub's policy determination on third-party direct inference against api.githubcopilot.com. Kept in the manifest for existing configurations and GitHub push OAuth clientId lookup; new users should use github-copilot-cli-acp (copilot --acp).",
       "description": "Your existing GitHub Copilot subscription, used as a model endpoint. Sign in with a code you can enter on any device, or paste a personal access token instead. Requests are billed against your Copilot premium requests, and the model list comes from GitHub with each model's real context window.",
       "descriptionZh": "把你已有的 GitHub Copilot 订阅当作模型端点使用。可以用设备验证码登录（在任意设备的浏览器里输入），也可以粘贴个人访问令牌。请求计入你的 Copilot 高级请求额度，模型列表连同每个模型的真实上下文窗口都由 GitHub 返回。",
       "baseUrl": "https://api.githubcopilot.com",

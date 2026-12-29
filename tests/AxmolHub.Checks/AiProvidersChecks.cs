@@ -882,6 +882,12 @@ internal static class AiProvidersChecks
         // perfectly good key. Both call sites go through ProviderStaticHeaders now, so both are measured rather
         // than assumed: the shared source because it was the one missing them, Copilot's because its hand-written
         // loop was replaced by that rule and must not have lost what it did.
+        var copilotManifest = AiProviderManifest.Find("github-copilot")
+                              ?? throw new Exception("github-copilot is missing from ai-providers.json.");
+        var copilotAcpManifest = AiProviderManifest.Find("github-copilot-cli-acp")
+                                 ?? throw new Exception("github-copilot-cli-acp is missing from ai-providers.json.");
+        Assert(copilotManifest.Hidden && !copilotAcpManifest.Hidden,
+            "direct github-copilot preset is hidden from the public picker while github-copilot-cli-acp remains visible");
         var copilotCatalog = AiProviderManifest.CreateBuiltIn("github-copilot")
                              ?? throw new Exception("github-copilot is missing from ai-providers.json.");
         copilotCatalog.Credential = new ProviderCredential { Id = "catalog-probe", ProviderId = copilotCatalog.Id, Secret = "gh-test" };
