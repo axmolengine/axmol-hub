@@ -51,6 +51,7 @@ public partial class ChatPanel
         public string? ToolName { get; init; }
         public bool Markdown { get; init; }
         public bool Last { get; init; }
+        public bool Running { get; init; }
         public bool Thinking { get; init; }
         public bool InGroup { get; init; }
         public bool Archived { get; init; }
@@ -64,7 +65,7 @@ public partial class ChatPanel
         public bool Same(VirtualTranscriptItem other) => Key == other.Key && Session == other.Session
             && Kind == other.Kind && Equals(Turn, other.Turn) && Equals(Call, other.Call)
             && ToolName == other.ToolName && Markdown == other.Markdown && Last == other.Last
-            && Archived == other.Archived && GoalStamp == other.GoalStamp
+            && Running == other.Running && Archived == other.Archived && GoalStamp == other.GoalStamp
             && Thinking == other.Thinking && InGroup == other.InGroup && (Kind == "group" || GroupStamp == other.GroupStamp)
             && ReferenceEquals(Special, other.Special);
     }
@@ -494,16 +495,20 @@ public partial class ChatPanel
         {
             TranscriptItemKey Key(int source, string kind) => new(_projection!.KeyAt(source), kind);
             var names = TranscriptProjection.CallNames(conversation);
+            var currentRun = _chat.RunFor(conversation.Id);
             if (ForkNotice.IsVisible) items.Add(new() { Key = "fork", Session = conversation.Id, Special = ForkNotice });
             foreach (var entry in _virtualSnapshot!.Entries)
             {
                 if (entry is TranscriptMessage message)
+                {
+                    var isLast = message.SourceIndex == conversation.Messages.Count - 1;
                     items.Add(new() { Key = Key(message.SourceIndex, "message"), Session = conversation.Id,
                         Source = message.SourceIndex, Turn = conversation.Messages[message.SourceIndex], Markdown = message.Markdown,
                         Archived = conversation.Archived,
                         GoalStamp = conversation.Messages[message.SourceIndex].IsGoal
                             ? $"{conversation.GoalTurnAt:O}:{conversation.GoalState}" : null,
-                        Last = message.SourceIndex == conversation.Messages.Count - 1, Thinking = _chat.ShowThinking });
+                        Last = isLast, Running = isLast && currentRun is not null, Thinking = _chat.ShowThinking });
+                }
                 else if (entry is TranscriptNotice notice)
                     items.Add(new() { Key = Key(notice.SourceIndex, "notice"), Session = conversation.Id,
                         Source = notice.SourceIndex, Turn = conversation.Messages[notice.SourceIndex] });
@@ -535,15 +540,15 @@ public partial class ChatPanel
                         var turn = conversation.Messages[row.SourceIndex];
                         var kind = row.Kind == TranscriptRowKind.ToolExchange ? "exchange" : row.Kind == TranscriptRowKind.Thought ? "thought" : "message";
                         var call = turn.ToolCallId is { } id ? calls.GetValueOrDefault(id) : null;
+                        var isLast = row.SourceIndex == conversation.Messages.Count - 1;
                         items.Add(new() { Key = Key(row.SourceIndex, kind), Session = conversation.Id,
                             Source = row.SourceIndex, Turn = turn, Call = call, ToolName = row.ToolName, Markdown = row.Markdown,
                             Archived = kind == "message" && conversation.Archived,
                             InGroup = true, GroupKey = piece.Folded ? groupKey : null, Thinking = _chat.ShowThinking,
-                            Last = row.SourceIndex == conversation.Messages.Count - 1 });
+                            Last = isLast, Running = isLast && currentRun is not null });
                     }
                 }
             }
-            var currentRun = _chat.RunFor(conversation.Id);
             SyncRunningCommandRow(conversation.Id, currentRun);
             if (currentRun is { IsStreaming: true }) AttachLive(currentRun);
             RenderNotice();

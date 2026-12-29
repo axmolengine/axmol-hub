@@ -9,26 +9,10 @@ public static class CommitSummary
     {
         if (string.IsNullOrEmpty(text)) return null;
         string? found = null;
-        char fence = '\0';
-        var width = 0;
-        foreach (var line in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        var fences = new MarkdownFenceTracker();
+        foreach (var line in TextEol.ToLf(text).Split('\n'))
         {
-            var candidate = line.TrimStart(' ');
-            if (line.Length - candidate.Length <= 3 && candidate.Length >= 3)
-            {
-                var mark = candidate[0];
-                if (mark is '`' or '~')
-                {
-                    var length = candidate.TakeWhile(c => c == mark).Count();
-                    if (length >= 3)
-                    {
-                        if (fence == '\0') { fence = mark; width = length; }
-                        else if (mark == fence && length >= width && string.IsNullOrWhiteSpace(candidate[length..])) fence = '\0';
-                        continue;
-                    }
-                }
-            }
-            if (fence != '\0') continue;
+            if (fences.Advance(line) || fences.IsInsideFence) continue;
 
             var trimmed = line.Trim();
             if (!trimmed.StartsWith(Marker, StringComparison.OrdinalIgnoreCase)) continue;
@@ -40,6 +24,15 @@ public static class CommitSummary
         return found;
     }
 
+    /// <summary>Returns whether a single line is a well-formed <c>Commit summary:</c> trailer.</summary>
+    public static bool IsWellFormedLine(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return false;
+        var trimmed = line.Trim();
+        return trimmed.StartsWith(Marker, StringComparison.OrdinalIgnoreCase)
+            && IsWellFormedTitle(trimmed[Marker.Length..].Trim());
+    }
+
     /// <summary>
     /// Validates a commit title (assistant-suggested or user-entered). Commit conventions differ per
     /// project, so no prefix rule applies; only what a commit object cannot carry (empty, multi-line,
@@ -47,6 +40,25 @@ public static class CommitSummary
     /// </summary>
     public static bool IsWellFormedTitle(string? title)
         => !string.IsNullOrWhiteSpace(title) && title.Length <= 120
-            && !title.Contains('\n') && !title.Contains('\r') && !title.Any(char.IsControl)
+            && !title.Any(char.IsControl)
             && string.Equals(title.Trim(), title, StringComparison.Ordinal);
+}
+
+/// <summary>Tracks CommonMark backtick/tilde code fences (up to 3 leading spaces) across lines.</summary>
+internal struct MarkdownFenceTracker
+{
+    private char _fence;
+    private int _width;
+    public readonly bool IsInsideFence => _fence != '\0';
+
+    public bool Advance(string line)
+    {
+        var s = line.TrimStart(' ');
+        if (line.Length - s.Length > 3 || s.Length < 3 || s[0] is not ('`' or '~')) return false;
+        var len = s.TakeWhile(c => c == s[0]).Count();
+        if (len < 3) return false;
+        if (_fence == '\0') { _fence = s[0]; _width = len; }
+        else if (s[0] == _fence && len >= _width && string.IsNullOrWhiteSpace(s[len..])) _fence = '\0';
+        return true;
+    }
 }

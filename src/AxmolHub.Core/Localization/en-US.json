@@ -1210,6 +1210,7 @@
   "GitAuthFailed": "GitHub browser authorization failed. Check the network or start a new push to get a new device code.",
   "GitAuthTimedOut": "GitHub browser authorization timed out. Close the old authorization page and try again.",
   "CommitSummaryAction": "Commit",
+  "ChatQuickReplySendTip": "Click to send this follow-up immediately.",
   "GitActionExpired": "This action is stale or the session is busy; use the current message's actions.",
   "ChatGitUseAgentTip": "No usable commit summary; ask the assistant using this session’s tool approvals.",
   "ChatGitStageAllTip": "Use the suggested summary to stage and commit all non-ignored repository changes locally.",

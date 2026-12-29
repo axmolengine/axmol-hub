@@ -4791,6 +4791,10 @@ public partial class ChatPanel : UserControl
 
         if (index is { } messageIndex)
         {
+            if (!fromUser && isLast && role == ChatRoles.Assistant
+                && BuildQuickActionsRow(messageIndex) is { } quickActions)
+                column.Children.Add(quickActions);
+
             var actions = BuildActionBar(messageIndex, role, text, isLast, at, row, isGoal);
             actions.HorizontalAlignment = fromUser ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             column.Children.Add(actions);
@@ -4869,8 +4873,6 @@ public partial class ChatPanel : UserControl
             if (!archived && isLast)
                 bar.Children.Add(IconActionButton("RegenerateMessage", "Hub.Icon.Refresh", RegenerateCurrent));
             bar.Children.Add(IconActionButton("BranchFromHere", "Hub.Icon.Branch", () => { if (CurrentIndex() is var current && current >= 0) BranchFromHere(current); }));
-            if (!archived && isLast && role == ChatRoles.Assistant && actionSession is not null)
-                AddGitShortcuts(bar, actionSession, CurrentIndex);
         }
 
         if (role == ChatRoles.Assistant && at is { } assistantTimestamp)

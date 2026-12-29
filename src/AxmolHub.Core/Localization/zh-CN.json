@@ -1210,6 +1210,7 @@
   "GitAuthFailed": "GitHub 浏览器授权失败。请检查网络，或重新推送以获取新的设备码。",
   "GitAuthTimedOut": "GitHub 浏览器授权已超时。请关闭旧授权页面后重试。",
   "CommitSummaryAction": "提交",
+  "ChatQuickReplySendTip": "点击立即发送该快捷回复。",
   "GitActionExpired": "该操作已过期或会话正忙，请使用当前消息的操作。",
   "ChatGitUseAgentTip": "没有可用的提交摘要；交给 AI 并沿用会话的工具审批。",
   "ChatGitStageAllTip": "使用 AI 建议的摘要，在本地暂存并提交仓库所有非忽略更改。",

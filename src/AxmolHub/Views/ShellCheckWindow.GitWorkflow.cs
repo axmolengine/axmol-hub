@@ -201,8 +201,12 @@ internal sealed class ShellGitWorkflowChecks(CheckReport report, Action<bool, st
             host.Width = 920;
             host.Show();
             int modelRequests = 0;
-            chat.ClientOverride = (_, _) => new ScriptedChatClient([++modelRequests == 1
-                ? "Completed.\n\nCommit summary: fix: commit via shortcut" : "Done for this check."]);
+            chat.ClientOverride = (_, _) => new ScriptedChatClient([++modelRequests switch
+            {
+                1 => "Completed.\n\nCommit summary: fix: commit via shortcut",
+                2 => "Ready for review.\nQuick actions: [{\"label\":\"Run verification\"},{\"action\":\"git:commit\"}]",
+                _ => "Done for this check.",
+            }]);
             if (!chat.TryEnqueueSend(session.Id, "Review the change", null, out var refusal)) throw new Exception(refusal);
             await WaitForIdleAsync(chat);
             panel.Reload();
@@ -226,12 +230,17 @@ internal sealed class ShellGitWorkflowChecks(CheckReport report, Action<bool, st
             panel.Reload();
             host.UpdateLayout();
             await WaitForConditionAsync(() => Shortcut("CommitSummaryAction") is not null);
+            var strippedReply = chat.ActiveConversation?.Messages.LastOrDefault()?.Text == "Ready for review."
+                && Shortcut(QuickActionKinds.Reply) is not null;
             (Shortcut("CommitSummaryAction") ?? throw new Exception("Commit shortcut not shown.")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitForConditionAsync(() => modelRequests == 3);
             await WaitForIdleAsync(chat);
-            check(modelRequests == 3 && TaskQueue.Instance.ActiveMutating is null
-                && await Git("rev-parse", "HEAD") == shortcutHead,
-                "没有摘要的会话快捷操作只走普通 AI 会话，不创建本地 Git 任务");
+            panel.Reload();
+            host.UpdateLayout();
+            check(strippedReply && modelRequests == 3 && TaskQueue.Instance.ActiveMutating is null
+                && await Git("rev-parse", "HEAD") == shortcutHead
+                && Shortcut("CommitSummaryAction") is null && Shortcut(QuickActionKinds.Reply) is null,
+                "没有摘要的动态快捷操作只走普通 AI 会话，不创建本地 Git 任务，无标记回复不再强挂 Git 按钮");
         }
         catch (Exception ex) { check(false, "工作区 Git 检查失败：" + ex); }
         finally { host.Close(); TaskQueue.Instance.ClearFinished(); }

@@ -594,6 +594,17 @@ internal sealed partial class ChatExecutionCoordinator
         var commit = conversation?.WorkspaceRoot is { Length: > 0 } && normalizedMode == ChatModes.Agent
             ? "\n\n# Commit summary (local deterministic feature)\nWhen the user's task is fully completed and verified and meaningful repository changes were made, you may suggest a commit title using one standalone line in this form: `Commit summary: <concise commit title>`. Follow the workspace's own commit convention (for example in `AGENTS.md` or recent git history) when one is known; otherwise write a concise, clear single-line title. Keep the title on one line and at most 120 characters. Do not include this line when the task failed, was cancelled, remains incomplete, or no meaningful repository change was made. This line is optional and never a prerequisite for goal completion. If included with a goal marker, put it before the final standalone goal marker. This is only a proposed title; never claim a commit was made."
             : "";
+        // Single-session Plan mode produces a plan approval card rather than quick-action chips;
+        // prompting for Quick actions there would only pollute stored plan markdown.
+        var allowQuickActions = !isSpawned && (normalizedMode != ChatModes.Plan || isGroup);
+        var quickActions = allowQuickActions
+            ? "\n\n# Quick actions (optional UI chips)\nWhen clear, high-value next steps exist after your reply, you may append one standalone single-line JSON array at the end: `Quick actions: [...]` (at most 3 items; omit the line when no quick action is needed).\n"
+              + "- Quick reply chip: `{\"label\":\"Concise follow-up message\"}` (sent verbatim when clicked; match the user's language)."
+              + (conversation?.WorkspaceRoot is { Length: > 0 } && normalizedMode == ChatModes.Agent
+                  ? "\n- Local Git action chips: `{\"action\":\"git:commit\"}`, `{\"action\":\"git:commit_push\"}`, `{\"action\":\"git:push\"}` — include these only when this turn actually finished verified repository changes ready to commit or left commits ready to push (never during pure Q&A, planning, or incomplete edits)."
+                  : "")
+              + "\nPlace `Quick actions:` outside code fences at the end of the reply (before `[GOAL_COMPLETE]`/`[GOAL_BLOCKED]` if present)."
+            : "";
         var goal = conversation?.Goal is { Length: > 0 } objective
                    && conversation.GoalState == ChatGoalStates.Active
             ? "\n\nActive thread goal (user-defined outcome; keep working toward it across turns, verify against concrete evidence, and never claim completion without evidence):\n"
@@ -606,9 +617,16 @@ internal sealed partial class ChatExecutionCoordinator
                 + $"\nReported tokens: {conversation.GoalReportedTokens}; estimated tokens without usage: {conversation.GoalEstimatedTokens}."
                 + (conversation.GoalWaitingFor.Count > 0 ? "\nPending dependencies: " + string.Join(", ", conversation.GoalWaitingFor)
                     + ". Their results arrive as notifications; do not poll or spend requests waiting." : "");
-        return new ContextPrompt(mode + axmol + skills + goal + charter + summary + memory + groupSection + commit, mode + axmol + skills + goal + commit,
-            charter, summary, memory + groupSection, host + codingStyle + buildDiscipline + networkHygiene + (normalizedMode == ChatModes.Ask ? summary : axmol + skills + charter + summary + memory) + groupSection,
-            (goal + commit).Trim(),
+        var acpContext = host + codingStyle + buildDiscipline + networkHygiene
+            + (normalizedMode == ChatModes.Ask ? summary + quickActions : axmol + skills + charter + summary + memory)
+            + groupSection;
+        var acpTurnGuidance = normalizedMode == ChatModes.Agent
+            ? (goal + commit + quickActions).Trim()
+            : "";
+        return new ContextPrompt(mode + axmol + skills + goal + charter + summary + memory + groupSection + commit + quickActions,
+            mode + axmol + skills + goal + commit + quickActions,
+            charter, summary, memory + groupSection, acpContext,
+            acpTurnGuidance,
             goal.Length > 0);
     }
 
@@ -4708,15 +4726,14 @@ internal sealed partial class ChatExecutionCoordinator
                 var stamped = !isParallelGroup && result == RunResult.Completed
                     ? StampRunElapsed(opened, run.Elapsed, run.RequestSelection)
                     : -1;
-                // Save an optional title for the workspace Changes panel, not an action on the reply.
-                if (stamped >= 0)
+                // Extract optional trailing quick-actions metadata and commit title on completed non-plan replies.
+                if (stamped >= 0 && opened.Messages[stamped].PlanApprovalState is null)
                 {
-                    var final = opened.Messages[stamped];
-                    opened.Messages[stamped] = final with
-                    {
-                        CommitSummary = CommitSummary.Parse(final.Text),
-                        GitWorkspaceRoot = opened.WorkspaceRoot,
-                    };
+                    opened.Messages[stamped] = ApplyCompletedReplyMetadata(
+                        opened.Messages[stamped], opened.WorkspaceRoot, out var cleanedReply);
+                    // Keep relay scanning aligned with stripped prose so @mentions inside Quick actions JSON do not auto-wake members.
+                    if (run.FinalReplyText is not null)
+                        run.FinalReplyText = cleanedReply;
                 }
                 // The burn, unlike the clock above, is folded for <b>every</b> ending. A round the person stopped,
                 // one the provider refused, one that timed out — each really did send its requests and really was
@@ -4928,7 +4945,9 @@ internal sealed partial class ChatExecutionCoordinator
                 if (turn.PlanApprovalState is not null) return;
                 if (turn.Text.Length == 0) continue;
 
-                var body = turn.Text;
+                // Strip any stray trailing Quick actions metadata so stored plan markdown stays clean prose.
+                var strippedBody = QuickActions.Extract(turn.Text).Text;
+                var body = strippedBody.Length > 0 ? strippedBody : turn.Text;
                 var filed = PlanStore.Store(_dataRoot, body);
                 conversation.Messages[index] = turn with
                 {
@@ -5301,6 +5320,19 @@ internal sealed partial class ChatExecutionCoordinator
             ? SentTokens(conversation, 0)
             : history.Sum(ContextTrimmer.EstimateTokens);
         return (double)used / room;
+    }
+
+    private static ChatTurn ApplyCompletedReplyMetadata(ChatTurn turn, string? workspaceRoot, out string cleanedText)
+    {
+        var (actions, cleaned) = QuickActions.Extract(turn.Text);
+        cleanedText = cleaned;
+        return turn with
+        {
+            Text = cleaned,
+            CommitSummary = CommitSummary.Parse(cleaned),
+            QuickActions = actions.Count > 0 ? actions : null,
+            GitWorkspaceRoot = workspaceRoot,
+        };
     }
 
     private static int StampRunElapsed(Conversation opened, TimeSpan elapsed,

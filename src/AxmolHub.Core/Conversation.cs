@@ -226,6 +226,11 @@ public sealed record ChatTurn(string Role, string Text, DateTimeOffset At)
     /// <summary>An explicitly marked proposed commit title associated with this completed assistant reply.</summary>
     public string? CommitSummary { get; init; }
 
+    /// <summary>Optional model-suggested quick replies or local actions parsed from the reply trailer.
+    /// Display-only metadata; never sent back on the model wire.</summary>
+    [global::System.Text.Json.Serialization.JsonIgnore(Condition = global::System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<QuickAction>? QuickActions { get; init; }
+
     public string? GitWorkspaceRoot { get; init; }
 
     /// <summary>Whether this user message was explicitly sent as a task goal. It is display metadata only: the

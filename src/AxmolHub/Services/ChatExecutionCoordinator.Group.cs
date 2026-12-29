@@ -333,6 +333,7 @@ internal sealed partial class ChatExecutionCoordinator
         var thoughtFor = childRun.ReasoningElapsed;
         var hasContent = reply.Length > 0 || thought.Length > 0 || childRun.LiveClaudeThinking is { Count: > 0 };
         var succeeded = memberResult == RunResult.Completed && reply.Length > 0;
+        var replyText = reply;
 
         try
         {
@@ -358,11 +359,9 @@ internal sealed partial class ChatExecutionCoordinator
                             RunElapsed = memberResult == RunResult.Completed ? childRun.Elapsed : null,
                             RunModel = memberResult == RunResult.Completed ? childRun.RequestSelection.Model : null,
                             RunReasoningEffort = memberResult == RunResult.Completed ? childRun.RequestSelection.Effort : null,
-                            CommitSummary = memberResult == RunResult.Completed
-                                ? CommitSummary.Parse(reply)
-                                : null,
-                            GitWorkspaceRoot = memberResult == RunResult.Completed ? opened.WorkspaceRoot : null,
                         };
+                        if (memberResult == RunResult.Completed)
+                            assistantTurn = ApplyCompletedReplyMetadata(assistantTurn, opened.WorkspaceRoot, out replyText);
                         opened.Append(assistantTurn);
                         CommitRunCosts(opened, childRun, opened.Messages.Count - 1, allowTailFallback: false);
                     }
@@ -385,7 +384,7 @@ internal sealed partial class ChatExecutionCoordinator
             }).ConfigureAwait(false);
 
             SchedulePaint(parentRun);
-            if (succeeded) completedReplies.Enqueue((member, reply));
+            if (succeeded) completedReplies.Enqueue((member, replyText));
             return succeeded;
         }
         catch (Exception ex)

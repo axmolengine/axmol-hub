@@ -67,91 +67,73 @@ public partial class ChatPanel
         return task is not null;
     }
 
-    private void AddGitShortcuts(StackPanel bar, string session, Func<int> currentIndex)
+    private WrapPanel? BuildQuickActionsRow(int index)
     {
-        ChatTurn? Source()
-        {
-            if (_chat.ActiveConversation is not { } active || active.Id != session || active.Messages.Count == 0
-                || currentIndex() != active.Messages.Count - 1) return null;
-            return active.Messages[^1] is { Role: ChatRoles.Assistant, Text.Length: > 0, ToolCallId: null, PlanApprovalState: null } turn
+        if (_chat.ViewedConversationId is not { } session) return null;
+        var actionKey = _projection!.KeyAt(index);
+        ChatTurn? Source() => session == _chat.ViewedConversationId && _projection is not null
+            && _chat.ActiveConversation is { Archived: false } active && active.Id == session
+            && _projection.TryResolve(actionKey, out var current) && current == active.Messages.Count - 1
+            && active.Messages[^1] is { Role: ChatRoles.Assistant, Text.Length: > 0, ToolCallId: null, PlanApprovalState: null } turn
                 ? turn : null;
-        }
 
-        if (_chat.ActiveWorkspaceRoot is not { Length: > 0 } workspace || Source() is not { } source
-            || source.GitWorkspaceRoot is { } replyWorkspace && replyWorkspace != workspace) return;
+        if (Source() is not { } source || _chat.RunFor(session) is not null || _chat.HasPendingPlanApproval(session))
+            return null;
 
-        var buttons = new Dictionary<WorkspaceGitAction, Button>();
+        var workspace = _chat.ActiveWorkspaceRoot;
+        var gitEligible = workspace is { Length: > 0 }
+            && (source.GitWorkspaceRoot is null || source.GitWorkspaceRoot == workspace);
+        var summaryTitle = ShortcutSummary(source);
+        var actions = QuickActions.Resolve(source.QuickActions, gitEligible, summaryTitle is not null);
+        if (actions.Count == 0) return null;
+
+        var panel = new WrapPanel { Classes = { "quick-actions" }, IsVisible = false };
+        var gitButtons = new Dictionary<WorkspaceGitAction, Button>();
+        var hasReplyChip = false;
         GitRepositoryState? shown = null;
-        void Apply(GitRepositoryState state)
-        {
-            shown = state;
-            foreach (var action in new[] { WorkspaceGitAction.Push, WorkspaceGitAction.CommitPush })
-            {
-                var button = buttons[action];
-                button.IsEnabled = state.PushTarget is not null;
-                ToolTip.SetTip(button, state.PushTarget is { } target
-                    ? $"{button.Content} → {target.Display}\n" + HubStrings.Get(action == WorkspaceGitAction.Push ? "GitPushAuthorizationTip"
-                        : ShortcutSummary(source) is null ? "ChatGitUseAgentTip" : "ChatGitStageAllTip")
-                    : HubStrings.Get("PushSummaryUpstreamUnavailable"));
-            }
-            bool changes = state.IsReadable && state.Entries.Count > 0;
-            buttons[WorkspaceGitAction.Commit].IsVisible = changes;
-            buttons[WorkspaceGitAction.CommitPush].IsVisible = changes;
-            buttons[WorkspaceGitAction.Push].IsVisible = changes || state.CanPush;
-        }
 
         bool Current() => Equals(Source(), source) && _chat.ActiveWorkspaceRoot == workspace;
+        bool CanAct() => Current() && _chat.RunFor(session) is null && !_chat.HasPendingPlanApproval(session);
         void Feedback(string key, UserFeedbackKind kind = UserFeedbackKind.Warning)
             => StatusMessage?.Invoke(new(HubStrings.Get(key), kind, key));
 
-        bool checking = false;
-        async Task RunAsync(WorkspaceGitAction action)
+        void Apply(GitRepositoryState state)
         {
-            if (checking) return;
-            if (!Current() || _chat.RunFor(session) is not null || _chat.HasPendingPlanApproval(session))
-            {
-                Feedback("GitActionExpired");
-                return;
-            }
+            shown = state;
+            ApplyGitShortcutState(gitButtons, summaryTitle, state);
+            panel.IsVisible = hasReplyChip || gitButtons.Values.Any(b => b.IsVisible);
+        }
+
+        bool checking = false;
+        async Task RunGitAsync(WorkspaceGitAction action)
+        {
+            if (checking || workspace is not { Length: > 0 }) return;
+            if (!CanAct()) { Feedback("GitActionExpired"); return; }
             checking = true;
             try
             {
                 var displayed = shown;
                 var state = await _chat.ReadGitShortcutStateAsync(workspace);
-                if (!Current() || _chat.RunFor(session) is not null || _chat.HasPendingPlanApproval(session))
-                {
-                    Feedback("GitActionExpired");
-                    return;
-                }
+                if (!CanAct()) { Feedback("GitActionExpired"); return; }
                 Apply(state);
                 if (!state.IsReadable || state.Root is not { } root) { Feedback("CommitSummaryRepoUnavailable"); return; }
-                if (displayed?.Root != root || displayed.Branch != state.Branch || (action != WorkspaceGitAction.Commit && displayed.PushTarget != state.PushTarget))
+                if (displayed?.Root != root || displayed.Branch != state.Branch
+                    || (action != WorkspaceGitAction.Commit && displayed.PushTarget != state.PushTarget))
                 { Feedback("CommitSummaryWorkspaceChanged"); return; }
                 if (action != WorkspaceGitAction.Commit && state.PushTarget is null) { Feedback("PushSummaryUpstreamUnavailable"); return; }
-                if (action == WorkspaceGitAction.CommitPush && state.Entries.Count == 0 && state.CanPush)
-                    action = WorkspaceGitAction.Push;
-                if (action != WorkspaceGitAction.Push && state.Entries.Count == 0)
-                {
-                    Feedback("CommitSummaryNothingStaged", UserFeedbackKind.Info);
-                    return;
-                }
-                var summary = ShortcutSummary(source);
-                if (action != WorkspaceGitAction.Push && summary is null)
+                if (action == WorkspaceGitAction.CommitPush && state.Entries.Count == 0 && state.CanPush) action = WorkspaceGitAction.Push;
+                if (action != WorkspaceGitAction.Push && state.Entries.Count == 0) { Feedback("CommitSummaryNothingStaged", UserFeedbackKind.Info); return; }
+                if (action != WorkspaceGitAction.Push && summaryTitle is null)
                 {
                     if (TaskQueue.Instance.FindActive("git:" + root) is not null) { Feedback("CommitSummaryBusy"); return; }
                     var prompt = HubStrings.Get(WorkspaceGit.ActionKey(action));
                     if (action == WorkspaceGitAction.CommitPush) prompt += " → " + state.PushTarget!.Display;
-                    if (!_chat.TryEnqueueSend(session, prompt, null, out var refusal))
-                        Feedback(refusal ?? "ChatFailed");
+                    TrySendQuickPrompt(session, prompt);
                     return;
                 }
                 if (state.Branch is null or "HEAD (no branch)") { Feedback("CommitSummaryBranchUnavailable"); return; }
-                if (action == WorkspaceGitAction.Push && !state.CanPush)
-                {
-                    Feedback("PushSummaryNothingToPush", UserFeedbackKind.Info);
-                    return;
-                }
-                var request = new WorkspaceGitRequest(workspace, root, state.Branch, action, summary ?? "", null, state.PushTarget);
+                if (action == WorkspaceGitAction.Push && !state.CanPush) { Feedback("PushSummaryNothingToPush", UserFeedbackKind.Info); return; }
+                var request = new WorkspaceGitRequest(workspace, root, state.Branch, action, summaryTitle ?? "", null, state.PushTarget);
                 if (_chat.StartWorkspaceGit(request, async (item, committed, feedback) =>
                     {
                         FinishWorkspaceGit(request, item, committed, feedback);
@@ -167,27 +149,85 @@ public partial class ChatPanel
 
         async Task RefreshAsync()
         {
-            if (!Current()) return;
+            if (!Current() || workspace is not { Length: > 0 }) return;
             var state = await _chat.ReadGitShortcutStateAsync(workspace);
             if (Current()) Apply(state);
         }
 
-        foreach (var action in new[] { WorkspaceGitAction.Commit, WorkspaceGitAction.Push, WorkspaceGitAction.CommitPush })
+        foreach (var item in actions)
         {
-            var key = WorkspaceGit.ActionKey(action);
-            var button = new Button { Content = HubStrings.Get(key), Tag = key, IsVisible = false,
-                Classes = { "quiet", "message-action" }, Padding = new Thickness(8, 2), VerticalAlignment = VerticalAlignment.Center };
-            buttons.Add(action, button);
-            if (action == WorkspaceGitAction.Commit) ToolTip.SetTip(button, HubStrings.Get(ShortcutSummary(source) is null ? "ChatGitUseAgentTip" : "ChatGitStageAllTip"));
-            button.Click += async (_, _) => await RunAsync(action);
-            bar.Children.Add(button);
+            if (ToGitAction(item.Kind) is { } gitAction)
+            {
+                var key = WorkspaceGit.ActionKey(gitAction);
+                var button = CreateQuickActionChip(HubStrings.Get(key), key, visible: false);
+                gitButtons.Add(gitAction, button);
+                button.Click += async (_, _) => await RunGitAsync(gitAction);
+                panel.Children.Add(button);
+            }
+            else if (item.Kind == QuickActionKinds.Reply)
+            {
+                var label = item.Label;
+                var button = CreateQuickActionChip(label, QuickActionKinds.Reply, visible: true);
+                ToolTip.SetTip(button, HubStrings.Get("ChatQuickReplySendTip"));
+                button.Click += (_, _) => { if (!CanAct()) Feedback("GitActionExpired"); else TrySendQuickPrompt(session, label); };
+                hasReplyChip = true;
+                panel.Children.Add(button);
+            }
         }
-        bar.AttachedToVisualTree += async (_, _) =>
-        {
-            try { await RefreshAsync(); }
-            catch (Exception) { /* Leave the shortcuts hidden if repository status is not available. */ }
-        };
+
+        panel.IsVisible = hasReplyChip;
+        if (gitButtons.Count > 0)
+            panel.AttachedToVisualTree += async (_, _) => { try { await RefreshAsync(); } catch (Exception) { } };
+
+        return panel;
     }
+
+    private void TrySendQuickPrompt(string session, string prompt)
+    {
+        if (!_chat.TryEnqueueSend(session, prompt, null, out var refusal))
+            StatusMessage?.Invoke(new(NoticeFor(refusal, session), UserFeedbackKind.Warning, refusal ?? "ChatFailed"));
+        else
+            ConversationStateChanged?.Invoke();
+    }
+
+    private static Button CreateQuickActionChip(string text, object tag, bool visible) => new()
+    {
+        Content = new TextBlock { Text = text, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis },
+        Tag = tag,
+        IsVisible = visible,
+        Classes = { "quick-action-chip" },
+    };
+
+    private static void ApplyGitShortcutState(
+        Dictionary<WorkspaceGitAction, Button> gitButtons, string? summary, GitRepositoryState state)
+    {
+        var changes = state.IsReadable && state.Entries.Count > 0;
+        var commitTip = HubStrings.Get(summary is null ? "ChatGitUseAgentTip" : "ChatGitStageAllTip");
+        foreach (var (action, button) in gitButtons)
+        {
+            button.IsVisible = action == WorkspaceGitAction.Push ? state.IsReadable && state.CanPush : changes;
+            button.IsEnabled = action != WorkspaceGitAction.CommitPush || state.PushTarget is not null;
+            var tip = action == WorkspaceGitAction.Commit
+                ? (summary is null ? commitTip : $"{summary}\n{commitTip}")
+                : state.PushTarget is { } target
+                    ? string.Join('\n', new[]
+                    {
+                        $"{HubStrings.Get(WorkspaceGit.ActionKey(action))} → {target.Display}",
+                        action == WorkspaceGitAction.CommitPush ? summary : null,
+                        action == WorkspaceGitAction.Push ? HubStrings.Get("GitPushAuthorizationTip") : commitTip,
+                    }.Where(s => s is not null))
+                    : HubStrings.Get("PushSummaryUpstreamUnavailable");
+            ToolTip.SetTip(button, tip);
+        }
+    }
+
+    private static WorkspaceGitAction? ToGitAction(string kind) => kind switch
+    {
+        QuickActionKinds.GitCommit => WorkspaceGitAction.Commit,
+        QuickActionKinds.GitPush => WorkspaceGitAction.Push,
+        QuickActionKinds.GitCommitPush => WorkspaceGitAction.CommitPush,
+        _ => null,
+    };
 
     private static string? ShortcutSummary(ChatTurn source)
         => CommitSummary.IsWellFormedTitle(source.CommitSummary) ? source.CommitSummary : CommitSummary.Parse(source.Text);

@@ -34,6 +34,31 @@ internal static class AiCommitSummaryChecks
         await File.WriteAllTextAsync(preferencesPath, "{\"CommitSummaryPrefixes\":[\"feat:\",\"fix:\",\"docs:\",\"misc:\"]}");
         _ = new PreferencesStore(preferencesPath).Load();
 
+        var extracted = QuickActions.Extract(
+            "All checks passed.\n\nCommit summary: feat: dynamic quick actions\nQuick actions: [{\"label\":\"Run tests\"},{\"action\":\"git:commit_push\"},{\"action\":\"git:commit_push\"},{\"action\":\"unknown\"},{\"label\":\"Third\"},{\"label\":\"Fourth\"}]\n[GOAL_COMPLETE]");
+        if (extracted.Actions.Count != 3
+            || extracted.Actions[0] != new QuickAction(QuickActionKinds.Reply, "Run tests")
+            || extracted.Actions[1] != new QuickAction(QuickActionKinds.GitCommitPush)
+            || extracted.Actions[2] != new QuickAction(QuickActionKinds.Reply, "Third")
+            || extracted.Text != "All checks passed.\n\nCommit summary: feat: dynamic quick actions\n\n[GOAL_COMPLETE]")
+            throw new Exception("Quick actions extraction or trailer stripping failed: " + extracted.Text);
+        var goalWithQuickActions = GoalContinuation.ParseFinalMarker(
+            "Done.\n[GOAL_COMPLETE]\nCommit summary: fix: sample\nQuick actions: [{\"action\":\"git:push\"}]");
+        if (goalWithQuickActions.Marker != GoalContinuation.CompleteMarker)
+            throw new Exception("Trailing Quick actions line hid the goal completion marker.");
+        var fencedQuickActions = QuickActions.Extract("```text\nQuick actions: [{\"label\":\"Nope\"}]\n```");
+        if (fencedQuickActions.Actions.Count != 0 || !fencedQuickActions.Text.Contains("Quick actions:", StringComparison.Ordinal))
+            throw new Exception("Quick actions inside a fenced code block were parsed or stripped.");
+        var midProseQuickActions = QuickActions.Extract("Quick actions: [{\"label\":\"Example\"}]\nFollowed by normal prose.");
+        if (midProseQuickActions.Actions.Count != 0 || !midProseQuickActions.Text.Contains("Quick actions:", StringComparison.Ordinal))
+            throw new Exception("Non-trailing prose mentioning Quick actions was stripped.");
+        var emptyQuickActions = QuickActions.Extract("Done.\nQuick actions: []");
+        if (emptyQuickActions.Actions.Count != 0 || emptyQuickActions.Text != "Done.")
+            throw new Exception("Empty Quick actions trailer was not stripped cleanly.");
+        var capped = QuickActions.Resolve([new(QuickActionKinds.Reply, "A"), new(QuickActionKinds.Reply, "B"), new(QuickActionKinds.Reply, "C")], true, true);
+        if (capped.Count != QuickActions.MaxCount || capped[^1].Kind != QuickActionKinds.GitCommit)
+            throw new Exception("Commit summary fallback exceeded QuickActions.MaxCount.");
+
         var git = CommandShells.Resolve("git");
         if (git is not null)
         {
