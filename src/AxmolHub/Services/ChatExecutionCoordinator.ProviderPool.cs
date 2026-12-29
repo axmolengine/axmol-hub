@@ -194,19 +194,26 @@ internal sealed partial class ChatExecutionCoordinator
     internal ProviderPoolResolution ResolveProviderPoolFor(string conversationId)
         => ResolveProviderPoolForModel(Providers.ModelFor(conversationId));
 
+    internal ProviderPoolResolution ResolveProviderPoolFor(string? providerId, string? modelName)
+        => ResolveProviderPoolForModel(Providers.FindChatModel(providerId, modelName));
+
     private IReadOnlyList<ProviderPoolCandidate> ResolvePoolCandidatesForRun(
-        string conversationId, ChatRequest primaryRequest)
+        string conversationId, ChatRequest primaryRequest, bool excludeAcp = false)
     {
         if (!IsProviderPoolEnabledFor(conversationId) || !IsInProviderPool(primaryRequest.Provider.Id))
         {
             return [];
         }
 
-        return _providerPoolRouter.ResolveCandidates(
+        var candidates = _providerPoolRouter.ResolveCandidates(
             primaryRequest.ModelName,
             Providers.Providers,
             ProviderPoolIds,
             ProviderPoolStrategy).Candidates;
+
+        return excludeAcp
+            ? candidates.Where(c => !c.Provider.IsAcp).ToArray()
+            : candidates;
     }
 
     /// <summary>
@@ -221,21 +228,26 @@ internal sealed partial class ChatExecutionCoordinator
         bool mayRecover,
         ParallelMemberContext? parallel)
     {
+        Task<ChatRequest?> PrepareCandidateRequestAsync(ProviderPoolCandidate candidate)
+            => ReadOnUiAsync(() => PrepareRequest(
+                run.ConversationId,
+                parallel is not null ? 0 : run.SteerCount,
+                memberOverride: parallel?.Member,
+                historyOverride: parallel?.SnapshotHistory,
+                modelOverride: new ChatModelOption(candidate.Provider, candidate.ModelName)));
+
         var request = initialRequest;
         IReadOnlyList<ProviderPoolCandidate> candidates = [];
-        if (parallel is null && mayRecover && IsProviderPoolEnabledFor(run.ConversationId))
+        if (mayRecover && IsProviderPoolEnabledFor(run.ConversationId))
         {
-            candidates = await ReadOnUiAsync(() => ResolvePoolCandidatesForRun(run.ConversationId, request))
+            candidates = await ReadOnUiAsync(() =>
+                ResolvePoolCandidatesForRun(run.ConversationId, request, excludeAcp: parallel is not null))
                 .ConfigureAwait(false);
             if (candidates.Count > 0
                 && (!string.Equals(candidates[0].Provider.Id, request.Provider.Id, StringComparison.Ordinal)
                     || !string.Equals(candidates[0].ModelName, request.ModelName, StringComparison.OrdinalIgnoreCase)))
             {
-                var first = candidates[0];
-                if (await ReadOnUiAsync(() => PrepareRequest(
-                        run.ConversationId,
-                        run.SteerCount,
-                        modelOverride: new ChatModelOption(first.Provider, first.ModelName))).ConfigureAwait(false) is { } routed)
+                if (await PrepareCandidateRequestAsync(candidates[0]).ConfigureAwait(false) is { } routed)
                 {
                     request = routed;
                 }
@@ -304,15 +316,13 @@ internal sealed partial class ChatExecutionCoordinator
                     $"Provider Pool failover: {previousName} -> {next.Provider.Name} ({failover.Reason}, cooldown {failover.Cooldown.TotalSeconds:0}s)");
                 RaiseProviderPoolSwitched(run.ConversationId, previousName, next.Provider.Name, failover.Reason);
 
-                var nextRequest = await ReadOnUiAsync(() => PrepareRequest(
-                    run.ConversationId,
-                    run.SteerCount,
-                    modelOverride: new ChatModelOption(next.Provider, next.ModelName))).ConfigureAwait(false);
+                var nextRequest = await PrepareCandidateRequestAsync(next).ConfigureAwait(false);
                 if (nextRequest is null) throw;
 
                 request = nextRequest.Value;
                 run.SetRequestSelection(request.Provider.Name + " · " + request.ModelName,
                     request.Reasoning ?? ChatReasoningEfforts.Default);
+                if (parallel is not null) SchedulePaint(paintTarget);
             }
         }
 

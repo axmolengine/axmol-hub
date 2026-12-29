@@ -985,12 +985,14 @@ public sealed partial class ChatWorkspace : IDisposable
     public bool SetDefaultProviderPoolEnabled(bool enabled) => _execution.SetDefaultProviderPoolEnabled(enabled);
     public bool ActiveProviderPoolEnabled => _execution.ActiveProviderPoolEnabled;
     public bool IsProviderPoolEnabledFor(string conversationId) => _execution.IsProviderPoolEnabledFor(conversationId);
+    public bool SetProviderPoolEnabled(string conversationId, bool enabled) => _execution.SetProviderPoolEnabled(conversationId, enabled);
     public bool SelectProviderPoolEnabled(bool enabled) => _execution.SelectProviderPoolEnabled(enabled);
     public void ResetProviderPoolCooldowns() => _execution.ResetProviderPoolCooldowns();
     public IReadOnlyList<ProviderPoolMemberStatus> ProviderPoolMemberStatuses => _execution.ProviderPoolMemberStatuses;
     public IReadOnlyList<ProviderPoolCoverageGroup> ProviderPoolCoverage => _execution.ProviderPoolCoverage;
     public ProviderPoolResolution ResolveProviderPoolForActive() => _execution.ResolveProviderPoolForActive();
     public ProviderPoolResolution ResolveProviderPoolForModel(ChatModelOption? choice) => _execution.ResolveProviderPoolForModel(choice);
+    public ProviderPoolResolution ResolveProviderPoolFor(string? providerId, string? modelName) => _execution.ResolveProviderPoolFor(providerId, modelName);
     /// <summary>
     /// The tier a recorded call would be given right now, asked by the card that draws it. It runs through the same
     /// <see cref = "ChatTools.RiskOf"/> as the gate with this session's own scope, so a card cannot paint a reason

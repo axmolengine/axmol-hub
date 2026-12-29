@@ -1664,6 +1664,8 @@
   "ChatGroupNamePlaceholder": "输入名称",
   "ChatAutoRelay": "自动接力",
   "ChatAutoRelayHint": "成员回复中 @ 其他成员时自动接力，最多 4 轮。",
+  "ChatGroupProviderPool": "提供商池",
+  "ChatGroupProviderPoolHint": "开启后，绑定了池内渠道的成员在限流、超时或配额耗尽时会自动切换至同模型的健康备用渠道。",
   "ChatMemberAddTitle": "添加成员",
   "ChatMemberEditTitle": "编辑成员",
   "ChatMemberModel": "模型",

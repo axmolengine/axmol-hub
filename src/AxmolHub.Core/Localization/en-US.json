@@ -1664,6 +1664,8 @@
   "ChatGroupNamePlaceholder": "Enter a name",
   "ChatAutoRelay": "Auto-relay",
   "ChatAutoRelayHint": "Automatically wake another member when mentioned via @name (up to 4 hops).",
+  "ChatGroupProviderPool": "Provider Pool",
+  "ChatGroupProviderPoolHint": "When enabled, members bound to pooled channels automatically fail over to healthy backups for the same model.",
   "ChatMemberAddTitle": "Add member",
   "ChatMemberEditTitle": "Edit member",
   "ChatMemberModel": "Model",

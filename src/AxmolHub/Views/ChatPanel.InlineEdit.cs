@@ -165,9 +165,11 @@ public partial class ChatPanel
         {
             var members = groupConv.Members!;
             var primary = members.FirstOrDefault(m => m.Id == groupConv.DefaultMemberId) ?? members[0];
-            strip.SelectedPoolIcon.IsVisible = false;
-            strip.ModelPicker.Classes.Set("pool-active", false);
-            ToolTip.SetTip(strip.SelectedPoolIcon, null);
+            var groupPoolOn = _chat.IsProviderPoolEnabledFor(groupConv.Id);
+            var pool = groupPoolOn ? _chat.ResolveProviderPoolFor(primary.ProviderId, primary.ModelName) : null;
+            var showPool = groupPoolOn && members.Any(m => _chat.IsInProviderPool(m.ProviderId));
+            ApplyPoolPillIndicator(strip, showPool, pool);
+
             strip.SelectedModelLabel.Text = "@" + primary.DisplayName;
             strip.SelectedReasoningLabel.IsVisible = true;
             strip.SelectedReasoningLabel.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture,
@@ -177,7 +179,10 @@ public partial class ChatPanel
             strip.SelectedSpeedLabel.Text = "";
             ToolTip.SetTip(strip.SelectedSpeedBadge, null);
             strip.ModelPicker.IsEnabled = !groupConv.Archived;
-            ToolTip.SetTip(strip.ModelPicker, $"{primary.DisplayName} · {MemberModeLabel(primary.Mode)} · {primary.ModelName}");
+            var baseTip = $"{primary.DisplayName} · {MemberModeLabel(primary.Mode)} · {primary.ModelName}";
+            ToolTip.SetTip(strip.ModelPicker, showPool && pool is { TotalCount: >= 2 }
+                ? $"{baseTip} · {ProviderPoolDisplay.AvailabilityBadge(pool.AvailableCount, pool.TotalCount)}"
+                : baseTip);
             return;
         }
         var choices = _chat.AvailableChatModels.ToArray();
@@ -214,15 +219,30 @@ public partial class ChatPanel
         var poolEnabled = selected is not null
             && _chat.ActiveProviderPoolEnabled
             && _chat.IsInProviderPool(selected.Provider.Id);
-        strip.SelectedPoolIcon.IsVisible = poolEnabled;
-        strip.ModelPicker.Classes.Set("pool-active", poolEnabled);
-        if (poolEnabled)
+        ApplyPoolPillIndicator(strip, poolEnabled, poolEnabled ? _chat.ResolveProviderPoolForModel(selected) : null);
+        strip.ModelPicker.IsEnabled = choices.Length > 0;
+        ToolTip.SetTip(strip.ModelPicker, selected is null
+            ? HubStrings.Get("NoAvailableChatModels")
+            : selected.Provider.Name + " · " + selected.ModelName);
+    }
+
+    private static void ApplyPoolPillIndicator(ComposerChoiceStrip strip, bool showPool, ProviderPoolResolution? pool)
+    {
+        strip.SelectedPoolIcon.IsVisible = showPool;
+        strip.ModelPicker.Classes.Set("pool-active", showPool);
+        if (!showPool)
         {
-            var pool = _chat.ResolveProviderPoolForModel(selected);
-            var healthy = pool.TotalCount >= 2 && pool.AvailableCount > 0;
-            strip.SelectedPoolIcon.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty,
-                new DynamicResourceExtension(healthy ? "Hub.Link" : "Hub.WarningText"));
-            var tip = pool.TotalCount >= 2 && pool.AvailableCount == 0
+            ToolTip.SetTip(strip.SelectedPoolIcon, null);
+            return;
+        }
+
+        var hasResolution = pool is { TotalCount: > 0 };
+        var healthy = !hasResolution || (pool!.TotalCount >= 2 && pool.AvailableCount > 0);
+        strip.SelectedPoolIcon.Bind(Avalonia.Controls.Shapes.Path.StrokeProperty,
+            new DynamicResourceExtension(healthy ? "Hub.Link" : "Hub.WarningText"));
+        var tip = !hasResolution
+            ? HubStrings.Get("ChatGroupProviderPool")
+            : pool!.TotalCount >= 2 && pool.AvailableCount == 0
                 ? string.Format(System.Globalization.CultureInfo.CurrentCulture,
                     HubStrings.Get("ModelPickerPoolTooltipAllCooldown"), pool.TotalCount)
                 : pool.TotalCount >= 2
@@ -230,16 +250,7 @@ public partial class ChatPanel
                         HubStrings.Get("ModelPickerPoolTooltipActive"), pool.AvailableCount, pool.TotalCount)
                     : string.Format(System.Globalization.CultureInfo.CurrentCulture,
                         HubStrings.Get("ModelPickerPoolTooltipWarning"), pool.AvailableCount);
-            ToolTip.SetTip(strip.SelectedPoolIcon, tip);
-        }
-        else
-        {
-            ToolTip.SetTip(strip.SelectedPoolIcon, null);
-        }
-        strip.ModelPicker.IsEnabled = choices.Length > 0;
-        ToolTip.SetTip(strip.ModelPicker, selected is null
-            ? HubStrings.Get("NoAvailableChatModels")
-            : selected.Provider.Name + " · " + selected.ModelName);
+        ToolTip.SetTip(strip.SelectedPoolIcon, tip);
     }
 
     private void ApplyComposerChoices(ComposerChoiceStrip strip)

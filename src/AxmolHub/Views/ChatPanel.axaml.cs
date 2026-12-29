@@ -805,16 +805,38 @@ public partial class ChatPanel : UserControl
     private void ShowGroupResponderMenu(Control anchor, Conversation groupConv)
     {
         var menu = new MenuFlyout();
+        var poolEnabled = _chat.IsProviderPoolEnabledFor(groupConv.Id);
         foreach (var member in groupConv.Members!)
         {
             var isDefault = string.Equals(member.Id, groupConv.DefaultMemberId, StringComparison.Ordinal);
-            var label = $"{(isDefault ? "✓ " : "   ")}@{member.DisplayName}  ·  {MemberModeLabel(member.Mode)}  ·  {member.ModelName}";
-            var item = new MenuItem { Header = label };
+            var poolSuffix = "";
+            if (poolEnabled)
+            {
+                var res = _chat.ResolveProviderPoolFor(member.ProviderId, member.ModelName);
+                if (res.TotalCount >= 2)
+                    poolSuffix = $"  ·  {ProviderPoolDisplay.AvailabilityBadge(res.AvailableCount, res.TotalCount)}";
+            }
+            var label = $"@{member.DisplayName}  ·  {MemberModeLabel(member.Mode)}  ·  {member.ModelName}{poolSuffix}";
+            var item = new MenuItem
+            {
+                Header = label,
+                ToggleType = MenuItemToggleType.Radio,
+                GroupName = "GroupDefaultResponder",
+                IsChecked = isDefault,
+            };
             var memberId = member.Id;
             item.Click += (_, _) => _chat.SetDefaultGroupMember(groupConv.Id, memberId);
             menu.Items.Add(item);
         }
         menu.Items.Add(new Separator());
+        var poolToggle = new MenuItem
+        {
+            Header = HubStrings.Get("ChatGroupProviderPool"),
+            ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = poolEnabled,
+        };
+        poolToggle.Click += (_, _) => _chat.SetProviderPoolEnabled(groupConv.Id, !poolEnabled);
+        menu.Items.Add(poolToggle);
         var manage = new MenuItem { Header = HubStrings.Get("ChatGroupManageMembers") };
         manage.Click += (_, _) => OpenChatDetails?.Invoke();
         menu.Items.Add(manage);

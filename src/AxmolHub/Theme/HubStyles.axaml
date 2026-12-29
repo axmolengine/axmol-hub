@@ -1080,4 +1080,50 @@
     <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
   </Style>
 
+  <Style Selector="Border.model-picker-inline">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceSunken}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="8" />
+  </Style>
+  <Style Selector="Button.model-picker-row">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusAdorner" Value="{x:Null}" />
+    <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
+  </Style>
+  <Style Selector="Button.model-picker-row:pointerover">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.model-picker-row:pointerover /template/ Border#Frame">
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Button.model-picker-row:focus-visible /template/ Border#Frame">
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.model-picker-row:pressed">
+    <Setter Property="Background" Value="{DynamicResource Hub.SurfacePressed}" />
+  </Style>
+  <Style Selector="Button.model-picker-row:pressed /template/ Border#Frame">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Button.model-picker-row.selected">
+    <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+  </Style>
+  <Style Selector="Button.model-picker-row.selected:pointerover">
+    <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+  </Style>
+
 </Styles>

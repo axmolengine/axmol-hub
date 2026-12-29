@@ -1169,51 +1169,6 @@
     <Style Selector="Button.mention-item:pointerover, Button.mention-item.selected">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
     </Style>
-    <Style Selector="Border.model-picker-inline">
-      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceSunken}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="10" />
-      <Setter Property="Padding" Value="8" />
-    </Style>
-    <Style Selector="Button.model-picker-row">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderBrush" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="7" />
-      <Setter Property="Padding" Value="8,5" />
-      <Setter Property="Margin" Value="0" />
-      <Setter Property="MinHeight" Value="0" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-      <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="FocusAdorner" Value="{x:Null}" />
-      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
-    </Style>
-    <Style Selector="Button.model-picker-row:pointerover">
-      <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
-      <Setter Property="BorderBrush" Value="Transparent" />
-    </Style>
-    <Style Selector="Button.model-picker-row:pointerover /template/ Border#Frame">
-      <Setter Property="BorderBrush" Value="Transparent" />
-      <Setter Property="Opacity" Value="1" />
-    </Style>
-    <Style Selector="Button.model-picker-row:focus-visible /template/ Border#Frame">
-      <Setter Property="BorderBrush" Value="Transparent" />
-    </Style>
-    <Style Selector="Button.model-picker-row:pressed">
-      <Setter Property="Background" Value="{DynamicResource Hub.SurfacePressed}" />
-    </Style>
-    <Style Selector="Button.model-picker-row:pressed /template/ Border#Frame">
-      <Setter Property="Opacity" Value="1" />
-    </Style>
-    <Style Selector="Button.model-picker-row.selected">
-      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
-    </Style>
-    <Style Selector="Button.model-picker-row.selected:pointerover">
-      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
-    </Style>
     <Style Selector="Button.provider-pool-title-pill">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderSubtle}" />
@@ -2099,18 +2054,7 @@
                     Margin="10,0,0,0" VerticalAlignment="Center" />
             </Grid>
           </Button>
-          <Border x:Name="ModelPickerPanel" Classes="model-picker-inline" IsVisible="False">
-            <StackPanel Spacing="6">
-              <local:InlineSearchBox x:Name="ModelPickerSearchBox" Classes="inset" FontSize="12.5"
-                                     PlaceholderText="{DynamicResource ModelPickerSearchPlaceholder}"
-                                     ClearToolTip="{DynamicResource ModelPickerClearSearch}" />
-              <Border Classes="model-settings-divider" Margin="0,0,0,1" />
-              <ScrollViewer x:Name="ModelPickerScroll" Height="248"
-                            VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="ModelPickerList" Spacing="2" Margin="0,1,2,1" />
-              </ScrollViewer>
-            </StackPanel>
-          </Border>
+          <local:InlineModelPicker x:Name="ModelPickerPanel" ListHeight="248" IsVisible="False" />
           <!-- What the answers here are billed against, in the one place a person already opens to tune the
                model. It replaces a permanent pill beside the send button that read as a usage meter while never
                showing a number: this note claims only what is true, and only while a plan model is selected. -->

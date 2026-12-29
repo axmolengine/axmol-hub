@@ -1164,6 +1164,10 @@ public sealed class ChatMember
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AcpSessionId { get; set; }
 
+    /// <summary>Provider id that owns <see cref="AcpSessionId"/>, preventing cross-provider session reuse.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AcpProviderId { get; set; }
+
     /// <summary>Transcript message count last delivered to <see cref="AcpSessionId"/>.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int AcpSyncedMessageCount { get; set; }

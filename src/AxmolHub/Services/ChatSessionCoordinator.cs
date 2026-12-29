@@ -1308,6 +1308,7 @@ internal sealed partial class ChatSessionCoordinator
                         Mode = NormalizeMode(opened.Mode),
                         ReasoningEffort = ModelCatalog.ResolveReasoningEffort(firstChoice.Provider, firstChoice.ModelName, opened.ReasoningEffort),
                         AcpSessionId = string.Equals(opened.AcpProviderId, firstChoice.Provider.Id, StringComparison.Ordinal) ? opened.AcpSessionId : null,
+                        AcpProviderId = string.Equals(opened.AcpProviderId, firstChoice.Provider.Id, StringComparison.Ordinal) && !string.IsNullOrEmpty(opened.AcpSessionId) ? opened.AcpProviderId : null,
                         AcpSyncedMessageCount = opened.Messages.Count,
                     };
                     opened.Members.Add(first);
@@ -1327,6 +1328,7 @@ internal sealed partial class ChatSessionCoordinator
                 if (!string.Equals(saved.ProviderId, verified.Provider.Id, StringComparison.Ordinal))
                 {
                     saved.AcpSessionId = null;
+                    saved.AcpProviderId = null;
                     saved.AcpSyncedMessageCount = 0;
                 }
             }

@@ -36,9 +36,7 @@ public partial class ChatDetailsDrawer : UserControl
     private string? _editingMemberId;
     private string? _boundConversationId;
     private string _selectedMode = ChatModes.Agent;
-    private ChatWorkspace.ChatModelOption[] _modelOptions = [];
     private ChatWorkspace.ChatModelOption? _selectedModel;
-    private ChatWorkspace.ChatModelOption? _firstVisibleModel;
 
     internal bool IsSavingMember { get; private set; }
 
@@ -52,6 +50,11 @@ public partial class ChatDetailsDrawer : UserControl
             if (!_suppressEvents && _chat?.ActiveConversation is { IsGroup: true } conv)
                 _chat.SetGroupAutoRelay(conv.Id, AutoRelaySwitch.IsChecked == true);
         };
+        GroupProviderPoolSwitch.IsCheckedChanged += (_, _) =>
+        {
+            if (!_suppressEvents && _chat?.ActiveConversation is { IsGroup: true } conv)
+                _chat.SetProviderPoolEnabled(conv.Id, GroupProviderPoolSwitch.IsChecked == true);
+        };
         EditorBackButton.Click += (_, _) => ShowOverview();
         EditorCancelButton.Click += (_, _) => ShowOverview();
         EditorSaveButton.Click += (_, _) => SaveEditor();
@@ -61,21 +64,8 @@ public partial class ChatDetailsDrawer : UserControl
         PresetBuilderButton.Click += (_, _) => ApplyPreset("ChatPresetBuilder", ChatModes.Agent);
         PresetReviewerButton.Click += (_, _) => ApplyPreset("ChatPresetReviewer", ChatModes.Plan);
         PresetPlannerButton.Click += (_, _) => ApplyPreset("ChatPresetPlanner", ChatModes.Plan);
-        ModelSearchBox.TextChanged += (_, _) =>
-        {
-            if (_suppressEvents) return;
-            var empty = string.IsNullOrWhiteSpace(ModelSearchBox.Text);
-            RenderModelList(scrollSelectedIntoView: empty);
-            if (!empty) ModelListScroll.Offset = Vector.Zero;
-        };
-        ModelSearchBox.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter && _firstVisibleModel is { } first)
-            {
-                SelectModel(first);
-                e.Handled = true;
-            }
-        };
+        MemberModelPicker.ModelSelected += SelectModel;
+        MemberModelPicker.EscapePressed += ShowOverview;
     }
 
     internal void Bind(ChatWorkspace chat) => _chat = chat;
@@ -90,9 +80,9 @@ public partial class ChatDetailsDrawer : UserControl
     internal bool HandleEscape()
     {
         if (!EditorPanel.IsVisible) return false;
-        if (ModelSearchBox.IsFocused && !string.IsNullOrEmpty(ModelSearchBox.Text))
+        if (MemberModelPicker.IsSearchFocused && !string.IsNullOrEmpty(MemberModelPicker.SearchText))
         {
-            ModelSearchBox.Text = "";
+            MemberModelPicker.ClearSearch(focus: true);
             return true;
         }
         ShowOverview();
@@ -170,6 +160,8 @@ public partial class ChatDetailsDrawer : UserControl
             GroupOptionsPanel.IsVisible = isGroup;
             AutoRelaySwitch.IsChecked = conv?.GroupAutoRelay ?? true;
             AutoRelaySwitch.IsEnabled = !archived;
+            GroupProviderPoolSwitch.IsChecked = conv is not null && _chat.IsProviderPoolEnabledFor(conv.Id);
+            GroupProviderPoolSwitch.IsEnabled = !archived;
         }
         finally { _suppressEvents = false; }
     }
@@ -248,15 +240,15 @@ public partial class ChatDetailsDrawer : UserControl
         if (_chat is null) return;
         _removeMode = false;
         _editingMemberId = member?.Id;
-        _modelOptions = _chat.AvailableChatModels.ToArray();
+        var models = _chat.AvailableChatModels;
 
-        var selectedIndex = member is not null
-            ? Array.FindIndex(_modelOptions, m => m.Provider.Id == member.ProviderId
+        _selectedModel = (member is not null
+            ? models.FirstOrDefault(m => m.Provider.Id == member.ProviderId
                 && string.Equals(m.ModelName, member.ModelName, StringComparison.OrdinalIgnoreCase))
-            : Array.FindIndex(_modelOptions, m => _chat.ActiveConversation is not { } c
+            : models.FirstOrDefault(m => _chat.ActiveConversation is not { } c
                 || m.Provider.Id != c.ProviderId
-                || !string.Equals(m.ModelName, c.ModelName, StringComparison.OrdinalIgnoreCase));
-        _selectedModel = selectedIndex >= 0 ? _modelOptions[selectedIndex] : _modelOptions.FirstOrDefault();
+                || !string.Equals(m.ModelName, c.ModelName, StringComparison.OrdinalIgnoreCase)))
+            ?? models.FirstOrDefault();
 
         EditorHeading.Text = Get(member is null ? "ChatMemberAddTitle" : "ChatMemberEditTitle");
         NicknameBox.Text = member?.DisplayName ?? "";
@@ -267,29 +259,17 @@ public partial class ChatDetailsDrawer : UserControl
         DefaultMemberCheck.IsVisible = member is not null && _chat.ActiveConversation?.IsGroup == true;
         DefaultMemberCheck.IsChecked = member is not null
             && string.Equals(_chat.ActiveConversation?.DefaultMemberId, member.Id, StringComparison.Ordinal);
-        var hasModels = _modelOptions.Length > 0;
-        ModelSearchBox.IsVisible = hasModels;
-        ModelSearchDivider.IsVisible = hasModels;
-        _suppressEvents = true;
-        try
-        {
-            ModelSearchBox.Text = "";
-        }
-        finally { _suppressEvents = false; }
+        var hasModels = models.Count > 0;
+        MemberModelPicker.IsVisible = hasModels;
+        MemberModelPicker.SearchText = "";
 
         ShowEditorError(hasModels ? null : Get("NoAvailableChatModels"));
         EditorSaveButton.IsEnabled = hasModels;
         OverviewPanel.IsVisible = false;
         EditorPanel.IsVisible = true;
         DrawerScroll.Offset = Vector.Zero;
-        RenderModelList(scrollSelectedIntoView: true);
-        if (member is null && hasModels)
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (EditorPanel.IsVisible) ModelSearchBox.Focus();
-            }, DispatcherPriority.Input);
-        }
+        RefreshMemberModelPicker(scrollSelectedIntoView: true);
+        if (member is null && hasModels) MemberModelPicker.FocusSearch();
     }
 
     private void SelectMode(string mode)
@@ -311,114 +291,15 @@ public partial class ChatDetailsDrawer : UserControl
     {
         _selectedModel = option;
         NicknameBox.PlaceholderText = GroupChatRules.ShortModelLabel(option.ModelName);
-        RenderModelList();
+        RefreshMemberModelPicker();
     }
 
-    private static bool MatchesModelQuery(ChatWorkspace.ChatModelOption option, string query)
+    private void RefreshMemberModelPicker(bool scrollSelectedIntoView = false)
     {
-        if (query.Length == 0) return true;
-        foreach (var token in query.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (!option.ModelName.Contains(token, StringComparison.OrdinalIgnoreCase)
-                && !option.Provider.Name.Contains(token, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private void RenderModelList(bool scrollSelectedIntoView = false)
-    {
-        ModelList.Children.Clear();
-        _firstVisibleModel = null;
-        var query = (ModelSearchBox.Text ?? "").Trim();
-        Button? selectedButton = null;
-        foreach (var option in _modelOptions)
-        {
-            if (!MatchesModelQuery(option, query)) continue;
-            _firstVisibleModel ??= option;
-            var isSelected = _selectedModel is not null
-                && _selectedModel.Provider.Id == option.Provider.Id
-                && string.Equals(_selectedModel.ModelName, option.ModelName, StringComparison.OrdinalIgnoreCase);
-            var modelLabel = new TextBlock
-            {
-                Text = option.ModelName, FontSize = 12,
-                FontWeight = isSelected ? FontWeight.SemiBold : FontWeight.Normal,
-                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
-            };
-            modelLabel.Bind(TextBlock.ForegroundProperty,
-                new DynamicResourceExtension(isSelected ? "Hub.TextPrimary" : "Hub.TextSecondary"));
-            var providerLabel = new TextBlock
-            {
-                Text = option.Provider.Name, FontSize = 11, MaxWidth = 88,
-                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
-            };
-            providerLabel.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextTertiary"));
-            Grid.SetColumn(providerLabel, 1);
-
-            var button = new Button
-            {
-                Classes = { "details-model-row" },
-                Content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6, Children = { modelLabel, providerLabel } },
-            };
-            if (isSelected)
-            {
-                button.Classes.Add("selected");
-                selectedButton = button;
-            }
-            var captured = option;
-            button.Click += (_, _) => SelectModel(captured);
-            ModelList.Children.Add(button);
-        }
-
-        if (ModelList.Children.Count == 0 && query.Length > 0)
-        {
-            var clearBtn = new Button
-            {
-                Content = Get("ModelPickerClearSearch"),
-                Classes = { "quiet", "compact" },
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Padding = new Thickness(10, 4),
-            };
-            clearBtn.Click += (_, _) =>
-            {
-                ModelSearchBox.Text = "";
-                ModelSearchBox.Focus();
-            };
-            ModelList.Children.Add(new StackPanel
-            {
-                Spacing = 6,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 18, 0, 18),
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = Get("ModelPickerEmptySearch"),
-                        Classes = { "muted" },
-                        FontSize = 12,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                    },
-                    clearBtn,
-                },
-            });
-        }
-
-        if (scrollSelectedIntoView && selectedButton is not null)
-        {
-            var target = selectedButton;
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (!EditorPanel.IsVisible || !ModelList.Children.Contains(target)) return;
-                ModelListScroll.UpdateLayout();
-                if (target.TranslatePoint(new Point(0, 0), ModelList) is not { } pos) return;
-                var maxOffset = Math.Max(0, ModelListScroll.Extent.Height - ModelListScroll.Viewport.Height);
-                var targetY = pos.Y - (ModelListScroll.Viewport.Height - target.Bounds.Height) / 2;
-                ModelListScroll.Offset = new Vector(0, Math.Clamp(targetY, 0, maxOffset));
-            }, DispatcherPriority.Loaded);
-        }
+        if (_chat is null) return;
+        var conv = _chat.ActiveConversation;
+        var poolEnabled = conv is not null ? _chat.IsProviderPoolEnabledFor(conv.Id) : _chat.ActiveProviderPoolEnabled;
+        MemberModelPicker.Refresh(_chat, _selectedModel, poolEnabled, scrollSelectedIntoView);
     }
 
     private void ShowEditorError(string? text)

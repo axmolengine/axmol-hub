@@ -189,7 +189,9 @@ internal sealed partial class ChatExecutionCoordinator
             var tasks = ActiveApprovedPlan(conv)?.Tasks;
             if (run.MemberId is { Length: > 0 } memberId && conv.Members?.FirstOrDefault(m => m.Id == memberId) is { } member)
             {
-                if (string.IsNullOrEmpty(member.AcpSessionId)) return ((string?)null, (string?)null, tasks);
+                if (string.IsNullOrEmpty(member.AcpSessionId)
+                    || !string.Equals(member.AcpProviderId ?? member.ProviderId, request.Provider.Id, StringComparison.Ordinal))
+                    return ((string?)null, (string?)null, tasks);
                 // Deliver incremental group messages added since this ACP member last ran.
                 var start = Math.Clamp(member.AcpSyncedMessageCount, 0, conv.Messages.Count);
                 var delta = new StringBuilder();
@@ -251,6 +253,7 @@ internal sealed partial class ChatExecutionCoordinator
                             && opened.Members?.FirstOrDefault(m => m.Id == memberId) is { } member)
                         {
                             member.AcpSessionId = sid;
+                            member.AcpProviderId = request.Provider.Id;
                         }
                         else
                         {

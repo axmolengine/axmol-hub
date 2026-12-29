@@ -4291,11 +4291,18 @@ internal sealed partial class ChatExecutionCoordinator
             ?? (RunFor(conversationId) is { MemberId: { Length: > 0 } runningId } ? runningId : null);
         if (memberId is not null)
         {
-            var member = await ReadOnUiAsync(() =>
-                Sessions.Registry.Peek(conversationId)?.Members?.FirstOrDefault(m => m.Id == memberId))
-                .ConfigureAwait(false);
-            if (member is null || member.ProviderId != providerId
-                || !string.Equals(member.ModelName, modelName, StringComparison.OrdinalIgnoreCase))
+            var valid = await ReadOnUiAsync(() =>
+            {
+                var member = Sessions.Registry.Peek(conversationId)?.Members?.FirstOrDefault(m => m.Id == memberId);
+                if (member is null) return false;
+                if (member.ProviderId == providerId
+                    && string.Equals(member.ModelName, modelName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                return IsPoolSubstitutionAllowed(
+                    conversationId, member.ProviderId, member.ModelName, providerId, modelName,
+                    allowSessionModelFallback: false);
+            }).ConfigureAwait(false);
+            if (!valid)
                 throw new ModelSelectionChangedException();
             return;
         }
@@ -4306,17 +4313,11 @@ internal sealed partial class ChatExecutionCoordinator
             throw new ModelSelectionChangedException();
         if (selected.Value.ProviderId != providerId)
         {
-            var allowedByPool = await ReadOnUiAsync(() =>
-            {
-                var selectedModel = string.IsNullOrWhiteSpace(selected.Value.ModelName)
-                    ? Providers.ModelFor(conversationId)?.ModelName
-                    : selected.Value.ModelName;
-                return IsProviderPoolEnabledFor(conversationId)
-                    && IsInProviderPool(selected.Value.ProviderId)
-                    && IsInProviderPool(providerId)
-                    && ModelIdMatcher.Matches(selectedModel, modelName);
-            }).ConfigureAwait(false);
-            if (allowedByPool) return;
+            var allowed = await ReadOnUiAsync(() => IsPoolSubstitutionAllowed(
+                conversationId, selected.Value.ProviderId, selected.Value.ModelName, providerId, modelName,
+                allowSessionModelFallback: true)).ConfigureAwait(false);
+            if (allowed)
+                return;
             throw new ModelSelectionChangedException();
         }
         if (string.Equals(selected.Value.ModelName, modelName, StringComparison.OrdinalIgnoreCase)) return;
@@ -4324,6 +4325,20 @@ internal sealed partial class ChatExecutionCoordinator
         if (current is null || current.Provider.Id != providerId
             || !string.Equals(current.ModelName, modelName, StringComparison.OrdinalIgnoreCase))
             throw new ModelSelectionChangedException();
+    }
+
+    private bool IsPoolSubstitutionAllowed(
+        string conversationId, string baseProviderId, string? baseModelName, string providerId, string modelName,
+        bool allowSessionModelFallback)
+    {
+        var effectiveModel = string.IsNullOrWhiteSpace(baseModelName) && allowSessionModelFallback
+            ? Providers.ModelFor(conversationId)?.ModelName
+            : baseModelName;
+        return !string.IsNullOrWhiteSpace(effectiveModel)
+            && IsProviderPoolEnabledFor(conversationId)
+            && IsInProviderPool(baseProviderId)
+            && IsInProviderPool(providerId)
+            && ModelIdMatcher.Matches(effectiveModel, modelName);
     }
 
     private void PrepareConversationForRun(string conversationId, string? unansweredReason,

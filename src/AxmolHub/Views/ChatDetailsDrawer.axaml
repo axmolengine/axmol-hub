@@ -25,7 +25,7 @@
       <Setter Property="CornerRadius" Value="8" />
       <Setter Property="Padding" Value="2" />
     </Style>
-    <Style Selector="Button.member-tile, Button.details-back, Button.details-segment, Button.details-model-row">
+    <Style Selector="Button.member-tile, Button.details-back, Button.details-segment">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Margin" Value="0" />
@@ -34,10 +34,10 @@
       <Setter Property="CornerRadius" Value="6" />
       <Setter Property="Cursor" Value="Hand" />
     </Style>
-    <Style Selector="Button.member-tile:pointerover, Button.details-back:pointerover, Button.details-model-row:pointerover">
+    <Style Selector="Button.member-tile:pointerover, Button.details-back:pointerover">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
     </Style>
-    <Style Selector="Button.member-tile.active-toggle, Button.details-model-row.selected">
+    <Style Selector="Button.member-tile.active-toggle">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceSelected}" />
     </Style>
     <Style Selector="Button.member-tile">
@@ -96,14 +96,6 @@
       <Setter Property="Margin" Value="0" />
       <Setter Property="PlaceholderForeground" Value="{DynamicResource Hub.TextTertiary}" />
     </Style>
-    <Style Selector="Button.details-model-row">
-      <Setter Property="MinHeight" Value="28" />
-      <Setter Property="Padding" Value="8,5" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-      <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
-    </Style>
     <Style Selector="Button.details-preset">
       <Setter Property="Background" Value="{DynamicResource Hub.Surface}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
@@ -147,6 +139,15 @@
               </Grid>
               <TextBlock Classes="details-hint" Text="{DynamicResource ChatAutoRelayHint}" />
             </StackPanel>
+            <StackPanel Spacing="4">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0" Classes="details-label"
+                           Text="{DynamicResource ChatGroupProviderPool}" VerticalAlignment="Center" />
+                <ToggleSwitch x:Name="GroupProviderPoolSwitch" Grid.Column="1"
+                              OnContent="" OffContent="" MinWidth="0" Padding="0" VerticalAlignment="Center" />
+              </Grid>
+              <TextBlock Classes="details-hint" Text="{DynamicResource ChatGroupProviderPoolHint}" />
+            </StackPanel>
           </StackPanel>
         </StackPanel>
 
@@ -164,17 +165,7 @@
 
           <StackPanel Spacing="5">
             <TextBlock Classes="details-label" Text="{DynamicResource ChatMemberModel}" />
-            <Border Classes="details-inset" Padding="3">
-              <StackPanel Spacing="0">
-                <local:InlineSearchBox x:Name="ModelSearchBox" Classes="inset" FontSize="12" Margin="0,1,0,1"
-                                       PlaceholderText="{DynamicResource ModelPickerSearchPlaceholder}"
-                                       ClearToolTip="{DynamicResource ModelPickerClearSearch}" />
-                <Border x:Name="ModelSearchDivider" Classes="details-divider" Margin="3,2,3,3" />
-                <ScrollViewer x:Name="ModelListScroll" MaxHeight="184" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                  <StackPanel x:Name="ModelList" Spacing="1" Margin="0,0,6,0" />
-                </ScrollViewer>
-              </StackPanel>
-            </Border>
+            <local:InlineModelPicker x:Name="MemberModelPicker" ListHeight="210" />
           </StackPanel>
 
           <StackPanel Spacing="5">
