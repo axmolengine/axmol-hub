@@ -199,7 +199,8 @@ internal sealed partial class InspectorPanel
 
         if (ReadGitRemotes is not { } readRemotes) return;
         var remotes = await readRemotes(root);
-        if (!menu.IsOpen || !menu.Items.Contains(remoteMenu)) return;
+        // Items.Contains guards against a later click rebuilding the menu without aborting on transient popup dismissal.
+        if (!menu.Items.Contains(remoteMenu)) return;
         if (remotes.Count == 0) { ToolTip.SetTip(remoteMenu, HubStrings.Get("GitRemoteNone")); return; }
         var fetchItem = new MenuItem { Header = HubStrings.Get("GitFetch"), Tag = "GitFetch", IsEnabled = busy is null };
         if (!fetchItem.IsEnabled) ToolTip.SetTip(fetchItem, busyTip);
