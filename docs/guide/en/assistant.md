@@ -30,6 +30,7 @@ Pick a mode from the composer toolbar:
 | **Subagents (helpers)** | Enable under **Settings → Tool permission**. Spawned helpers stay out of the left sidebar in a collapsible panel above the parent composer and show a **Back to parent** badge when opened. **Max spawned helpers per turn** (1–10, default 3; up to 3 running at once, rest queued) applies to helpers only and does not block manual main sessions. |
 | **Composer screenshots** | Open the composer attachment menu's **Screenshot** submenu to choose **Capture region…** or **Capture window…**, and toggle **Hide main window while capturing** to capture content behind Hub. |
 | **Transcript selection & quit guard** | Assistant transcript blocks support direct text selection and copy. Quitting Hub while sessions are running or workspace files have unsaved edits prompts for confirmation first. |
+| **Quick actions** | Completed assistant replies can include one-click suggested follow-ups or deterministic local Git actions (**Commit**, **Push**, or **Commit & Push**). |
 
 ## Group chat
 
@@ -144,9 +145,9 @@ You can also add a custom provider: enter its base URL, pick the **Wire API** it
 
 When you have multiple channels configured for the same model (for example, several API hosts or separate quota accounts), **Provider Pool** adds automatic failover and speed-aware routing:
 
-- **Configure & prioritize**: Click **Add to Pool** on any ready provider card under **Settings → Model providers** (or open **Settings → Provider Pool** from the top summary strip) to reorder failover priority, choose a routing strategy (**Priority order** or **Fastest throughput / tok/s**), toggle the default for new sessions, and inspect live channel health, cooldowns, and cross-provider model coverage. Measured throughput (`tok/s`) and first-token latency (TTFT) metrics persist across restarts (TTFT displays in `ms` under 1s and in `s` at or above 1s). Ready external ACP CLI agents can also join the pool (including launch/exit failover and speed telemetry; ACP candidates are excluded during parallel group-chat waves).
+- **Configure & prioritize**: Click **Add to Pool** on any ready provider card under **Settings → Model providers** (or open **Settings → Provider Pool** from the top summary strip) to reorder failover priority, choose a routing strategy (**Priority order** or **Fastest throughput first** / `tok/s`), toggle the default for new sessions, and inspect live channel health, cooldowns, and cross-provider model coverage. Measured throughput (`tok/s`) and first-token latency (TTFT) metrics persist across restarts (TTFT displays in `ms` under 1s and in `s` at or above 1s). Ready external ACP CLI agents can also join the pool (including launch/exit failover and speed telemetry; ACP candidates are excluded during parallel group-chat waves).
 - **Per-session toggle & aggregated model picker**: Open the composer's model settings popup to toggle **Provider Pool** for the current session (click the **Provider Pool** pill to jump straight to Settings). When enabled, the inline searchable model picker groups matching pooled models into unified entries with live availability badges (for example, `2/3 available`).
-- **Pre-output failover & cooldown**: If a channel fails with `429` rate limits, `5xx` errors, timeouts, or network errors before any text or tool call is emitted, Hub places that channel on cooldown and switches automatically to the next healthy candidate. Explicitly choosing a provider outside the pool keeps requests direct.
+- **Pre-output failover & cooldown**: If a channel fails with `429` rate limits, `5xx` errors, timeouts, quota exhaustion, network errors, or unexpected ACP agent exits before any text or tool call is emitted, Hub places that channel on cooldown and switches automatically to the next healthy candidate. Explicitly choosing a provider outside the pool keeps requests direct.
 
 ![Provider Pool in Settings](assets/images/settings-provider-pool.png)
 
