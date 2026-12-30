@@ -98,6 +98,8 @@ Pending approval cards, plan reviews, and prompts appear **above** the composer 
 
 Skills are reusable `SKILL.md` instruction folders (with optional read-only supporting text files) that the assistant loads on demand when relevant:
 
+- **Built-in general skills** — automatically available in every workspace:
+  - `lean-review` — lean review of the current `git diff`: blocking bugs, bloat, missed reuse, and over-defensive code.
 - **Built-in Axmol skills** — automatically available inside Axmol workspaces:
   - `axmol-v3-migration` — v2 LTS → v3 architecture and API migration.
   - `axmol-sprite-shader` — Sprite and custom shaders (v2 GLSL vs v3 HLSL).

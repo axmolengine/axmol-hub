@@ -254,7 +254,11 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         var pagedBody = useWindow ? paged.Text : body;
 
         if (skill!.Source == SkillSource.BuiltIn)
-            return axmolResolution.Message + $"\n\nBuilt-in workflow (not a source citation){windowSuffix}:\n" + pagedBody;
+        {
+            // The engine note belongs to the Axmol workflows; a general built-in reads the same in every workspace.
+            var engineNote = AxmolSkillCatalog.IsAxmolWorkspaceOnly(skill.Id) ? axmolResolution.Message + "\n\n" : "";
+            return engineNote + $"Built-in workflow (not a source citation){windowSuffix}:\n" + pagedBody;
+        }
         return $"Global skill ({skill.Id}{windowSuffix}):\n{pagedBody}";
     }
 

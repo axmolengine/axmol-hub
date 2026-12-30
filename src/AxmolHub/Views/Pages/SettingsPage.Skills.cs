@@ -474,7 +474,9 @@ public partial class SettingsPage
         AddSkillSection(HubStrings.Get("SkillsSectionInstalled"),
             visible.Where(e => e.Source == SkillSource.Global).ToArray());
         AddSkillSection(HubStrings.Get("SkillsSectionBuiltIn"),
-            visible.Where(e => e.Source == SkillSource.BuiltIn).ToArray());
+            visible.Where(e => e.Source == SkillSource.BuiltIn && !AxmolSkillCatalog.IsAxmolWorkspaceOnly(e.Id)).ToArray());
+        AddSkillSection(HubStrings.Get("SkillsSectionBuiltInAxmol"),
+            visible.Where(e => e.Source == SkillSource.BuiltIn && AxmolSkillCatalog.IsAxmolWorkspaceOnly(e.Id)).ToArray());
     }
 
     private void AddSkillSection(string heading, IReadOnlyList<SkillEntry> items)

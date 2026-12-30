@@ -255,6 +255,7 @@ internal static class AiWorkspaceChecks
             || !promptNonAxmol.Contains("empty-fm (global): Safe sibling.")
             || promptNonAxmol.Contains(longDesc)
             || promptNonAxmol.Contains("axmol-sprite-shader")
+            || !promptNonAxmol.Contains("lean-review (built-in)")
             || !promptAxmol.Contains("axmol-build-cmake (global): Custom build override")
             || !promptAxmol.Contains("axmol-sprite-shader (built-in)"))
             throw new Exception("Skill prompt section violated precedence, description truncation, or non-Axmol built-in gating.");
@@ -284,7 +285,10 @@ internal static class AiWorkspaceChecks
         var mgmtDisabled = SkillStore.ApplyState(scannedGlobal, includeAxmolBuiltIns: true, disabled);
         var readDisabled = tools.ReadSkill("my-skill");
         var syntheticAxmol = new AxmolEngineResolution(AxmolEngineStatus.MatchedEngineCheckout, "ok", wsRoot, "axmol", "3.0.0", 3, null, "engine");
-        if (SkillStore.BuildPromptSection(scope, includeAxmolBuiltIns: false).Length != 0
+        var promptNonAxmolDisabled = SkillStore.BuildPromptSection(scope, includeAxmolBuiltIns: false);
+        if (!promptNonAxmolDisabled.Contains("lean-review (built-in)")
+            || promptNonAxmolDisabled.Contains("my-skill")
+            || promptNonAxmolDisabled.Contains("axmol-sprite-shader")
             || !mgmtDisabled.Any(e => e.Id == "axmol-build-cmake" && e.Source == SkillSource.BuiltIn && e.Shadowed)
             || !GoalProgress.Failed(readDisabled) || !readDisabled.Contains("disabled in Settings")
             || AxmolProjectDigest.Build(syntheticAxmol, buildSkillEnabled: false).Contains("axmol-build-cmake"))

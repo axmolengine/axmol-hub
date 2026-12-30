@@ -20,7 +20,7 @@ public sealed record SkillMetadata(string? Name, string Description);
 
 /// <summary>
 /// Single source of truth for pluggable Agent Skills: discovery across global
-/// (<c>&lt;data-root&gt;/ai/skills/</c>) and built-in Axmol skills, frontmatter parsing,
+/// (<c>&lt;data-root&gt;/ai/skills/</c>) and built-in skills, frontmatter parsing,
 /// read-only access to supporting text files, and safe global install/delete.
 /// </summary>
 public static partial class SkillStore
@@ -110,7 +110,7 @@ public static partial class SkillStore
             ? new HashSet<string>(disabledIds, StringComparer.OrdinalIgnoreCase)
             : [];
         var claimedIds = new HashSet<string>(StringComparer.Ordinal);
-        var result = new List<SkillEntry>(globalEntries.Count + (includeAxmolBuiltIns ? AxmolSkillCatalog.All.Count : 0));
+        var result = new List<SkillEntry>(globalEntries.Count + AxmolSkillCatalog.All.Count);
 
         void Add(SkillEntry entry)
         {
@@ -121,11 +121,9 @@ public static partial class SkillStore
         }
 
         foreach (var entry in globalEntries) Add(entry);
-        if (includeAxmolBuiltIns)
-        {
-            foreach (var builtIn in AxmolSkillCatalog.All.OrderBy(e => e.Id, StringComparer.Ordinal))
-                Add(new SkillEntry(builtIn.Id, builtIn.Summary, SkillSource.BuiltIn, null, true, false, []));
-        }
+        // General built-ins apply to every workspace; the Axmol workflows only to an Axmol workspace.
+        foreach (var builtIn in AxmolSkillCatalog.ForWorkspace(includeAxmolBuiltIns).OrderBy(e => e.Id, StringComparer.Ordinal))
+            Add(new SkillEntry(builtIn.Id, builtIn.Summary, SkillSource.BuiltIn, null, true, false, []));
         return result;
     }
 

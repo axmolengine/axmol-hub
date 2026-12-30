@@ -98,6 +98,8 @@ Axmol Hub 内置的 AI 助手是一个**通用的编程与调试助手**，可�
 
 技能是包含 `SKILL.md` 说明文件（及可选只读参考文件）的可复用指令目录，助手会在相关场景下按需自动读取：
 
+- **通用内置技能**：在所有工作区中自动可用：
+  - `lean-review`：只审查当前 `git diff`，指出阻塞性缺陷、冗余膨胀、漏用现有复用与过度防御代码。
 - **内置 Axmol 技能**：在 Axmol 工作区中自动可用：
   - `axmol-v3-migration`：v2 LTS 到 v3 的架构与 API 迁移。
   - `axmol-sprite-shader`：精灵与自定义着色器（v2 GLSL 与 v3 HLSL）。
