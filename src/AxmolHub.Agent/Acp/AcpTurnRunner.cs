@@ -127,7 +127,8 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
             }
         }
         if (workspace?.WorkspaceRoot is { Length: > 0 })
-            promptText = "Use actual directory listings and search results to locate files before reading them. "
+            promptText = $"Stay within the workspace root ({workspace.WorkspaceRoot}) and any user-granted directories; do not search, list, or read files outside them on your own. "
+                + "Use actual directory listings and search results to locate files before reading them. "
                 + (mcp?.IsRejected == true
                     ? "The agent could not attach the Hub workspace MCP server for this session; use native read-only exploration. "
                     : "If the agent offers hub-workspace MCP tools, prefer workspace_map, fs_list, fs_find and fs_grep to locate files, and reach a path outside the workspace — another project, a reference checkout — through hub-workspace fs_request_access: call it once with the absolute path the user named and let its card decide, instead of asking in prose. ")

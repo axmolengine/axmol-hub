@@ -649,6 +649,9 @@ public static class AcpParsers
         "path", "file_path", "filePath", "target_file", "targetFile",
         "TargetFile", "AbsolutePath", "absolute_path", "file", "Path",
         "source", "destination", "from", "to",
+        "search_path", "searchPath", "SearchPath", "dir", "directory",
+        "DirectoryPath", "root", "cwd", "Cwd", "folder", "base_dir",
+        "baseDir", "workingDirectory", "WorkingDirectory",
     ];
 
     private static readonly string[] TargetPathArrayKeys = ["paths", "files"];
