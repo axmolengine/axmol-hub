@@ -18,13 +18,14 @@ namespace AxmolHub;
 /// it knows where the code is going.</para></summary>
 internal static class CodeSyntax
 {
-    /// <summary>The four definitions Hub answers for on its own: C++, Lua, CMake, and Markdown.</summary>
+    /// <summary>The five definitions Hub answers for on its own: C++, Lua, CMake, Markdown, and YAML.</summary>
     private static readonly string[] ShippedAssets =
     [
         "avares://AxmolHub/Assets/Cpp.xshd",
         "avares://AxmolHub/Assets/Lua.xshd",
         "avares://AxmolHub/Assets/CMake.xshd",
         "avares://AxmolHub/Assets/Markdown.xshd",
+        "avares://AxmolHub/Assets/Yaml.xshd",
     ];
 
     private static readonly XmlReaderSettings StrictReader = new() { XmlResolver = null };

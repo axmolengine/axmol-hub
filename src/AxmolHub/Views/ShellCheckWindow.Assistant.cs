@@ -538,21 +538,23 @@ internal sealed class ShellAssistantChecks
         Check(panel.HasSyntaxHighlightedCode("cpp"),
             "C++ fenced code block 使用可用的语法定义高亮");
         // A fence tag and a file name are one question asked twice, and two tables would answer it differently a
-        // release apart. Hub's own four definitions are the ones a check can name outright; for the library's own
+        // release apart. Hub's own five definitions are the ones a check can name outright; for the library's own
         // languages it is enough that the same table still reaches them.
-        Check(new[] { ("cpp", "C++"), ("c++", "C++"), ("lua", "Lua"), ("cmake", "CMake"), ("markdown", "Markdown"), ("md", "Markdown") }
+        Check(new[] { ("cpp", "C++"), ("c++", "C++"), ("lua", "Lua"), ("cmake", "CMake"), ("markdown", "Markdown"), ("md", "Markdown"), ("yaml", "YAML"), ("yml", "YAML") }
                 .All(pair => CodeSyntax.ForLanguage(pair.Item1)?.Name == pair.Item2)
               && CodeSyntax.ForLanguage("python") is not null,
-            "围栏标签查的是 Hub 的共享语法表（cpp/c++/lua/cmake/markdown/md，python 落到库里的定义）");
+            "围栏标签查的是 Hub 的共享语法表（cpp/c++/lua/cmake/markdown/md/yaml/yml，python 落到库里的定义）");
         Check(CodeSyntax.ForFile("Source/AppDelegate.cpp")?.Name == "C++"
               && CodeSyntax.ForFile("src/main.lua")?.Name == "Lua"
               && CodeSyntax.ForFile("build/CMakeLists.txt")?.Name == "CMake"
               && CodeSyntax.ForFile("README.md")?.Name == "Markdown"
+              && CodeSyntax.ForFile(".github/workflows/build.yml")?.Name == "YAML"
+              && CodeSyntax.ForFile("config.yaml")?.Name == "YAML"
               && CodeSyntax.ForFile("main.py") is not null
               && new[] { "xshd", "xaml", "axaml" }.All(ext =>
                   CodeSyntax.ForFile("view." + ext)?.Name == "XML" && CodeSyntax.ForLanguage(ext)?.Name == "XML")
               && CodeSyntax.ForFile("LICENSE") is null,
-            "文件名也落到同一张表上（.cpp/.lua/CMakeLists.txt/.md/.py，无扩展名的不猜）");
+            "文件名也落到同一张表上（.cpp/.lua/CMakeLists.txt/.md/.yml/.yaml/.py，无扩展名的不猜）");
         // The second consumer of that table, built without a window: the file a change row opens is read-only and
         // highlighted by the name it has, so the check can hold both halves without a render.
         var surface = CodeSurface.ForFile("Source/AppDelegate.cpp", "int main() { return 0; }");
@@ -602,7 +604,7 @@ internal sealed class ShellAssistantChecks
             (ThemeVariant.Dark, new[] { "#202020", "#26342E", "#382B30", "#303A46" }),
             (ThemeVariant.Light, new[] { "#FFFFFF", "#E4F0E8", "#F5E8EB", "#DAE7F2" }),
         })
-        foreach (var (name, xml) in builtIns.Concat(new[] { "cpp", "lua", "cmake", "markdown" }
+        foreach (var (name, xml) in builtIns.Concat(new[] { "cpp", "lua", "cmake", "markdown", "yaml" }
                      .Select(language => (language, CodeSyntax.SourceFor(CodeSyntax.ForLanguage(language)!) ?? ""))
                      .Where(entry => entry.Item2.Length > 0)))
         {

@@ -173,7 +173,7 @@ internal static class DarkSyntax
             || name.Contains("constant") || name.Contains("truefalse") || name.Contains("bool")
             || name.Contains("null") || name.Contains("strong") || name.Contains("bold")) return "number";
         if (name.Contains("method") || name.Contains("functioncall") || name.Contains("globalfunction")
-            || name.Contains("command") || name.Contains("link")) return "method";
+            || name.Contains("command") || name.Contains("link") || name.Contains("mappingkey")) return "method";
         if (name.Contains("namespacekeyword")) return "keyword";
         if (name.Contains("type") || name.Contains("class") || name.Contains("tag")
             || name.Contains("void") || name.Contains("namespace") || name.Contains("package")

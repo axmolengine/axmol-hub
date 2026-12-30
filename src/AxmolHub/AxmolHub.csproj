@@ -133,6 +133,7 @@
     <AvaloniaResource Include="Assets/Lua.xshd" />
     <AvaloniaResource Include="Assets/CMake.xshd" />
     <AvaloniaResource Include="Assets/Markdown.xshd" />
+    <AvaloniaResource Include="Assets/Yaml.xshd" />
     <!-- Each icon travels its own channel: .ico is compiled into the Windows exe by the ApplicationIcon
          above; .icns is the macOS bundle icon; hub-icon-512.png is vpk's icon argument (it becomes the
          .DirIcon and the hicolor icon inside AppDir). The 256 and 512 sizes are also read once more by

@@ -1,0 +1,64 @@
+<SyntaxDefinition name="YAML" extensions=".yml;.yaml"
+                  xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="#99A6BA" fontStyle="italic" />
+  <Color name="MappingKey" foreground="#7DBBFF" />
+  <Color name="String" foreground="#9ED58A" />
+  <Color name="Number" foreground="#F0AF74" />
+  <Color name="Boolean" foreground="#F0AF74" />
+  <Color name="Null" foreground="#F0AF74" />
+  <Color name="Tag" foreground="#6BD6CC" />
+  <Color name="Variable" foreground="#E8C97E" />
+  <Color name="Keyword" foreground="#C9A0FA" />
+  <Color name="ListMarker" foreground="#F78DA7" />
+  <RuleSet>
+    <!-- Comments (# at start of line or after whitespace) -->
+    <Span color="Comment" begin="(?:^|(?&lt;=[ \t]))#" />
+    <!-- Quoted mapping keys (before generic string spans so keys keep key color) -->
+    <Span color="MappingKey"
+          begin="(?&lt;=^[ \t]*(?:-[ \t]+)*|\{[ \t]*|,[ \t]*)&quot;(?=(?:[^&quot;\\\r\n]|\\.)*&quot;[ \t]*:(?:[ \t,\}\]]|$))"
+          end="&quot;">
+      <RuleSet>
+        <Span begin="\\" end="." />
+      </RuleSet>
+    </Span>
+    <Span color="MappingKey"
+          begin="(?&lt;=^[ \t]*(?:-[ \t]+)*|\{[ \t]*|,[ \t]*)'(?=(?:[^'\r\n]|'')*'[ \t]*:(?:[ \t,\}\]]|$))"
+          end="'" />
+    <!-- Double-quoted strings with backslash escapes and template expressions -->
+    <Span color="String" begin="&quot;" end="&quot;">
+      <RuleSet>
+        <Span begin="\\" end="." />
+        <Span color="Variable" begin="\$\{\{" end="\}\}" />
+      </RuleSet>
+    </Span>
+    <!-- Single-quoted strings (apostrophes inside words like don't are not string delimiters) -->
+    <Span color="String" begin="(?&lt;![\p{L}\p{N}_])'" end="'">
+      <RuleSet>
+        <Span color="Variable" begin="\$\{\{" end="\}\}" />
+      </RuleSet>
+    </Span>
+    <!-- GitHub Actions / CI template expressions -->
+    <Span color="Variable" begin="\$\{\{" end="\}\}" />
+    <!-- Document start/end markers and directives -->
+    <Rule color="Keyword">^(?:---|\.\.\.)(?=[ \t]|$)</Rule>
+    <Rule color="Keyword">^%[A-Za-z_][A-Za-z0-9_-]*(?=[ \t]|$)</Rule>
+    <!-- Sequence item markers and explicit key markers -->
+    <Rule color="ListMarker">(?&lt;=^[ \t]*(?:-[ \t]+)*)-(?=[ \t]|$)</Rule>
+    <Rule color="ListMarker">(?&lt;=^[ \t]*)\?(?=[ \t]|$)</Rule>
+    <!-- YAML merge key -->
+    <Rule color="Keyword">(?&lt;=^[ \t]*(?:-[ \t]+)*|\{[ \t]*|,[ \t]*)&lt;&lt;(?=[ \t]*:(?:[ \t,\}\]]|$))</Rule>
+    <!-- Unquoted mapping keys (block and flow) -->
+    <Rule color="MappingKey">(?&lt;=^[ \t]*(?:(?:-[ \t]+)*|\?[ \t]+)|\{[ \t]*|,[ \t]*)(?!-(?:[ \t]|$))[^\s:#\[\]{},&amp;\*!|&gt;'"%@`](?:[^:\[\]{},\r\n]|:(?![ \t,\}\]]|$))*?(?=[ \t]*:(?:[ \t,\}\]]|$))</Rule>
+    <!-- Block scalar headers (|, >, |-, |+, >-, >+, |2, etc.) -->
+    <Rule color="Keyword">(?&lt;=[:\-][ \t]+)[|&gt;](?:[+-][1-9]?|[1-9][+-]?)?(?=[ \t]*(?:\#.*)?$)</Rule>
+    <!-- Anchors (&name) and aliases (*name) -->
+    <Rule color="Variable">(?&lt;=^|[ \t\[,{:])[&amp;\*][^\s,\[\]{}]+</Rule>
+    <!-- Tags (!!str, !custom, !<uri>) -->
+    <Rule color="Tag">(?&lt;=^|[ \t\[,{:])!(?:&lt;[^&gt;\s]+&gt;|!?[A-Za-z0-9_][^\s,\[\]{}]*)</Rule>
+    <!-- Booleans and null (YAML 1.2 core schema) -->
+    <Rule color="Boolean">(?&lt;=^|[ \t\[,])(?:true|True|TRUE|false|False|FALSE)(?=[ \t,\]\}]|$)</Rule>
+    <Rule color="Null">(?&lt;=^|[ \t\[,])(?:null|Null|NULL|~)(?=[ \t,\]\}]|$)</Rule>
+    <!-- Numbers (ISO dates/timestamps, hex, octal, binary, integers, floats, .inf, .nan) -->
+    <Rule color="Number">(?&lt;=^|[ \t\[,])(?:\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?|[+-]?(?:0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+|\.(?:inf|Inf|INF|nan|NaN|NAN)|\d[\d_]*(?:\.[\d_]+)?(?:[eE][+-]?\d+)?))(?=[ \t,\]\}]|$)</Rule>
+  </RuleSet>
+</SyntaxDefinition>
