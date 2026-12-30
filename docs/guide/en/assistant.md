@@ -12,7 +12,7 @@ Pick a mode from the composer toolbar:
 
 | Mode | Purpose |
 | --- | --- |
-| **Ask** | Pure Q&A and discussion (with optional web search/fetch), without reading or editing workspace files. |
+| **Ask** | Q&A, code explanation, and discussion with read-only codebase and Git inspection (`git_read`, plus optional web search/fetch) when a workspace is attached — without editing files or entering a plan workflow. |
 | **Plan** | Read-only codebase investigation that produces an actionable plan with a task checklist to review in the inspector before changing code. |
 | **Agent** | Default mode. Read and edit files, run commands, and iterate on compiler or test errors. |
 | **Goal** | Long-running task continuation. Keeps going across turns with backoff retries, no-progress detection, pause/resume, and optional token or continuation budgets. |
@@ -36,9 +36,10 @@ Pick a mode from the composer toolbar:
 Any regular workspace session can be upgraded in place into a multi-model group chat, reusing the same workspace, transcript, approval cards, and inspector:
 
 - **Create & manage**: Click `···` in the top-right title bar of a session to open the **right-edge slide-out drawer**, then choose **+ Add** to invite additional models or roles (up to 8 members). Removing members down to 1 automatically returns the session to a normal 1-on-1 chat.
-- **Roles & modes**: Each member has its own display name, model, mode (`Ask` / `Plan` / `Agent`), and optional role guidance. Use the **Builder / Reviewer / Planner** presets for quick setup (**Reviewer** defaults to read-only `Plan` so it can inspect workspace files directly). In a group chat, the single-session mode pill is hidden from the composer because each member uses its own configured mode.
+- **Permissions & roles**: The session workflow mode (`Ask` / `Plan` / `Agent`) is chosen from the composer toolbar for the whole group chat, separate from each member's permissions (**Read-only** or **Read & Write**). Each member has its own display name, model (with searchable picker), **reasoning effort**, **permissions**, and optional role guidance. Use the **Builder / Reviewer / Planner** presets for quick setup (**Builder** defaults to `Read & Write`; **Reviewer** and **Planner** default to `Read-only`). In **Plan** mode, approving a group plan lets you choose which **Read & Write** member executes it (**Execute with**).
 - **`@` mentions & auto-relay**: Type `@` in the composer to pick `@member` or `@All` (`@all`). Messages without an `@` mention go to the default responder (switchable from the bottom model chip). When **Auto-relay** is enabled, a member can hand off a follow-up by mentioning another `@member` (up to 4 hops; `@all` in AI replies never broadcasts).
-- **Automatic parallel vs. serial execution**: When every member in a multi-member wave is read-only (`Ask` or `Plan`), backed by a built-in provider, and network approval is off, members run **in parallel** against a shared snapshot (up to 4 concurrent overall and 2 per provider) and each reply lands as soon as it finishes. Waves involving `Agent`, external ACP agents, or network approval run **serially** with a live queue label to avoid workspace write conflicts and approval ambiguity.
+- **Provider Pool in group chat**: Toggle **Provider Pool** directly in the right-edge drawer so members bound to pooled channels automatically fail over to healthy backups for the same model.
+- **Automatic parallel vs. serial execution**: Read-only turns (`Ask` / `Plan` or all `Read-only` members) without network approval run **in parallel** against a shared snapshot (up to 4 concurrent overall and 2 per provider; ACP pool candidates are excluded during parallel waves). Turns involving `Read & Write` execution in `Agent` mode, external ACP agents, or network approval run **serially** with a live queue label to avoid workspace write conflicts and approval ambiguity.
 
 ![Multi-model group chat](assets/images/ai-group-chat.png)
 
@@ -68,7 +69,7 @@ Control how much the assistant can do without asking, either globally in **Setti
 The right-hand inspector column keeps reviews alongside your chat without covering the composer:
 
 - **Plan** — view and review the current session's plan checklist generated in Plan mode (external ACP agents can also update plan tasks via workspace MCP).
-- **Changes** — inspect per-turn file diffs, compare branches or tags, stage or discard changes, and browse commits; see [Git operations](#git-operations) for details.
+- **Changes** — inspect per-turn file diffs (including structured tool diffs captured from external ACP agents for review and undo), compare branches or tags, stage or discard changes, and browse commits; see [Git operations](#git-operations) for details.
 - **Built-in editor** — open and edit workspace text files directly, or expand the inspector to fill the window. In the workspace file tree, **New File**, **New Folder**, and **Rename** edit inline. Unsupported non-text or binary files automatically fall back to opening in the system default application.
 
 Pending approval cards, plan reviews, and prompts appear **above** the composer so text you are typing is never covered or lost.
@@ -105,7 +106,7 @@ Skills are reusable `SKILL.md` instruction folders (with optional read-only supp
   - `axmol-sprite-shader` — Sprite and custom shaders (v2 GLSL vs v3 HLSL).
   - `axmol-lua-input` — Lua bindings and input/event migration.
   - `axmol-build-cmake` — Build, CMake, and cross-platform Axmol CLI workflows.
-- **Global skills** — stored under `ai/skills/` in your Hub data directory and managed in **Settings → Skills**. Search installed and built-in skills, click **Install** to install from a GitHub repository, subfolder, `.zip`, or `SKILL.md` HTTPS link (**Install from URL…**) with pre-install `SKILL.md` and script-file review, or import a local folder (**Import folder…**) or ZIP archive (**Import .zip…**); open the skills directory, toggle individual skills on or off, or delete installed skills (moved to the system recycle bin / trash).
+- **Global skills** — stored under `ai/skills/` in your Hub data directory and managed in **Settings → Skills**. Search installed and built-in skills, click **Install** to install from a GitHub repository (`owner/repo`), subfolder, `.zip`, or `SKILL.md` HTTPS link (**Install from URL…**) with pre-install `SKILL.md` and script-file review (only instructions and reference files are copied; scripts are never auto-run and archive symlinks are skipped), or import a local folder (**Import folder…**) or ZIP archive (**Import .zip…**); open the skills directory, toggle individual skills on or off, or delete installed skills (moved to the system recycle bin / trash).
 - **Precedence** — if an installed global skill shares an ID with a built-in skill, the installed version takes precedence and the built-in entry is marked **Overridden**.
 
 ![Agent skills in Settings](assets/images/settings-skills.png)
@@ -133,17 +134,17 @@ Open **Settings → Model providers** to manage endpoints and API keys. Clicking
 | **Ollama (local)** | Local endpoint (no key required) |
 
 !!! note "Local ACP CLI authentication"
-    External ACP CLI agents reuse each CLI's own local login, so Hub never stores their credentials. If a prompt fails with a `401` authentication error, click **Re-authenticate** on that provider card in **Settings → Model providers** (or sign in again in the CLI) to recover.
+    External ACP CLI agents reuse each CLI's own local login, so Hub never stores their credentials. Authenticated ACP providers show **Disconnect** (which signs out via the CLI when supported, or disconnects locally in Hub without signing out your terminal CLI). If a prompt fails with a `401` authentication error, Hub marks the provider as needing authentication so you can click **Authenticate** on that provider card in **Settings → Model providers** (or sign in again in the CLI) to recover.
 
 ### Custom providers
 
-You can also add a custom provider: enter its base URL, pick the **Wire API** its endpoint supports (**OpenAI Chat Completions**, **OpenAI Responses**, **Anthropic Messages**, or **Google Gemini**), and add an API key if needed (leave blank when no auth is required). Each session chooses its own model independently from the composer model selector; Hub automatically compacts earlier history when approaching the context limit.
+You can also add a custom provider: enter its base URL, pick the **Wire API** its endpoint supports (**OpenAI Chat Completions**, **OpenAI Responses**, **Anthropic Messages**, or **Google Gemini**), and add an API key if needed (leave blank when no auth is required). You can also add **custom ACP CLI providers** by specifying the executable command along with optional ACP args, login args, auth method ID, and JSON environment variables. Each session chooses its own model independently from the composer model selector; Hub automatically compacts earlier history when approaching the context limit.
 
 ### Provider Pool (automatic failover)
 
 When you have multiple channels configured for the same model (for example, several API hosts or separate quota accounts), **Provider Pool** adds automatic failover and speed-aware routing:
 
-- **Configure & prioritize**: Click **+ Add to pool** on any provider card under **Settings → Model providers** (or open **Settings → Provider Pool** from the top summary strip) to reorder failover priority, choose a routing strategy (**Priority order** or **Fastest throughput / tok/s**), toggle the default for new sessions, and inspect live channel health, cooldowns, and cross-provider model coverage. Measured throughput (`tok/s`) and first-token latency (TTFT) metrics persist across restarts (TTFT displays in `ms` under 1s and in `s` at or above 1s). Ready external ACP agents can also join the pool alongside HTTP providers for same-model failover.
+- **Configure & prioritize**: Click **Add to Pool** on any ready provider card under **Settings → Model providers** (or open **Settings → Provider Pool** from the top summary strip) to reorder failover priority, choose a routing strategy (**Priority order** or **Fastest throughput / tok/s**), toggle the default for new sessions, and inspect live channel health, cooldowns, and cross-provider model coverage. Measured throughput (`tok/s`) and first-token latency (TTFT) metrics persist across restarts (TTFT displays in `ms` under 1s and in `s` at or above 1s). Ready external ACP CLI agents can also join the pool (including launch/exit failover and speed telemetry; ACP candidates are excluded during parallel group-chat waves).
 - **Per-session toggle & aggregated model picker**: Open the composer's model settings popup to toggle **Provider Pool** for the current session (click the **Provider Pool** pill to jump straight to Settings). When enabled, the inline searchable model picker groups matching pooled models into unified entries with live availability badges (for example, `2/3 available`).
 - **Pre-output failover & cooldown**: If a channel fails with `429` rate limits, `5xx` errors, timeouts, or network errors before any text or tool call is emitted, Hub places that channel on cooldown and switches automatically to the next healthy candidate. Explicitly choosing a provider outside the pool keeps requests direct.
 
