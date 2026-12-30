@@ -69,6 +69,7 @@ public partial class ChatSidebar : UserControl
     internal Action? OpenFolderRequested { get; init; }
     internal Action? CloneRepositoryRequested { get; init; }
     internal Action? WorkspaceProjectsRequested { get; set; }
+    internal Action<string>? WorkspaceOpenRequested { get; init; }
 
     /// <summary>
     /// Where a text copy lands, when a check wants it. <see cref="CopySidebarTextAsync"/> writes the real clipboard
@@ -433,6 +434,8 @@ public partial class ChatSidebar : UserControl
             // list rebuilt from scratch is exactly the loop the change event and Reload would form.
             SetGroupCollapsed(bucket.Key, nowCollapsed);
             RefreshConversationList();
+            if (bucket.WorkspaceRoot is { Length: > 0 } workspaceRoot)
+                WorkspaceOpenRequested?.Invoke(workspaceRoot);
         };
         row.Children.Add(toggle);
 
