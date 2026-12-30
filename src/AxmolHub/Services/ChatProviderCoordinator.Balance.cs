@@ -6,12 +6,13 @@ namespace AxmolHub;
 
 internal sealed partial class ChatProviderCoordinator
 {
-    private static readonly TimeSpan BalanceCacheTtl = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan BalanceCacheTtl = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan BalanceQueryTimeout = TimeSpan.FromSeconds(45);
 
     // Balance queries never share _modelListHttp so offline catalog checks stay strictly isolated.
     private static readonly HttpClient BalanceHttp = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
     {
-        Timeout = TimeSpan.FromSeconds(8),
+        Timeout = BalanceQueryTimeout,
     };
 
     private readonly object _balanceGate = new();
@@ -108,7 +109,7 @@ internal sealed partial class ChatProviderCoordinator
             if (balance.Type == AiProviderBalance.AntigravityCli)
             {
                 var (ok, stdout, error, timedOut) = await AcpProcessHost.RunOneShotCommandAsync(
-                    provider, ["-p", "/usage", "--output-format", "json"], TimeSpan.FromSeconds(10));
+                    provider, ["-p", "/usage", "--output-format", "json"], BalanceQueryTimeout);
                 result = ok
                     ? ProviderBalanceParser.ParseAntigravityUsage(provider.Id, stdout, DateTimeOffset.UtcNow)
                     : ProviderBalanceSnapshot.CreateError(provider.Id, kind, error, DateTimeOffset.UtcNow, timedOut);
@@ -130,8 +131,18 @@ internal sealed partial class ChatProviderCoordinator
             lock (_balanceGate)
             {
                 _balanceInFlight.Remove(provider.Id);
-                if (result is not null && !stale) _balanceCache[provider.Id] = result;
-                else if (stale) result = null;
+                if (stale)
+                {
+                    result = null;
+                }
+                else if (result is not null
+                         && (!result.IsError
+                             || !_balanceCache.TryGetValue(provider.Id, out var existing)
+                             || existing.IsError))
+                {
+                    // Preserve the previous successful snapshot when a refresh fails so all views keep showing the last known balance.
+                    _balanceCache[provider.Id] = result;
+                }
             }
             RaiseBalanceChanged(provider.Id);
         }
