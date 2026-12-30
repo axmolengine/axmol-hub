@@ -46,9 +46,13 @@ public partial class MainWindow : Window
     private bool _toastPointerInside;
     private bool _checkingForUpdates;
 
-    private sealed class ToastEntry(UserFeedback feedback, DateTimeOffset expiresAt)
+    // Visual display-width budget for toast copy (~160 Latin chars or ~80 CJK chars, ~2 lines at 480px).
+    private const int ToastMaxDisplayUnits = 160;
+
+    private sealed class ToastEntry(UserFeedback feedback, bool truncated, DateTimeOffset expiresAt)
     {
         public UserFeedback Feedback { get; } = feedback;
+        public bool Truncated { get; } = truncated;
         public DateTimeOffset ExpiresAt { get; set; } = expiresAt;
         public Border? View { get; set; }
     }
@@ -626,7 +630,7 @@ public partial class MainWindow : Window
         {
             if (existing.Feedback.Text == feedback.Text && existing.Feedback.Kind == feedback.Kind)
             {
-                existing.ExpiresAt = DateTimeOffset.UtcNow + ToastDuration(feedback.Kind);
+                existing.ExpiresAt = DateTimeOffset.UtcNow + ToastDuration(feedback.Kind, existing.Truncated);
                 return;
             }
             RemoveToast(existing);
@@ -637,18 +641,98 @@ public partial class MainWindow : Window
             RemoveToast(_toasts[0]);
         }
 
-        var entry = new ToastEntry(feedback, DateTimeOffset.UtcNow + ToastDuration(feedback.Kind));
-        entry.View = BuildToast(entry);
+        var (displayText, truncated) = FormatToastText(feedback.Text);
+        if (truncated)
+        {
+            // Ensure the untruncated message is always present at the tail of the log when the toast guides
+            // the user there.
+            _workspace.Log.Write(feedback.Text, feedback.Kind switch
+            {
+                UserFeedbackKind.Error => HubLog.Level.Error,
+                UserFeedbackKind.Warning => HubLog.Level.Warning,
+                _ => HubLog.Level.Info,
+            });
+        }
+
+        var entry = new ToastEntry(feedback, truncated, DateTimeOffset.UtcNow + ToastDuration(feedback.Kind, truncated));
+        entry.View = BuildToast(entry, displayText);
         _toasts.Add(entry);
         ToastStack.Children.Add(entry.View);
         _toastTimer.Start();
     }
 
-    private Border BuildToast(ToastEntry entry)
+    /// <summary>Collapses line breaks and trims overly long toast messages to a compact display-width budget.</summary>
+    private static (string Text, bool Truncated) FormatToastText(string rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText)) return ("", false);
+
+        var cleaned = HubLog.StripAnsi(rawText);
+        var output = new StringBuilder(Math.Min(cleaned.Length, ToastMaxDisplayUnits));
+        var usedUnits = 0;
+        var cutLength = -1;
+        var pendingSpace = false;
+
+        bool TryAppend(Rune rune, int width)
+        {
+            if (cutLength < 0 && usedUnits + width > ToastMaxDisplayUnits - 1) cutLength = output.Length;
+            usedUnits += width;
+            if (usedUnits > ToastMaxDisplayUnits) return false;
+            Span<char> utf16 = stackalloc char[2];
+            output.Append(utf16[..rune.EncodeToUtf16(utf16)]);
+            return true;
+        }
+
+        foreach (var rune in cleaned.EnumerateRunes())
+        {
+            if (Rune.IsWhiteSpace(rune))
+            {
+                if (output.Length > 0) pendingSpace = true;
+                continue;
+            }
+            if (pendingSpace)
+            {
+                if (!TryAppend(new Rune(' '), 1)) return (output.ToString(0, cutLength).TrimEnd() + "…", true);
+                pendingSpace = false;
+            }
+            if (!TryAppend(rune, DisplayWidth(rune)))
+                return (output.ToString(0, cutLength).TrimEnd() + "…", true);
+        }
+
+        return (output.ToString(), false);
+    }
+
+    private static int DisplayWidth(Rune rune)
+    {
+        var value = rune.Value;
+        return value is (>= 0x1100 and <= 0x115F)
+            or (>= 0x2E80 and <= 0x303E)
+            or (>= 0x3041 and <= 0x33FF)
+            or (>= 0x3400 and <= 0x4DBF)
+            or (>= 0x4E00 and <= 0xA4CF)
+            or (>= 0xAC00 and <= 0xD7A3)
+            or (>= 0xF900 and <= 0xFAFF)
+            or (>= 0xFE10 and <= 0xFE6F)
+            or (>= 0xFF00 and <= 0xFF60)
+            or (>= 0xFFE0 and <= 0xFFE6)
+            or >= 0x1F300
+            ? 2
+            : 1;
+    }
+
+    private Border BuildToast(ToastEntry entry, string displayText)
     {
         var border = new Border { Classes = { "toast", entry.Feedback.Kind.ToString().ToLowerInvariant() }, IsHitTestVisible = true };
+        if (entry.Truncated) border.Classes.Add("truncated");
+
+        var align = entry.Truncated ? Avalonia.Layout.VerticalAlignment.Top : Avalonia.Layout.VerticalAlignment.Center;
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10 };
-        var mark = new Avalonia.Controls.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+        var mark = new Avalonia.Controls.Shapes.Ellipse
+        {
+            Width = 7,
+            Height = 7,
+            VerticalAlignment = align,
+            Margin = entry.Truncated ? new Thickness(0, 5, 0, 0) : default,
+        };
         mark.Bind(Avalonia.Controls.Shapes.Shape.FillProperty, new DynamicResourceExtension(entry.Feedback.Kind switch
         {
             UserFeedbackKind.Success => "Hub.Success",
@@ -658,11 +742,40 @@ public partial class MainWindow : Window
         }));
         row.Children.Add(mark);
 
-        var text = new TextBlock { Text = entry.Feedback.Text, Classes = { "toast-text" }, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
-        Grid.SetColumn(text, 1);
-        row.Children.Add(text);
+        var text = new TextBlock { Text = displayText, Classes = { "toast-text" } };
+        Control content = text;
+        if (entry.Truncated)
+        {
+            var viewLog = new Button
+            {
+                Content = HubStrings.Get("ToastViewLog"),
+                Classes = { "link", "toast-action" },
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            };
+            viewLog.Click += (_, _) => OpenLogFromToast(entry);
+            content = new StackPanel
+            {
+                Spacing = 4,
+                Children =
+                {
+                    text,
+                    new StackPanel
+                    {
+                        Orientation = Avalonia.Layout.Orientation.Horizontal,
+                        Spacing = 8,
+                        Children =
+                        {
+                            new TextBlock { Text = HubStrings.Get("ToastTruncatedHint"), Classes = { "toast-hint" } },
+                            viewLog,
+                        },
+                    },
+                },
+            };
+        }
+        Grid.SetColumn(content, 1);
+        row.Children.Add(content);
 
-        var close = new Button { Content = "×", Classes = { "toast-close" }, Tag = entry };
+        var close = new Button { Content = "×", Classes = { "toast-close" }, Tag = entry, VerticalAlignment = align };
         close.Click += (_, _) => RemoveToast(entry);
         Grid.SetColumn(close, 2);
         row.Children.Add(close);
@@ -674,12 +787,27 @@ public partial class MainWindow : Window
         return border;
     }
 
-    private static TimeSpan ToastDuration(UserFeedbackKind kind) => kind switch
+    private void OpenLogFromToast(ToastEntry entry)
     {
-        UserFeedbackKind.Success or UserFeedbackKind.Info => TimeSpan.FromSeconds(3),
-        UserFeedbackKind.Warning => TimeSpan.FromSeconds(5),
-        _ => TimeSpan.FromSeconds(8),
-    };
+        RemoveToast(entry);
+        if (PictureViewerHost.IsVisible) ClosePictureViewer();
+        CloseSettings(restoreFocus: false);
+        CloseNewWorkspace(restoreFocus: false);
+        CloseGlobalSearch(restoreFocus: false);
+        if (_inspectorExpanded) RestoreInspector();
+        ShowLog(true, scrollToEnd: true);
+    }
+
+    private static TimeSpan ToastDuration(UserFeedbackKind kind, bool truncated)
+    {
+        var baseDuration = kind switch
+        {
+            UserFeedbackKind.Success or UserFeedbackKind.Info => TimeSpan.FromSeconds(3),
+            UserFeedbackKind.Warning => TimeSpan.FromSeconds(5),
+            _ => TimeSpan.FromSeconds(8),
+        };
+        return truncated && baseDuration < TimeSpan.FromSeconds(6) ? TimeSpan.FromSeconds(6) : baseDuration;
+    }
 
     private void ExpireToasts()
     {
@@ -693,6 +821,7 @@ public partial class MainWindow : Window
     {
         _toasts.Remove(entry);
         if (entry.View is not null) ToastStack.Children.Remove(entry.View);
+        _toastPointerInside = _toasts.Any(toast => toast.View?.IsPointerOver == true || toast.View?.IsFocused == true);
         if (_toasts.Count == 0) _toastTimer.Stop();
     }
 

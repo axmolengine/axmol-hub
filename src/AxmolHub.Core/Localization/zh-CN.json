@@ -1843,5 +1843,7 @@
   "ProviderBalanceFetchFailed": "查询失败",
   "ProviderBalanceTimeout": "查询超时，点击重试",
   "ProviderBalanceRetry": "重试",
-  "ProviderBalanceAlertTip": "当前可用通道已耗尽或冷却中"
+  "ProviderBalanceAlertTip": "当前可用通道已耗尽或冷却中",
+  "ToastTruncatedHint": "完整信息已写入日志",
+  "ToastViewLog": "查看日志"
 }

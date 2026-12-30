@@ -1843,5 +1843,7 @@
   "ProviderBalanceFetchFailed": "Failed to query balance",
   "ProviderBalanceTimeout": "Query timed out — click to retry",
   "ProviderBalanceRetry": "Retry",
-  "ProviderBalanceAlertTip": "All available channels are exhausted or cooling down"
+  "ProviderBalanceAlertTip": "All available channels are exhausted or cooling down",
+  "ToastTruncatedHint": "Full message logged",
+  "ToastViewLog": "View log"
 }
