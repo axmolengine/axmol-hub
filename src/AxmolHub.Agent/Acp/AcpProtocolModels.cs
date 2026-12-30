@@ -45,9 +45,13 @@ public sealed record AcpFsCapabilities(
     [property: JsonPropertyName("readTextFile")] bool ReadTextFile,
     [property: JsonPropertyName("writeTextFile")] bool WriteTextFile);
 
+public sealed record AcpSessionCapabilities(
+    [property: JsonPropertyName("notices")] object? Notices = null);
+
 public sealed record AcpClientCapabilities(
     [property: JsonPropertyName("fs")] AcpFsCapabilities? Fs = null,
-    [property: JsonPropertyName("terminal")] bool Terminal = false);
+    [property: JsonPropertyName("terminal")] bool Terminal = false,
+    [property: JsonPropertyName("session")] AcpSessionCapabilities? Session = null);
 
 public sealed record AcpAgentCapabilities(
     bool LoadSession,
@@ -142,13 +146,16 @@ public sealed record AcpToolCallUpdate(
         : "Completed (ACP agent did not report output).";
 }
 
+public sealed record AcpNoticeUpdate(string Severity, string Title, string? Description = null);
+
 public sealed record AcpSessionUpdateEvent(
     string SessionId,
     string Kind,
     string? Text,
     AcpToolCallUpdate? ToolCall,
     IReadOnlyList<AcpPlanEntry>? Plan = null,
-    string? ModeId = null);
+    string? ModeId = null,
+    AcpNoticeUpdate? Notice = null);
 
 /// <summary>One step of an ACP <c>plan</c> update. The list is replaced whole on every update, never patched.</summary>
 public sealed record AcpPlanEntry(string Content, string Status);
@@ -480,6 +487,20 @@ public static class AcpParsers
 
             case "current_mode_update":
                 return new AcpSessionUpdateEvent(sessionId, kind, null, null, ModeId: TryString(update, "currentModeId"));
+
+            case "notice":
+            {
+                var severity = TryString(update, "severity")?.Trim();
+                if (string.IsNullOrEmpty(severity)) severity = "info";
+                var description = TryString(update, "description")?.Trim();
+                var title = TryString(update, "title")?.Trim();
+                if (string.IsNullOrEmpty(title))
+                    title = !string.IsNullOrEmpty(description) ? description : TryString(update, "message")?.Trim();
+                if (string.IsNullOrEmpty(title)) return null;
+                if (string.Equals(description, title, StringComparison.Ordinal)) description = null;
+                return new AcpSessionUpdateEvent(sessionId, kind, null, null,
+                    Notice: new AcpNoticeUpdate(severity, title, string.IsNullOrEmpty(description) ? null : description));
+            }
 
             default:
                 return new AcpSessionUpdateEvent(sessionId, kind, null, null);

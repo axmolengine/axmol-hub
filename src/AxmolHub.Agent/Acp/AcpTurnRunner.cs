@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using AxmolHub.Core;
@@ -166,6 +167,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                                onRecycleNeeded: () => lease.MarkForRecycle(),
                                requestedEffort: requestedEffort,
                                workspaceProvider: workspaceProvider,
+                               detectWarningEnvelope: IsAntigravityAcp(provider, lease.Host.InitializeResult.AgentInfo),
                                cancellationToken: cancellationToken).GetAsyncEnumerator(cancellationToken))
             {
                 while (true)
@@ -269,7 +271,8 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
         Action? onRecycleNeeded = null,
         string? requestedEffort = null,
         Func<WorkspaceToolScope?>? workspaceProvider = null,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken = default,
+        bool detectWarningEnvelope = false)
     {
         var sessionId = session.SessionId;
         var thoughtLevelConfigId = session.ThoughtLevelConfigId;
@@ -368,6 +371,9 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
         // here, where the turn's text is assembled, so the checklist is a reply rather than a dropped frame.
         IReadOnlyList<AcpPlanEntry>? plan = null;
         var saidText = 0;
+        var warningGate = new object();
+        var pendingWarning = new StringBuilder();
+        var segmentCommitted = false;
         var fsBridge = workspaceProvider is not null
             ? new AcpWorkspaceFileBridge(workspaceProvider, callbacks.OnFileWritten)
             : workspace is not null
@@ -388,8 +394,38 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 case "agent_message_chunk":
                     if (update.Text is { Length: > 0 } chunk)
                     {
-                        Interlocked.Exchange(ref saidText, 1);
-                        channel.Writer.TryWrite(chunk);
+                        if (detectWarningEnvelope)
+                        {
+                            string? flush = null;
+                            lock (warningGate)
+                            {
+                                if (!segmentCommitted)
+                                {
+                                    pendingWarning.Append(chunk);
+                                    var candidate = pendingWarning.ToString();
+                                    if (!CanBeWarningEnvelopePrefix(candidate))
+                                    {
+                                        segmentCommitted = true;
+                                        flush = candidate;
+                                        pendingWarning.Clear();
+                                    }
+                                }
+                                else
+                                {
+                                    flush = chunk;
+                                }
+                            }
+                            if (flush is not null)
+                            {
+                                Interlocked.Exchange(ref saidText, 1);
+                                channel.Writer.TryWrite(flush);
+                            }
+                        }
+                        else
+                        {
+                            Interlocked.Exchange(ref saidText, 1);
+                            channel.Writer.TryWrite(chunk);
+                        }
                     }
                     break;
 
@@ -401,6 +437,24 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 case "tool_call":
                 case "tool_call_update":
                     if (update.ToolCall is not { } tc) break;
+                    if (detectWarningEnvelope && update.Kind == "tool_call")
+                    {
+                        string? flush = null;
+                        lock (warningGate)
+                        {
+                            if (pendingWarning.Length > 0)
+                            {
+                                flush = pendingWarning.ToString();
+                                pendingWarning.Clear();
+                            }
+                            segmentCommitted = false;
+                        }
+                        if (flush is not null)
+                        {
+                            Interlocked.Exchange(ref saidText, 1);
+                            channel.Writer.TryWrite(flush);
+                        }
+                    }
                     var isNew = !toolStates.TryGetValue(tc.ToolCallId, out var previous);
                     if (previous is not null)
                         tc = tc with
@@ -457,6 +511,14 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                         callbacks.OnDiagnostic?.Invoke(
                             $"ACP mode reported as '{reported}' while Hub requested "
                             + $"'{(turnMode.IsReadOnly() ? expected.PlanId : expected.AgentId)}'.");
+                    break;
+
+                case "notice":
+                    if (update.Notice is { } notice)
+                    {
+                        var detail = notice.Description is { Length: > 0 } desc ? $": {desc}" : "";
+                        callbacks.OnDiagnostic?.Invoke($"ACP notice [{notice.Severity}] {notice.Title}{detail}");
+                    }
                     break;
             }
         };
@@ -557,6 +619,31 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 }, cancellationToken).ConfigureAwait(false);
                 var stopReason = AcpParsers.TryString(resultJson, "stopReason") ?? "end_turn";
                 callbacks.OnFinishReason?.Invoke(stopReason);
+                if (!string.Equals(stopReason, "end_turn", StringComparison.OrdinalIgnoreCase))
+                    callbacks.OnDiagnostic?.Invoke($"ACP session/prompt finished with stopReason={stopReason}.");
+                if (detectWarningEnvelope)
+                {
+                    string? buffered = null;
+                    lock (warningGate)
+                    {
+                        if (pendingWarning.Length > 0)
+                        {
+                            buffered = pendingWarning.ToString();
+                            pendingWarning.Clear();
+                        }
+                    }
+                    if (buffered is not null)
+                    {
+                        if (TryExtractWarningError(buffered, out var errorMessage))
+                        {
+                            callbacks.OnDiagnostic?.Invoke($"ACP agent emitted synthetic error envelope: {errorMessage}");
+                            channel.Writer.TryComplete(new AcpRpcException(-32603, errorMessage));
+                            return;
+                        }
+                        Interlocked.Exchange(ref saidText, 1);
+                        channel.Writer.TryWrite(buffered);
+                    }
+                }
                 if (Volatile.Read(ref saidText) == 0 && plan is { Count: > 0 } entries)
                     channel.Writer.TryWrite(PlanChecklist(entries));
                 channel.Writer.TryComplete();
@@ -587,6 +674,45 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 catch { onRecycleNeeded?.Invoke(); }
             }
         }
+    }
+
+    private const int MaxWarningEnvelopeLength = 300;
+    private const int MaxLeadingWarningWhitespace = 8;
+
+    private static bool IsAntigravityAcp(ModelProvider provider, AcpImplementationInfo? agentInfo)
+        => string.Equals(provider.Id, "antigravity-cli-acp", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(provider.EffectiveAcpCommand, "agy", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(agentInfo?.Name, "antigravity", StringComparison.OrdinalIgnoreCase);
+
+    private static bool CanBeWarningEnvelopePrefix(string raw)
+    {
+        if (raw.Length > MaxWarningEnvelopeLength + MaxLeadingWarningWhitespace) return false;
+        var start = 0;
+        while (start < raw.Length && char.IsWhiteSpace(raw[start])) start++;
+        if (start == raw.Length) return raw.Length <= MaxLeadingWarningWhitespace;
+        if (start > MaxLeadingWarningWhitespace) return false;
+        if (raw[start] != '⚠') return false;
+        if (start + 1 < raw.Length && raw[start + 1] != ' ') return false;
+        var trimmed = raw[start..].TrimEnd();
+        return trimmed.Length <= MaxWarningEnvelopeLength
+               && !trimmed.Contains('\n')
+               && !trimmed.Contains('\r');
+    }
+
+    private static bool TryExtractWarningError(string raw, out string message)
+    {
+        message = "";
+        var trimmed = raw.Trim();
+        if (trimmed.Length > MaxWarningEnvelopeLength
+            || !trimmed.StartsWith("⚠ ", StringComparison.Ordinal)
+            || trimmed.Contains('\n')
+            || trimmed.Contains('\r'))
+            return false;
+        var candidate = trimmed[2..].Trim();
+        if (candidate.Length == 0 || ProviderFailure.ClassifyAcpErrorText(candidate) is null)
+            return false;
+        message = candidate;
+        return true;
     }
 
     /// <summary>An ACP plan checklist in Hub's plan format, so the plan card and its tasks read the same as a

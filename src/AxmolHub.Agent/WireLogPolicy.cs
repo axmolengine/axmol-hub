@@ -16,6 +16,7 @@ namespace AxmolHub.Agent;
 public static class WireLog
 {
     private static readonly object gate = new();
+    private static readonly object acpGate = new();
     private static string? configured;
     private static string? launch;
 
@@ -49,10 +50,14 @@ public static class WireLog
     }
 
     private static int sequence;
+    private static int acpSequence;
 
     /// <summary>The next pairing number. One per HTTP request, so the request body, the response and the index
     /// line for a turn all carry the same number.</summary>
     public static int NextPair() => Interlocked.Increment(ref sequence);
+
+    /// <summary>The next ACP connection number, kept separate so HTTP pair numbering is unchanged.</summary>
+    public static int NextAcpConnection() => Interlocked.Increment(ref acpSequence);
 
     /// <summary>Writes one file under <see cref="Root"/>. Never throws: a recording that cannot be written
     /// must not be the reason a request fails. The text is <b>not</b> folded to LF on purpose — these are the
@@ -90,6 +95,26 @@ public static class WireLog
         }
         catch (Exception)
         {
+        }
+    }
+
+    /// <summary>Appends one raw ACP JSON-RPC line to <c>acp-{connectionId:D4}.log</c> under <see cref="Root"/>.
+    /// Same no-throw and raw-wire policy as <see cref="TryWrite"/>.</summary>
+    public static void TryAppendAcp(int connectionId, string direction, string rawLine)
+    {
+        var root = Root;
+        if (root is null) return;
+        lock (acpGate)
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(root);
+                File.AppendAllText(Path.Combine(root, $"acp-{connectionId:D4}.log"),
+                    $"{DateTimeOffset.Now:O} {direction} {rawLine}\n");
+            }
+            catch (Exception)
+            {
+            }
         }
     }
 }

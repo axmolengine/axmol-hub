@@ -18,6 +18,7 @@ public sealed class AcpJsonRpcConnection : IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Task _readLoop;
     private long _nextId;
+    private int _wireId;
     private volatile int _disposed;
 
     public AcpJsonRpcConnection(
@@ -99,6 +100,8 @@ public sealed class AcpJsonRpcConnection : IAsyncDisposable
         await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (EnsureWireId() is > 0 and var wireId)
+                WireLog.TryAppendAcp(wireId, "->", line);
             // Strict LF framing regardless of host OS.
             await _writer.WriteAsync(line + "\n").ConfigureAwait(false);
             await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -107,6 +110,15 @@ public sealed class AcpJsonRpcConnection : IAsyncDisposable
         {
             _writeGate.Release();
         }
+    }
+
+    private int EnsureWireId()
+    {
+        var id = Volatile.Read(ref _wireId);
+        if (id != 0) return id;
+        if (WireLog.Directory is null) return 0;
+        var next = WireLog.NextAcpConnection();
+        return Interlocked.CompareExchange(ref _wireId, next, 0) == 0 ? next : Volatile.Read(ref _wireId);
     }
 
     private async Task ReadLoopAsync()
@@ -118,6 +130,8 @@ public sealed class AcpJsonRpcConnection : IAsyncDisposable
             {
                 var line = await _reader.ReadLineAsync(_lifetime.Token).ConfigureAwait(false);
                 if (line is null) break;
+                if (line.Length > 0 && EnsureWireId() is > 0 and var wireId)
+                    WireLog.TryAppendAcp(wireId, "<-", line);
                 var trimmed = line.Trim();
                 if (trimmed.Length == 0 || trimmed[0] != '{') continue;
 

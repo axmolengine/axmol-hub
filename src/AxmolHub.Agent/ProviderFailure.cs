@@ -424,7 +424,7 @@ public static class ProviderFailure
         return ClassifyAcpErrorText(combined) ?? (TimeSpan.FromSeconds(45), "ACP exited");
     }
 
-    private static (TimeSpan Cooldown, string Reason)? ClassifyAcpErrorText(string text)
+    internal static (TimeSpan Cooldown, string Reason)? ClassifyAcpErrorText(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
 
@@ -453,6 +453,7 @@ public static class ProviderFailure
             || text.Contains("capacity", StringComparison.OrdinalIgnoreCase)
             || text.Contains("service unavailable", StringComparison.OrdinalIgnoreCase)
             || text.Contains("temporarily unavailable", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("network issue connecting to the server", StringComparison.OrdinalIgnoreCase)
             || text.Contains("timed out", StringComparison.OrdinalIgnoreCase)
             || text.Contains("timeout", StringComparison.OrdinalIgnoreCase)
             || ContainsCodeToken(text, "502")

@@ -336,7 +336,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 clientInfo = new AcpImplementationInfo("axmol-hub", "1.0.0", "Axmol Hub"),
                 clientCapabilities = new AcpClientCapabilities(
                     Fs: enableFsCapabilities ? new AcpFsCapabilities(true, true) : new AcpFsCapabilities(false, false),
-                    Terminal: false),
+                    Terminal: false,
+                    Session: new AcpSessionCapabilities(Notices: new { })),
             }, deadline.Token).ConfigureAwait(false);
 
             var init = AcpParsers.ParseInitializeResult(initJson);
