@@ -12,10 +12,10 @@
 
 | workflow | 触发 | 目的 | 是否阻塞合并 |
 | --- | --- | --- | --- |
-| `build.yml` | push 到 `master`、PR、手动 | 验证（三平台构建健康度）+ 打包（仅版本标记提交） | **是** |
+| `build.yml` | push 到 `master`、PR、手动 | 验证（三平台构建健康度）+ 打包（版本标记提交，或手动触发） | **是** |
 | `dist.yml` | build 完成后（`workflow_run`）、手动 | 三平台安装包合并发布到一个 release | 否（发布用） |
 
-分开发的理由：安装包链路要下载固定版 Velopack CLI、发布自包含 App、再做真实安装/升级/卸载验收，属于发布动作；把它塞进每个 PR 会让 CI 变慢、变脆，而且失败信息（打包器、签名之类）与"代码是否可构建"无关。因此打包只在提交标题为 `ver: x.y.z`（也接受 `-beta` 后缀及 `(Preview)` 标记）时自动触发，普通提交只跑验证。
+分开发的理由：安装包链路要下载固定版 Velopack CLI、发布自包含 App、再做真实安装/升级/卸载验收，属于发布动作；把它塞进每个 PR 会让 CI 变慢、变脆，而且失败信息（打包器、签名之类）与"代码是否可构建"无关。因此打包只在提交标题为 `ver: x.y.z`（也接受 `-beta` 后缀及 `(Preview)` 标记）时自动触发，普通提交只跑验证；手动一键发版则在 `Build` 的 `Run workflow` 里勾选 `publish`（`version` 可留空），打包完成后由 `Dist` 自动发布。
 
 ---
 
@@ -208,24 +208,30 @@ CI 固定 `10.0.x`（`build.yml` 的 `DOTNET_SDK_VERSION`，`setup-dotnet` 解�
 
 **`build.yml`**（`on: push` master + `pull_request` + `workflow_dispatch`）—— 单层平台 job（借鉴 1kiss 的单层思路，验证与打包复用同一台 runner）：
 
-- `preflight`（`Preflight`）：用 `Get-ReleaseMetadata` 解析提交标题是否为 `ver: x.y.z` 并跑元数据单测，输出 `should_package` 与 `is_prerelease`（普通提交只验证、不打包）。
+- `preflight`（`Preflight`）：用 `Resolve-ReleaseMetadata` 解析提交标题（`ver: x.y.z`）与手动触发参数（`publish`、`version`）并跑元数据单测，校验目标版本号与 `Directory.Build.props` 一致（不一致时在 preflight 阶段立即失败），输出 `should_package`、`should_publish` 与 `is_prerelease`（普通提交只验证、不打包）。需要打包时上传一个轻量 `release-meta` artifact（`version` / `isPrerelease` / `publish`），供 `Dist` 读取——打包时实际用了什么，发布就以它为准。
 - `linux`（`Linux (x64)` / `Linux (arm64)`）、`osx-arm64`（`macOS (arm64)`）、`windows`（`Windows (x64)` / `Windows (arm64)`）：`needs: preflight`，任何提交都先执行本平台构建与行为校验（§2）；当 `should_package == 'true'` 时，在同一 runner 上继续执行打包与上传，不再重复拉代码、装 SDK 和编项目：
   1. `--prepare-packaging`：按 `installer/packaging-manifest.json` 准备固定版 Velopack CLI 与（Windows）NSIS 3.13 到 `cache/packaging-tools/`（支持经 `HUB_PACKAGING_TOOLS_DIR` 指向持久缓存目录），**不修改 PATH**。
   2. `installer/Publish.ps1 -Stage Build -Runtime <rid>`：`vpk download github` 拉回上一版（供 delta）→ `installer/Build.ps1 -NoClean` 发布自包含 App 并 `vpk pack`，产出安装器 / `.nupkg` / `releases.<channel>.json`，安装包改名为 `axmol-hub-<version>-<runtime>.<ext>` 并写 `.sha256`。版本号读自仓库根的 `Directory.Build.props`，脚本里没有第二份副本。
   3. Windows x64 的 `installer/Test.ps1 -Isolated` 默认跳过，包括自动 `ver:` 发版。需要时在 **Actions → Build → Run workflow** 勾选 `Run Windows x64 install, upgrade, and uninstall acceptance`（`windows_install_acceptance`）。它用一次性身份和相邻版本验证安装、升级、卸载及数据保留；勾选后，验收失败会使该次 Build 失败。
   4. `upload-artifact` 以 `compression-level: 0`（安装包与 `.nupkg` 本身已压缩）上传产物，artifact 名 = 平台目录名（`win-x64` 等），供 dist 的 `Publish-All.ps1` 按目录定位。
 - `osx-x64`（`macOS (x64)`）：仅 `should_package == 'true'` 时运行，负责打包 macOS x64（普通提交已由 `osx-arm64` 覆盖 macOS 验证）。
-- `win-signed`（`Windows (signed)`）：启用 `WINDOWS_SIGNED_RELEASES=true` 后，GitHub 托管的 `windows` job 仅保留验证与可选的 `x64` 安装验收；正式 Windows 双架构包由 `[self-hosted, simdsoft-win11]` 上的 `win-signed` 顺序构建、通过 `xstools.exe` 签名并验签上传（对 PR 与 fork 隔离），并通过 `HUB_PACKAGING_TOOLS_DIR` 将固定版打包工具持久缓存在 `${{ runner.tool_cache }}/axmol-hub/packaging-tools`（版本或 SHA-256 变更时自动刷新）。
+- `win-signed`（`Windows (signed)`）：启用 `WINDOWS_SIGNED_RELEASES=true` 后，GitHub 托管的 `windows` job 仅保留验证与可选的 `x64` 安装验收；正式 Windows 双架构包由 `[self-hosted, simdsoft-win11]` 上的 `win-signed` 顺序构建、通过 `xstools.exe` 签名并验签上传（对 PR 与 fork 隔离）；`--prepare-packaging` 直接将固定版打包工具持久缓存在 `${{ runner.tool_cache }}/axmol-hub/packaging-tools`（内置回执校验，版本或 SHA-256 变更时自动刷新），打包步骤通过 `HUB_PACKAGING_TOOLS_DIR` 指向该目录。
 - 并发与超时保护：顶层 `cancel-in-progress` 仅对 `pull_request` 开启，避免 `master` 连续推送打断正在签名中的发版任务；`win-signed` 额外配置 `win-token-sign-simdsoft-win11` 单并发锁与 `timeout-minutes: 90`。
 
 **`dist.yml`**（`on: workflow_run` 监听 build + `workflow_dispatch`）：
 
-5. 以完整 Git 历史检出触发 build 的提交，解析**提交标题**（提交信息首个非空行）`ver: x.y.z`（也接受 `-beta` 后缀及 `(Preview)` 标记）→ 决定 `release_ver`；匹配不到则用手动输入的 `version`，两者皆无则跳过全部后续步骤。这里读的必须是首行而不是 `%s`：`%s` 是「首个段落」，标题与正文之间漏了空行的提交会把整段折成一行当标题，一条带正文的 `ver: x.y.z` 就会匹配失败、打包与发布静默不发生。`Get-ReleaseMetadata` 收整条提交信息，自己取首个非空行；Build 和 Dist 共用这个解析器，回归用例见 `tests/ReleaseMetadata.Tests.ps1`。
+5. 以完整 Git 历史检出目标提交，从 `Build` 的 `release-meta` artifact 读取**打包时实际用的** `version` / `isPrerelease` / `publish`，决定本次是否发布以及用哪个 `Build` `run_id`（`Dist` 不再自己推版本号）：
+   - **`workflow_run`（自动触发）**：没有 `release-meta`（普通提交）或 `publish=false`（未勾选 `publish` 的手动 `Build`）则直接跳过；`publish=true` 则用该次 run 发布。`Build` 与 `Dist` 之间完全事件驱动，不存在轮询等待。
+   - **`workflow_dispatch`（手动重发，无输入）**：取当前提交最近一次带平台产物的成功 `Build` run，用它的 `release-meta` 发布（`publish` 字段不参与判断，手动触发本身就是发布意图）。因此重发不需要重新打包，也不会出现“包是稳定版、Release 却标成 Pre-release”这类错位。
+   - 两条路径都再校一次 `release-meta.version` 与 `Directory.Build.props` 一致（tag、资产名、feed 都跟它走，漂移会让更新静默失效）。
+   - 解析规则与回归用例统一在 `installer/ReleaseMetadata.ps1` 与 `tests/ReleaseMetadata.Tests.ps1`：`Get-ProductVersion` 是读 `Directory.Build.props` 版本的唯一入口，`Get-ReleaseMetadata` 从原始提交信息（`%B`，避免 `%s` 首段折行问题）的首个非空行匹配 `ver:` 标记，`Resolve-ReleaseMetadata` 统一处理手动输入覆盖与版本一致性校验（供 `build.yml` preflight 使用）。
 6. 用最近一个可达 tag（排除本次 `v<version>`，兼容重跑）到本次构建提交的 `git log` 生成英文发布日志；每项只包含短 SHA、提交链接和**提交标题**，正文一律不进日志（同因：%s 是首段不是首行，故按 `%B` 逐条输出，只保留形如 `<完整 SHA>\t<短 SHA>\t<标题>` 的记录起始行，其余行是该条提交的正文，直接丢弃），并附英文完整 compare 链接。首次发布没有旧 tag 时收集截至当前提交的全部历史。**`ver:` 开头的版本提交本身不进日志**：它是发布标记不是变更，且规范上只改 `Directory.Build.props` —— 只有当它真的只改这一个文件时才跳过，若夹带了别的文件则保留并打警告（否则实质改动会从日志里消失）。区间里全是纯版本提交时显示英文“无用户可见变更”说明，不会回填已过滤的提交。日志格式化与过滤统一放在 `installer/ReleaseMetadata.ps1`（与版本标记解析同一份脚本），回归用例见 `tests/ReleaseMetadata.Tests.ps1`。版本提交夹带 `Directory.Build.props` 之外的文件时，这条 warning 由同一个格式化函数给出，并列出夹带的文件——发布前只剩一处判断。
-7. 使用 `gh run download` 按精确 `run_id` 仅下载六个平台产物；`workflow_dispatch` 时按精确提交 SHA 匹配成功的 `Build` run。
+7. 使用 `gh run download` 按精确 `run_id` 下载该次 `Build` 上传的未过期平台产物（排除 `release-meta`；平台清单由下一步 `Publish-All.ps1` 统一维护）。
 8. `installer/Publish-All.ps1`：逐平台裁剪 feed 只留本版 → 收集安装包 + sha256 + full/delta nupkg（`vpk` 原名带 `-<channel>-` 段，上传时改名为 `axmol-hub-<version>-<rid>-{full|delta}.nupkg`，**并同步改写 feed 的 `FileName`**）+ 按 channel（= 完整 RID）命名的 feed `releases.<rid>.json` → 启用 `WINDOWS_SIGNED_RELEASES=true` 时在上传前跨平台校验 Windows 安装包及 `full.nupkg` 内 6 个二进制均含时间戳 Authenticode 签名（及可选指纹）→ 新建 release 以 `--draft` 创建并上传，回读核对文件名/大小/状态/数量后再 `--draft=false` 公开。重跑已有 release 时用同一份日志更新正文。需要 `permissions: contents: write`、`actions: read` 与 `GH_TOKEN`。
 
 产物平台对照：Windows `axmol-hub-<version>-win-x64.exe`、macOS `axmol-hub-<version>-osx-{arm64,x64}.pkg` 的资产名带版本段，Linux 是 `axmol-hub-linux-x64.AppImage`（**不带版本段** —— AppImage 是用户留下反复运行的文件，理由与规则见 `installer/README.md`）；主程序参数三平台统一用 `--mainExe`（`--exeName` 是 1.2.161 之后未发布的新名），取值随 GUI 程序集改名 —— 2026-10-08 起是 `AxmolHub` / `AxmolHub.exe`，此前是 `AxmolHub.App` / `AxmolHub.App.exe`。三个平台装进同一个 tag 的同一个 release。
+
+**手动发版**（一键）：**Actions → Build → Run workflow**，选分支，勾选 **Publish a GitHub Release after packaging succeeds**（`publish`），`version` 可留空（默认用 `Directory.Build.props` 的 `Version`；填 `1.2.0 (Preview)` 会同时将安装包构建与 GitHub Release 标为 Pre-release）。`Build` 完成六平台打包后由 `workflow_run` 自动触发 `Dist` 发布；未勾选 `publish` 时手动 `Build` 只打包不发布，但仍会写入 `release-meta`。若当前提交已有成功的打包 `Build` run（例如 `Dist` 临时失败需重跑，或先手动打包验收后再发版），可直接跑 **Actions → Dist → Run workflow**（无输入）复用该次产物发布，无需重新打包。
 
 ---
 

@@ -8,6 +8,10 @@ $cases = @(
     @{ Message = 'ver: 1.2.3-beta (Preview)'; Fallback = ''; Version = '1.2.3-beta'; Marker = $true; Prerelease = $true },
     @{ Message = 'feature: update'; Fallback = '0.3.0'; Version = '0.3.0'; Marker = $false; Prerelease = $true },
     @{ Message = 'feature: update'; Fallback = '1.2.3'; Version = '1.2.3'; Marker = $false; Prerelease = $false },
+    # The version typed into the Actions dialog may carry the tag's "v"; it is dropped, not refused.
+    @{ Message = 'feature: update'; Fallback = 'v1.2.3'; Version = '1.2.3'; Marker = $false; Prerelease = $false },
+    @{ Message = 'feature: update'; Fallback = ' v0.3.0-beta '; Version = '0.3.0-beta'; Marker = $false; Prerelease = $true },
+    @{ Message = 'feature: update'; Fallback = 'v1.2.3 (Preview)'; Version = '1.2.3'; Marker = $false; Prerelease = $true },
     @{ Message = 'ver: 1.2.3-preview'; Fallback = ''; Version = '1.2.3-preview'; Marker = $true; Prerelease = $true },
     @{ Message = 'ver: 1.2.3 (Preview!)'; Fallback = ''; Version = ''; Marker = $false; Prerelease = $false },
     @{ Message = 'Version 1.2.3'; Fallback = ''; Version = ''; Marker = $false; Prerelease = $false },
@@ -35,6 +39,38 @@ foreach ($case in $cases) {
         throw "Unexpected release metadata for '$shown': $($actual | ConvertTo-Json -Compress)"
     }
 }
+
+# A version that does not parse must fail the step instead of skipping the release in silence.
+foreach ($bad in @('1.2', 'v', '1.2.3.4', 'latest', 'ver: 1.2.3')) {
+    $threw = $false
+    try {
+        Get-ReleaseMetadata -CommitMessage 'feature: update' -FallbackVersion $bad | Out-Null
+    } catch {
+        $threw = $true
+    }
+    if (-not $threw) { throw "Expected a malformed release version '$bad' to be refused." }
+}
+
+# Resolve-ReleaseMetadata shares the version-precedence and Directory.Build.props match rules across
+# Build and Dist: manual input overrides the commit title while preserving IsVersionCommit, empty
+# input falls back to Directory.Build.props, and a mismatch fails when RequireVersionMatch is set.
+$repoRoot = (Resolve-Path "$PSScriptRoot/..").Path
+$propsVersion = Get-ProductVersion -Root $repoRoot
+$resolvedDefault = Resolve-ReleaseMetadata -Root $repoRoot -CommitMessage 'feat: regular commit' -ManualVersion '' -RequireVersionMatch
+if ($resolvedDefault.Version -ne $propsVersion -or $resolvedDefault.IsVersionCommit) {
+    throw "Unexpected default Resolve-ReleaseMetadata result: $($resolvedDefault | ConvertTo-Json -Compress)"
+}
+$resolvedOverride = Resolve-ReleaseMetadata -Root $repoRoot -CommitMessage "ver: $propsVersion" -ManualVersion "v$propsVersion (Preview)" -RequireVersionMatch
+if ($resolvedOverride.Version -ne $propsVersion -or -not $resolvedOverride.IsVersionCommit -or -not $resolvedOverride.IsPrerelease) {
+    throw "Expected manual '(Preview)' input to override IsPrerelease while preserving IsVersionCommit: $($resolvedOverride | ConvertTo-Json -Compress)"
+}
+$mismatchThrew = $false
+try {
+    Resolve-ReleaseMetadata -Root $repoRoot -CommitMessage 'feat: regular commit' -ManualVersion '99.99.99' -RequireVersionMatch | Out-Null
+} catch {
+    $mismatchThrew = $true
+}
+if (-not $mismatchThrew) { throw 'Expected Resolve-ReleaseMetadata -RequireVersionMatch to reject a mismatched version.' }
 
 # Release notes hide pure version bumps without hiding real work bundled with a version title, and
 # an all-version range must not fall back to restoring the skipped markers.

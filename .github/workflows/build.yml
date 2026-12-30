@@ -1,17 +1,26 @@
 # Build, verify, and package in single-layer platform jobs:
-#   - preflight: parses the commit title for "ver: x.y.z" and runs release metadata unit tests to
-#     decide whether this run should package (ordinary commits verify only, never package).
+#   - preflight: parses the commit title for "ver: x.y.z" (or manual workflow_dispatch inputs) and
+#     runs release metadata unit tests to decide whether this run packages and whether Dist should
+#     publish it once packaging succeeds (via a small release-meta artifact).
 #   - linux / osx-arm64 / windows: always run build + behavior verification on GitHub-hosted runners;
 #     when should_package is true, continue in the same runner to package and upload release artifacts.
 #   - osx-x64: release-only macOS x64 packaging job (skipped on ordinary commits).
 #   - win-signed: release-only signed Windows x64 & arm64 job on [self-hosted, simdsoft-win11] when
 #     WINDOWS_SIGNED_RELEASES == 'true' (isolated from pull requests and forks).
-# Whether a release is published is decided by dist.yml from the commit message and the run result.
+# When this workflow completes, dist.yml triggers via workflow_run and publishes if release-meta is present.
 name: Build
 
 on:
   workflow_dispatch:
     inputs:
+      publish:
+        description: 'Publish a GitHub Release after packaging succeeds'
+        type: boolean
+        default: false
+      version:
+        description: 'Optional release version (e.g. 1.2.0, 1.3.0-beta, 1.2.0 (Preview); leading "v" dropped). Empty uses Directory.Build.props'
+        type: string
+        required: false
       windows_install_acceptance:
         description: 'Run Windows x64 install, upgrade, and uninstall acceptance'
         type: boolean
@@ -45,6 +54,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       should_package: ${{ steps.decide.outputs.should_package }}
+      should_publish: ${{ steps.decide.outputs.should_publish }}
       is_prerelease: ${{ steps.decide.outputs.is_prerelease }}
     steps:
       - name: Check out
@@ -54,6 +64,9 @@ jobs:
       - name: Decide
         id: decide
         shell: pwsh
+        env:
+          PUBLISH_RELEASE: ${{ inputs.publish }}
+          MANUAL_VERSION: ${{ inputs.version }}
         run: |
           $msg = @(& git log -1 --format=%B) -join "`n"
           Write-Host "HEAD commit message: $msg"
@@ -61,19 +74,37 @@ jobs:
           & ./tests/ReleaseMetadata.Tests.ps1
           & ./tests/GitHubRelease.Tests.ps1
           & ./tests/LinuxSigning.Tests.ps1
-          [xml]$product = Get-Content -LiteralPath ./Directory.Build.props
-          $productVersion = @($product.Project.PropertyGroup.Version) | Where-Object { $_ } | Select-Object -First 1
-          $release = Get-ReleaseMetadata -CommitMessage $msg -FallbackVersion $productVersion
-          # A manual trigger counts as a release (mirroring the manual version input dist's workflow_dispatch allows).
           $isDispatch = '${{ github.event_name }}' -eq 'workflow_dispatch'
-          $should = ($isDispatch -or $release.IsVersionCommit) -and '${{ github.event_name }}' -ne 'pull_request'
+          $isPr = '${{ github.event_name }}' -eq 'pull_request'
+          $release = Resolve-ReleaseMetadata -Root . -CommitMessage $msg -ManualVersion $env:MANUAL_VERSION -RequireVersionMatch:(-not $isPr)
+          # Manual triggers always package; they publish only when inputs.publish is checked.
+          # Ordinary pushes verify only; "ver: x.y.z" pushes both package and publish.
+          $shouldPackage = ($isDispatch -or $release.IsVersionCommit) -and -not $isPr
+          $shouldPublish = if ($isDispatch) { $env:PUBLISH_RELEASE -eq 'true' } elseif (-not $isPr) { $release.IsVersionCommit } else { $false }
           # Emit lowercase true/false, aligned with the condition needs.preflight.outputs.should_package == 'true'.
-          $flag = if ($should) { 'true' } else { 'false' }
+          $flag = if ($shouldPackage) { 'true' } else { 'false' }
+          $publishFlag = if ($shouldPublish) { 'true' } else { 'false' }
           $prereleaseFlag = if ($release.IsPrerelease) { 'true' } else { 'false' }
           "should_package=$flag" >> $env:GITHUB_OUTPUT
+          "should_publish=$publishFlag" >> $env:GITHUB_OUTPUT
           "is_prerelease=$prereleaseFlag" >> $env:GITHUB_OUTPUT
-          Write-Host "should_package=$flag"
-          Write-Host "is_prerelease=$prereleaseFlag"
+          if ($shouldPackage) {
+            @{ version = $release.Version; isPrerelease = $release.IsPrerelease; publish = $shouldPublish } |
+              ConvertTo-Json -Compress |
+              Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'release-meta.json') -Encoding UTF8
+          }
+          Write-Host "should_package=$flag should_publish=$publishFlag is_prerelease=$prereleaseFlag version=$($release.Version)"
+
+      # release-meta records what was packaged (version, prerelease marking, whether to publish) so
+      # dist.yml never has to re-derive it. A manual Build without publish still records it, which
+      # lets a later manual Dist run publish that packaging run without rebuilding.
+      - name: Upload release metadata
+        if: steps.decide.outputs.should_package == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-meta
+          path: ${{ runner.temp }}/release-meta.json
+          if-no-files-found: error
 
   # ── Linux (x64 & arm64): verify on every run, then package + GPG-sign in the same runner on release.
   #    Artifact names must match the platform directory names (linux-x64, linux-arm64) expected by dist.yml. ──
@@ -677,41 +708,13 @@ jobs:
           & xstools.exe -v
           if ($LASTEXITCODE -ne 0) { throw "xstools.exe -v failed (exit $LASTEXITCODE)." }
 
+      # --prepare-packaging keeps its own receipt-based cache, so the persistent tools directory
+      # survives between runs and refreshes itself when a manifest version or SHA-256 changes.
       - name: Prepare pinned packaging tools
         shell: pwsh
         env:
-          HUB_PACKAGING_TOOLS_DIR: ${{ runner.tool_cache }}/axmol-hub/packaging-tools
           HUB_NSIS_ARCHIVE_URL: ${{ vars.NSIS_ARCHIVE_URL }}
-        run: |
-          $toolsDir = [IO.Path]::GetFullPath($env:HUB_PACKAGING_TOOLS_DIR)
-          $manifest = Get-Content -Raw -LiteralPath ./installer/packaging-manifest.json | ConvertFrom-Json
-          $vpk = $manifest.packages | Where-Object { $_.id -ieq 'vpk' } | Select-Object -First 1
-          $nsis = $manifest.nsis
-
-          function Test-ToolReceipt([string]$dir, [string]$verifyFile, $entry) {
-            $bin = Join-Path $dir $verifyFile
-            $receiptPath = Join-Path $dir '.hub-install.json'
-            if (-not (Test-Path -LiteralPath $bin -PathType Leaf) -or -not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) {
-              return $false
-            }
-            try {
-              $r = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
-              return ($r.Id -ieq $entry.id) -and ($r.Version -eq $entry.version) -and ($r.Sha256 -ieq $entry.sha256)
-            } catch {
-              return $false
-            }
-          }
-
-          $vpkReady = Test-ToolReceipt (Join-Path $toolsDir 'vpk') 'vpk.exe' $vpk
-          $nsisReady = Test-ToolReceipt (Join-Path $toolsDir 'nsis') $nsis.verifyFile $nsis
-          if ($vpkReady -and $nsisReady) {
-            Write-Host "Reusing cached packaging tools in $toolsDir (vpk $($vpk.version), nsis $($nsis.version))."
-          } else {
-            Write-Host "Preparing pinned packaging tools in $toolsDir..."
-            New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
-            & dotnet run --project tests/AxmolHub.Checks -c Release -- $toolsDir --prepare-packaging
-            if ($LASTEXITCODE -ne 0) { throw "Prepare pinned packaging tools failed (exit $LASTEXITCODE)." }
-          }
+        run: dotnet run --project tests/AxmolHub.Checks -c Release -- "${{ runner.tool_cache }}/axmol-hub/packaging-tools" --prepare-packaging
 
       - name: Build, sign, and verify Windows x64 and arm64 packages
         shell: pwsh
