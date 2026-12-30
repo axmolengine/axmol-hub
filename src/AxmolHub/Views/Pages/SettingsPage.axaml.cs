@@ -2216,11 +2216,8 @@ public partial class SettingsPage : UserControl
 
         if (provider.IsAcp && EffectiveAcpState(provider) is var acpState && acpState != AcpProbeStates.MissingCli)
         {
-            var disconnect = acpState == AcpProbeStates.Ready && provider.AcpStatus?.SupportsLogout == true;
-            var labelKey = disconnect ? "DisconnectProvider"
-                : acpState == AcpProbeStates.Ready ? "ReAuthenticate"
-                : "Authenticate";
-            var button = BuildHeaderAction(HubStrings.Get(labelKey));
+            var disconnect = acpState == AcpProbeStates.Ready;
+            var button = BuildHeaderAction(HubStrings.Get(disconnect ? "DisconnectProvider" : "Authenticate"));
             button.Tag = SectionTags.AuthButton;
             button.IsEnabled = disconnect || acpState != AcpCheckingState;
             button.Click += async (_, _) => await (disconnect ? DisconnectAcpAsync(provider, button) : SignInAcpAsync(provider, button));
@@ -3986,19 +3983,11 @@ public partial class SettingsPage : UserControl
         CancelAcpProbes();
         if (trigger is not null) trigger.IsEnabled = false;
         SetProviderStatus(false, HubStrings.Get("AcpSignInStarting"));
-        var reprobeAfterFailedReauth = false;
         try
         {
             var (ok, error) = await _chat.AuthenticateAcpAsync(provider.Id);
             if (!ok)
             {
-                // Some CLIs (for example CodeBuddy) sign out before opening the browser; re-probe so a
-                // cancelled or failed re-authentication does not leave a stale Ready badge.
-                if (provider.AcpStatus?.State == AcpProbeStates.Ready)
-                {
-                    provider.AcpStatus = null;
-                    reprobeAfterFailedReauth = true;
-                }
                 SetProviderStatus(true, HubStrings.Get("AcpSignInFailed") + (error ?? "Unknown error"));
                 return;
             }
@@ -4009,7 +3998,6 @@ public partial class SettingsPage : UserControl
         {
             if (trigger is not null) trigger.IsEnabled = true;
             RebuildProviderGroups();
-            if (reprobeAfterFailedReauth) StartAcpProbes(onlyUnprobed: true);
         }
     }
 
@@ -4019,9 +4007,12 @@ public partial class SettingsPage : UserControl
 
         if (Owner() is { } owner)
         {
+            var confirmKey = provider.AcpStatus?.SupportsLogout == true
+                ? "AcpDisconnectConfirm"
+                : "AcpDisconnectLocalConfirm";
             var confirmBody = string.Format(
                 System.Globalization.CultureInfo.CurrentCulture,
-                HubStrings.Get("AcpDisconnectConfirm"),
+                HubStrings.Get(confirmKey),
                 provider.EffectiveAcpCommand);
             var confirmed = await HubDialog.ShowAsync(
                 owner,

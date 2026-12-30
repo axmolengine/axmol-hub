@@ -600,13 +600,25 @@ public sealed class AcpProcessHost : IAsyncDisposable
         if (acp is null)
             return (false, prepError);
 
+        var authHint = $"'{command}' is not signed in yet. Use browser sign-in below or run '{command}' in a terminal.";
+        if (provider.AcpStatus is { SupportsLogout: false })
+        {
+            provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.AuthRequired, authHint, SupportsLogout: false, AuthFailedOnPrompt: true);
+            provider.AcpPromptAuthFailed = true;
+            return (true, null);
+        }
+
         try
         {
             using var _ = await AcquireExecutableGateAsync(resolved!, cancellationToken).ConfigureAwait(false);
             await using var host = await StartControlCoreAsync(acp, resolved!, cancellationToken).ConfigureAwait(false);
 
             if (!host.InitializeResult.AgentCapabilities.SupportsLogout)
-                return (false, $"ACP CLI '{command}' does not support logout.");
+            {
+                provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.AuthRequired, authHint, SupportsLogout: false, AuthFailedOnPrompt: true);
+                provider.AcpPromptAuthFailed = true;
+                return (true, null);
+            }
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
@@ -614,7 +626,6 @@ public sealed class AcpProcessHost : IAsyncDisposable
             await host.Connection.SendRequestAsync(AcpProtocol.MethodLogout, new { }, deadline.Token)
                 .ConfigureAwait(false);
 
-            var authHint = $"'{command}' is not signed in yet. Use browser sign-in below or run '{command}' in a terminal.";
             provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.AuthRequired, authHint, SupportsLogout: true);
             provider.AcpPromptAuthFailed = false;
             return (true, null);
