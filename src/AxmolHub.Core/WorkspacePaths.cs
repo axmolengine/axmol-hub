@@ -128,6 +128,9 @@ public sealed record WorkspaceSandbox(
     /// spelling every older session knows it by.</summary>
     public IReadOnlyList<string> Roots { get; } = RootsOf(Primary, Granted, ReadOnly);
 
+    /// <summary>True when at least one workspace directory, granted directory, or granted file is readable.</summary>
+    public bool HasReadablePaths => Roots.Count > 0 || Files.Count > 0;
+
     private static IReadOnlyList<string> RootsOf(
         string? primary, IReadOnlyList<string>? granted, IReadOnlyList<string>? readOnly)
     {

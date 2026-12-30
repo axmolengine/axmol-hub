@@ -30,6 +30,8 @@ public static class ToolNames
 
     public const string WorkspaceMap = "workspace_map";
 
+    public const string GitRead = "git_read";
+
     public const string RunCommand = "run_command";
 
     public const string BackgroundProcess = "background_process";

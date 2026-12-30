@@ -166,7 +166,7 @@ public static class CrossSessionRules
 /// <param name="SourceIsSpawned">Whether the calling session is itself a child — the depth rule's only input.</param>
 /// <param name="SpawningAllowed">The user's switch (<see cref="HubPreferences.AllowSpawnedSessions"/>), read per
 /// call so turning it off takes effect on the next tool call rather than on the next restart.</param>
-/// <param name="SourceIsReadOnly">Whether the calling session is in read-only Plan mode, in which case spawned
+/// <param name="SourceIsReadOnly">Whether the calling turn is read-only (Ask, Plan, or a read-only group member), in which case spawned
 /// helpers are clamped to read-only <c>plan</c> mode and may not escalate to <c>agent</c>.</param>
 public readonly record struct CrossSessionRunState(
     bool TargetRunning,

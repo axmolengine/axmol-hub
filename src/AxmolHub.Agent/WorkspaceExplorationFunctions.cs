@@ -15,69 +15,139 @@ namespace AxmolHub.Agent;
 /// </summary>
 internal static class WorkspaceExplorationFunctions
 {
-    public static IReadOnlyList<AIFunction> Create(WorkspaceToolScope scope, bool includePlanTasks = true)
+    // Initialized before Catalog/HubToolNames/ReadOnlyToolNames so static declaration order is respected.
+    private static readonly string[] AllToolNames =
+    [
+        ToolNames.ProjectList,
+        ToolNames.EngineList,
+        ToolNames.ToolchainStatus,
+        ToolNames.SkillRead,
+        ToolNames.AxmolApiQuery,
+        ToolNames.MemoryRead,
+        ToolNames.ListSessions,
+        ToolNames.ReadSession,
+        ToolNames.FsRequestAccess,
+        ToolNames.FsRead,
+        ToolNames.FsGrep,
+        ToolNames.FsList,
+        ToolNames.FsFind,
+        ToolNames.WorkspaceMap,
+        ToolNames.BrowserRead,
+        ToolNames.BrowserScreenshot,
+        ToolNames.MemoryWrite,
+        ToolNames.SendToSession,
+        ToolNames.BrowserOpen,
+        ToolNames.BrowserAct,
+        ToolNames.GitRead,
+        ToolNames.UpdatePlanTask,
+    ];
+
+    public static IReadOnlyList<AIFunction> Create(
+        WorkspaceToolScope scope,
+        bool includePlanTasks = true,
+        bool includeGitRead = false,
+        bool includeWrites = true,
+        bool includeWorkspaceReadOnly = true)
     {
         var tools = new WorkspaceTools(scope);
-        List<AIFunction> functions =
-        [
-            AIFunctionFactory.Create(
+        List<AIFunction> functions = new(AllToolNames.Length);
+        foreach (var name in AllToolNames)
+        {
+            if (TryCreate(name, scope, tools, includePlanTasks, includeGitRead, includeWrites, includeWorkspaceReadOnly) is { } fn)
+                functions.Add(fn);
+        }
+        return functions;
+    }
+
+    /// <summary>
+    /// The declarations a read-only turn may call: read-only tools plus the access request, whose card is the
+    /// mechanism. When no workspace or grant exists, workspace-bound declarations (including <c>git_read</c>) are
+    /// omitted up front to keep general chat requests lean.
+    /// </summary>
+    public static IReadOnlyList<AIFunction> ReadOnly(WorkspaceToolScope scope)
+        => Create(scope,
+            includePlanTasks: false,
+            includeGitRead: scope.HasReadablePaths,
+            includeWrites: false,
+            includeWorkspaceReadOnly: scope.HasReadablePaths);
+
+    /// <summary>
+    /// Creates a single named Hub tool when allowed by the caller's gates, avoiding reflection and JSON-schema
+    /// generation for every other declaration on per-call MCP dispatch.
+    /// </summary>
+    internal static AIFunction? TryCreate(
+        string? name,
+        WorkspaceToolScope scope,
+        bool includePlanTasks = true,
+        bool includeGitRead = false,
+        bool includeWrites = true,
+        bool includeWorkspaceReadOnly = true)
+        => string.IsNullOrEmpty(name)
+            ? null
+            : TryCreate(name, scope, new WorkspaceTools(scope), includePlanTasks, includeGitRead, includeWrites, includeWorkspaceReadOnly);
+
+    private static AIFunction? TryCreate(
+        string name,
+        WorkspaceToolScope scope,
+        WorkspaceTools tools,
+        bool includePlanTasks,
+        bool includeGitRead,
+        bool includeWrites,
+        bool includeWorkspaceReadOnly)
+        => name switch
+        {
+            ToolNames.ProjectList => AIFunctionFactory.Create(
                 (Func<string>)(() => SnapshotJson(scope, snapshot => snapshot.Projects)),
                 Options(ToolNames.ProjectList,
                     "List the Axmol projects registered in Hub — each one is a workspace with a locked engine "
                     + "version and a build target. A workspace is any directory, so being a project only adds those "
                     + "attributes.")),
-            AIFunctionFactory.Create(
+            ToolNames.EngineList => AIFunctionFactory.Create(
                 (Func<string>)(() => SnapshotJson(scope, snapshot => snapshot.Engines)),
                 Options(ToolNames.EngineList, "List installed Axmol engine versions and channels.")),
-            AIFunctionFactory.Create(
+            ToolNames.ToolchainStatus => AIFunctionFactory.Create(
                 (Func<string>)(() => SnapshotJson(scope, snapshot => snapshot.Toolchains)),
                 Options(ToolNames.ToolchainStatus,
                     "Read the latest already-known toolchain detection status; does not run probes or change anything.")),
-            AIFunctionFactory.Create(tools.ReadFile, Options(ToolNames.FsRead)),
-            AIFunctionFactory.Create(tools.SearchText, Options(ToolNames.FsGrep)),
-            AIFunctionFactory.Create(tools.ListDirectory, Options(ToolNames.FsList)),
-            AIFunctionFactory.Create(tools.FindFiles, Options(ToolNames.FsFind)),
-            AIFunctionFactory.Create(tools.MapWorkspace, Options(ToolNames.WorkspaceMap)),
-            AIFunctionFactory.Create(tools.ReadSkill, Options(ToolNames.SkillRead)),
-            AIFunctionFactory.Create(tools.QueryAxmolApiAsync, Options(ToolNames.AxmolApiQuery)),
-            AIFunctionFactory.Create(tools.MemoryRead, Options(ToolNames.MemoryRead)),
-            AIFunctionFactory.Create(tools.ListSessions, Options(ToolNames.ListSessions)),
-            AIFunctionFactory.Create(tools.ReadSession, Options(ToolNames.ReadSession)),
-            AIFunctionFactory.Create(tools.BrowserReadAsync, Options(ToolNames.BrowserRead)),
-            AIFunctionFactory.Create(tools.BrowserScreenshotAsync, Options(ToolNames.BrowserScreenshot)),
+            ToolNames.SkillRead => AIFunctionFactory.Create(tools.ReadSkill, Options(ToolNames.SkillRead)),
+            ToolNames.AxmolApiQuery => AIFunctionFactory.Create(tools.QueryAxmolApiAsync, Options(ToolNames.AxmolApiQuery)),
+            ToolNames.MemoryRead => AIFunctionFactory.Create(tools.MemoryRead, Options(ToolNames.MemoryRead)),
+            ToolNames.ListSessions => AIFunctionFactory.Create(tools.ListSessions, Options(ToolNames.ListSessions)),
+            ToolNames.ReadSession => AIFunctionFactory.Create(tools.ReadSession, Options(ToolNames.ReadSession)),
             // The one declaration here that changes something — and what it changes is the session's own grants,
             // under an approval card. It is in this list because that is the only way an agent blocked by the
             // workspace boundary can ask for the directory the user named.
-            AIFunctionFactory.Create(tools.FsRequestAccess, Options(ToolNames.FsRequestAccess)),
+            ToolNames.FsRequestAccess => AIFunctionFactory.Create(tools.FsRequestAccess, Options(ToolNames.FsRequestAccess)),
+            ToolNames.FsRead when includeWorkspaceReadOnly => AIFunctionFactory.Create(tools.ReadFile, Options(ToolNames.FsRead)),
+            ToolNames.FsGrep when includeWorkspaceReadOnly => AIFunctionFactory.Create(tools.SearchText, Options(ToolNames.FsGrep)),
+            ToolNames.FsList when includeWorkspaceReadOnly => AIFunctionFactory.Create(tools.ListDirectory, Options(ToolNames.FsList)),
+            ToolNames.FsFind when includeWorkspaceReadOnly => AIFunctionFactory.Create(tools.FindFiles, Options(ToolNames.FsFind)),
+            ToolNames.WorkspaceMap when includeWorkspaceReadOnly => AIFunctionFactory.Create(tools.MapWorkspace, Options(ToolNames.WorkspaceMap)),
+            ToolNames.BrowserRead when includeWorkspaceReadOnly => AIFunctionFactory.Create(tools.BrowserReadAsync, Options(ToolNames.BrowserRead)),
+            ToolNames.BrowserScreenshot when includeWorkspaceReadOnly => AIFunctionFactory.Create(tools.BrowserScreenshotAsync, Options(ToolNames.BrowserScreenshot)),
             // Writing tools, for an agent turn only: a note, a message to another session, Hub's own browser, and
             // plan task status updates. Each keeps the tier <c>ChatTools.RiskOf</c> grades it with natively, so a
             // note, a plan task update and a browser tab cost what they cost there.
-            AIFunctionFactory.Create(tools.MemoryWrite, Options(ToolNames.MemoryWrite)),
-            AIFunctionFactory.Create(tools.SendToSession, Options(ToolNames.SendToSession)),
-            AIFunctionFactory.Create(tools.BrowserOpenAsync, Options(ToolNames.BrowserOpen)),
-            AIFunctionFactory.Create(tools.BrowserActAsync, Options(ToolNames.BrowserAct)),
-        ];
-        if (includePlanTasks)
-            functions.Add(AIFunctionFactory.Create(tools.UpdatePlanTask, Options(ToolNames.UpdatePlanTask)));
-        return functions;
-    }
+            ToolNames.MemoryWrite when includeWrites => AIFunctionFactory.Create(tools.MemoryWrite, Options(ToolNames.MemoryWrite)),
+            ToolNames.SendToSession when includeWrites => AIFunctionFactory.Create(tools.SendToSession, Options(ToolNames.SendToSession)),
+            ToolNames.BrowserOpen when includeWrites => AIFunctionFactory.Create(tools.BrowserOpenAsync, Options(ToolNames.BrowserOpen)),
+            ToolNames.BrowserAct when includeWrites => AIFunctionFactory.Create(tools.BrowserActAsync, Options(ToolNames.BrowserAct)),
+            ToolNames.GitRead when includeGitRead => AIFunctionFactory.Create(tools.GitReadAsync, Options(ToolNames.GitRead)),
+            ToolNames.UpdatePlanTask when includePlanTasks => AIFunctionFactory.Create(tools.UpdatePlanTask, Options(ToolNames.UpdatePlanTask)),
+            _ => null,
+        };
 
-    /// <summary>
-    /// The declarations a read-only turn may call: the read-only tools plus the access request, whose card is the
-    /// mechanism. A write is absent rather than refused, because a mode that cannot write must not offer the tool.
-    /// </summary>
-    public static IReadOnlyList<AIFunction> ReadOnly(WorkspaceToolScope scope)
-        => Create(scope)
-            .Where(function => function.Name == ToolNames.FsRequestAccess || ReadOnlyToolNames.Contains(function.Name))
-            .ToList();
+    internal static AIFunction? TryCreateReadOnly(string? name, WorkspaceToolScope scope)
+        => TryCreate(name, scope,
+            includePlanTasks: false,
+            includeGitRead: scope.HasReadablePaths,
+            includeWrites: false,
+            includeWorkspaceReadOnly: scope.HasReadablePaths);
 
     // Initialized first because the two name sets below are read from it — C# runs static initializers in
     // declaration order, and a field read before its initializer runs is null.
-    private static readonly IReadOnlyList<AIFunction> Catalog = Create(WorkspaceToolScope.Empty);
-
-    /// <summary>The declarations that change something, and so are absent from a read-only turn.</summary>
-    private static readonly string[] WriteToolNames =
-        [ToolNames.MemoryWrite, ToolNames.SendToSession, ToolNames.BrowserOpen, ToolNames.BrowserAct, ToolNames.UpdatePlanTask];
+    internal static IReadOnlyList<AIFunction> Catalog { get; } =
+        Create(WorkspaceToolScope.Empty, includePlanTasks: true, includeGitRead: true);
 
     /// <summary>Every tool name Hub serves itself, read from the declarations above so the two cannot drift.</summary>
     public static IReadOnlySet<string> HubToolNames { get; } = Catalog
@@ -85,15 +155,18 @@ internal static class WorkspaceExplorationFunctions
         .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
-    /// The names that only read — everything above except the tools that write or reach past the sandbox (an access
-    /// request, a note in Hub's data directory), which keep their own tiers. The ACP gate grades a call by what it
-    /// is rather than by what a CLI labelled it: a tool Hub serves itself is read-only by construction, and a CLI's
-    /// coarse <c>kind</c> cannot make it look like a system command.
+    /// The names that only read — derived directly from the read-only declaration builder (minus
+    /// <c>fs_request_access</c>) so write vs. read-only has one single source of truth.
     /// </summary>
-    public static IReadOnlySet<string> ReadOnlyToolNames { get; } = Catalog
-        .Where(function => function.Name != ToolNames.FsRequestAccess && !WriteToolNames.Contains(function.Name))
-        .Select(function => function.Name)
-        .ToHashSet(StringComparer.Ordinal);
+    public static IReadOnlySet<string> ReadOnlyToolNames { get; } =
+        Create(WorkspaceToolScope.Empty,
+                includePlanTasks: false,
+                includeGitRead: true,
+                includeWrites: false,
+                includeWorkspaceReadOnly: true)
+            .Select(function => function.Name)
+            .Where(name => name != ToolNames.FsRequestAccess)
+            .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>The snapshot as JSON, or a refusal in words: an empty list would claim "none registered", which is
     /// a different claim from "this build cannot see them" and only the second is ours.</summary>

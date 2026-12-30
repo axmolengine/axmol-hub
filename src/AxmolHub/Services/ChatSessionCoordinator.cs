@@ -750,7 +750,7 @@ internal sealed partial class ChatSessionCoordinator
     }
 
     internal bool TryResolvePlanApproval(string conversationId, int turnIndex, string decision, out string? refusalKey,
-        bool isGoal = false)
+        bool isGoal = false, string? executorMemberId = null)
     {
         refusalKey = null;
         if (decision is not (PlanApprovalStates.Approved or PlanApprovalStates.RevisionRequested or PlanApprovalStates.Rejected))
@@ -769,6 +769,7 @@ internal sealed partial class ChatSessionCoordinator
             return false;
         }
 
+        ChatMember? groupExecutor = null;
         if (decision == PlanApprovalStates.Approved)
         {
             // The body is read before anything is judged, because a filed plan's text is not on the turn: every
@@ -782,8 +783,26 @@ internal sealed partial class ChatSessionCoordinator
                 return false;
             }
 
-            if (Providers.ResolvedModel(conversationId, out refusalKey)is null)
+            if (conversation.IsGroup)
+            {
+                var resolution = GroupChatRules.ResolvePlanExecutor(
+                    conversation.Members!, conversation.DefaultMemberId, executorMemberId);
+                if (resolution.Selected is null)
+                {
+                    refusalKey = "ChatPlanNoWriteMember";
+                    return false;
+                }
+                if (Providers.FindChatModel(resolution.Selected.ProviderId, resolution.Selected.ModelName) is null)
+                {
+                    refusalKey = "NoAvailableChatModels";
+                    return false;
+                }
+                groupExecutor = resolution.Selected;
+            }
+            else if (Providers.ResolvedModel(conversationId, out refusalKey) is null)
+            {
                 return false;
+            }
             if (!Execution.HasRunSlot(conversation))
             {
                 refusalKey = "ChatHelperLimit";
@@ -803,7 +822,7 @@ internal sealed partial class ChatSessionCoordinator
             if (decision == PlanApprovalStates.Approved)
             {
                 opened.Mode = ChatModes.Agent;
-                var userTurn = ChatTurn.User(PlanApprovalInstruction, isGoal: isGoal) with { Plan = pending.Plan };
+                var userTurn = ChatTurn.User(PlanApprovalInstruction, isGoal: isGoal && !opened.IsGroup) with { Plan = pending.Plan };
                 if (userTurn.IsGoal)
                     Execution.InitializeGoal(opened, userTurn);
                 opened.Append(userTurn);
@@ -824,7 +843,10 @@ internal sealed partial class ChatSessionCoordinator
             _selectedMode = decision == PlanApprovalStates.Approved ? ChatModes.Agent : ChatModes.Plan;
         Execution.Changed?.Invoke();
         if (decision == PlanApprovalStates.Approved)
-            Execution.StartRun(conversationId);
+        {
+            if (groupExecutor is not null) Execution.StartApprovedPlanInGroup(conversationId, groupExecutor);
+            else Execution.StartRun(conversationId);
+        }
         return true;
     }
 
@@ -1276,11 +1298,11 @@ internal sealed partial class ChatSessionCoordinator
 
     internal ChatMember? SaveConversationMember(
         string? conversationId, string? memberId, ChatWorkspace.ChatModelOption choice,
-        string? displayName, string mode, string reasoningEffort, string? rolePrompt, bool setDefault = false)
+        string? displayName, string access, string reasoningEffort, string? rolePrompt, bool setDefault = false)
     {
         if (Providers.FindChatModel(choice.Provider.Id, choice.ModelName) is not { } verified) return null;
         var targetId = string.IsNullOrEmpty(conversationId) ? StartOrOpenEmptyConversation().Id : conversationId;
-        var normalizedMode = NormalizeMode(mode);
+        var normalizedAccess = ChatMemberAccess.Normalize(access);
         var normalizedRole = TextEol.ToLf((rolePrompt ?? "").Trim());
         if (normalizedRole.Length > GroupChatRules.MaxRolePromptLength)
             normalizedRole = normalizedRole[..GroupChatRules.MaxRolePromptLength];
@@ -1305,7 +1327,7 @@ internal sealed partial class ChatSessionCoordinator
                         DisplayName = GroupChatRules.ShortModelLabel(firstChoice.ModelName),
                         ProviderId = firstChoice.Provider.Id,
                         ModelName = firstChoice.ModelName,
-                        Mode = NormalizeMode(opened.Mode),
+                        Access = ChatMemberAccess.Write,
                         ReasoningEffort = ModelCatalog.ResolveReasoningEffort(firstChoice.Provider, firstChoice.ModelName, opened.ReasoningEffort),
                         AcpSessionId = string.Equals(opened.AcpProviderId, firstChoice.Provider.Id, StringComparison.Ordinal) ? opened.AcpSessionId : null,
                         AcpProviderId = string.Equals(opened.AcpProviderId, firstChoice.Provider.Id, StringComparison.Ordinal) && !string.IsNullOrEmpty(opened.AcpSessionId) ? opened.AcpProviderId : null,
@@ -1336,7 +1358,7 @@ internal sealed partial class ChatSessionCoordinator
             saved.DisplayName = GroupChatRules.UniqueName(candidateName, opened.Members!, excludeMemberId: saved.Id);
             saved.ProviderId = verified.Provider.Id;
             saved.ModelName = verified.ModelName;
-            saved.Mode = normalizedMode;
+            saved.Access = normalizedAccess;
             saved.ReasoningEffort = ModelCatalog.ResolveReasoningEffort(verified.Provider, verified.ModelName, reasoningEffort);
             saved.RolePrompt = normalizedRole;
             if (setDefault) opened.DefaultMemberId = saved.Id;
@@ -1371,6 +1393,24 @@ internal sealed partial class ChatSessionCoordinator
         return UpdateGroupConversation(conversationId, opened =>
         {
             if (opened.Members is null || opened.Members.RemoveAll(m => m.Id == memberId) == 0) return false;
+            // Close any parked approval calls authored by the removed member so they cannot later execute without a member record.
+            var answered = opened.AnsweredToolCallIds();
+            for (var i = 0; i < opened.Messages.Count; i++)
+            {
+                var turn = opened.Messages[i];
+                if (turn.Role != ChatRoles.Assistant
+                    || !string.Equals(turn.SpeakerMemberId, memberId, StringComparison.Ordinal)
+                    || turn.ApprovalState != ChatApprovalStates.Pending
+                    || turn.ToolCallId is not { Length: > 0 } callId
+                    || answered.Contains(callId))
+                {
+                    continue;
+                }
+                opened.Messages[i] = turn with { ApprovalState = ChatApprovalStates.Superseded };
+                opened.Messages.Insert(i + 1, ChatTurn.FunctionResult(callId, ToolApprovalResults.Abandoned, failed: true));
+                answered.Add(callId);
+                i++;
+            }
             if (opened.Members.Count <= 1)
             {
                 Execution.ClearGroupQueue(conversationId);
@@ -1394,7 +1434,6 @@ internal sealed partial class ChatSessionCoordinator
         {
             opened.ProviderId = last.ProviderId;
             opened.ModelName = last.ModelName;
-            opened.Mode = NormalizeMode(last.Mode);
             opened.ReasoningEffort = last.ReasoningEffort;
             opened.AcpProviderId = last.AcpSessionId is not null ? last.ProviderId : opened.AcpProviderId;
             opened.AcpSessionId = last.AcpSessionId;

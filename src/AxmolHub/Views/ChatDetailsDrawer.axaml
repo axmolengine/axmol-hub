@@ -168,20 +168,27 @@
             <local:InlineModelPicker x:Name="MemberModelPicker" ListHeight="210" />
           </StackPanel>
 
+          <StackPanel x:Name="ReasoningEffortSection" Spacing="5" IsVisible="False">
+            <TextBlock Classes="details-label" Text="{DynamicResource ModelReasoningLevels}" />
+            <Border Classes="details-inset">
+              <Grid x:Name="ReasoningEffortGrid" ColumnSpacing="2" />
+            </Border>
+          </StackPanel>
+
           <StackPanel Spacing="5">
             <TextBlock Classes="details-label" Text="{DynamicResource ChatMemberNickname}" />
             <TextBox x:Name="NicknameBox" MaxLength="40" FontSize="12.5" />
           </StackPanel>
 
           <StackPanel Spacing="5">
-            <TextBlock Classes="details-label" Text="{DynamicResource ChatMemberMode}" />
+            <TextBlock Classes="details-label" Text="{DynamicResource ChatMemberAccess}" />
             <Border Classes="details-inset">
-              <Grid ColumnDefinitions="*,*,*" ColumnSpacing="2">
-                <Button x:Name="ModeAskButton" Grid.Column="0" Classes="details-segment" Content="{DynamicResource ChatModeAsk}" />
-                <Button x:Name="ModePlanButton" Grid.Column="1" Classes="details-segment" Content="{DynamicResource ChatModePlan}" />
-                <Button x:Name="ModeAgentButton" Grid.Column="2" Classes="details-segment" Content="{DynamicResource ChatModeAgent}" />
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="2">
+                <Button x:Name="AccessReadButton" Grid.Column="0" Classes="details-segment" Content="{DynamicResource ChatMemberAccessRead}" />
+                <Button x:Name="AccessWriteButton" Grid.Column="1" Classes="details-segment" Content="{DynamicResource ChatMemberAccessWrite}" />
               </Grid>
             </Border>
+            <TextBlock Classes="details-hint" Text="{DynamicResource ChatMemberAccessHint}" />
           </StackPanel>
 
           <StackPanel Spacing="6">

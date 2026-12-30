@@ -163,11 +163,23 @@ internal sealed partial class ChatProviderCoordinator
     }
 
     internal ChatModelOption? FindChatModel(string? providerId, string? modelName)
-        => string.IsNullOrWhiteSpace(providerId) || string.IsNullOrWhiteSpace(modelName)
-            ? null
-            : AvailableChatModels.FirstOrDefault(choice =>
-                choice.Provider.Id == providerId
-                && string.Equals(choice.ModelName, modelName, StringComparison.OrdinalIgnoreCase));
+    {
+        if (string.IsNullOrWhiteSpace(providerId) || string.IsNullOrWhiteSpace(modelName)) return null;
+        foreach (var provider in _providerList)
+        {
+            if (!provider.Enabled || !provider.IsCallReady || provider.Id != providerId) continue;
+            ChatModelOption? fallback = null;
+            foreach (var model in provider.Models)
+            {
+                if (!model.Enabled || !string.Equals(model.Name, modelName, StringComparison.OrdinalIgnoreCase)) continue;
+                var option = new ChatModelOption(provider, model.Name);
+                if (model.InUse) return option;
+                fallback ??= option;
+            }
+            if (fallback is not null) return fallback;
+        }
+        return null;
+    }
     internal void LoadProviders()
     {
         _providerList.Clear();

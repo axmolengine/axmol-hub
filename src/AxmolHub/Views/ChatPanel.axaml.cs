@@ -555,6 +555,8 @@ public partial class ChatPanel : UserControl
             }
             if (DecisionHost.IsVisible)
             {
+                if (DecisionHost.GetVisualDescendants().OfType<ComboBox>().Any(cb => cb.IsDropDownOpen))
+                    return;
                 if (e.Source is TextBox box)
                 {
                     // A caret in a text box outranks the card. The card sits above the draft rather than in front
@@ -795,12 +797,25 @@ public partial class ChatPanel : UserControl
         ModelSettingsPopup.IsOpen = true;
     }
 
-    private static string MemberModeLabel(string? mode) => HubStrings.Get(ChatModes.Normalize(mode) switch
+    internal static string MemberAccessLabel(string? access) => HubStrings.Get(
+        ChatMemberAccess.Normalize(access) == ChatMemberAccess.Read
+            ? "ChatMemberAccessRead"
+            : "ChatMemberAccessWrite");
+
+    internal static string? ResolveMemberEffortLabel(ChatWorkspace.ChatModelOption? model, string? reasoningEffort)
     {
-        ChatModes.Ask => "ChatModeAsk",
-        ChatModes.Plan => "ChatModePlan",
-        _ => "ChatModeAgent",
-    });
+        if (model is null) return null;
+        var resolved = ModelCatalog.ResolveReasoningEffort(model.Provider, model.ModelName, reasoningEffort);
+        return ChatReasoningEfforts.IsTier(resolved) ? ReasoningEffortLabel(resolved) : null;
+    }
+
+    private string MemberModelDisplay(ChatMember member)
+    {
+        var model = _chat?.FindChatModel(member.ProviderId, member.ModelName);
+        return ResolveMemberEffortLabel(model, member.ReasoningEffort) is { } effort
+            ? $"{member.ModelName} ({effort})"
+            : member.ModelName;
+    }
 
     private void ShowGroupResponderMenu(Control anchor, Conversation groupConv)
     {
@@ -816,7 +831,7 @@ public partial class ChatPanel : UserControl
                 if (res.TotalCount >= 2)
                     poolSuffix = $"  ·  {ProviderPoolDisplay.AvailabilityBadge(res.AvailableCount, res.TotalCount)}";
             }
-            var label = $"@{member.DisplayName}  ·  {MemberModeLabel(member.Mode)}  ·  {member.ModelName}{poolSuffix}";
+            var label = $"@{member.DisplayName}  ·  {MemberAccessLabel(member.Access)}  ·  {MemberModelDisplay(member)}{poolSuffix}";
             var item = new MenuItem
             {
                 Header = label,
@@ -886,7 +901,7 @@ public partial class ChatPanel : UserControl
         {
             if (filter.Length == 0 || m.DisplayName.Contains(filter, StringComparison.OrdinalIgnoreCase))
                 candidates.Add(new MentionCandidate(m.DisplayName, "@" + m.DisplayName,
-                    $"{MemberModeLabel(m.Mode)} · {m.ModelName}", false));
+                    $"{MemberAccessLabel(m.Access)} · {MemberModelDisplay(m)}", false));
         }
         if (filter.Length == 0
             || everyoneLabel.Contains(filter, StringComparison.OrdinalIgnoreCase)
@@ -1022,7 +1037,7 @@ public partial class ChatPanel : UserControl
         return row;
     }
 
-    private static string ReasoningEffortLabel(string effort)
+    internal static string ReasoningEffortLabel(string effort)
         => HubStrings.Get(effort.ToLowerInvariant() switch
         {
             ChatReasoningEfforts.Low => "ChatEffortLow",
@@ -1034,7 +1049,7 @@ public partial class ChatPanel : UserControl
             _ => "ChatEffortHigh",
         });
 
-    private static string ReasoningSegmentLabel(string effort)
+    internal static string ReasoningSegmentLabel(string effort)
         => effort.Equals(ChatReasoningEfforts.XHigh, StringComparison.OrdinalIgnoreCase)
             ? HubStrings.Get("ChatEffortXHighShort")
             : ReasoningEffortLabel(effort);
@@ -2060,51 +2075,50 @@ public partial class ChatPanel : UserControl
     {
         var t = ResolveComposerTarget(target);
         var menu = new MenuFlyout();
-        if (_chat.ActiveConversation?.IsGroup != true)
+        var isGroup = _chat.ActiveConversation?.IsGroup == true;
+        foreach (var (mode, key) in new[]
+                 {
+                     (ChatModes.Ask, "ChatModeAsk"),
+                     (ChatModes.Plan, "ChatModePlan"),
+                     (ChatModes.Agent, "ChatModeGoal"),
+                 })
         {
-            foreach (var (mode, key) in new[]
-                     {
-                         (ChatModes.Ask, "ChatModeAsk"),
-                         (ChatModes.Plan, "ChatModePlan"),
-                         (ChatModes.Agent, "ChatModeGoal"),
-                     })
+            if (isGroup && mode == ChatModes.Agent) continue;
+            // Ask and Plan are durable session modes (shared by 1-on-1 and group chats). Goal starts a durable
+            // thread objective on send while retaining Agent as the working mode (1-on-1 only).
+            var ticks = mode == ChatModes.Agent
+                ? GoalDraftSelectedForActiveConversation
+                : _chat.ActiveMode == mode;
+            var item = new MenuItem
             {
-                // Ask and Plan are durable session modes. Goal starts a durable thread objective on send while
-                // retaining Agent as the tool-enabled working mode, so its check follows the pending draft selection.
-                var ticks = mode == ChatModes.Agent
-                    ? GoalDraftSelectedForActiveConversation
-                    : _chat.ActiveMode == mode;
-                var item = new MenuItem
+                Header = BuildComposerModeHeader(mode, key),
+                ToggleType = MenuItemToggleType.CheckBox,
+                IsChecked = ticks,
+                Tag = mode,
+            };
+            item.Click += (_, _) =>
+            {
+                if (mode is ChatModes.Ask or ChatModes.Plan)
                 {
-                    Header = BuildComposerModeHeader(mode, key),
-                    ToggleType = MenuItemToggleType.CheckBox,
-                    IsChecked = ticks,
-                    Tag = mode,
-                };
-                item.Click += (_, _) =>
+                    ClearGoalDraftSelection();
+                    _chat.SelectMode(ticks ? ChatModes.Agent : mode);
+                }
+                else if (ticks)
                 {
-                    if (mode is ChatModes.Ask or ChatModes.Plan)
-                    {
-                        ClearGoalDraftSelection();
-                        _chat.SelectMode(ticks ? ChatModes.Agent : mode);
-                    }
-                    else if (ticks)
-                    {
-                        if (_activeInlineEdit is { } active) active.Draft.GoalExplicitlyCleared = true;
-                        ClearGoalDraftSelection();
-                        _chat.SelectMode(ChatModes.Agent);
-                    }
-                    else
-                    {
-                        if (_activeInlineEdit is { } active) active.Draft.GoalExplicitlyCleared = false;
-                        _goalDraftSelected = true;
-                        _goalDraftConversationId = _chat.ActiveConversation?.Id;
-                        _chat.SelectMode(ChatModes.Agent);
-                    }
-                    menu.Hide();
-                };
-                menu.Items.Add(item);
-            }
+                    if (_activeInlineEdit is { } active) active.Draft.GoalExplicitlyCleared = true;
+                    ClearGoalDraftSelection();
+                    _chat.SelectMode(ChatModes.Agent);
+                }
+                else
+                {
+                    if (_activeInlineEdit is { } active) active.Draft.GoalExplicitlyCleared = false;
+                    _goalDraftSelected = true;
+                    _goalDraftConversationId = _chat.ActiveConversation?.Id;
+                    _chat.SelectMode(ChatModes.Agent);
+                }
+                menu.Hide();
+            };
+            menu.Items.Add(item);
         }
 
         // Whether the model may stop and ask is neither of the two choices above it, and the row says so by where
@@ -4523,6 +4537,9 @@ public partial class ChatPanel : UserControl
                     ArgField(args, "pattern", "query", "glob") ?? ""),
             LegacyFileToolNames.ListDirectory or ToolNames.FsList
                 => string.Format(culture, HubStrings.Get("ActivityRowList"), path.Length > 0 ? path : "."),
+            ToolNames.GitRead => string.Format(culture, HubStrings.Get("ActivityRowGitRead"),
+                (ArgField(args, "action") is { Length: > 0 } gitAction ? gitAction : "status")
+                + (path.Length > 0 ? $" · {path}" : "")),
             ToolNames.RunCommand => PatchText.ForCall(call) is { } patch
                 ? DescribePatch(patch)
                 : HubStrings.Get("ActivityRowRunCommand"),
@@ -4758,12 +4775,12 @@ public partial class ChatPanel : UserControl
         AppendNotice(HubStrings.Get(refusalKey ?? "ChatApprovalGone"), danger: true);
     }
 
-    private void ResolvePlanApproval(string conversationId, int turnIndex, string decision)
+    private void ResolvePlanApproval(string conversationId, int turnIndex, string decision, string? executorMemberId = null)
     {
         var isGoal = decision == PlanApprovalStates.Approved
                      && conversationId == _chat.ActiveConversation?.Id
                      && GoalDraftSelectedForActiveConversation && _chat.ActiveMode == ChatModes.Agent;
-        if (!_chat.TryResolvePlanApproval(conversationId, turnIndex, decision, out var refusalKey, isGoal))
+        if (!_chat.TryResolvePlanApproval(conversationId, turnIndex, decision, out var refusalKey, isGoal, executorMemberId))
         {
             AppendNotice(HubStrings.Get(refusalKey ?? "ChatApprovalGone"), danger: true);
             return;

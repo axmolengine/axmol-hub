@@ -35,7 +35,8 @@ public partial class ChatDetailsDrawer : UserControl
     private bool _suppressEvents;
     private string? _editingMemberId;
     private string? _boundConversationId;
-    private string _selectedMode = ChatModes.Agent;
+    private string _selectedAccess = ChatMemberAccess.Write;
+    private string _selectedReasoningEffort = ChatReasoningEfforts.Default;
     private ChatWorkspace.ChatModelOption? _selectedModel;
 
     internal bool IsSavingMember { get; private set; }
@@ -58,12 +59,11 @@ public partial class ChatDetailsDrawer : UserControl
         EditorBackButton.Click += (_, _) => ShowOverview();
         EditorCancelButton.Click += (_, _) => ShowOverview();
         EditorSaveButton.Click += (_, _) => SaveEditor();
-        ModeAskButton.Click += (_, _) => SelectMode(ChatModes.Ask);
-        ModePlanButton.Click += (_, _) => SelectMode(ChatModes.Plan);
-        ModeAgentButton.Click += (_, _) => SelectMode(ChatModes.Agent);
-        PresetBuilderButton.Click += (_, _) => ApplyPreset("ChatPresetBuilder", ChatModes.Agent);
-        PresetReviewerButton.Click += (_, _) => ApplyPreset("ChatPresetReviewer", ChatModes.Plan);
-        PresetPlannerButton.Click += (_, _) => ApplyPreset("ChatPresetPlanner", ChatModes.Plan);
+        AccessReadButton.Click += (_, _) => SelectAccess(ChatMemberAccess.Read);
+        AccessWriteButton.Click += (_, _) => SelectAccess(ChatMemberAccess.Write);
+        PresetBuilderButton.Click += (_, _) => ApplyPreset("ChatPresetBuilder", ChatMemberAccess.Write);
+        PresetReviewerButton.Click += (_, _) => ApplyPreset("ChatPresetReviewer", ChatMemberAccess.Read);
+        PresetPlannerButton.Click += (_, _) => ApplyPreset("ChatPresetPlanner", ChatMemberAccess.Read);
         MemberModelPicker.ModelSelected += SelectModel;
         MemberModelPicker.EscapePressed += ShowOverview;
     }
@@ -192,9 +192,13 @@ public partial class ChatDetailsDrawer : UserControl
             host.Children.Add(badge);
         }
 
-        var providerName = _chat?.AvailableChatModels
-            .FirstOrDefault(m => m.Provider.Id == member.ProviderId)?.Provider.Name ?? member.ProviderId;
-        var tip = $"{member.DisplayName}\n{providerName} · {member.ModelName} · {member.Mode}"
+        var modelChoice = _chat?.FindChatModel(member.ProviderId, member.ModelName);
+        var providerName = modelChoice?.Provider.Name ?? member.ProviderId;
+        var effortSuffix = ChatPanel.ResolveMemberEffortLabel(modelChoice, member.ReasoningEffort) is { } effort
+            ? $" · {effort}"
+            : "";
+        var accessLabel = ChatPanel.MemberAccessLabel(member.Access);
+        var tip = $"{member.DisplayName}\n{providerName} · {member.ModelName}{effortSuffix} · {accessLabel}"
             + (isDefault ? $" ({Get("ChatMemberDefaultTag")})" : "")
             + (string.IsNullOrWhiteSpace(member.RolePrompt) ? "" : "\n" + member.RolePrompt);
 
@@ -254,7 +258,8 @@ public partial class ChatDetailsDrawer : UserControl
         NicknameBox.Text = member?.DisplayName ?? "";
         NicknameBox.PlaceholderText = _selectedModel is { } chosen
             ? GroupChatRules.ShortModelLabel(chosen.ModelName) : Get("ChatMemberNickname");
-        SelectMode(member?.Mode ?? _chat.ActiveConversation?.Mode ?? ChatModes.Agent);
+        SelectAccess(member?.Access ?? ChatMemberAccess.Write);
+        _selectedReasoningEffort = member?.ReasoningEffort ?? ChatReasoningEfforts.Default;
         RoleBox.Text = member?.RolePrompt ?? "";
         DefaultMemberCheck.IsVisible = member is not null && _chat.ActiveConversation?.IsGroup == true;
         DefaultMemberCheck.IsChecked = member is not null
@@ -268,21 +273,21 @@ public partial class ChatDetailsDrawer : UserControl
         OverviewPanel.IsVisible = false;
         EditorPanel.IsVisible = true;
         DrawerScroll.Offset = Vector.Zero;
+        RefreshReasoningEffortControl();
         RefreshMemberModelPicker(scrollSelectedIntoView: true);
         if (member is null && hasModels) MemberModelPicker.FocusSearch();
     }
 
-    private void SelectMode(string mode)
+    private void SelectAccess(string access)
     {
-        _selectedMode = ChatSessionCoordinator.NormalizeMode(mode);
-        ModeAskButton.Classes.Set("selected", _selectedMode == ChatModes.Ask);
-        ModePlanButton.Classes.Set("selected", _selectedMode == ChatModes.Plan);
-        ModeAgentButton.Classes.Set("selected", _selectedMode == ChatModes.Agent);
+        _selectedAccess = ChatMemberAccess.Normalize(access);
+        AccessReadButton.Classes.Set("selected", _selectedAccess == ChatMemberAccess.Read);
+        AccessWriteButton.Classes.Set("selected", _selectedAccess == ChatMemberAccess.Write);
     }
 
-    private void ApplyPreset(string key, string mode)
+    private void ApplyPreset(string key, string access)
     {
-        SelectMode(mode);
+        SelectAccess(access);
         if (string.IsNullOrWhiteSpace(NicknameBox.Text)) NicknameBox.Text = Get(key);
         RoleBox.Text = Get(key + "Prompt");
     }
@@ -291,7 +296,61 @@ public partial class ChatDetailsDrawer : UserControl
     {
         _selectedModel = option;
         NicknameBox.PlaceholderText = GroupChatRules.ShortModelLabel(option.ModelName);
+        RefreshReasoningEffortControl();
         RefreshMemberModelPicker();
+    }
+
+    private void RefreshReasoningEffortControl()
+    {
+        ReasoningEffortGrid.Children.Clear();
+        ReasoningEffortGrid.ColumnDefinitions.Clear();
+        if (_selectedModel is not { } chosen)
+        {
+            _selectedReasoningEffort = ChatReasoningEfforts.Default;
+            ReasoningEffortSection.IsVisible = false;
+            return;
+        }
+
+        var efforts = ModelCatalog.SelectableReasoningEfforts(chosen.Provider, chosen.ModelName);
+        if (efforts.Count == 0)
+        {
+            _selectedReasoningEffort = ChatReasoningEfforts.Default;
+            ReasoningEffortSection.IsVisible = false;
+            return;
+        }
+
+        _selectedReasoningEffort = ModelCatalog.ResolveReasoningEffort(chosen.Provider, chosen.ModelName, _selectedReasoningEffort);
+
+        for (var i = 0; i < efforts.Count; i++)
+        {
+            ReasoningEffortGrid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
+            var effort = efforts[i];
+            var segment = new Button
+            {
+                Classes = { "details-segment" },
+                Content = ChatPanel.ReasoningSegmentLabel(effort),
+                Tag = effort,
+            };
+            ToolTip.SetTip(segment, ChatPanel.ReasoningEffortLabel(effort));
+            segment.Click += (_, _) =>
+            {
+                _selectedReasoningEffort = effort;
+                UpdateReasoningEffortSelection();
+            };
+            Grid.SetColumn(segment, i);
+            ReasoningEffortGrid.Children.Add(segment);
+        }
+        UpdateReasoningEffortSelection();
+        ReasoningEffortSection.IsVisible = true;
+    }
+
+    private void UpdateReasoningEffortSelection()
+    {
+        foreach (var child in ReasoningEffortGrid.Children)
+        {
+            if (child is Button { Tag: string effort } button)
+                button.Classes.Set("selected", string.Equals(effort, _selectedReasoningEffort, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     private void RefreshMemberModelPicker(bool scrollSelectedIntoView = false)
@@ -314,13 +373,12 @@ public partial class ChatDetailsDrawer : UserControl
         var nickname = NicknameBox.Text?.Trim() ?? "";
         if (nickname.Length > 0 && !GroupChatRules.ValidName(nickname)) { ShowEditorError(Get("ChatMemberNameInvalid")); return; }
         var conv = _chat.ActiveConversation;
-        var existing = _editingMemberId is null ? null : conv?.Members?.FirstOrDefault(m => m.Id == _editingMemberId);
         ChatMember? saved;
         IsSavingMember = true;
         try
         {
-            saved = _chat.SaveConversationMember(conv?.Id, _editingMemberId, choice, nickname, _selectedMode,
-                existing?.ReasoningEffort ?? ChatReasoningEfforts.Default, RoleBox.Text,
+            saved = _chat.SaveConversationMember(conv?.Id, _editingMemberId, choice, nickname, _selectedAccess,
+                _selectedReasoningEffort, RoleBox.Text,
                 setDefault: _editingMemberId is not null && DefaultMemberCheck.IsChecked == true);
         }
         finally { IsSavingMember = false; }

@@ -55,8 +55,20 @@ public static class ToolPreviews
                              + $"{DirectoryOf(arguments)}",
             LegacyFileToolNames.ListDirectory or ToolNames.FsList => $"{name} · {DirectoryOf(arguments)} · depth {Number(arguments, "depth")}",
             LegacyFileToolNames.FindFiles or ToolNames.FsFind => $"{name} · {Text(arguments, "glob")} · in {DirectoryOf(arguments)}",
+            ToolNames.GitRead => GitReadPreview(arguments),
             _ => name,
         };
+    }
+
+    private static string GitReadPreview(IReadOnlyDictionary<string, JsonElement> arguments)
+    {
+        var action = Text(arguments, "action");
+        var parts = new List<string>(4) { ToolNames.GitRead, action.Length > 0 ? action : "status" };
+        if (Flag(arguments, "staged")) parts.Add("staged");
+        if (Text(arguments, "rev") is { Length: > 0 } rev) parts.Add(rev);
+        else if (Text(arguments, "base_ref") is { Length: > 0 } baseRef) parts.Add(baseRef);
+        if (Text(arguments, "path") is { Length: > 0 } path) parts.Add(path);
+        return string.Join(" · ", parts);
     }
 
     public static string ManagementFingerprint(string name, string? argumentsJson, WorkspaceToolScope scope)

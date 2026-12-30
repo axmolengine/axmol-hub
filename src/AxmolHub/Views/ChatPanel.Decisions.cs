@@ -588,6 +588,7 @@ public partial class ChatPanel
     private int _decisionPlanIndex = -1;
     private string? _decisionConversationId;
     private string? _decisionPlanToken;
+    private string? _decisionPlanGroupSignature;
 
     /// <summary>The session and the three numbers the band above the composer is currently showing. Same purpose as
     /// <see cref="_decisionCallId"/>: a repaint has to be able to tell "nothing moved" from "another file changed",
@@ -964,12 +965,15 @@ public partial class ChatPanel
         // word on the card, so the branch has to happen before anything is built.
         var asks = pendingCall?.ToolName == AskUserTool.ToolName;
         var planToken = ChatWorkspace.PendingPlanToken(conversation);
+        var planGroupSignature = GroupPlanSignature(conversation, planIndex);
         var same = conversation?.Id == _decisionConversationId && callId == _decisionCallId
-            && planIndex == _decisionPlanIndex && planToken == _decisionPlanToken;
+            && planIndex == _decisionPlanIndex && planToken == _decisionPlanToken
+            && planGroupSignature == _decisionPlanGroupSignature;
         _decisionConversationId = conversation?.Id;
         _decisionCallId = callId;
         _decisionPlanIndex = planIndex;
         _decisionPlanToken = planToken;
+        _decisionPlanGroupSignature = planGroupSignature;
 
         if (conversation is null || (callId is null && planIndex < 0))
         {
@@ -1782,6 +1786,13 @@ public partial class ChatPanel
         ToolTip.SetTip(open, HubStrings.Get("ChatPlanReviewOpen"));
         host.Children.Add(open);
 
+        string? selectedExecutorId = null;
+        var (canApprove, initialExecutorId, executorWarning, executorPicker) =
+            BuildGroupPlanExecutorControls(conversationId, id => selectedExecutorId = id);
+        selectedExecutorId = initialExecutorId;
+        if (executorWarning is not null)
+            host.Children.Add(executorWarning);
+
         var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 2, 0, 0) };
         // Both exits wear the neutral plate the permission card's refuse button wears: they are answers on the same
         // raised card, and the one accent-filled button on the row is the approval. Margin 0 because the theme's
@@ -1812,15 +1823,70 @@ public partial class ChatPanel
             Classes = { "approval-action", "approval-allow" },
             Content = HubStrings.Get("ChatPlanOptionApprove"),
             Tag = "ChatPlanApprove",
+            IsEnabled = canApprove,
             Margin = new Thickness(0),
         };
-        approve.Click += (_, _) => ResolvePlanApproval(conversationId, turnIndex, PlanApprovalStates.Approved);
+        approve.Click += (_, _) => ResolvePlanApproval(conversationId, turnIndex, PlanApprovalStates.Approved, selectedExecutorId);
         right.Children.Add(revise);
+        if (executorPicker is not null)
+            right.Children.Add(executorPicker);
         right.Children.Add(approve);
         Grid.SetColumn(right, 1);
         footer.Children.Add(right);
         host.Children.Add(footer);
         return host;
+    }
+
+    private static string? GroupPlanSignature(Conversation? conversation, int planIndex)
+    {
+        if (planIndex < 0 || conversation is not { IsGroup: true }) return null;
+        var writers = GroupChatRules.ResolvePlanExecutor(conversation.Members!, conversation.DefaultMemberId).WriteMembers;
+        return (conversation.DefaultMemberId ?? "") + "|"
+               + string.Join(",", writers.Select(m => m.Id + ":" + m.DisplayName));
+    }
+
+    private (bool CanApprove, string? InitialExecutorId, Control? Warning, ComboBox? Picker)
+        BuildGroupPlanExecutorControls(string conversationId, Action<string?> onExecutorSelected)
+    {
+        if (_chat.ActiveConversation is not { IsGroup: true } groupConv || groupConv.Id != conversationId)
+            return (true, null, null, null);
+
+        var resolution = GroupChatRules.ResolvePlanExecutor(groupConv.Members!, groupConv.DefaultMemberId);
+        if (resolution.WriteMembers.Count == 0)
+        {
+            var warning = new TextBlock
+            {
+                Text = HubStrings.Get("ChatPlanNoWriteMember"),
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+            };
+            warning.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.WarningText"));
+            return (false, null, warning, null);
+        }
+
+        if (resolution.WriteMembers.Count < 2)
+            return (true, resolution.Selected?.Id, null, null);
+
+        var options = resolution.WriteMembers
+            .Select(m => new ComboBoxItem { Content = "@" + m.DisplayName, Tag = m.Id })
+            .ToList();
+        var selectedItem = options.FirstOrDefault(item => string.Equals(item.Tag as string, resolution.Selected?.Id, StringComparison.Ordinal))
+                           ?? options[0];
+        var picker = new ComboBox
+        {
+            ItemsSource = options,
+            SelectedItem = selectedItem,
+            MinWidth = 108,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTip.SetTip(picker, HubStrings.Get("ChatPlanExecutorLabel"));
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedItem is ComboBoxItem { Tag: string id })
+                onExecutorSelected(id);
+        };
+        return (true, resolution.Selected?.Id, null, picker);
     }
 
     /// <summary>

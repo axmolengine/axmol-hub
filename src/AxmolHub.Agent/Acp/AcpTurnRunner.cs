@@ -100,10 +100,9 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 + contextText!.Trim() + "\n\n" + promptText;
 
         // A real map is useful even when an agent does not attach the supplied MCP server. Refresh it on
-        // each binding (also after a host restart or an Ask-first session), not on every warm follow-up.
+        // each binding (also after a host restart), not on every warm follow-up.
         // Request the primary tree explicitly; directory grants are listed only when the agent asks for them.
-        var includeMap = !lease.HasWorkspaceMap && turnMode != AcpTurnMode.Ask
-            && workspace?.WorkspaceRoot is { Length: > 0 };
+        var includeMap = !lease.HasWorkspaceMap && workspace?.WorkspaceRoot is { Length: > 0 };
         if (includeMap && workspace is { WorkspaceRoot: { } workspaceRoot })
         {
             callbacks.OnActivity?.Invoke();
@@ -124,7 +123,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 callbacks.OnDiagnostic?.Invoke($"ACP workspace overview unavailable: {ex.GetType().Name}.");
             }
         }
-        if (turnMode != AcpTurnMode.Ask && workspace?.WorkspaceRoot is { Length: > 0 })
+        if (workspace?.WorkspaceRoot is { Length: > 0 })
             promptText = "Use actual directory listings and search results to locate files before reading them. "
                 + (mcp?.IsRejected == true
                     ? "The agent could not attach the Hub workspace MCP server for this session; use native read-only exploration. "
@@ -335,7 +334,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
         var modeSelector = session.Mode;
         if (modeSelector is { } selector)
         {
-            var planning = turnMode.IsPlanning();
+            var planning = turnMode.IsReadOnly();
             var value = planning ? selector.PlanId : selector.RestoreAfterPlan ? selector.AgentId : null;
             if (value is not null)
             {
@@ -451,10 +450,10 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                     // disagreement becomes a line in the log instead of a mood the user has to guess at.
                     if (update.ModeId is { Length: > 0 } reported
                         && modeSelector is { } expected
-                        && reported != (turnMode.IsPlanning() ? expected.PlanId : expected.AgentId))
+                        && reported != (turnMode.IsReadOnly() ? expected.PlanId : expected.AgentId))
                         callbacks.OnDiagnostic?.Invoke(
                             $"ACP mode reported as '{reported}' while Hub requested "
-                            + $"'{(turnMode.IsPlanning() ? expected.PlanId : expected.AgentId)}'.");
+                            + $"'{(turnMode.IsReadOnly() ? expected.PlanId : expected.AgentId)}'.");
                     break;
             }
         };
@@ -472,7 +471,11 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 {
                     var req = AcpParsers.ParsePermissionRequest(@params, toolStates);
                     var identity = AcpToolIdentity.Resolve(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.Kind);
-                    if (!turnMode.AllowsPermission(identity))
+                    var liveWorkspace = workspaceProvider?.Invoke() ?? workspace;
+                    var blockedNoWorkspaceRead = turnMode.IsReadOnly()
+                                                 && liveWorkspace?.HasReadablePaths != true
+                                                 && identity.Kind is "read" or "search";
+                    if (!turnMode.AllowsPermission(identity) || blockedNoWorkspaceRead)
                     {
                         // Refused by Hub's own mode, not by the person. Recorded where they will see it, or the
                         // CLI's "user denied permission" is the only account of a decision nobody made.
@@ -492,8 +495,6 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 }
 
                 case AcpProtocol.MethodFsReadTextFile:
-                    if (turnMode == AcpTurnMode.Ask)
-                        throw new AcpRpcException(-32000, "Workspace reads are disabled in Hub Ask mode.");
                     if (fsBridge is null)
                         throw new AcpRpcException(-32601, "No workspace is open for fs/read_text_file.");
                     try

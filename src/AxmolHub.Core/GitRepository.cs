@@ -159,7 +159,8 @@ public static partial class GitRepository
     /// as an outcome with a detail, because the caller is a pane that has to show something either way.
     /// </summary>
     public static async Task<GitRepositoryState> ReadAsync(string? workspaceRoot, ProcessRunner runner,
-        IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default, bool includeDiffs = true, bool includePushTarget = false)
+        IReadOnlyList<string>? sensitiveValues = null, CancellationToken cancellation = default,
+        bool includeDiffs = true, bool includePushTarget = false, string? pathspec = null)
     {
         if (string.IsNullOrWhiteSpace(workspaceRoot)) return GitRepositoryState.Stopped(GitReadOutcome.NoWorkspace);
         if (CommandShells.Resolve("git") is not { } git) return GitRepositoryState.Stopped(GitReadOutcome.GitMissing);
@@ -169,7 +170,7 @@ public static partial class GitRepository
         ProcessResult status;
         try
         {
-            status = await runner.RunAsync(git, StatusArguments(), root,
+            status = await runner.RunAsync(git, StatusArguments(pathspec), root,
                 timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation)
                 .ConfigureAwait(false);
         }
@@ -887,18 +888,24 @@ public static partial class GitRepository
         }
     }
 
-    private static IEnumerable<string> StatusArguments()
+    private static IEnumerable<string> StatusArguments(string? pathspec = null)
     {
         foreach (var baseArgument in BaseArguments) yield return baseArgument;
         // A repository-configured fsmonitor command must not run during a read-only status check.
         yield return "-c";
         yield return "core.fsmonitor=false";
+        if (pathspec is not null) yield return "--literal-pathspecs";
         yield return "status";
         yield return "--porcelain=v1";
         yield return "--ahead-behind";
         yield return "-z";
         yield return "-b";
         yield return "--untracked-files=all";
+        if (pathspec is not null)
+        {
+            yield return "--";
+            yield return pathspec;
+        }
     }
 
     private static IEnumerable<string> NameArguments()

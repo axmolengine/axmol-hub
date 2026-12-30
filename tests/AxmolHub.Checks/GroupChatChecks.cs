@@ -6,9 +6,11 @@ internal static class GroupChatChecks
     {
         CheckMentionParsingAndRouting();
         CheckParallelWaveEligibility();
+        CheckPlanExecutorResolution();
         CheckRelayBudgetAndLoopGuard();
         CheckHistoryProjectionAcrossProviders();
         CheckStoreRoundTripAndIndexRebuild();
+        CheckLegacyModeMigrationAndAccessRoundTrip();
         Console.WriteLine("Group chat checks passed.");
         return Task.CompletedTask;
     }
@@ -41,39 +43,60 @@ internal static class GroupChatChecks
 
     private static void CheckParallelWaveEligibility()
     {
-        var ask1 = new ChatMember { Id = "a1", DisplayName = "Claude", ProviderId = "p1", ModelName = "claude", Mode = ChatModes.Ask };
-        var ask2 = new ChatMember { Id = "a2", DisplayName = "GPT", ProviderId = "p2", ModelName = "gpt", Mode = ChatModes.Ask };
-        var askAcp = new ChatMember { Id = "a3", DisplayName = "AcpAsk", ProviderId = "acp", ModelName = "acp-model", Mode = ChatModes.Ask };
-        var plan1 = new ChatMember { Id = "p1", DisplayName = "Planner", ProviderId = "p1", ModelName = "claude", Mode = ChatModes.Plan };
-        var plan2 = new ChatMember { Id = "p2", DisplayName = "Reviewer", ProviderId = "p2", ModelName = "gpt", Mode = ChatModes.Plan };
-        var agent = new ChatMember { Id = "g1", DisplayName = "Builder", ProviderId = "p1", ModelName = "claude", Mode = ChatModes.Agent };
-        var unsetMode = new ChatMember { Id = "u1", DisplayName = "Default", ProviderId = "p1", ModelName = "claude", Mode = "" };
-        var unnormalizedAsk = new ChatMember { Id = "u2", DisplayName = "Spaced", ProviderId = "p1", ModelName = "claude", Mode = " Ask " };
-        var upperPlan = new ChatMember { Id = "u3", DisplayName = "Upper", ProviderId = "p1", ModelName = "claude", Mode = "PLAN" };
+        var read1 = new ChatMember { Id = "r1", DisplayName = "Claude", ProviderId = "p1", ModelName = "claude", Access = ChatMemberAccess.Read };
+        var read2 = new ChatMember { Id = "r2", DisplayName = "GPT", ProviderId = "p2", ModelName = "gpt", Access = ChatMemberAccess.Read };
+        var readAcp = new ChatMember { Id = "r3", DisplayName = "AcpRead", ProviderId = "acp", ModelName = "acp-model", Access = ChatMemberAccess.Read };
+        var write1 = new ChatMember { Id = "w1", DisplayName = "Builder", ProviderId = "p1", ModelName = "claude", Access = ChatMemberAccess.Write };
+        var write2 = new ChatMember { Id = "w2", DisplayName = "Coder", ProviderId = "p2", ModelName = "gpt", Access = ChatMemberAccess.Write };
+        var unsetAccess = new ChatMember { Id = "u1", DisplayName = "Default", ProviderId = "p1", ModelName = "claude", Access = "" };
+        var unnormalizedRead = new ChatMember { Id = "u2", DisplayName = "Spaced", ProviderId = "p1", ModelName = "claude", Access = " READ " };
 
         bool IsAcp(ChatMember m) => m.ProviderId == "acp";
 
-        Assert(GroupChatRules.CanRunParallelWave([ask1, ask2], IsAcp, requireNetworkApproval: false),
-            "Two or more non-ACP Ask members must run in parallel when network approval is off.");
-        Assert(GroupChatRules.CanRunParallelWave([plan1, plan2], IsAcp, requireNetworkApproval: false),
-            "Two or more non-ACP Plan members must run in parallel when network approval is off.");
-        Assert(GroupChatRules.CanRunParallelWave([ask1, plan1], IsAcp, requireNetworkApproval: false),
-            "Mixed Ask and Plan read-only non-ACP members must run in parallel when network approval is off.");
-        Assert(!GroupChatRules.CanRunParallelWave([ask1], IsAcp, requireNetworkApproval: false),
-            "A single Ask member must not use parallel wave mode.");
-        Assert(!GroupChatRules.CanRunParallelWave([ask1, agent], IsAcp, requireNetworkApproval: false),
-            "Waves containing Agent members must stay serial.");
-        Assert(!GroupChatRules.CanRunParallelWave([plan1, agent], IsAcp, requireNetworkApproval: false),
-            "Waves mixing Plan and Agent members must stay serial.");
-        Assert(!GroupChatRules.CanRunParallelWave([ask1, unsetMode], IsAcp, requireNetworkApproval: false),
-            "Members with an empty mode default to Agent and must stay serial.");
-        Assert(!GroupChatRules.CanRunParallelWave([ask1, unnormalizedAsk], IsAcp, requireNetworkApproval: false)
-               && !GroupChatRules.CanRunParallelWave([ask1, upperPlan], IsAcp, requireNetworkApproval: false),
-            "Unnormalized modes must match ChatModes.Normalize (defaulting to Agent) and stay serial.");
-        Assert(!GroupChatRules.CanRunParallelWave([ask1, askAcp], IsAcp, requireNetworkApproval: false),
+        // Ask and Plan cap every member to Read, so even Write members run in parallel (when non-ACP and network approval is off).
+        Assert(GroupChatRules.CanRunParallelWave([write1, write2], ChatModes.Ask, IsAcp, requireNetworkApproval: false),
+            "Ask mode caps all members to Read and allows parallel waves.");
+        Assert(GroupChatRules.CanRunParallelWave([write1, read1], ChatModes.Plan, IsAcp, requireNetworkApproval: false),
+            "Plan mode caps all members to Read and allows parallel waves.");
+        // Agent mode intersects with each member's configured Access.
+        Assert(GroupChatRules.CanRunParallelWave([read1, read2], ChatModes.Agent, IsAcp, requireNetworkApproval: false),
+            "Two or more non-ACP Read members must run in parallel in Agent mode.");
+        Assert(!GroupChatRules.CanRunParallelWave([read1], ChatModes.Agent, IsAcp, requireNetworkApproval: false),
+            "A single Read member must not use parallel wave mode.");
+        Assert(!GroupChatRules.CanRunParallelWave([read1, write1], ChatModes.Agent, IsAcp, requireNetworkApproval: false),
+            "Waves containing Write members in Agent mode must stay serial.");
+        Assert(!GroupChatRules.CanRunParallelWave([read1, unsetAccess], ChatModes.Agent, IsAcp, requireNetworkApproval: false),
+            "Members with an empty access default to Write and must stay serial in Agent mode.");
+        Assert(!GroupChatRules.CanRunParallelWave([read1, unnormalizedRead], ChatModes.Agent, IsAcp, requireNetworkApproval: false),
+            "Unnormalized access values must default to Write and stay serial in Agent mode.");
+        Assert(!GroupChatRules.CanRunParallelWave([read1, readAcp], ChatModes.Ask, IsAcp, requireNetworkApproval: false),
             "Waves containing ACP members must stay serial.");
-        Assert(!GroupChatRules.CanRunParallelWave([ask1, ask2], IsAcp, requireNetworkApproval: true),
+        Assert(!GroupChatRules.CanRunParallelWave([read1, read2], ChatModes.Plan, IsAcp, requireNetworkApproval: true),
             "Waves under network approval mode must stay serial.");
+    }
+
+    private static void CheckPlanExecutorResolution()
+    {
+        var r1 = new ChatMember { Id = "r1", DisplayName = "Reviewer", Access = ChatMemberAccess.Read };
+        var r2 = new ChatMember { Id = "r2", DisplayName = "Planner", Access = ChatMemberAccess.Read };
+        var w1 = new ChatMember { Id = "w1", DisplayName = "Builder A", Access = ChatMemberAccess.Write };
+        var w2 = new ChatMember { Id = "w2", DisplayName = "Builder B", Access = ChatMemberAccess.Write };
+
+        var none = GroupChatRules.ResolvePlanExecutor([r1, r2], defaultMemberId: "r1");
+        Assert(none.WriteMembers.Count == 0 && none.Selected is null,
+            "All-read groups must return no executable writer.");
+
+        var single = GroupChatRules.ResolvePlanExecutor([r1, w1, r2], defaultMemberId: "r1");
+        Assert(single.WriteMembers.Count == 1 && single.Selected?.Id == "w1",
+            "Single writable member must be selected even if default responder is read-only.");
+
+        var multiDefault = GroupChatRules.ResolvePlanExecutor([r1, w1, w2], defaultMemberId: "w2");
+        Assert(multiDefault.WriteMembers.Count == 2 && multiDefault.Selected?.Id == "w2",
+            "Default responder must win when writable.");
+
+        var multiPreferred = GroupChatRules.ResolvePlanExecutor([r1, w1, w2], defaultMemberId: "w2", preferredMemberId: "w1");
+        Assert(multiPreferred.Selected?.Id == "w1",
+            "Explicit preferred writable member must override default responder.");
     }
 
     private static void CheckRelayBudgetAndLoopGuard()
@@ -155,8 +178,8 @@ internal static class GroupChatChecks
             conv.WorkspaceRoot = dir;
             conv.Members =
             [
-                new ChatMember { Id = "m1", DisplayName = "Builder", ProviderId = "p1", ModelName = "model-a", Mode = ChatModes.Agent },
-                new ChatMember { Id = "m2", DisplayName = "Reviewer", ProviderId = "p2", ModelName = "model-b", Mode = ChatModes.Ask, RolePrompt = "Review carefully" },
+                new ChatMember { Id = "m1", DisplayName = "Builder", ProviderId = "p1", ModelName = "model-a", Access = ChatMemberAccess.Write },
+                new ChatMember { Id = "m2", DisplayName = "Reviewer", ProviderId = "p2", ModelName = "model-b", Access = ChatMemberAccess.Read, RolePrompt = "Review carefully" },
             ];
             conv.DefaultMemberId = "m1";
             conv.GroupAutoRelay = false;
@@ -183,6 +206,30 @@ internal static class GroupChatChecks
         {
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
+    }
+
+    private static void CheckLegacyModeMigrationAndAccessRoundTrip()
+    {
+        var opts = StateStore.ReadOptions;
+        var ask = System.Text.Json.JsonSerializer.Deserialize<ChatMember>("{\"id\":\"1\",\"mode\":\"ask\"}", opts)!;
+        var plan = System.Text.Json.JsonSerializer.Deserialize<ChatMember>("{\"id\":\"2\",\"mode\":\"plan\"}", opts)!;
+        var agent = System.Text.Json.JsonSerializer.Deserialize<ChatMember>("{\"id\":\"3\",\"mode\":\"agent\"}", opts)!;
+        var explicitWins = System.Text.Json.JsonSerializer.Deserialize<ChatMember>("{\"id\":\"4\",\"access\":\"read\",\"mode\":\"agent\"}", opts)!;
+        var modeBeforeAccess = System.Text.Json.JsonSerializer.Deserialize<ChatMember>("{\"id\":\"5\",\"mode\":\"ask\",\"access\":\"write\"}", opts)!;
+        var modeBeforeNullAccess = System.Text.Json.JsonSerializer.Deserialize<ChatMember>("{\"id\":\"6\",\"mode\":\"ask\",\"access\":null}", opts)!;
+
+        Assert(ask.Access == ChatMemberAccess.Read && plan.Access == ChatMemberAccess.Read
+               && agent.Access == ChatMemberAccess.Write
+               && explicitWins.Access == ChatMemberAccess.Read
+               && modeBeforeAccess.Access == ChatMemberAccess.Write
+               && modeBeforeNullAccess.Access == ChatMemberAccess.Read,
+            "Legacy member mode must migrate cleanly while explicit access always takes precedence.");
+
+        var json = System.Text.Json.JsonSerializer.Serialize(ask, opts);
+        Assert(json.Contains("\"access\"", StringComparison.OrdinalIgnoreCase)
+               && json.Contains("\"read\"", StringComparison.Ordinal)
+               && !json.Contains("\"mode\"", StringComparison.OrdinalIgnoreCase),
+            "Re-serialized ChatMember must write 'access' and omit legacy 'mode': " + json);
     }
 
     private static void Assert(bool condition, string message)

@@ -531,7 +531,7 @@ internal sealed class ShellApprovalsChecks
             // The wire schema is snake_case because that is what a model emits. A tool registered without the
             // naming policy advertises `oldString` and the call comes back as "missing required parameter" —
             // which reads like a model bug, not like a registration bug, so it is pinned here.
-            var agentTools = ChatTools.CreateFor(ChatModes.Agent, new ChatToolScope(
+            var agentTools = ChatTools.CreateFor(ChatMemberAccess.Write, new ChatToolScope(
                 new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "schema", [], null, null)
                 {
                     Snapshot = () => chat.HubSnapshotProvider?.Invoke(),
@@ -656,8 +656,13 @@ internal sealed class ShellApprovalsChecks
                 Check(titled.Contains("window \"P5 shell", StringComparison.Ordinal),
                     "审批卡点名了目标命中的那条窗口，而不是一句「要截屏」（实际「" + titled + "」）");
             }
-            var planTools = ChatTools.CreateFor(ChatModes.Plan, new ChatToolScope(
+            var readNoWsTools = ChatTools.CreateFor(ChatMemberAccess.Read, new ChatToolScope(
                 new WorkspaceToolScope(null, new WorkspaceGuards(null, []), null, "schema", [], null, null)
+                {
+                    Snapshot = () => chat.HubSnapshotProvider?.Invoke(),
+                }));
+            var readWithWsTools = ChatTools.CreateFor(ChatMemberAccess.Read, new ChatToolScope(
+                new WorkspaceToolScope(workspace, new WorkspaceGuards(null, []), null, "schema", [], null, null)
                 {
                     Snapshot = () => chat.HubSnapshotProvider?.Invoke(),
                 }));
@@ -673,44 +678,49 @@ internal sealed class ShellApprovalsChecks
             {
                 Browser = localBrowserScope.Browser! with { PeekTabUrl = (_, _) => new Uri("https://example.com/app") },
             };
-            Check(ChatTools.CreateFor(ChatModes.Ask, ChatToolScope.Empty).Count == 0
+            Check(!readNoWsTools.Any(tool => tool.Name is ToolNames.FsRead or ToolNames.GitRead)
+                  && readNoWsTools.Any(tool => tool.Name == ToolNames.ProjectList)
+                  && readWithWsTools.Any(tool => tool.Name == ToolNames.GitRead)
+                  && !agentTools.Any(tool => tool.Name == ToolNames.GitRead)
                   // Questions, access requests and read-only helper spawning involve no workspace mutations.
-                  && planTools.Where(tool => tool.Name != AskUserTool.ToolName
-                                            && tool.Name is not (ToolNames.WebFetch or ToolNames.FsRequestAccess or ToolNames.SpawnSession))
+                  && readWithWsTools.Where(tool => tool.Name != AskUserTool.ToolName
+                                                   && tool.Name is not (ToolNames.WebFetch or ToolNames.FsRequestAccess or ToolNames.SpawnSession))
                       .All(tool => ChatTools.RiskOf(tool.Name, null, WorkspaceToolScope.Empty) == ToolRisk.ReadOnly)
-                  && planTools.Count(tool => tool.Name is ToolNames.WebSearch or ToolNames.WebFetch) == 2
+                  && readWithWsTools.Count(tool => tool.Name is ToolNames.WebSearch or ToolNames.WebFetch) == 2
                   && ChatTools.RiskOf(ToolNames.WebSearch, null, WorkspaceToolScope.Empty) == ToolRisk.ReadOnly
+                  && ChatTools.RiskOf(ToolNames.GitRead, null, WorkspaceToolScope.Empty) == ToolRisk.ReadOnly
                   && ChatTools.RiskOf(ToolNames.WebFetch, null, WorkspaceToolScope.Empty) == ToolRisk.WorkspaceCommand
                   && ChatTools.RiskOf(ToolNames.BrowserAct, """{"action":"click","element_ref":1}""", localBrowserScope) == ToolRisk.WorkspaceCommand
                   && ChatTools.RiskOf(ToolNames.BrowserAct, """{"action":"select","element_ref":1,"text":"a"}""", publicBrowserScope) == ToolRisk.SystemCommand
                   && ChatTools.RiskOf(ToolNames.BrowserAct, """{"action":"press_key","key":"Enter"}""", publicBrowserScope) == ToolRisk.SystemCommand
                   && ChatTools.RiskOf(ToolNames.BrowserAct, """{"action":"hover","element_ref":1}""", publicBrowserScope) == ToolRisk.WorkspaceCommand
                   && ChatTools.RiskOf(ToolNames.BrowserAct, """{"action":"close"}""", publicBrowserScope) == ToolRisk.WorkspaceCommand
-                  && planTools.Count(tool => tool.Name == ToolNames.FsRequestAccess) == 1
+                  && readWithWsTools.Count(tool => tool.Name == ToolNames.FsRequestAccess) == 1
                   && ChatTools.RiskOf(ToolNames.FsRequestAccess, null, WorkspaceToolScope.Empty) == ToolRisk.SystemCommand
-                  && planTools.Count(tool => tool.Name == ToolNames.SpawnSession) == 1
+                  && readWithWsTools.Count(tool => tool.Name == ToolNames.SpawnSession) == 1
                   && ChatTools.RiskOf(ToolNames.SpawnSession, null, WorkspaceToolScope.Empty) == ToolRisk.AssistantNote
-                  && planTools.Any(tool => tool.Name == AskUserTool.ToolName)
+                  && readWithWsTools.Any(tool => tool.Name == AskUserTool.ToolName)
                   && ChatTools.RiskOf(AskUserTool.ToolName, null, WorkspaceToolScope.Empty) == ToolRisk.AskUser,
-                "Ask 不给工作区工具；计划给只读工具、只读子会话派生、提问和一次访问申请，web_search 走只读自动执行，本地 web_fetch 走沙箱命令审批档");
+                "只读权限在无工作区时省略文件与 git_read 工具，有工作区时提供只读工具含 git_read（写权限不声明 git_read），web_search/git_read 走只读自动执行，本地 web_fetch 走沙箱命令审批档");
 
             // The prompt is the only place the model learns which tools it has: a mode that declares the web pair
             // while its prompt lists only workspace reads gets "I cannot fetch" as the answer — which is what a
             // person then reads instead of the page they asked about.
-            var planPrompt = ChatWorkspace.ChatModePrompt.For(ChatModes.Plan);
+            var planPrompt = ChatWorkspace.ChatModePrompt.For(ChatMemberAccess.Read, emitsPlanCard: true, hasReadablePaths: true);
             var spawnedPrompt = ChatWorkspace.ChatModePrompt.ForSpawnedReadOnly();
             Check(planPrompt.Contains(ToolNames.WebSearch, StringComparison.Ordinal)
                   && planPrompt.Contains(ToolNames.WebFetch, StringComparison.Ordinal)
+                  && planPrompt.Contains(ToolNames.GitRead, StringComparison.Ordinal)
                   && planPrompt.Contains(ToolNames.SpawnSession, StringComparison.Ordinal)
                   && spawnedPrompt.Contains(ToolNames.WebSearch, StringComparison.Ordinal)
                   && spawnedPrompt.Contains(ToolNames.WebFetch, StringComparison.Ordinal),
-                "只读模式的提示词点名了它实际拥有的 web 工具与只读子会话派生（读网页不改工作区，本地抓取可能要一张审批卡）");
+                "只读模式的提示词点名了它实际拥有的 web 工具、git_read 与只读子会话派生（读网页不改工作区，本地抓取可能要一张审批卡）");
 
             // The agent prompt carries the working discipline the tools cannot enforce: verify with the project's
             // own command before claiming a result, and re-run into a file when the output was cut short. It also
             // has to stay the *general* prompt — engine-specific instructions are a layer injected elsewhere, and
             // a mode prompt that names one product stops being a programming assistant (AGENTS.md, charter).
-            var agentPrompt = ChatWorkspace.ChatModePrompt.For(ChatModes.Agent);
+            var agentPrompt = ChatWorkspace.ChatModePrompt.For(ChatMemberAccess.Write);
             Check(agentPrompt.Contains("run the check the project itself uses")
                   && agentPrompt.Contains("if you did not run it, say so")
                   && agentPrompt.Contains("output written to a file inside the workspace")
@@ -731,8 +741,14 @@ internal sealed class ShellApprovalsChecks
             // the prose still reads correctly, the model just pays for the same rule on every turn of every session.
             // The duplication happened for real here — one set_workspace sentence shipped twice — and nothing noticed,
             // so the guard is over the shape of the text rather than its content: one sentence, once, per mode.
-            var duplicateSentences = new[] { ChatModes.Ask, ChatModes.Plan, ChatModes.Agent }
-                .SelectMany(mode => ChatWorkspace.ChatModePrompt.For(mode)
+            var duplicateSentences = new[]
+                {
+                    ChatWorkspace.ChatModePrompt.For(ChatMemberAccess.Read, emitsPlanCard: false, hasReadablePaths: false),
+                    ChatWorkspace.ChatModePrompt.For(ChatMemberAccess.Read, emitsPlanCard: false, hasReadablePaths: true),
+                    ChatWorkspace.ChatModePrompt.For(ChatMemberAccess.Read, emitsPlanCard: true, hasReadablePaths: true),
+                    ChatWorkspace.ChatModePrompt.For(ChatMemberAccess.Write),
+                }
+                .SelectMany(prompt => prompt
                     .Split(". ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                     .GroupBy(sentence => sentence, StringComparer.Ordinal)
                     .Where(group => group.Count() > 1)
@@ -799,18 +815,17 @@ internal sealed class ShellApprovalsChecks
             Check(panel.PendingApprovalCardsForCheck == 0,
                 "「自动审批」下的工作区命令根本不弹审批卡——一条命令一张卡就是用户说的那个「总弹」");
 
-            // The same session, switched to Ask: its history now carries a real tool call, and a request over
-            // call-saturated history that declares nothing is the shape a thinking model answers in its native
-            // markup — the wrap-up leak's sibling, reachable by flipping a mode. The names the history used ride
-            // along for their schema and are executed by nothing (the invoking client is only built for `tools`),
-            // so the endpoint can decode the history while Ask still means nothing acts. The negative half —
-            // Ask over tool-free history sends nothing at all — is asserted in the search section.
+            // Ask shares the read-only (ChatMemberAccess.Read) tool set with Plan: on a workspace session it offers
+            // read-only inspection tools (including git_read) and never exposes write or shell tools like run_command.
             chat.SelectMode(ChatModes.Ask);
             chat.TryEnqueueSend(autoRunSession.Id, "那刚才那条命令是在哪个目录跑的？", null, out _);
             await WaitForIdleAsync(chat);
             Check(autoRunClient.LastOptions?.Tools is { Count: > 0 } askedDeclarations
-                  && askedDeclarations.Any(declaration => declaration.Name == "run_command"),
-                "切到「只问不答」后，带工具历史的会话仍带着它用过的声明供端点解码（实际 "
+                  && askedDeclarations.Any(declaration => declaration.Name == ToolNames.FsRead)
+                  && askedDeclarations.Any(declaration => declaration.Name == ToolNames.GitRead)
+                  && !askedDeclarations.Any(declaration => declaration.Name is ToolNames.RunCommand
+                      or ToolNames.FsWrite or ToolNames.FsReplace or ToolNames.FsDelete or ToolNames.FsMove),
+                "切到「只问不答」后，工作区会话只提供只读工具（含 git_read）且不包含写/命令工具（实际 "
                 + (autoRunClient.LastOptions?.Tools is { Count: > 0 } names
                     ? string.Join(",", names.Select(name => name.Name))
                     : "无") + "）");
@@ -1776,28 +1791,33 @@ internal sealed class ShellApprovalsChecks
 
             // And the negative control in the same panel: an answer nobody looked anything up for grows no line at
             // all, so the two above cannot be passing because the row is always there.
-            // Ask keeps Hub's executable tools out of the request, but the explicit read-only hosted-search marker
-            // is the one exception. This lets a user ask a current-information question without granting the model
-            // access to workspace tools.
+            // Ask shares the read-only (ChatMemberAccess.Read) tool set with Plan: hosted web search replaces only
+            // local web_search while keeping web_fetch, and every other tool stays strictly non-mutating.
             chat.OpenConversation(searchedSession.Id);
             chat.SelectMode(ChatModes.Ask);
             wireProvider.ServerTools = [ProviderServerTools.WebSearch];
             chat.TryEnqueueSend(searchedSession.Id, "问一句就好", null, out _);
             await WaitForIdleAsync(chat);
             var askTools = searchedClient.LastOptions?.Tools;
+            static bool IsAllowedAskFunction(Microsoft.Extensions.AI.AITool t)
+                => t.Name is AskUserTool.ToolName or ToolNames.WebFetch or ToolNames.FsRequestAccess or ToolNames.SpawnSession
+                   || ChatTools.RiskOf(t.Name, null, WorkspaceToolScope.Empty) == ToolRisk.ReadOnly;
             Check(askTools is { Count: > 0 }
                   && askTools.Any(t => t is Microsoft.Extensions.AI.HostedWebSearchTool && t.Name == ProviderServerTools.WebSearch)
-                  && askTools.All(t => t.Name is ProviderServerTools.WebSearch or ToolNames.WebFetch),
-                "「只问不答」档仍不给本地工作区工具，只额外提供已获允许的联网搜索与网页抓取（实际 "
+                  && askTools.Any(t => t.Name == ToolNames.WebFetch)
+                  && !askTools.Any(t => t is Microsoft.Extensions.AI.AIFunction && t.Name == ToolNames.WebSearch)
+                  && askTools.OfType<Microsoft.Extensions.AI.AIFunction>().All(IsAllowedAskFunction),
+                "「只问不答」档在托管搜索开启时使用托管 web_search 并保留 web_fetch，且其余工具均为只读/无写权限（实际 "
                 + (askTools is { } asked ? string.Join(",", asked.Select(t => t.Name)) : "无") + "）");
             wireProvider.ServerTools = [];
             chat.TryEnqueueSend(searchedSession.Id, "本地联网搜一下", null, out _);
             await WaitForIdleAsync(chat);
             var localAskTools = searchedClient.LastOptions?.Tools;
-            Check(localAskTools is { Count: 2 }
+            Check(localAskTools is { Count: > 0 }
                   && localAskTools.Any(t => t is Microsoft.Extensions.AI.AIFunction && t.Name == ToolNames.WebSearch)
-                  && localAskTools.Any(t => t is Microsoft.Extensions.AI.AIFunction && t.Name == ToolNames.WebFetch),
-                "「只问不答」档在无托管搜索时提供本地 web_search 与 web_fetch 函数工具（实际 "
+                  && localAskTools.Any(t => t is Microsoft.Extensions.AI.AIFunction && t.Name == ToolNames.WebFetch)
+                  && localAskTools.OfType<Microsoft.Extensions.AI.AIFunction>().All(IsAllowedAskFunction),
+                "「只问不答」档在无托管搜索时提供本地 web_search 与 web_fetch 函数工具，且其余工具均为只读/无写权限（实际 "
                 + (localAskTools is { } localAsked ? string.Join(",", localAsked.Select(t => t.Name)) : "无") + "）");
             chat.SelectMode(ChatModes.Agent);
 

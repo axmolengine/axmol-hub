@@ -82,31 +82,25 @@ internal sealed class ShellProvidersChecks
         // would have measured a configuration no user can reach.
         ChatToolScope WebScope(bool enabled) => new(
             scoped with { Snapshot = () => new HubReadOnlySnapshot([], [], []) }, DeepSeekWebApiEnabled: enabled);
-        var offTools = ChatTools.CreateFor(ChatModes.Agent, WebScope(enabled: false));
+        var offTools = ChatTools.CreateFor(ChatMemberAccess.Write, WebScope(enabled: false));
         var namesOff = offTools.Select(tool => tool.Name).ToArray();
-        var namesOn = ChatTools.CreateFor(ChatModes.Agent, WebScope(enabled: true))
+        var namesOn = ChatTools.CreateFor(ChatMemberAccess.Write, WebScope(enabled: true))
             .Select(tool => tool.Name).ToArray();
-        // With the switch off, search stays declared and answers with a refusal. The rule it replaces — "do not
-        // advertise what is switched off" — lost to a measurement from the request side: the transcript replays
-        // every recorded call, so the name is in front of the model whatever this request declares, and a name the
-        // request does not declare is the one the invoking client refuses to run — it ends the turn right there,
-        // with no prose and no trace. Ask keeps none of this: its request carries no executable tool by design.
-        // Convert.ToString rather than a cast: what an AIFunction hands back is the factory's business, and this
-        // project already reads tool results that way everywhere else (Program.cs's bound functions).
         var refusedSearch = Convert.ToString(await ((Microsoft.Extensions.AI.AIFunction)offTools
             .First(tool => tool.Name == "web_search"))
             .InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(
                 new Dictionary<string, object?> { ["query"] = "axmol" })));
-        var askOff = ChatTools.CreateFor(ChatModes.Ask, WebScope(enabled: false))
+        var readOff = ChatTools.CreateFor(ChatMemberAccess.Read, WebScope(enabled: false))
             .Select(tool => tool.Name).ToArray();
         Check(namesOff.Contains("web_search") && namesOff.Contains("web_fetch")
               && refusedSearch?.StartsWith("Refused:", StringComparison.Ordinal) == true
               && namesOn.Contains("web_search") && namesOn.Contains("web_fetch")
               && namesOn.Count(name => name is "web_search" or "web_fetch") == 2
-              && askOff.Length == 0,
-            "总开关关闭时 search 仍声明但以拒绝作答（Ask 档一个不给），开启时每个 web 名字只有一组真实工具（实际 关="
+              && readOff.Contains("web_search") && readOff.Contains("web_fetch")
+              && !readOff.Contains(ToolNames.FsRead) && !readOff.Contains(ToolNames.GitRead),
+            "总开关关闭时 search 仍声明但以拒绝作答（只读权限无工作区时仍提供通用只读与 web 声明，不含文件/git 工具），开启时每个 web 名字只有一组真实工具（实际 关="
             + string.Join(",", namesOff) + "；开=" + string.Join(",", namesOn)
-            + "；拒绝=" + (refusedSearch ?? "空") + "；Ask=" + string.Join(",", askOff) + "）");
+            + "；拒绝=" + (refusedSearch ?? "空") + "；Read=" + string.Join(",", readOff) + "）");
     }
 
     internal async Task CheckDeepSeekWebUsageAsync(MainWindow shell, ChatPanel panel)

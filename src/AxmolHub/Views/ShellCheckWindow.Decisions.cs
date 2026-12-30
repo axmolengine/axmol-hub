@@ -3122,11 +3122,10 @@ internal sealed partial class ShellDecisionsChecks
                     Snapshot = () => chat.HubSnapshotProvider?.Invoke(),
                 });
             Check(offScope.AskUserEnabled == false && onScope.AskUserEnabled
-                  && new[] { ChatModes.Plan, ChatModes.Agent }.All(mode =>
-                      !ChatTools.CreateFor(mode, offScope).Any(tool => tool.Name == AskUserTool.ToolName)
-                      && ChatTools.CreateFor(mode, onScope).Any(tool => tool.Name == AskUserTool.ToolName))
-                  && !ChatTools.CreateFor(ChatModes.Ask, onScope).Any(tool => tool.Name == AskUserTool.ToolName),
-                "「遇到选择时问我」关掉以后，计划与 Agent 的工具列表里根本没有 ask_user —— 不是问了没人答（询问档本来就不给工具）");
+                  && new[] { ChatMemberAccess.Read, ChatMemberAccess.Write }.All(access =>
+                      !ChatTools.CreateFor(access, offScope).Any(tool => tool.Name == AskUserTool.ToolName)
+                      && ChatTools.CreateFor(access, onScope).Any(tool => tool.Name == AskUserTool.ToolName)),
+                "「遇到选择时问我」关掉以后，只读与读写权限的工具列表里根本没有 ask_user —— 开启后两边都有");
         }
         finally
         {

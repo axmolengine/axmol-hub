@@ -195,6 +195,22 @@ internal static class AcpChecks
         var sandboxWithReadOnly = new WorkspaceSandbox(workspaceDir, roWrite, roRead);
         if (AcpParsers.ClassifyPermissionRisk(readOutsideB, sandboxWithReadOnly, guards) != ToolRisk.ReadOnly)
             throw new Exception("Sibling read inside an explicitly granted ReadOnlyRoot must resolve as ToolRisk.ReadOnly.");
+        var readNoWorkspace = new AcpPermissionRequest(
+            "sess-1",
+            new AcpPermissionToolCall("c-read-no-ws", "Read", "read", null, []),
+            editInWorkspace.Options);
+        var searchNoWorkspace = new AcpPermissionRequest(
+            "sess-1",
+            new AcpPermissionToolCall("c-search-no-ws", "Search", "search", null, []),
+            editInWorkspace.Options);
+        var thinkNoWorkspace = new AcpPermissionRequest(
+            "sess-1",
+            new AcpPermissionToolCall("c-think-no-ws", "Think", "think", null, []),
+            editInWorkspace.Options);
+        if (AcpParsers.ClassifyPermissionRisk(readNoWorkspace, WorkspaceSandbox.Empty, guards) != ToolRisk.SystemCommand
+            || AcpParsers.ClassifyPermissionRisk(searchNoWorkspace, WorkspaceSandbox.Empty, guards) != ToolRisk.SystemCommand
+            || AcpParsers.ClassifyPermissionRisk(thinkNoWorkspace, WorkspaceSandbox.Empty, guards) != ToolRisk.ReadOnly)
+            throw new Exception("Workspace-less read/search must fail closed to ToolRisk.SystemCommand while think stays ToolRisk.ReadOnly.");
         if (AcpParsers.ClassifyPermissionRisk(editOutsideDir, sandboxWithReadOnly, guards) != ToolRisk.SystemCommand)
             throw new Exception("Edit inside a ReadOnlyRoot must remain ToolRisk.SystemCommand.");
 
@@ -365,11 +381,11 @@ internal static class AcpChecks
         chunks.Clear();
 
         await foreach (var text in runner.RunPooledTurnAsync(testProvider, workspaceDir, null, "default",
-                           "ask question", [], scope, callbacks, AcpTurnMode.Ask, mcpLaunch: mcpLaunch,
+                           "ask question", [], scope, callbacks, AcpTurnMode.ReadOnly, mcpLaunch: mcpLaunch,
                            contextText: HostContext, turnGuidance: TurnGuidance))
             chunks.Append(text);
         if (permissionPrompted || chunks.ToString() != "Answered from conversation.")
-            throw new Exception("The ACP ask turn must block workspace reads and permissions.");
+            throw new Exception("The ACP read-only turn must allow read-only checks without prompting the user.");
         chunks.Clear();
 
         await foreach (var text in runner.RunPooledTurnAsync(
@@ -586,7 +602,7 @@ internal static class AcpChecks
         try
         {
             await foreach (var _ in runner.RunPooledTurnAsync(testProvider, workspaceDir, boundSession, "default",
-                               "force-prompt-auth-error", [], scope, new AcpTurnCallbacks(), AcpTurnMode.Ask, mcpLaunch: mcpLaunch)) { }
+                               "force-prompt-auth-error", [], scope, new AcpTurnCallbacks(), AcpTurnMode.ReadOnly, mcpLaunch: mcpLaunch)) { }
         }
         catch (AcpRpcException ex) { promptAuthEx = ex; }
         if (promptAuthEx is null || !ProviderFailure.AuthenticationFailed(promptAuthEx)
@@ -736,7 +752,7 @@ internal static class AcpChecks
         Console.WriteLine("PASS: ACP diff block parsing, multi-frame merge, and TurnReview / ChatChanges integration.");
     }
 
-    private static async Task CheckWorkspaceMcpAsync(JsonElement server, bool ask, CancellationToken ct)
+    private static async Task CheckWorkspaceMcpAsync(JsonElement server, bool readOnlyNoPlan, CancellationToken ct)
     {
         if (AcpParsers.TryString(server, "name") != "hub-workspace")
             throw new Exception("Unexpected MCP server name.");
@@ -763,7 +779,7 @@ internal static class AcpChecks
             // look up, and an external agent must not be the only one that cannot.
             foreach (var expected in new[]
                      {
-                         ToolNames.WorkspaceMap, ToolNames.ProjectList, ToolNames.EngineList, ToolNames.ToolchainStatus,
+                         ToolNames.WorkspaceMap, ToolNames.GitRead, ToolNames.ProjectList, ToolNames.EngineList, ToolNames.ToolchainStatus,
                          ToolNames.ListSessions, ToolNames.ReadSession, ToolNames.BrowserRead, ToolNames.BrowserScreenshot,
                          ToolNames.FsRequestAccess, ToolNames.MemoryWrite, ToolNames.SendToSession,
                          ToolNames.BrowserOpen, ToolNames.BrowserAct, ToolNames.UpdatePlanTask,
@@ -777,13 +793,10 @@ internal static class AcpChecks
             static string Text(JsonElement result) => result.GetProperty("content")[0].GetProperty("text").GetString()!;
             static bool Failed(JsonElement result) => result.GetProperty("isError").GetBoolean();
             var found = await Call(ToolNames.FsFind, new { glob = "Inspector.cs" });
-            if (ask)
-            {
-                if (!Failed(found)) throw new Exception("Ask mode allowed MCP exploration.");
-                return;
-            }
             if (Failed(found) || !Text(found).Contains("layout/Inspector.cs", StringComparison.Ordinal))
                 throw new Exception("MCP filename search did not find the real path: " + Text(found));
+            if (readOnlyNoPlan)
+                return;
             var map = await Call(ToolNames.WorkspaceMap, new { });
             if (Failed(map) || Text(map).Contains("PrivateFixtureMarker", StringComparison.Ordinal)
                 || Text(map).Contains("protected-engine", StringComparison.Ordinal))
@@ -990,8 +1003,9 @@ internal static class AcpChecks
                     var isPlan = promptText.Contains("propose the edit", StringComparison.Ordinal);
                     var isAsk = promptText.Contains("ask question", StringComparison.Ordinal);
                     var nativeMode = sessionModes.GetValueOrDefault(sid, "normal");
-                    if (nativeMode != (isPlan ? "review" : "normal")
-                        || isPlan && !promptText.Contains("## Implementation tasks", StringComparison.Ordinal))
+                    if (nativeMode != (isPlan || isAsk ? "review" : "normal")
+                        || isPlan && !promptText.Contains("## Implementation tasks", StringComparison.Ordinal)
+                        || isAsk && promptText.Contains("## Implementation tasks", StringComparison.Ordinal))
                         throw new AcpRpcException(-32000, "Hub did not forward the expected turn mode before the prompt.");
                     if (observedEffort != ChatReasoningEfforts.XHigh && !isPlan && !isAsk)
                         throw new AcpRpcException(-32000, $"Expected xhigh effort to be forwarded, got '{observedEffort}'.");
@@ -1003,12 +1017,10 @@ internal static class AcpChecks
                         if (isPlan && promptText.Contains("[Approved plan tasks in Axmol Hub]", StringComparison.Ordinal))
                             throw new AcpRpcException(-32000, "Plan turn must not include approved plan task update instructions.");
                         if ((isAsk || isPlan) && promptText.Contains("[GOAL_COMPLETE]", StringComparison.Ordinal))
-                            throw new AcpRpcException(-32000, "Ask and Plan turns must not include Goal/commit turn guidance.");
-                        if (isPlan && (!promptText.Contains("layout/Inspector.cs", StringComparison.Ordinal)
-                                       || !promptText.Contains(ProjectContext, StringComparison.Ordinal))
-                            || isAsk && (!promptText.Contains(HostContext, StringComparison.Ordinal)
-                                         || promptText.Contains("[Current workspace structure from Hub", StringComparison.Ordinal)))
-                            throw new AcpRpcException(-32000, "Plan or Ask did not receive the expected host and workspace context.");
+                            throw new AcpRpcException(-32000, "ReadOnly and Plan turns must not include Goal/commit turn guidance.");
+                        if (!promptText.Contains("layout/Inspector.cs", StringComparison.Ordinal)
+                            || !promptText.Contains(isPlan ? ProjectContext : HostContext, StringComparison.Ordinal))
+                            throw new AcpRpcException(-32000, "Plan or ReadOnly did not receive the expected host and workspace context.");
                         if (isPlan)
                         {
                             // Hub's own workspace tools are read-only by construction, whatever coarse kind the
@@ -1041,29 +1053,30 @@ internal static class AcpChecks
 
                     if (isAsk)
                     {
-                        var askPerm = await conn.SendRequestAsync(AcpProtocol.MethodSessionRequestPermission, new
+                        var readPerm = await conn.SendRequestAsync(AcpProtocol.MethodSessionRequestPermission, new
                         {
                             sessionId = sid,
-                            toolCall = new { toolCallId = "call-ask", title = "Read hello.txt", kind = "read" },
+                            toolCall = new { toolCallId = "call-ro-read", title = "Read hello.txt", kind = "read" },
+                            options = new[] { new { optionId = "opt-allow", name = "Allow once", kind = "allow_once" } },
+                        }, ct).ConfigureAwait(false);
+                        if (AcpParsers.TryString(readPerm.GetProperty("outcome"), "optionId") != "opt-allow")
+                            throw new AcpRpcException(-32000, "ReadOnly mode refused a read tool.");
+                        var writePerm = await conn.SendRequestAsync(AcpProtocol.MethodSessionRequestPermission, new
+                        {
+                            sessionId = sid,
+                            toolCall = new { toolCallId = "call-ro-write", title = "Write hello.txt", kind = "edit" },
                             options = new[] { new { optionId = "opt-reject-always", name = "Reject always", kind = "reject_always" } },
                         }, ct).ConfigureAwait(false);
-                        if (AcpParsers.TryString(askPerm.GetProperty("outcome"), "outcome") != "cancelled")
-                            throw new AcpRpcException(-32000, "Ask mode must cancel rather than pick reject_always.");
-                        // Native Ask grants the web pair; an ACP `fetch` is the same reading and must not be refused.
+                        if (AcpParsers.TryString(writePerm.GetProperty("outcome"), "outcome") != "cancelled")
+                            throw new AcpRpcException(-32000, "ReadOnly mode must cancel write permissions rather than pick reject_always.");
                         var webPerm = await conn.SendRequestAsync(AcpProtocol.MethodSessionRequestPermission, new
                         {
                             sessionId = sid,
-                            toolCall = new { toolCallId = "call-ask-fetch", title = "Fetch example.com", kind = "fetch" },
+                            toolCall = new { toolCallId = "call-ro-fetch", title = "Fetch example.com", kind = "fetch" },
                             options = new[] { new { optionId = "opt-allow", name = "Allow once", kind = "allow_once" } },
                         }, ct).ConfigureAwait(false);
                         if (AcpParsers.TryString(webPerm.GetProperty("outcome"), "optionId") != "opt-allow")
-                            throw new AcpRpcException(-32000, "Ask mode refused a read-only web fetch.");
-                        try
-                        {
-                            await conn.SendRequestAsync(AcpProtocol.MethodFsReadTextFile, new { path = "hello.txt" }, ct);
-                            throw new InvalidOperationException("Ask mode allowed fs/read_text_file.");
-                        }
-                        catch (AcpRpcException ex) when (ex.Code == -32000) { }
+                            throw new AcpRpcException(-32000, "ReadOnly mode refused a read-only web fetch.");
                         await conn.SendNotificationAsync(AcpProtocol.MethodSessionUpdate, new
                         {
                             sessionId = sid,

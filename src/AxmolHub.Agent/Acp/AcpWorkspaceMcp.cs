@@ -12,7 +12,7 @@ public sealed record AcpMcpLaunch(string Command, IReadOnlyList<string> Argument
 /// <summary>
 /// ACP's standard stdio MCP transport, with the tool bodies kept in Hub. A private current-user pipe connects
 /// the CLI-launched relay to the live workspace scope. A server belongs to one conversation, not a workspace
-/// shared by several conversations; idle servers and Ask turns never execute tools.
+/// shared by several conversations; idle servers never execute tools.
 /// </summary>
 internal sealed class AcpWorkspaceMcp : IDisposable
 {
@@ -87,7 +87,7 @@ internal sealed class AcpWorkspaceMcp : IDisposable
         Action<string>? diagnostic, CancellationToken token)
     {
         EndTurn();
-        Volatile.Write(ref _active, mode == AcpTurnMode.Ask ? null : new Turn(mode, scope, activity, diagnostic, token));
+        Volatile.Write(ref _active, new Turn(mode, scope, activity, diagnostic, token));
     }
 
     public void EndTurn() => Interlocked.Exchange(ref _active, null)?.Dispose();
@@ -141,7 +141,7 @@ internal sealed class AcpWorkspaceMcp : IDisposable
                 Volatile.Write(ref _catalogSeen, 1);
                 return new
                 {
-                    tools = WorkspaceExplorationFunctions.Create(WorkspaceToolScope.Empty)
+                    tools = WorkspaceExplorationFunctions.Catalog
                         .Select(f => new
                         {
                             name = f.Name,
@@ -158,18 +158,17 @@ internal sealed class AcpWorkspaceMcp : IDisposable
 
         var active = Volatile.Read(ref _active);
         if (active is null || active.Token.IsCancellationRequested || token.IsCancellationRequested || IsRejected)
-            return Result("Workspace exploration is available only during an active Agent or Plan turn.", true);
+            return Result("Workspace exploration is available only during an active turn.", true);
         var scope = active.Scope();
         if (scope is null || scope.ConversationId != _conversationId || !ReferenceEquals(active, Volatile.Read(ref _active)))
             return Result("No active workspace scope for this MCP call.", true);
 
         var name = AcpParsers.TryString(args, "name");
-        // A read-only turn is offered the read-only tools and the access request; a write is not in its list, so a
-        // call to one is an unknown tool rather than a permission the mode waived.
-        var declarations = active.Mode == AcpTurnMode.Agent
-            ? WorkspaceExplorationFunctions.Create(scope)
-            : WorkspaceExplorationFunctions.ReadOnly(scope);
-        var function = declarations.FirstOrDefault(f => f.Name == name);
+        // Agent mode keeps git_read callable unconditionally because tools/list advertised it session-wide and
+        // WorkspacePaths.ResolveDirectory returns an actionable refusal when no workspace is bound.
+        var function = active.Mode == AcpTurnMode.Agent
+            ? WorkspaceExplorationFunctions.TryCreate(name, scope, includePlanTasks: true, includeGitRead: true)
+            : WorkspaceExplorationFunctions.TryCreateReadOnly(name, scope);
         if (function is null)
             return Result($"'{name}' is not one of the tools this turn offers.", true);
         var arguments = new AIFunctionArguments();

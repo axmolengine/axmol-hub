@@ -2079,6 +2079,110 @@ internal static class AiToolsChecks
                 throw new Exception($"background_process lifecycle failed:{Environment.NewLine}{bgListed}{Environment.NewLine}{bgLogs}{Environment.NewLine}{stopped}");
         }
         Console.WriteLine("PASS: LocalPreviewServer, honest browser_open errors, canvas browser_act verbs, and managed background processes work end-to-end.");
+
+        // ── git_read: lock-free read-only tool offered only in Read mode with readable paths ──
+        if (CommandShells.Resolve("git") is { } gitExe)
+        {
+            var gitDir = Path.Combine(toolRoot, "git-read-repo");
+            Directory.CreateDirectory(gitDir);
+            var runner = new ProcessRunner(_ => { });
+            async Task<ProcessResult> RunGit(params string[] gitArgs)
+                => await runner.RunAsync(gitExe, gitArgs, gitDir, timeout: TimeSpan.FromSeconds(15));
+            await RunGit("init", "-b", "main");
+            await RunGit("config", "user.email", "check@example.com");
+            await RunGit("config", "user.name", "Check");
+            var trackedPath = Path.Combine(gitDir, "hello.txt");
+            File.WriteAllText(trackedPath, "line1\nline2\n");
+            await RunGit("add", "hello.txt");
+            await RunGit("commit", "-m", "init commit");
+            File.WriteAllText(trackedPath, "line1\nline2-edited\n");
+            File.WriteAllText(Path.Combine(gitDir, "staged.txt"), "staged-content\n");
+            await RunGit("add", "staged.txt");
+            File.WriteAllText(Path.Combine(gitDir, "untracked.txt"), "new\n");
+
+            var gitScope = new WorkspaceToolScope(gitDir, new WorkspaceGuards(dataRoot, []), dataRoot, "git-check", [], log, null);
+            var gitTools = new WorkspaceTools(gitScope);
+            var statusOut = await gitTools.GitReadAsync("status");
+            var diffUnstaged = await gitTools.GitReadAsync("diff", path: "hello.txt");
+            var diffStaged = await gitTools.GitReadAsync("diff", staged: true);
+            var diffStat = await gitTools.GitReadAsync("diff", stat_only: true);
+            var logOut = await gitTools.GitReadAsync("log", limit: 5);
+            var showOut = await gitTools.GitReadAsync("show", rev: "HEAD");
+            var flagInjectRev = await gitTools.GitReadAsync("show", rev: "--output=pwned.txt");
+            var flagInjectBase = await gitTools.GitReadAsync("diff", base_ref: "--ext-diff");
+            var colonRev = await gitTools.GitReadAsync("show", rev: "HEAD:hello.txt");
+            var colonStage = await gitTools.GitReadAsync("show", rev: ":0:hello.txt");
+            var magicPath = await gitTools.GitReadAsync("diff", path: ":(top)hello.txt");
+            var magicSlashPath = await gitTools.GitReadAsync("diff", path: ":/hello.txt");
+            var magicBase = await gitTools.GitReadAsync("diff", base_ref: ":(top)hello.txt");
+            var traversal = await gitTools.GitReadAsync("diff", path: "../outside.txt");
+            var noWsGit = await homeless.GitReadAsync("status");
+            var badAction = await gitTools.GitReadAsync("commit");
+            if (!statusOut.Contains("hello.txt", StringComparison.Ordinal)
+                || !statusOut.Contains("staged.txt", StringComparison.Ordinal)
+                || !statusOut.Contains("untracked.txt", StringComparison.Ordinal)
+                || !diffUnstaged.Contains("-line2", StringComparison.Ordinal)
+                || !diffUnstaged.Contains("+line2-edited", StringComparison.Ordinal)
+                || !diffStaged.Contains("+staged-content", StringComparison.Ordinal)
+                || !diffStat.Contains("hello.txt", StringComparison.Ordinal)
+                || !logOut.Contains("init commit", StringComparison.Ordinal)
+                || !showOut.Contains("+line1", StringComparison.Ordinal)
+                || !flagInjectRev.StartsWith("Refused:", StringComparison.Ordinal)
+                || File.Exists(Path.Combine(gitDir, "pwned.txt"))
+                || !flagInjectBase.StartsWith("Refused:", StringComparison.Ordinal)
+                || !colonRev.StartsWith("Refused:", StringComparison.Ordinal)
+                || !colonStage.StartsWith("Refused:", StringComparison.Ordinal)
+                || !magicPath.StartsWith("Refused:", StringComparison.Ordinal)
+                || !magicSlashPath.StartsWith("Refused:", StringComparison.Ordinal)
+                || !magicBase.StartsWith("Refused:", StringComparison.Ordinal)
+                || !traversal.StartsWith("Refused:", StringComparison.Ordinal)
+                || !noWsGit.Contains("no workspace directory", StringComparison.Ordinal)
+                || !badAction.StartsWith("Refused:", StringComparison.Ordinal))
+            {
+                throw new Exception($"git_read validation failed:\nstatus={statusOut}\ndiff={diffUnstaged}\nstaged={diffStaged}\nlog={logOut}\nshow={showOut}");
+            }
+
+            // Subdirectory workspace inside a parent git repo must not leak sibling files.
+            var subDir = Path.Combine(gitDir, "sub");
+            var siblingDir = Path.Combine(gitDir, "sibling");
+            Directory.CreateDirectory(subDir);
+            Directory.CreateDirectory(siblingDir);
+            File.WriteAllText(Path.Combine(subDir, "inside.txt"), "inside-v1\n");
+            File.WriteAllText(Path.Combine(siblingDir, "secret.txt"), "TOPSECRET_SIBLING\n");
+            await RunGit("add", "sub/inside.txt", "sibling/secret.txt");
+            await RunGit("commit", "-m", "add sub and sibling");
+            File.WriteAllText(Path.Combine(subDir, "inside.txt"), "inside-v2\n");
+            File.WriteAllText(Path.Combine(siblingDir, "secret.txt"), "TOPSECRET_MODIFIED\n");
+            File.WriteAllText(Path.Combine(siblingDir, "extra.txt"), "extra\n");
+            var subTools = new WorkspaceTools(gitScope with { WorkspaceRoot = subDir, Sandbox = WorkspaceSandbox.For(subDir) });
+            var subStatus = await subTools.GitReadAsync("status");
+            var subDiff = await subTools.GitReadAsync("diff");
+            var subShow = await subTools.GitReadAsync("show", rev: "HEAD");
+            if (!subStatus.Contains("inside.txt", StringComparison.Ordinal)
+                || subStatus.Contains("secret.txt", StringComparison.Ordinal)
+                || subStatus.Contains("extra.txt", StringComparison.Ordinal)
+                || !subDiff.Contains("inside-v2", StringComparison.Ordinal)
+                || subDiff.Contains("TOPSECRET", StringComparison.Ordinal)
+                || subShow.Contains("TOPSECRET", StringComparison.Ordinal))
+            {
+                throw new Exception($"git_read leaked sibling files from parent repo:\nstatus={subStatus}\ndiff={subDiff}\nshow={subShow}");
+            }
+
+            var readWithWs = AxmolHub.Agent.WorkspaceExplorationFunctions.ReadOnly(gitScope).Select(f => f.Name).ToArray();
+            var readNoWs = AxmolHub.Agent.WorkspaceExplorationFunctions.ReadOnly(WorkspaceToolScope.Empty).Select(f => f.Name).ToArray();
+            var writeWithWs = AxmolHub.Agent.WorkspaceExplorationFunctions.Create(gitScope, includeGitRead: false).Select(f => f.Name).ToArray();
+            if (!readWithWs.Contains(ToolNames.GitRead, StringComparer.Ordinal)
+                || readNoWs.Contains(ToolNames.GitRead, StringComparer.Ordinal)
+                || readNoWs.Contains(ToolNames.FsRead, StringComparer.Ordinal)
+                || !readNoWs.Contains(ToolNames.ProjectList, StringComparer.Ordinal)
+                || !readNoWs.Contains(ToolNames.FsRequestAccess, StringComparer.Ordinal)
+                || writeWithWs.Contains(ToolNames.GitRead, StringComparer.Ordinal))
+            {
+                throw new Exception($"Tool visibility mismatch: readWithWs={string.Join(",", readWithWs)}; readNoWs={string.Join(",", readNoWs)}; writeWithWs={string.Join(",", writeWithWs)}");
+            }
+            Console.WriteLine("PASS: git_read reads status/diff/log/show safely, rejects injection, and is declared only in read-only mode with workspace paths.");
+        }
+
         log.Write("self-check finished");
         Directory.Delete(toolRoot, recursive: true);
         return;

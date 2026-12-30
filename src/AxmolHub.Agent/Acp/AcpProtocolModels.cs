@@ -725,12 +725,17 @@ public static class AcpParsers
                     ? ToolRisk.ReadOnly
                     : ToolRisk.OutboundNetwork;
 
+            case "think":
+                return ToolRisk.ReadOnly;
+
             case "read":
             case "search":
-            case "think":
             {
+                // Without a workspace or grant, read/search cannot be verified inside any sandbox root.
+                if (sandbox is null || !sandbox.HasReadablePaths)
+                    return ToolRisk.SystemCommand;
                 var targets = ExtractTargetLocations(request.ToolCall);
-                if (sandbox is not null && guards is not null && targets.Count > 0)
+                if (guards is not null && targets.Count > 0)
                 {
                     foreach (var loc in targets)
                     {

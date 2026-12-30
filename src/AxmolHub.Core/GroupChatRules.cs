@@ -86,21 +86,51 @@ public static class GroupChatRules
     }
 
     /// <summary>
+    /// Resolves the effective workspace permission cap for a turn by intersecting the session workflow mode
+    /// (<see cref="ChatModes"/>) with the member's configured access (<see cref="ChatMemberAccess"/>).
+    /// </summary>
+    public static string EffectiveAccess(string? sessionMode, string? memberAccess)
+        => ChatModes.Normalize(sessionMode) is ChatModes.Ask or ChatModes.Plan
+            ? ChatMemberAccess.Read
+            : ChatMemberAccess.Normalize(memberAccess);
+
+    /// <summary>
     /// Returns true when a multi-member group wave can safely run in parallel without workspace conflicts,
     /// tool-approval ambiguity, or stateful ACP process contention.
     /// </summary>
     public static bool CanRunParallelWave(
         IReadOnlyList<ChatMember> targets,
+        string? sessionMode,
         Func<ChatMember, bool> isAcpProvider,
         bool requireNetworkApproval)
     {
         if (targets.Count < 2 || requireNetworkApproval) return false;
         foreach (var member in targets)
         {
-            if (ChatModes.Normalize(member.Mode) is not (ChatModes.Ask or ChatModes.Plan) || isAcpProvider(member))
+            if (EffectiveAccess(sessionMode, member.Access) != ChatMemberAccess.Read || isAcpProvider(member))
                 return false;
         }
         return true;
+    }
+
+    public sealed record PlanExecutorResolution(IReadOnlyList<ChatMember> WriteMembers, ChatMember? Selected);
+
+    /// <summary>Selects the writable group member that should execute an approved plan.</summary>
+    public static PlanExecutorResolution ResolvePlanExecutor(
+        IReadOnlyList<ChatMember> members,
+        string? defaultMemberId,
+        string? preferredMemberId = null)
+    {
+        var writers = members.Where(m => ChatMemberAccess.Normalize(m.Access) == ChatMemberAccess.Write).ToArray();
+        if (writers.Length == 0) return new([], null);
+        var selected = (!string.IsNullOrEmpty(preferredMemberId)
+                ? writers.FirstOrDefault(m => string.Equals(m.Id, preferredMemberId, StringComparison.Ordinal))
+                : null)
+            ?? (!string.IsNullOrEmpty(defaultMemberId)
+                ? writers.FirstOrDefault(m => string.Equals(m.Id, defaultMemberId, StringComparison.Ordinal))
+                : null)
+            ?? writers[0];
+        return new(writers, selected);
     }
 
     public static IReadOnlyList<ChatMember> ResolveUserTargets(

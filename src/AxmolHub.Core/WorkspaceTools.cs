@@ -131,6 +131,9 @@ public sealed record WorkspaceToolScope(
     /// <see cref="WorkspacePathVerdict.NoWorkspace"/> rather than guessing a directory.</summary>
     public static WorkspaceToolScope Empty { get; } = new(null, new WorkspaceGuards(null, []), null, "", [], null);
 
+    /// <summary>True when this scope has a primary workspace or any granted directory/file to inspect.</summary>
+    public bool HasReadablePaths => !string.IsNullOrEmpty(WorkspaceRoot) || Sandbox.HasReadablePaths;
+
     /// <summary>
     /// Every directory this request may touch: the session's workspace plus the directories a person granted it.
     /// Filled in by the app from the session's own record — so an approval granted before a restart applies to the
@@ -1906,6 +1909,35 @@ public sealed partial class WorkspaceTools(WorkspaceToolScope context)
         string path = "",
         CancellationToken cancellationToken = default)
         => WorkspaceMap.ReadAsync(context, path, cancellationToken);
+
+    [Description("Inspect the Git repository in read-only, lock-free mode without running shell commands. "
+                 + "Supports actions: status, diff, log, and show. Always uses --no-optional-locks and --no-pager.")]
+    public Task<string> GitReadAsync(
+        [Description("Read-only git action: \"status\", \"diff\", \"log\", or \"show\".")]
+        string action,
+        [Description("Optional repository-relative path to scope diff, log, or show output.")]
+        string? path = null,
+        [Description("Revision or range for log/show (e.g. \"HEAD\", \"HEAD~3\", a commit hash, or branch name). Required for show.")]
+        string? rev = null,
+        [Description("Base revision or range for diff (e.g. \"HEAD\" or \"main...HEAD\").")]
+        string? base_ref = null,
+        [Description("For diff: true reads staged changes (--cached); false reads unstaged changes.")]
+        bool staged = false,
+        [Description("When true, returns a compact --stat summary instead of full patches.")]
+        bool stat_only = false,
+        [Description("For log: number of commits to list (clamped to 1..50, default 10).")]
+        int limit = 10,
+        [Description("Optional directory to inspect: relative to the workspace, or an absolute path inside a granted directory.")]
+        string? cwd = null,
+        CancellationToken cancellationToken = default)
+    {
+        var directory = WorkspacePaths.ResolveDirectory(context.Sandbox, cwd, context.Guards);
+        if (!directory.IsAllowed)
+            return Task.FromResult(WorkspacePaths.ResultFor(directory.Verdict, directory.Display.Length > 0 ? directory.Display : (cwd ?? "")));
+        var runner = new ProcessRunner(line => context.Log?.Write(line));
+        return GitRepository.ReadToolAsync(directory.Full, action, path, rev, base_ref, staged, stat_only, limit,
+            runner, context.SensitiveValues, cancellationToken, context.Guards);
+    }
 
     /// <summary>Builds a matcher for one glob, or null when the glob is empty (no filter) or cannot be used.
     /// A glob with no '/' matches the file name at any depth, because that is what a model means by

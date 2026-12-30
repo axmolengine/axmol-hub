@@ -12,6 +12,8 @@ internal sealed partial class ChatExecutionCoordinator
     {
         public Queue<(string MemberId, int Hop)> Pending { get; } = new();
         public Dictionary<string, int> MemberWakes { get; } = new(StringComparer.Ordinal);
+        public bool HadMultiTargetWave { get; set; }
+        public bool CanFinalizePlan { get; set; }
     }
 
     private sealed record ParallelStreamSink(
@@ -47,6 +49,9 @@ internal sealed partial class ChatExecutionCoordinator
         queue.Pending.Clear();
         foreach (var entry in kept) queue.Pending.Enqueue(entry);
     }
+
+    internal void StartApprovedPlanInGroup(string conversationId, ChatMember executor)
+        => EnqueueGroupTargets(conversationId, [executor]);
 
     private ChatModelOption? ResolveGroupMemberModel(ChatMember member)
         => Providers.FindChatModel(member.ProviderId, member.ModelName);
@@ -104,11 +109,14 @@ internal sealed partial class ChatExecutionCoordinator
                 Changed?.Invoke();
             }
             if (resolvable.Count == 0) continue;
+            if (headHop == 0 && resolvable.Count >= 2)
+                queue.HadMultiTargetWave = true;
 
             var requireNetworkApproval = PreferencesProvider?.Invoke().RequireNetworkApproval == true;
             var isAcpByMember = resolvable.ToDictionary(x => x.Member.Id, x => x.Choice.Provider.IsAcp, StringComparer.Ordinal);
             if (GroupChatRules.CanRunParallelWave(
                     resolvable.Select(x => x.Member).ToArray(),
+                    conversation.Mode,
                     m => isAcpByMember.GetValueOrDefault(m.Id),
                     requireNetworkApproval)
                 && StartParallelGroupRun(conversationId, resolvable, headHop, unansweredReason))
@@ -129,7 +137,16 @@ internal sealed partial class ChatExecutionCoordinator
             StartRun(conversationId, unansweredReason: unansweredReason, memberId: resolvable[0].Member.Id, groupHop: headHop);
             return;
         }
+        var canFinalizePlan = queue.CanFinalizePlan && !queue.HadMultiTargetWave;
         _groupQueues.Remove(conversationId);
+        if (canFinalizePlan
+            && !HasPendingSpawnedChildren(conversationId)
+            && !HasUnansweredQueuedWake(conversationId)
+            && MarkCompletedPlanPending(conversationId))
+        {
+            Changed?.Invoke();
+            AttentionRequired?.Invoke(conversationId, ChatAttentionKind.PlanApproval);
+        }
     }
 
     private bool StartParallelGroupRun(string conversationId,
@@ -174,7 +191,7 @@ internal sealed partial class ChatExecutionCoordinator
         DisplayName = member.DisplayName,
         ProviderId = member.ProviderId,
         ModelName = member.ModelName,
-        Mode = ChatModes.Normalize(member.Mode),
+        Access = ChatMemberAccess.Normalize(member.Access),
         ReasoningEffort = member.ReasoningEffort,
         RolePrompt = member.RolePrompt,
     };

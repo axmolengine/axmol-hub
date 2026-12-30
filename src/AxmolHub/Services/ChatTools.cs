@@ -19,17 +19,14 @@ namespace AxmolHub;
 /// </summary>
 internal static class ChatTools
 {
-    /// <summary>The tools for one request. <c>ask</c> gets only enabled read-only web tools (DeepSeek or local
-    /// search/fetch), which read external information without touching the workspace. <c>plan</c> gets the ordinary
-    /// read-only tools, those same optional web tools, read-only helper spawning, access requests and questions.
-    /// Access requests still need the person's approval; they do not enable editing or commands in plan mode.</summary>
-    public static IReadOnlyList<AITool> CreateFor(string mode, ChatToolScope scope) => mode switch
-    {
-        ChatModes.Ask => [.. AskWebTools(scope)],
-        ChatModes.Plan => [.. ReadOnlyHubTools(scope), .. WebTools(scope), .. SpawnTools(scope), .. AskingTools(scope)],
-        _ => [.. WebTools(scope), .. HubTools(scope), .. ActingTools(scope),
-              .. SpawnTools(scope), .. AskingTools(scope)],
-    };
+    /// <summary>The tools for one request, keyed strictly by effective access (<see cref="ChatMemberAccess.Read"/>
+    /// or <see cref="ChatMemberAccess.Write"/>). Ask and Plan share the exact same read-only tool set; <c>git_read</c>
+    /// is offered only in read-only mode (write mode uses <c>run_command</c>).</summary>
+    public static IReadOnlyList<AITool> CreateFor(string access, ChatToolScope scope)
+        => ChatMemberAccess.Normalize(access) == ChatMemberAccess.Read
+            ? [.. ReadOnlyHubTools(scope), .. WebTools(scope), .. SpawnTools(scope), .. AskingTools(scope)]
+            : [.. WebTools(scope), .. HubTools(scope), .. ActingTools(scope),
+               .. SpawnTools(scope), .. AskingTools(scope)];
 
     /// <summary>
     /// Whether a tool may be declared and executed inside a parallel group wave, where no interactive approval
@@ -48,28 +45,6 @@ internal static class ChatTools
         if (name is ToolNames.WebSearch or ToolNames.WebFetch)
             return !ToolApprovalPolicy.RequiresApproval(approvalMode, RiskOf(name, argumentsJson, scope, trustedCommands));
         return false;
-    }
-
-    /// <summary>Enabled web tools for Ask mode: DeepSeek pair when active, otherwise local <c>web_search</c> and
-    /// <c>web_fetch</c> individually gated by their Settings switches and host bridges.</summary>
-    private static IEnumerable<AITool> AskWebTools(ChatToolScope scope)
-    {
-        if (DeepSeekWebBodies(scope))
-        {
-            foreach (var tool in WebTools(scope)) yield return tool;
-            yield break;
-        }
-        var tools = new WorkspaceTools(scope.Workspace);
-        if (scope.Workspace.LocalSearchAllowed?.Invoke() == true && scope.Workspace.Web?.Post is not null)
-            yield return AIFunctionFactory.Create(tools.SearchWeb, Options(ToolNames.WebSearch));
-        if (scope.Workspace.Web is { } web && IsOutboundFetchAllowed(web))
-            yield return AIFunctionFactory.Create(tools.FetchWebPage, Options(ToolNames.WebFetch));
-    }
-
-    private static bool IsOutboundFetchAllowed(WebBridge web)
-    {
-        try { return web.IsAllowed(); }
-        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or ObjectDisposedException) { return false; }
     }
 
     /// <summary>Whether the DeepSeek bodies are the ones on offer for the web pair: the switch is on <i>and</i> this
@@ -116,11 +91,8 @@ internal static class ChatTools
     public static ToolRisk RiskOf(string name, string? argumentsJson, WorkspaceToolScope scope,
         IReadOnlyList<string>? trustedCommands = null) => name switch
     {
-        ToolNames.ProjectList or ToolNames.EngineList or ToolNames.ToolchainStatus or ToolNames.SkillRead or ToolNames.AxmolSkillRead or ToolNames.AxmolApiQuery or ToolNames.FsRead or ToolNames.MemoryRead
-            or ToolNames.ListSessions or ToolNames.ReadSession
-            or ToolNames.FsGrep or ToolNames.FsList or ToolNames.FsFind or ToolNames.WorkspaceMap
-            or ToolNames.BrowserRead or ToolNames.BrowserScreenshot
-            => ToolRisk.ReadOnly,
+        ToolNames.AxmolSkillRead => ToolRisk.ReadOnly,
+        var readOnly when WorkspaceExplorationFunctions.ReadOnlyToolNames.Contains(readOnly) => ToolRisk.ReadOnly,
         ToolNames.FsWrite or ToolNames.FsReplace => ToolPreviews.TextEditRisk(name, argumentsJson, scope),
         ToolNames.SendToSession => ToolRisk.WorkspaceWrite,
         ToolNames.FsDelete or ToolNames.FsMove => ManagementRisk(name, argumentsJson, scope),
@@ -319,8 +291,8 @@ internal static class ChatTools
 
     /// <summary>Finds a registered tool by name. The path that executes an <i>approved</i> call needs this,
     /// because it invokes the function itself instead of handing the call back to the model loop.</summary>
-    public static AIFunction? Find(string name, string mode, ChatToolScope scope)
-        => CreateFor(mode, scope).OfType<AIFunction>()
+    public static AIFunction? Find(string name, string access, ChatToolScope scope)
+        => CreateFor(access, scope).OfType<AIFunction>()
             .FirstOrDefault(tool => string.Equals(tool.Name, name, StringComparison.Ordinal));
 
     /// <summary>The directory a <c>run_command</c> call would run in, exactly as the model wrote it: empty when the
@@ -402,7 +374,7 @@ internal static class ChatTools
     private static IReadOnlyList<AITool> HubTools(ChatToolScope scope)
     {
         RequireSnapshot(scope);
-        return WorkspaceExplorationFunctions.Create(scope.Workspace, includePlanTasks: scope.PlanTasksEnabled);
+        return WorkspaceExplorationFunctions.Create(scope.Workspace, includePlanTasks: scope.PlanTasksEnabled, includeGitRead: false);
     }
 
     /// <summary>The same list on a read-only turn: no write, because a mode that cannot write must not offer it.</summary>

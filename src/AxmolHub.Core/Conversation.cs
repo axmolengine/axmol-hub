@@ -38,6 +38,20 @@ public static class ChatModes
     public const string PlanReplyInstructions = "Investigate, then return a concise, actionable plan. Include a clearly marked ## Implementation tasks section with a short markdown task checklist (- [ ] item) containing concrete, independently trackable steps. Keep explanation outside that section.";
 }
 
+/// <summary>Workspace permission cap for a group chat participant. Session mode (<see cref="ChatModes"/>) owns
+/// workflow (Ask / Plan / Agent); member access owns only Read vs Write tool capability.</summary>
+public static class ChatMemberAccess
+{
+    public const string Read = "read";
+    public const string Write = "write";
+
+    /// <summary>Unknown or empty values default to <see cref="Write"/> so execution stays conservatively serial.</summary>
+    public static string Normalize(string? access) => access == Read ? Read : Write;
+
+    /// <summary>Maps legacy per-member <see cref="ChatModes"/> strings saved before access separation.</summary>
+    public static string FromLegacyMode(string? mode) => mode is ChatModes.Ask or ChatModes.Plan ? Read : Write;
+}
+
 /// <summary>Lifecycle values for a thread-scoped goal.</summary>
 public static class ChatGoalStates
 {
@@ -798,6 +812,12 @@ public sealed class Conversation
     /// of its own — see <see cref="SessionGroupKey.Workspace"/>.</summary>
     public string? WorkspaceRoot { get; set; }
 
+    /// <summary>True when this session has a primary workspace or any granted directory/file to inspect.</summary>
+    public bool HasReadablePaths => !string.IsNullOrEmpty(WorkspaceRoot)
+                                    || GrantedRoots.Count > 0
+                                    || ReadOnlyRoots.Count > 0
+                                    || FileGrants.Count > 0;
+
     /// <summary>External ACP session id returned by <c>session/new</c>, used to resume via <c>session/load</c>.</summary>
     public string? AcpSessionId { get; set; }
 
@@ -1152,11 +1172,38 @@ public sealed record SessionNotice(string Key, string? Detail, bool Danger, int 
 /// <summary>One AI participant inside a multi-member task session.</summary>
 public sealed class ChatMember
 {
+    private bool _accessExplicit;
+    private string _access = ChatMemberAccess.Write;
+
     public string Id { get; set; } = "";
     public string DisplayName { get; set; } = "";
     public string ProviderId { get; set; } = "";
     public string ModelName { get; set; } = "";
-    public string Mode { get; set; } = ChatModes.Agent;
+
+    public string Access
+    {
+        get => _access;
+        set
+        {
+            if (value is null) return;
+            _access = ChatMemberAccess.Normalize(value);
+            _accessExplicit = true;
+        }
+    }
+
+    /// <summary>Legacy field read only for migrating pre-access group member records.</summary>
+    [JsonPropertyName("mode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyMode
+    {
+        get => null;
+        set
+        {
+            if (!_accessExplicit && value is not null)
+                _access = ChatMemberAccess.FromLegacyMode(value);
+        }
+    }
+
     public string ReasoningEffort { get; set; } = ChatReasoningEfforts.Default;
     public string RolePrompt { get; set; } = "";
 
