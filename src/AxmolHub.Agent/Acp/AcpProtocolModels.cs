@@ -597,13 +597,36 @@ public static class AcpParsers
         AcpToolCallUpdate? reported = null;
         if (known is not null) known.TryGetValue(toolCallId, out reported);
 
-        var title = TryString(tc, "title") ?? reported?.Title ?? "Agent action";
-        var kind = TryString(tc, "kind") ?? reported?.Kind ?? "other";
-        var name = TryString(tc, "name") ?? reported?.Name;
+        var rawTitle = TryString(tc, "title");
+        var rawKind = TryString(tc, "kind");
+        var rawName = TryString(tc, "name");
+        var name = rawName ?? reported?.Name;
+        var title = rawTitle ?? reported?.Title ?? "Agent action";
+        var kind = !string.IsNullOrWhiteSpace(rawKind) && !string.Equals(rawKind, "other", StringComparison.OrdinalIgnoreCase)
+            ? rawKind
+            : !string.IsNullOrWhiteSpace(reported?.Kind) && !string.Equals(reported.Kind, "other", StringComparison.OrdinalIgnoreCase)
+                ? reported.Kind
+                : rawKind ?? reported?.Kind ?? "other";
 
-        var rawInput = TryRawJson(tc, "rawInput");
-        if (!IsMeaningfulRawInput(rawInput) && IsMeaningfulRawInput(reported?.RawInputJson))
-            rawInput = reported!.RawInputJson;
+        var tcRawInput = TryRawJson(tc, "rawInput");
+        var rawInput = !IsMeaningfulRawInput(tcRawInput) && IsMeaningfulRawInput(reported?.RawInputJson)
+            ? reported!.RawInputJson
+            : tcRawInput;
+
+        // Some CLIs (e.g. GitHub Copilot) strip the "hub-workspace-" prefix in request_permission
+        // after announcing the namespaced tool in tool_call. Preserve the earlier identity.
+        if (reported is not null
+            && AcpToolIdentity.Resolve(rawName, rawTitle, rawKind, tcRawInput).HubTool == AcpHubTool.None
+            && AcpToolIdentity.Resolve(reported.Name, reported.Title, reported.Kind, reported.RawInputJson).HubTool != AcpHubTool.None)
+        {
+            name = reported.Name ?? name;
+            title = reported.Title ?? title;
+            if (!string.IsNullOrWhiteSpace(reported.Kind)
+                && !string.Equals(reported.Kind, "other", StringComparison.OrdinalIgnoreCase))
+            {
+                kind = reported.Kind;
+            }
+        }
 
         var locations = ParseLocations(tc);
         if (locations.Count == 0 && reported?.Locations is { Count: > 0 } reportedLocations)

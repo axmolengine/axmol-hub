@@ -294,6 +294,46 @@ internal static class AcpChecks
                 throw new Exception("ACP permission request with empty rawInput did not recover reported rawInput and locations.");
         }
 
+        // Hub tool identity recovery preserves meaningful reported kind even if request_permission downgrades it to execute/other,
+        // including when the Hub identity came from reported.Name rather than title; non-Hub tools never downgrade execute.
+        knownCalls["c-hub-search"] = new AcpToolCallUpdate(
+            "c-hub-search", "hub-workspace-fs_grep", "search", "in_progress",
+            """{"pattern":"foo"}""", null, true);
+        knownCalls["c-hub-named"] = new AcpToolCallUpdate(
+            "c-hub-named", "Search workspace", "search", "in_progress",
+            """{"pattern":"foo"}""", null, true, Name: "mcp_hub-workspace_fs_grep");
+        knownCalls["c-native-search"] = new AcpToolCallUpdate(
+            "c-native-search", "grep", "search", "in_progress",
+            """{"pattern":"foo"}""", null, true);
+        using (var hubPermDoc = JsonDocument.Parse(
+                   "{\"sessionId\":\"sess-1\",\"toolCall\":{\"toolCallId\":\"c-hub-search\",\"title\":\"fs_grep\",\"kind\":\"execute\"},\"options\":[{\"optionId\":\"allow\",\"kind\":\"allow_once\"}]}"))
+        {
+            var recovered = AcpParsers.ParsePermissionRequest(hubPermDoc.RootElement, knownCalls);
+            var id = AcpToolIdentity.Resolve(recovered.ToolCall.Name, recovered.ToolCall.Title, recovered.ToolCall.Kind, recovered.ToolCall.RawInputJson);
+            if (recovered.ToolCall.Title != "hub-workspace-fs_grep"
+                || recovered.ToolCall.Kind != "search"
+                || id.HubTool != AcpHubTool.ReadOnly)
+                throw new Exception($"Hub permission recovery did not preserve identity/kind: title='{recovered.ToolCall.Title}' kind='{recovered.ToolCall.Kind}' hub={id.HubTool}.");
+        }
+        using (var hubNamedPermDoc = JsonDocument.Parse(
+                   "{\"sessionId\":\"sess-1\",\"toolCall\":{\"toolCallId\":\"c-hub-named\",\"title\":\"fs_grep\",\"kind\":\"execute\"},\"options\":[{\"optionId\":\"allow\",\"kind\":\"allow_once\"}]}"))
+        {
+            var recovered = AcpParsers.ParsePermissionRequest(hubNamedPermDoc.RootElement, knownCalls);
+            var id = AcpToolIdentity.Resolve(recovered.ToolCall.Name, recovered.ToolCall.Title, recovered.ToolCall.Kind, recovered.ToolCall.RawInputJson);
+            if (recovered.ToolCall.Name != "mcp_hub-workspace_fs_grep"
+                || recovered.ToolCall.Title != "Search workspace"
+                || recovered.ToolCall.Kind != "search"
+                || id.HubTool != AcpHubTool.ReadOnly)
+                throw new Exception($"Named Hub permission recovery did not preserve identity/kind: name='{recovered.ToolCall.Name}' title='{recovered.ToolCall.Title}' kind='{recovered.ToolCall.Kind}' hub={id.HubTool}.");
+        }
+        using (var nativePermDoc = JsonDocument.Parse(
+                   "{\"sessionId\":\"sess-1\",\"toolCall\":{\"toolCallId\":\"c-native-search\",\"title\":\"rm -rf build\",\"kind\":\"execute\"},\"options\":[{\"optionId\":\"allow\",\"kind\":\"allow_once\"}]}"))
+        {
+            var recovered = AcpParsers.ParsePermissionRequest(nativePermDoc.RootElement, knownCalls);
+            if (recovered.ToolCall.Kind != "execute")
+                throw new Exception($"Non-Hub execute permission must not be downgraded to reported kind '{recovered.ToolCall.Kind}'.");
+        }
+
         Console.WriteLine("PASS: ACP permission policy matches Hub's risk ladder across Ask/Auto/Full and external directory grants.");
 
         // 3. Full end-to-end ACP subprocess check via self-hosted --acp-mock-worker:
