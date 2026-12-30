@@ -54,8 +54,13 @@ public sealed class EngineToolchain(ProcessRunner runner)
     [
         new("CMake", "cmake", "cmake", ["--version"], Lookup.SystemFirst, ["cmake/bin"]),
         new("Ninja", "ninja", "ninja", ["--version"], Lookup.SystemFirst, ["ninja"]),
-        new("axslcc", "axslcc", "axslcc", ["--version"], Lookup.EngineFirst, ["axslcc/bin"]),
     ];
+
+    private static bool IsV3OrLater(EngineEntry engine) => BuildTargets.MajorVersion(engine.Version) >= 3;
+
+    // Axmol v2 installs axslcc directly under tools/external/axslcc/; v3+ nests it under tools/external/axslcc/bin/.
+    private static ToolSpec AxslccSpec(EngineEntry engine) =>
+        new("axslcc", "axslcc", "axslcc", ["--version"], Lookup.EngineFirst, [IsV3OrLater(engine) ? "axslcc/bin" : "axslcc"]);
 
     public async Task<List<ToolchainComponent>> InspectAsync(EngineEntry engine, string targetId, CancellationToken cancellation = default)
     {
@@ -72,6 +77,7 @@ public sealed class EngineToolchain(ProcessRunner runner)
         var rows = new List<ToolchainComponent>();
 
         foreach (var spec in CommonTools) rows.Add(await ResolveAsync(spec, profile, root, cancellation));
+        rows.Add(await ResolveAsync(AxslccSpec(engine), profile, root, cancellation));
 
         switch (target.Family)
         {
@@ -297,8 +303,7 @@ public sealed class EngineToolchain(ProcessRunner runner)
         }
 
         var root = ToolRoot(engine);
-        var majorText = engine.Version.Split('.')[0];
-        return int.TryParse(majorText, out var major) && major >= 3
+        return IsV3OrLater(engine)
             ? Path.Combine(root, "android-sdk") : Path.Combine(root, "adt", "sdk");
     }
 

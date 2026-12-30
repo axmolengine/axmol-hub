@@ -58,7 +58,10 @@ public sealed class PlatformBuildService(ProcessRunner runner)
 
         AddPath(root, "cmake", "bin");
         AddPath(root, "ninja");
-        AddPath(root, "axslcc", "bin");
+        if (Directory.Exists(Path.Combine(root, "axslcc", "bin")))
+            AddPath(root, "axslcc", "bin");
+        else
+            AddPath(root, "axslcc");
         AddPath(root, "nuget");
         AddPath(root, "LLVM", "bin");
         AddPath(engineRoot, "tools", "cmdline");
