@@ -292,13 +292,13 @@ internal sealed partial class ChatExecutionCoordinator
                 }
                 return request;
             }
-            catch (Exception ex) when (candidates.Count > 0
-                && !run.StopRequested
+            catch (Exception ex) when (!run.StopRequested
                 && run.Phase != RunPhase.AwaitingApproval
                 && ExtractFailoverCooldown(ex, run, request.Provider.IsAcp) is { } failover)
             {
                 _providerPoolRouter.RecordFailure(request.Provider.Id, failover.Cooldown, failover.Reason);
-                var exposed = run.LiveText.Length > 0 || run.LiveReasoning.Length > 0 || run.SegmentToolCalls > 0;
+                var exposed = run.LiveText.Length > 0 || run.LiveReasoning.Length > 0 || run.SegmentToolCalls > 0
+                    || ex is RequestRetryException { Partial: true };
                 if (exposed || !hasNextCandidate)
                 {
                     RaiseOnUi(() => Changed?.Invoke());
@@ -337,15 +337,6 @@ internal sealed partial class ChatExecutionCoordinator
 
         if (exception is ProviderCooldownException cooldownEx)
             return (cooldownEx.Delay > TimeSpan.Zero ? cooldownEx.Delay : TimeSpan.FromSeconds(60), "cooldown");
-
-        if (exception is RequestRetryException retryEx)
-        {
-            if (retryEx.Partial) return null;
-            return retryEx.InnerException is not null
-                   && ProviderFailure.FailoverCooldown(retryEx.InnerException) is { } inner
-                ? inner
-                : (TimeSpan.FromSeconds(45), "retry-exhausted");
-        }
 
         if (isAcp && (exception is FileNotFoundException
             || (exception is InvalidOperationException

@@ -212,6 +212,24 @@ internal static class ProviderPoolChecks
         var acpExited = new AxmolHub.Agent.Acp.AcpProcessExitedException("ACP process exited", exitCode: 1, stderrTail: "quota exceeded");
         if (ProviderFailure.FailoverCooldown(acpExited) is not { Reason: "ACP quota" })
             throw new Exception("ACP process exit with quota stderr should trigger failover.");
+
+        var retryExhausted429 = new RequestRetryException(rateLimited, retries: 5, waited: TimeSpan.FromSeconds(135), partial: false);
+        if (ProviderFailure.FailoverCooldown(retryExhausted429) is not { Cooldown.TotalSeconds: 15 })
+            throw new Exception("Exhausted RequestRetryException should inherit inner provider cooldown.");
+
+        var retryPartialServer = new RequestRetryException(server, retries: 0, waited: TimeSpan.Zero, partial: true);
+        if (ProviderFailure.FailoverCooldown(retryPartialServer) is not { Reason: "HTTP 503" })
+            throw new Exception("Partial RequestRetryException should still report provider cooldown.");
+
+        var retryUnknown = new RequestRetryException(new InvalidOperationException("unknown"), retries: 2, waited: TimeSpan.FromSeconds(15), partial: false);
+        if (ProviderFailure.FailoverCooldown(retryUnknown) is not { Reason: "retry-exhausted" })
+            throw new Exception("RequestRetryException with unclassified inner exception should fall back to retry-exhausted cooldown.");
+
+        var spendingCap = new Google.GenAI.ClientError(
+            "Your project has exceeded its monthly spending cap. Please go to AI Studio at https://aistudio.google.com/spend to manage your project spend cap.",
+            429, "RESOURCE_EXHAUSTED");
+        if (ProviderFailure.FailoverCooldown(spendingCap) is not { Reason: "quota", Cooldown.TotalMinutes: 5 })
+            throw new Exception("Google AI Studio monthly spending cap 429 should enter 5m quota cooldown.");
     }
 
     private static void CheckPreferencesAndConversationRoundTrip()

@@ -18,6 +18,7 @@ public static class ProviderFailure
     [
         "usage limit has been reached", "no credits remaining",
         "credit balance is too low", "insufficient credits", "out of credits",
+        "spending cap", "spend cap", "spending limit",
     ];
 
     private static readonly string[] TurnLimitCodes =
@@ -234,6 +235,14 @@ public static class ProviderFailure
         if (exception is OperationCanceledException)
         {
             return null;
+        }
+
+        if (exception is RequestRetryException retryEx)
+        {
+            return retryEx.InnerException is not null
+                   && FailoverCooldown(retryEx.InnerException) is { } inner
+                ? inner
+                : (TimeSpan.FromSeconds(45), "retry-exhausted");
         }
 
         if (exception is Acp.AcpRpcException acpRpc)

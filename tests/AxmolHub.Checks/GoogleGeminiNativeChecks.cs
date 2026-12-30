@@ -222,12 +222,16 @@ internal static class GoogleGeminiNativeChecks
         var unauth401 = new ClientError("Request is missing required authentication credential.", 401, "UNAUTHENTICATED");
         var forbidden403 = new ClientError("Permission denied on resource.", 403, "PERMISSION_DENIED");
         var throttled429 = new ClientError("Quota exceeded.", 429, "RESOURCE_EXHAUSTED");
+        var spendingCap429 = new ClientError(
+            "Your project has exceeded its monthly spending cap. Please go to AI Studio at https://aistudio.google.com/spend to manage your project spend cap.",
+            429, "RESOURCE_EXHAUSTED");
         var unavailable503 = new ServerError("The service is currently unavailable.", 503, "UNAVAILABLE");
 
         if (ProviderFailure.StatusOf(invalidKey400) != 400
             || ProviderFailure.StatusOf(unauth401) != 401
             || ProviderFailure.StatusOf(forbidden403) != 403
             || ProviderFailure.StatusOf(throttled429) != 429
+            || ProviderFailure.StatusOf(spendingCap429) != 429
             || ProviderFailure.StatusOf(unavailable503) != 503)
             throw new Exception("ProviderFailure.StatusOf did not extract Google.GenAI.ApiException.StatusCode.");
 
@@ -235,13 +239,19 @@ internal static class GoogleGeminiNativeChecks
             || !ProviderFailure.AuthenticationFailed(unauth401)
             || !ProviderFailure.AuthenticationFailed(forbidden403)
             || ProviderFailure.AuthenticationFailed(badArg400)
-            || ProviderFailure.AuthenticationFailed(throttled429))
+            || ProviderFailure.AuthenticationFailed(throttled429)
+            || ProviderFailure.AuthenticationFailed(spendingCap429))
             throw new Exception("ProviderFailure.AuthenticationFailed misclassified Google.GenAI errors.");
+
+        if (!ProviderFailure.QuotaExhausted(spendingCap429)
+            || ProviderFailure.QuotaExhausted(throttled429))
+            throw new Exception("ProviderFailure.QuotaExhausted misclassified Google.GenAI 429 errors.");
 
         if (ProviderFailure.Recoverable(invalidKey400)
             || ProviderFailure.Recoverable(badArg400)
             || ProviderFailure.Recoverable(unauth401)
             || ProviderFailure.Recoverable(forbidden403)
+            || ProviderFailure.Recoverable(spendingCap429)
             || !ProviderFailure.Recoverable(throttled429)
             || !ProviderFailure.Recoverable(unavailable503))
             throw new Exception("ProviderFailure.Recoverable misclassified Google.GenAI errors.");

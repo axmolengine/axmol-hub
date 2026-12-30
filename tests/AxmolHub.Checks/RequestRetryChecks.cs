@@ -55,7 +55,9 @@ internal static class RequestRetryChecks
         if (ProviderFailure.TurnLimitExceeded("{\"error\":{\"code\":\"per_turn_limit_exceeded\",\"message\":\"too many calls in one step\"}}"))
             throw new Exception("Structured unrelated error code matched turn-limit via substring.");
         if (!ProviderFailure.TurnLimitExceeded("{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"session_turn_limit_exceeded: max 100 turns\"}}")
-            || !ProviderFailure.QuotaExhausted("{\"error\":{\"type\":\"api_error\",\"message\":\"insufficient_quota\"}}"))
+            || !ProviderFailure.QuotaExhausted("{\"error\":{\"type\":\"api_error\",\"message\":\"insufficient_quota\"}}")
+            || !ProviderFailure.QuotaExhausted("{\"error\":{\"code\":429,\"message\":\"Your project has exceeded its monthly spending cap. Please go to AI Studio at https://aistudio.google.com/spend to manage your project spend cap.\",\"status\":\"RESOURCE_EXHAUSTED\"}}")
+            || !ProviderFailure.QuotaExhausted("[{\"error\":{\"code\":429,\"message\":\"Your project has exceeded its monthly spending cap.\",\"status\":\"RESOURCE_EXHAUSTED\"}}]"))
             throw new Exception("Structured error envelope with code token inside message was missed.");
         if (ChatPipeline.ShouldFallbackSpeedTier(
                 new ProviderResponseException("session_turn_limit_exceeded for service_tier fast", "session_turn_limit_exceeded"),
