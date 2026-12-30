@@ -201,7 +201,7 @@ public partial class MainWindow
             OpenConversation: OpenConversationFromGlobalSearch,
             OpenConversationAtTurn: OpenConversationAtTurnFromGlobalSearch,
             OpenArchivedConversation: OpenArchivedConversation,
-            OpenWorkspaceFolder: OpenWorkspaceWithFeedback,
+            OpenWorkspaceFolder: path => OpenWorkspaceWithFeedback(path),
             OpenWorkspaceFileOrPreview: OpenWorkspaceFileOrPreview,
             StartNewConversation: StartNewConversationFromGlobal,
             PickWorkspaceFolder: () => _ = OpenWorkspaceFolderAsync(),

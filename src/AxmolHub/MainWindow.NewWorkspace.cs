@@ -41,7 +41,7 @@ public partial class MainWindow
         finally { _pickingWorkspaceFolder = false; }
     }
 
-    internal WorkspacePathVerdict? OpenWorkspaceFolder(string path)
+    internal WorkspacePathVerdict? OpenWorkspaceFolder(string path, bool revealInspector = true)
     {
         using var batch = BeginNavigationHistoryBatch();
         var (_, verdict) = _chat.OpenWorkspaceConversation(path);
@@ -50,18 +50,25 @@ public partial class MainWindow
         CloseNewWorkspace(restoreFocus: false);
         CloseSettings(restoreFocus: false);
         NavigateTo("Assistant");
-        BuildWorkspaceContent();
-        ShowWorkspace();
-        _workspaceView?.ShowFiles();
+        if (revealInspector)
+        {
+            BuildWorkspaceContent();
+            ShowWorkspace();
+            _workspaceView?.ShowFiles();
+        }
+        else if (_inspectorOpen)
+        {
+            RefreshInspector();
+        }
         batch.Commit();
         return null;
     }
 
-    private void OpenWorkspaceWithFeedback(string path)
+    private void OpenWorkspaceWithFeedback(string path, bool revealInspector = true)
     {
         try
         {
-            if (OpenWorkspaceFolder(path) is { } verdict)
+            if (OpenWorkspaceFolder(path, revealInspector) is { } verdict)
                 ShowFeedback(UserFeedback.Warning(WorkspaceRejectionMessage(verdict, path), "open-workspace"));
         }
         catch (Exception ex)
@@ -120,7 +127,7 @@ public partial class MainWindow
         CloseGlobalSearch(restoreFocus: false);
         CloseSettings(restoreFocus: false);
         _newWorkspace = new NewWorkspaceView(_chat, _workspace.State.Projects,
-            OpenWorkspaceFolder, () => CloseNewWorkspace());
+            path => OpenWorkspaceFolder(path), () => CloseNewWorkspace());
         _newWorkspace.LayoutChanged += SyncNewWorkspaceSize;
         NewWorkspaceHost.Content = _newWorkspace;
         NewWorkspaceOverlayHost.IsVisible = true;

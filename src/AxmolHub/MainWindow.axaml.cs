@@ -2718,7 +2718,7 @@ public partial class MainWindow : Window
             workspaceProjectsRequested: NavigationViews.Normalize(_preferences.NavigationView) == NavigationViews.WorkbenchPlus
                 ? OpenNewWorkspace : null)
         {
-            WorkspaceOpenRequested = OpenWorkspaceWithFeedback,
+            WorkspaceOpenRequested = path => OpenWorkspaceWithFeedback(path, revealInspector: false),
             FindRequested = id =>
             {
                 if (_chat.ActiveConversation?.Id != id) OpenConversationFromGlobalSearch(id);
