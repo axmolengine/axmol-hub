@@ -535,7 +535,8 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
                 case AcpProtocol.MethodSessionRequestPermission:
                 {
                     var req = AcpParsers.ParsePermissionRequest(@params, toolStates);
-                    var identity = AcpToolIdentity.Resolve(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.Kind);
+                    var identity = AcpToolIdentity.Resolve(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.Kind,
+                        req.ToolCall.RawInputJson);
                     var liveWorkspace = workspaceProvider?.Invoke() ?? workspace;
                     var blockedNoWorkspaceRead = turnMode.IsReadOnly()
                                                  && liveWorkspace?.HasReadablePaths != true

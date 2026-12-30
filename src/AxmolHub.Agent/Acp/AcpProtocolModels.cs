@@ -182,10 +182,10 @@ public sealed record AcpToolIdentity(string ToolName, string Kind, string Title,
     public bool AllowedWhileReadOnly => HubTool is AcpHubTool.ReadOnly or AcpHubTool.AccessRequest
                                         || Kind is "read" or "search" or "think" or "fetch";
 
-    public static AcpToolIdentity Resolve(string? name, string? title, string? kind)
+    public static AcpToolIdentity Resolve(string? name, string? title, string? kind, string? rawInputJson = null)
     {
         var normalizedKind = kind?.Trim().ToLowerInvariant() is { Length: > 0 } reported ? reported : "other";
-        var hubTool = HubWorkspaceToolOf(name) ?? HubWorkspaceToolOf(title);
+        var hubTool = HubWorkspaceToolOf(name) ?? HubWorkspaceToolOf(title) ?? HubWorkspaceToolFromRawInput(rawInputJson);
         return new AcpToolIdentity(
             hubTool ?? ToolNameOf(normalizedKind),
             normalizedKind,
@@ -194,6 +194,30 @@ public sealed record AcpToolIdentity(string ToolName, string Kind, string Title,
             : WorkspaceExplorationFunctions.ReadOnlyToolNames.Contains(hubTool) ? AcpHubTool.ReadOnly
             : hubTool == ToolNames.FsRequestAccess ? AcpHubTool.AccessRequest
             : AcpHubTool.Write);
+    }
+
+    /// <summary>
+    /// Unwraps the inner <c>Arguments</c> object when a CLI (such as Antigravity's <c>call_mcp_tool</c>)
+    /// envelopes a <c>hub-workspace</c> MCP call as <c>{"ServerName":"hub-workspace","ToolName":"...","Arguments":{...}}</c>,
+    /// so native risk graders see the tool's actual parameters instead of the wrapper.
+    /// </summary>
+    public static string? UnwrapHubArguments(string? rawInputJson)
+    {
+        if (string.IsNullOrWhiteSpace(rawInputJson)) return rawInputJson;
+        try
+        {
+            using var doc = JsonDocument.Parse(rawInputJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return rawInputJson;
+            if (!IsHubServerEnvelope(doc.RootElement)) return rawInputJson;
+            if (TryEnvelopeProperty(doc.RootElement, "Arguments", "arguments", out var args)
+                && args.ValueKind == JsonValueKind.Object)
+                return args.GetRawText();
+        }
+        catch (JsonException)
+        {
+            // Keep the raw input untouched when it is not valid JSON.
+        }
+        return rawInputJson;
     }
 
     /// <summary>
@@ -214,6 +238,46 @@ public sealed record AcpToolIdentity(string ToolName, string Kind, string Title,
             || (rest.Length > tool.Length && rest.StartsWith(tool, StringComparison.OrdinalIgnoreCase)
                                         && rest[tool.Length] == ' '));
     }
+
+    /// <summary>
+    /// Recognizes generic MCP wrapper calls (e.g. <c>name="call_mcp_tool"</c>, <c>title="MCP Tool git_read"</c>,
+    /// <c>kind="execute"</c>) whose <c>rawInput</c> carries <c>ServerName: "hub-workspace"</c> and <c>ToolName</c>.
+    /// </summary>
+    private static string? HubWorkspaceToolFromRawInput(string? rawInputJson)
+    {
+        if (string.IsNullOrWhiteSpace(rawInputJson)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(rawInputJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            if (!IsHubServerEnvelope(doc.RootElement)) return null;
+            if (!TryEnvelopeProperty(doc.RootElement, "ToolName", "toolName", "tool_name", "tool", out var toolProp)
+                || toolProp.ValueKind != JsonValueKind.String)
+                return null;
+            var toolName = toolProp.GetString()?.Trim();
+            if (string.IsNullOrEmpty(toolName)) return null;
+            return WorkspaceExplorationFunctions.HubToolNames.FirstOrDefault(tool =>
+                tool.Equals(toolName, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsHubServerEnvelope(JsonElement root)
+        => TryEnvelopeProperty(root, "ServerName", "serverName", "server_name", "server", out var serverProp)
+           && serverProp.ValueKind == JsonValueKind.String
+           && string.Equals(serverProp.GetString()?.Trim(), HubServerName, StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryEnvelopeProperty(JsonElement obj, string k1, string k2, out JsonElement value)
+        => obj.TryGetProperty(k1, out value) || obj.TryGetProperty(k2, out value);
+
+    private static bool TryEnvelopeProperty(JsonElement obj, string k1, string k2, string k3, string k4, out JsonElement value)
+        => obj.TryGetProperty(k1, out value)
+           || obj.TryGetProperty(k2, out value)
+           || obj.TryGetProperty(k3, out value)
+           || obj.TryGetProperty(k4, out value);
 
     private static string ToolNameOf(string kind) => kind switch
     {
@@ -738,7 +802,8 @@ public static class AcpParsers
         bool requireNetworkApproval = false,
         IEnumerable<string>? allowedDomains = null)
     {
-        var identity = AcpToolIdentity.Resolve(request.ToolCall.Name, request.ToolCall.Title, request.ToolCall.Kind);
+        var identity = AcpToolIdentity.Resolve(request.ToolCall.Name, request.ToolCall.Title, request.ToolCall.Kind,
+            request.ToolCall.RawInputJson);
         switch (identity.Kind)
         {
             case "fetch" when requireNetworkApproval:

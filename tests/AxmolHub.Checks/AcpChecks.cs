@@ -353,7 +353,7 @@ internal static class AcpChecks
             OnFinishReason = r => finishReason = r,
             OnToolStarted = tc =>
             {
-                startedTools[tc.ToolCallId] = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind).ToolName;
+                startedTools[tc.ToolCallId] = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind, tc.RawInputJson).ToolName;
                 return Task.CompletedTask;
             },
             OnToolUpdated = tc => { updatedTools[tc.ToolCallId] = tc; return Task.CompletedTask; },
@@ -363,7 +363,7 @@ internal static class AcpChecks
             {
                 // What a card would have been shown for. A read-only identity is allowed without asking, so a
                 // Plan turn that reaches a card at all is the failure this flag reports.
-                if (!AcpToolIdentity.Resolve(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.Kind).AllowedWhileReadOnly)
+                if (!AcpToolIdentity.Resolve(req.ToolCall.Name, req.ToolCall.Title, req.ToolCall.Kind, req.ToolCall.RawInputJson).AllowedWhileReadOnly)
                     permissionPrompted = true;
                 return Task.FromResult(AcpParsers.SelectOption(req.Options, approved: true, alwaysAllow: false));
             },
@@ -500,6 +500,37 @@ internal static class AcpChecks
                 || taskIdentity.HubTool != AcpHubTool.Write
                 || taskIdentity.AllowedWhileReadOnly)
                 throw new Exception($"Unexpected identity for update_plan_task: {taskIdentity}");
+
+            // Generic MCP wrapper (e.g. Antigravity call_mcp_tool) places ServerName/ToolName in rawInput
+            // while reporting kind="execute"; hub-workspace read-only tools must still resolve as ReadOnly.
+            var wrappedGitReadRaw = """{"ServerName":"hub-workspace","ToolName":"git_read","Arguments":{"action":"status"}}""";
+            var wrappedGitRead = AcpToolIdentity.Resolve("call_mcp_tool", "MCP Tool git_read", "execute", wrappedGitReadRaw);
+            if (wrappedGitRead.ToolName != ToolNames.GitRead
+                || wrappedGitRead.HubTool != AcpHubTool.ReadOnly
+                || !wrappedGitRead.AllowedWhileReadOnly)
+                throw new Exception($"Wrapped hub-workspace git_read was misclassified: {wrappedGitRead}");
+            var unwrappedArgs = AcpToolIdentity.UnwrapHubArguments(wrappedGitReadRaw);
+            if (unwrappedArgs != """{"action":"status"}""")
+                throw new Exception($"Expected unwrapped hub arguments, got: {unwrappedArgs}");
+
+            var wrappedAccess = AcpToolIdentity.Resolve("call_mcp_tool", "MCP Tool fs_request_access", "execute",
+                """{"ServerName":"hub-workspace","ToolName":"fs_request_access","Arguments":{"path":"/tmp"}}""");
+            if (wrappedAccess.ToolName != ToolNames.FsRequestAccess
+                || wrappedAccess.HubTool != AcpHubTool.AccessRequest
+                || !wrappedAccess.AllowedWhileReadOnly)
+                throw new Exception($"Wrapped hub-workspace fs_request_access was misclassified: {wrappedAccess}");
+
+            var wrappedWrite = AcpToolIdentity.Resolve("call_mcp_tool", "MCP Tool memory_write", "execute",
+                """{"ServerName":"hub-workspace","ToolName":"memory_write","Arguments":{"scope":"workspace","content":"x"}}""");
+            if (wrappedWrite.ToolName != ToolNames.MemoryWrite
+                || wrappedWrite.HubTool != AcpHubTool.Write
+                || wrappedWrite.AllowedWhileReadOnly)
+                throw new Exception($"Wrapped hub-workspace memory_write must remain Write: {wrappedWrite}");
+
+            var wrappedOtherServer = AcpToolIdentity.Resolve("call_mcp_tool", "MCP Tool git_read", "execute",
+                """{"ServerName":"other-server","ToolName":"git_read","Arguments":{"action":"status"}}""");
+            if (wrappedOtherServer.HubTool != AcpHubTool.None || wrappedOtherServer.AllowedWhileReadOnly)
+                throw new Exception($"Wrapped tool from another MCP server must not be trusted: {wrappedOtherServer}");
 
             (int Number, string Status)? updatedTask = null;
             var taskScope = scope with
@@ -1065,6 +1096,32 @@ internal static class AcpChecks
                                 if (AcpParsers.TryString(permission.GetProperty("outcome"), "optionId") != expected)
                                     throw new AcpRpcException(-32000,
                                         $"Plan permission graded '{title}' ({kind}) as {(expected == "allow" ? "deny" : "allow")}.");
+                            }
+                            foreach (var (serverName, toolName, expected) in new[]
+                                     {
+                                         ("hub-workspace", "git_read", "allow"),
+                                         ("hub-workspace", "fs_list", "allow"),
+                                         ("hub-workspace", "fs_request_access", "allow"),
+                                         ("hub-workspace", "memory_write", "deny"),
+                                         ("other-server", "git_read", "deny"),
+                                     })
+                            {
+                                var permission = await conn.SendRequestAsync(AcpProtocol.MethodSessionRequestPermission, new
+                                {
+                                    sessionId = sid,
+                                    toolCall = new
+                                    {
+                                        toolCallId = "mcp-wrapped-" + serverName + "-" + toolName,
+                                        name = "call_mcp_tool",
+                                        title = "MCP Tool " + toolName,
+                                        kind = "execute",
+                                        rawInput = new { ServerName = serverName, ToolName = toolName, Arguments = new { } },
+                                    },
+                                    options = new[] { new { optionId = "allow", kind = "allow_once" }, new { optionId = "deny", kind = "reject_once" } },
+                                }, ct);
+                                if (AcpParsers.TryString(permission.GetProperty("outcome"), "optionId") != expected)
+                                    throw new AcpRpcException(-32000,
+                                        $"Plan permission graded wrapped '{serverName}/{toolName}' as {(expected == "allow" ? "deny" : "allow")}.");
                             }
                         }
                         await CheckWorkspaceMcpAsync(server, isAsk, ct).ConfigureAwait(false);

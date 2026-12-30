@@ -274,7 +274,7 @@ internal sealed partial class ChatExecutionCoordinator
                 speedProbe?.NoteToken();
                 run.Touch();
                 run.NoteToolCall();
-                var toolName = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind).ToolName;
+                var toolName = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind, tc.RawInputJson).ToolName;
                 recordedCalls[tc.ToolCallId] = toolName;
                 run.BeginTool(tc.ToolCallId, toolName);
                 var said = run.LiveText;
@@ -297,7 +297,7 @@ internal sealed partial class ChatExecutionCoordinator
             },
             OnToolUpdated = async tc =>
             {
-                var toolName = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind).ToolName;
+                var toolName = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind, tc.RawInputJson).ToolName;
                 recordedCalls[tc.ToolCallId] = toolName;
                 var argsJson = BuildAcpToolArgsJson(tc.Title, tc.RawInputJson);
                 var changed = false;
@@ -313,7 +313,7 @@ internal sealed partial class ChatExecutionCoordinator
                 var failed = tc.Failed;
                 // What the frame carried is the one thing a report of "the agent did not report output"
                 // cannot answer on its own, so the ending is written down before it is interpreted.
-                var identity = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind);
+                var identity = AcpToolIdentity.Resolve(tc.Name, tc.Title, tc.Kind, tc.RawInputJson);
                 Audit(run.ConversationId,
                     $"ACP tool {identity.ToolName} · status={tc.Status ?? "none"} · kind={identity.Kind} · "
                     + $"title=\"{identity.Title}\" · fields={tc.WireFields ?? "-"}");
@@ -414,9 +414,10 @@ internal sealed partial class ChatExecutionCoordinator
             OnPermissionRequested = async (permReq, ct) =>
             {
                 var identity = AcpToolIdentity.Resolve(permReq.ToolCall.Name, permReq.ToolCall.Title,
-                    permReq.ToolCall.Kind);
+                    permReq.ToolCall.Kind, permReq.ToolCall.RawInputJson);
                 var toolName = identity.ToolName;
-                var normalizedCommandArgs = string.Equals(permReq.ToolCall.Kind, "execute", StringComparison.OrdinalIgnoreCase)
+                var normalizedCommandArgs = identity.HubTool == AcpHubTool.None
+                    && string.Equals(permReq.ToolCall.Kind, "execute", StringComparison.OrdinalIgnoreCase)
                     ? AcpParsers.ExtractCommandInput(permReq.ToolCall).NormalizedArgsJson
                     : null;
                 var (mode, sessionGrant, liveWorkspace) = await ReadOnUiAsync(() =>
@@ -433,7 +434,7 @@ internal sealed partial class ChatExecutionCoordinator
                         TrustedCommands,
                         liveWorkspace.RequireNetworkApproval?.Invoke() == true,
                         liveWorkspace.WebAllowedDomains?.Invoke())
-                    : ChatTools.RiskOf(identity.ToolName, permReq.ToolCall.RawInputJson, liveWorkspace);
+                    : ChatTools.RiskOf(identity.ToolName, AcpToolIdentity.UnwrapHubArguments(permReq.ToolCall.RawInputJson), liveWorkspace);
                 var verbGrant = normalizedCommandArgs is not null
                     && risk is not (ToolRisk.CacheBreak or ToolRisk.SystemCommand)
                     && ChatTools.GrantedCommandVerb(ToolNames.RunCommand, normalizedCommandArgs, TrustedCommands);
