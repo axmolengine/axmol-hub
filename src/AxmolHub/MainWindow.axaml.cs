@@ -624,8 +624,12 @@ public partial class MainWindow : Window
         var existing = _toasts.FirstOrDefault(toast => toast.Feedback.Key == feedback.Key);
         if (existing is not null)
         {
-            existing.ExpiresAt = DateTimeOffset.UtcNow + ToastDuration(feedback.Kind);
-            return;
+            if (existing.Feedback.Text == feedback.Text && existing.Feedback.Kind == feedback.Kind)
+            {
+                existing.ExpiresAt = DateTimeOffset.UtcNow + ToastDuration(feedback.Kind);
+                return;
+            }
+            RemoveToast(existing);
         }
 
         while (_toasts.Count >= 2)

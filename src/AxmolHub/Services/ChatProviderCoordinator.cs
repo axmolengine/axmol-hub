@@ -664,6 +664,41 @@ internal sealed partial class ChatProviderCoordinator
         Execution.Changed?.Invoke();
     }
 
+    internal void MarkProviderUsed(string providerId, DateTimeOffset? at = null)
+    {
+        var provider = _providerList.FirstOrDefault(p => p.Id == providerId);
+        if (provider is null) return;
+        var now = at ?? DateTimeOffset.UtcNow;
+        if (provider.LastUsedAt is { } previous && now - previous < TimeSpan.FromSeconds(60)) return;
+        provider.LastUsedAt = now;
+        try
+        {
+            SaveProviders();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Could not persist provider last-used timestamp: {0}", ex.Message);
+        }
+    }
+
+    internal IReadOnlyDictionary<string, DateTimeOffset> ProviderLastUsedTimes()
+    {
+        var times = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        foreach (var provider in _providerList)
+        {
+            if (provider.LastUsedAt is { } recorded)
+                times[provider.Id] = recorded;
+        }
+        foreach (var summary in Sessions.Conversations.Concat(Sessions.ArchivedConversations))
+        {
+            if (summary.MessageCount <= 0 || string.IsNullOrEmpty(summary.ProviderId)) continue;
+            var usedAt = summary.EngagedAt ?? summary.UpdatedAt;
+            if (!times.TryGetValue(summary.ProviderId, out var current) || usedAt > current)
+                times[summary.ProviderId] = usedAt;
+        }
+        return times;
+    }
+
     internal void RetrySecretReads()
     {
         if (_secrets is null) return;

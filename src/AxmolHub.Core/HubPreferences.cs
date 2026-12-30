@@ -64,6 +64,9 @@ public sealed class HubPreferences
     /// <summary>Whether new conversations enable Provider Pool by default when <see cref="Conversation.ProviderPoolMode"/> is unset.</summary>
     public bool DefaultProviderPoolEnabled { get; set; }
 
+    /// <summary>Whether the Model Providers settings list is sorted by most recently used first.</summary>
+    public bool SortProvidersByRecentUse { get; set; }
+
     /// <summary>
     /// Tools the user told Hub to stop asking about, for <b>every</b> session: the app-wide half of the grant a
     /// card's "Always allow" writes, kept beside the default mode because both are answers to "how much do I let this

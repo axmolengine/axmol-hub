@@ -386,9 +386,9 @@ public partial class SettingsPage : UserControl
     internal int ProviderCount => _chat.Providers.Count;
     /// <summary>Whether the "add provider" affordance is rendered.</summary>
     internal bool ProviderButtonsVisible => AddProviderButton.IsVisible;
-    /// <summary>The provider card's status line text — provider operations and the sign-in flow report every
-    /// outcome through it.</summary>
-    internal string StatusLineText => ProviderStatusLine.Text ?? "";
+    /// <summary>The latest provider status message — provider operations, sign-in flow, and inline draft
+    /// validation report outcomes through it.</summary>
+    internal string StatusLineText => _lastProviderStatusText;
 
     // ── Verification hooks for the provider group list ──
     //

@@ -277,5 +277,7 @@
   <StreamGeometry x:Key="Hub.Icon.Tasks">M2 3.5H2.1 M5.5 3.5H14 M2 8H2.1 M5.5 8H14 M2 12.5H2.1 M5.5 12.5H14</StreamGeometry>
   <!-- Rounded-loop repeat arrows for Provider Pool (square-ish 4..20 x 3.5..20.5 on the 24 grid). -->
   <StreamGeometry x:Key="Hub.Icon.ProviderPool">M16.5 3.5L20 7L16.5 10.5 M4 11V10A3 3 0 0 1 7 7H20 M7.5 20.5L4 17L7.5 13.5 M20 13V14A3 3 0 0 1 17 17H4</StreamGeometry>
+  <!-- Clock outline on the 24 grid for the Model Providers recently-used sort toggle. -->
+  <StreamGeometry x:Key="Hub.Icon.Recent">M12 3.5A8.5 8.5 0 1 0 12 20.5A8.5 8.5 0 1 0 12 3.5Z M12 7.5V12.2L15.2 14.1</StreamGeometry>
 
 </ResourceDictionary>

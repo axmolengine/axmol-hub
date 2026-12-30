@@ -117,16 +117,6 @@
     <Style Selector="Button.pool-summary-link:pointerover Path">
       <Setter Property="Stroke" Value="{DynamicResource Hub.LinkHover}" />
     </Style>
-    <Style Selector="Button.pool-header-added">
-      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Hub.GitBadgeHeadBorder}" />
-      <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
-    </Style>
-    <Style Selector="Button.pool-header-added:pointerover">
-      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Link}" />
-      <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
-    </Style>
     <Style Selector="Border.pool-strategy-badge">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceRaised}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.Border}" />
@@ -160,10 +150,32 @@
       <Setter Property="FocusAdorner" Value="{x:Null}" />
       <Setter Property="Template" Value="{StaticResource HubPlainButtonTemplate}" />
     </Style>
+    <Style Selector="Button.pool-header-btn Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextSecondary}" />
+    </Style>
     <Style Selector="Button.pool-header-btn:pointerover">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceHover}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Hub.BorderStrong}" />
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <Style Selector="Button.pool-header-btn:pointerover Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.TextPrimary}" />
+    </Style>
+    <Style Selector="Button.pool-header-added">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.GitBadgeHeadBorder}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
+    </Style>
+    <Style Selector="Button.pool-header-added Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
+    </Style>
+    <Style Selector="Button.pool-header-added:pointerover">
+      <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hub.Link}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
+    </Style>
+    <Style Selector="Button.pool-header-added:pointerover Path">
+      <Setter Property="Stroke" Value="{DynamicResource Hub.GitBadgeHeadForeground}" />
     </Style>
     <Style Selector="Border.pool-channel-row">
       <Setter Property="Background" Value="{DynamicResource Hub.SurfaceAlt}" />
@@ -382,7 +394,7 @@
         <StackPanel x:Name="PaneProviders" Spacing="10" IsVisible="False">
           <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource ModelProvidersHint}" />
 
-          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
             <Button x:Name="AddProviderButton" Content="{DynamicResource AddProvider}" Classes="quiet"
                     VerticalAlignment="Center" Padding="10,4" />
             <Grid Grid.Column="1" VerticalAlignment="Center">
@@ -394,8 +406,19 @@
                                      PlaceholderText="{DynamicResource SearchConfiguredProviders}"
                                      AutomationProperties.Name="{DynamicResource SearchConfiguredProviders}" />
             </Grid>
-            <TextBlock x:Name="ProviderStatusLine" Grid.Column="2" Classes="muted" TextWrapping="Wrap"
-                       MaxWidth="240" TextAlignment="Right" VerticalAlignment="Center" IsVisible="False" />
+            <Button x:Name="ProviderRecentSortButton" Grid.Column="2" Classes="pool-header-btn"
+                    Padding="10,0" VerticalAlignment="Center"
+                    ToolTip.Tip="{DynamicResource ProviderSortRecentTooltip}"
+                    AutomationProperties.Name="{DynamicResource ProviderSortRecent}">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Path Width="13" Height="13" Stretch="Uniform" UseLayoutRounding="False"
+                      Data="{StaticResource Hub.Icon.Recent}"
+                      Fill="Transparent"
+                      StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
+                      VerticalAlignment="Center" />
+                <TextBlock Text="{DynamicResource ProviderSortRecent}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
           </Grid>
 
           <Border x:Name="ProviderPoolSummaryStrip" Classes="pool-summary-strip">

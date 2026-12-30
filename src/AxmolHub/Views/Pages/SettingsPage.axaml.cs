@@ -285,6 +285,11 @@ public partial class SettingsPage : UserControl
     /// deep link returns to the category the user actually left.</summary>
     internal Action<string>? CategorySelected { get; set; }
 
+    /// <summary>Forwards transient operation feedback to the shell's universal toast overlay.</summary>
+    internal Action<UserFeedback>? FeedbackRequested { get; set; }
+
+    private string _lastProviderStatusText = "";
+
     private void InitializeCategories()
     {
         _categories =
@@ -357,9 +362,12 @@ public partial class SettingsPage : UserControl
         }
         else if (key == "providers")
         {
+            if (_preferences.SortProvidersByRecentUse && !DraftOpen)
+                RebuildProviderGroups();
+            else
+                RefreshProviderPoolSummaryStrip();
             StartAcpProbes();
             StartBalanceFetches();
-            RefreshProviderPoolSummaryStrip();
         }
         else if (key == "provider-pool")
         {
@@ -1887,14 +1895,15 @@ public partial class SettingsPage : UserControl
     }
 
     /// <summary>
-    /// The provider card's own status line. Separate from the update card's on purpose: they report on
-    /// unrelated subsystems, and a page can only register one control per <c>x:Name</c>.
-    ///
-    /// <para>Text, ink and visibility are set together rather than by separate calls: the line is hidden while
-    /// empty, so a caller that assigned the text after asking it to re-style would leave it invisible — a
-    /// failure that looks exactly like "the operation did nothing".</para>
+    /// Reports provider operation outcomes through the shell's universal toast overlay and records the latest text
+    /// for verification hooks. Clearing with an empty string updates the recorded text without emitting a toast.
     /// </summary>
-    private void SetProviderStatus(bool error, string text) => SetStatusLine(ProviderStatusLine, error, text);
+    private void SetProviderStatus(UserFeedbackKind kind, string text, string key = "provider-status")
+    {
+        _lastProviderStatusText = text;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        FeedbackRequested?.Invoke(new UserFeedback(text, kind, key));
+    }
 
     private static bool IsProviderStorageError(Exception ex) => ex is SecretStoreException or IOException or UnauthorizedAccessException
         or InvalidOperationException or InvalidDataException or JsonException or TimeoutException or PlatformNotSupportedException
@@ -1912,12 +1921,36 @@ public partial class SettingsPage : UserControl
     private void WireProviders()
     {
         AddProviderButton.Click += async (_, _) => await AddProviderAsync();
+        ProviderRecentSortButton.Click += (_, _) => ToggleProviderRecentSort();
         ProviderSearchBox.TextChanged += (_, _) => FilterProviderCards();
         ProviderSearchBox.KeyDown += (_, e) =>
         {
             // The filter is live; Enter here must not activate an open draft's default Save button.
             if (e.Key == Key.Enter) e.Handled = true;
         };
+    }
+
+    private void ToggleProviderRecentSort()
+    {
+        var next = !_preferences.SortProvidersByRecentUse;
+        _preferences.SortProvidersByRecentUse = next;
+        try
+        {
+            _preferencesStore.Save(_preferences);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _preferences.SortProvidersByRecentUse = !next;
+            SetProviderStatus(UserFeedbackKind.Error, ex.Message);
+            return;
+        }
+        SyncProviderSortButton();
+        RebuildProviderGroups();
+    }
+
+    private void SyncProviderSortButton()
+    {
+        ProviderRecentSortButton.Classes.Set("pool-header-added", _preferences.SortProvidersByRecentUse);
     }
 
     private void FilterProviderCards()
@@ -1954,6 +1987,7 @@ public partial class SettingsPage : UserControl
         }
 
         AddProviderButton.Content = HubStrings.Get("AddProvider");
+        SyncProviderSortButton();
         RebuildProviderGroups();
     }
 
@@ -2015,9 +2049,19 @@ public partial class SettingsPage : UserControl
             return;
         }
 
-        foreach (var provider in _chat.Providers)
+        var sortByRecent = _preferences.SortProvidersByRecentUse;
+        var lastUsedTimes = sortByRecent ? _chat.ProviderLastUsedTimes() : null;
+        // OrderByDescending is stable and orders non-null DateTimeOffset before null, keeping unused providers in configured order.
+        var orderedProviders = lastUsedTimes is null
+            ? _chat.Providers.Select(provider => (Provider: provider, LastUsedAt: (DateTimeOffset?)null))
+            : _chat.Providers
+                .Select(provider => (Provider: provider,
+                    LastUsedAt: lastUsedTimes.TryGetValue(provider.Id, out var at) ? (DateTimeOffset?)at : null))
+                .OrderByDescending(item => item.LastUsedAt);
+
+        foreach (var (provider, lastUsedAt) in orderedProviders)
         {
-            var card = BuildProviderGroup(provider);
+            var card = BuildProviderGroup(provider, showLastUsed: sortByRecent, lastUsedAt: lastUsedAt);
             _providerCards.Add((provider, card));
             ProviderGroupList.Children.Add(card);
         }
@@ -2041,7 +2085,7 @@ public partial class SettingsPage : UserControl
                 retry.Click += (_, _) =>
                 {
                     try { _chat.RetrySecretReads(); RebuildProviderGroups(); }
-                    catch (SecretStoreException exception) { SetProviderStatus(true, exception.Message); }
+                    catch (SecretStoreException exception) { SetProviderStatus(UserFeedbackKind.Error, exception.Message); }
                 };
                 ProviderGroupList.Children.Add(retry);
             }
@@ -2091,12 +2135,12 @@ public partial class SettingsPage : UserControl
     /// is to change it, so the pencil opens the draft directly and a stale read-only layout never has to be kept
     /// in sync with the draft.</para>
     /// </summary>
-    private Control BuildProviderGroup(ModelProvider provider)
+    private Control BuildProviderGroup(ModelProvider provider, bool showLastUsed = false, DateTimeOffset? lastUsedAt = null)
     {
         var editing = _editingProviderId == provider.Id;
         var content = new StackPanel { Spacing = 12 };
 
-        content.Children.Add(editing ? BuildEditDraft(provider) : BuildCollapsedHeader(provider));
+        content.Children.Add(editing ? BuildEditDraft(provider) : BuildCollapsedHeader(provider, showLastUsed, lastUsedAt));
 
         // Identity row is separated from the model list by a hairline, so the card reads as two bands.
         content.Children.Add(new Border
@@ -2151,7 +2195,7 @@ public partial class SettingsPage : UserControl
     /// The collapsed one-line header: name (with source/current/disabled pills), the auth status mark, the
     /// state-dependent auth action, and the always-visible pencil and trash icons.
     /// </summary>
-    private Control BuildCollapsedHeader(ModelProvider provider)
+    private Control BuildCollapsedHeader(ModelProvider provider, bool showLastUsed = false, DateTimeOffset? lastUsedAt = null)
     {
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         title.Children.Add(new TextBlock
@@ -2268,12 +2312,23 @@ public partial class SettingsPage : UserControl
         // of the rule here — a settings row that promises a wire the request will not use is worse than none.
         var heading = new StackPanel { Spacing = 2 };
         heading.Children.Add(title);
+        var wireText = string.Format(
+            System.Globalization.CultureInfo.CurrentCulture,
+            HubStrings.Get("ProviderWireFormat"),
+            AgentWirePath(provider));
+        if (showLastUsed)
+        {
+            var recentText = lastUsedAt is { } usedAt
+                ? string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    HubStrings.Get("ProviderLastUsedFormat"),
+                    HubStrings.FormatRelativeTime(DateTimeOffset.UtcNow - usedAt))
+                : HubStrings.Get("ProviderNeverUsed");
+            wireText = $"{wireText} · {recentText}";
+        }
         heading.Children.Add(new TextBlock
         {
-            Text = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                HubStrings.Get("ProviderWireFormat"),
-                AgentWirePath(provider)),
+            Text = wireText,
             Classes = { "muted" },
             FontSize = 11,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -2596,7 +2651,7 @@ public partial class SettingsPage : UserControl
             if (_chat is null) return;
             if (wire.SelectedItem is not ComboBoxItem { Tag: string protocol })
             {
-                SetProviderStatus(true, HubStrings.Get("ProviderWireApiInvalid"));
+                SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ProviderWireApiInvalid"));
                 return;
             }
 
@@ -2607,7 +2662,7 @@ public partial class SettingsPage : UserControl
             {
                 if (!AiProviderAcp.TryParseEnv(acpEnv.Text, out var parsedEnv))
                 {
-                    SetProviderStatus(true, HubStrings.Get("ProviderAcpEnvInvalid"));
+                    SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ProviderAcpEnvInvalid"));
                     return;
                 }
                 acpConfig = new AiProviderAcp
@@ -2621,7 +2676,7 @@ public partial class SettingsPage : UserControl
             }
             else if (!ChatProviderCoordinator.TryParseCustomHeaders(customHeaders.Text, out parsedHeaders))
             {
-                SetProviderStatus(true, HubStrings.Get("ProviderCustomHeadersInvalid"));
+                SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ProviderCustomHeadersInvalid"));
                 return;
             }
 
@@ -2634,10 +2689,10 @@ public partial class SettingsPage : UserControl
                     if (!_chat.UpdateProvider(provider.Id, name.Text ?? "", isAcp ? "" : baseUrl.Text ?? "", provider.Model,
                             secret, out var editProblem, protocol, parsedHeaders, acp: acpConfig))
                     {
-                        SetProviderStatus(true, HubStrings.Get(editProblem ?? "ProviderSaveFailed"));
+                        SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get(editProblem ?? "ProviderSaveFailed"));
                         return;
                     }
-                    SetProviderStatus(false, HubStrings.Get("ProviderEditSaved"));
+                    SetProviderStatus(UserFeedbackKind.Success, HubStrings.Get("ProviderEditSaved"));
                     CloseDraft();
                     if (isAcp) StartAcpProbes(onlyUnprobed: true);
                     return;
@@ -2647,17 +2702,17 @@ public partial class SettingsPage : UserControl
                     name.Text ?? "", isAcp ? "" : baseUrl.Text ?? "", "", secret, out var problem, protocol, parsedHeaders, acp: acpConfig);
                 if (created is null)
                 {
-                    SetProviderStatus(true, HubStrings.Get(problem ?? "ProviderSaveFailed"));
+                    SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get(problem ?? "ProviderSaveFailed"));
                     return;
                 }
             }
             catch (Exception ex) when (IsProviderStorageError(ex))
             {
-                SetProviderStatus(true, HubStrings.Get("ProviderSaveFailed") + " " + ex.Message);
+                SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ProviderSaveFailed") + " " + ex.Message);
                 return;
             }
 
-            SetProviderStatus(false, HubStrings.Get("ProviderAdded"));
+            SetProviderStatus(UserFeedbackKind.Success, HubStrings.Get("ProviderAdded"));
             CloseDraft();
             // Let the endpoint answer whether it needs a key. A failed catalog request leaves the provider saved.
             await RefreshModelsAsync(created);
@@ -2687,6 +2742,14 @@ public partial class SettingsPage : UserControl
         };
         buttons.Children.Add(cancel);
         buttons.Children.Add(save);
+        var validation = new TextBlock
+        {
+            Classes = { "danger" },
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = false,
+        };
+        stack.Children.Add(validation);
         stack.Children.Add(buttons);
 
         void RefreshDraft()
@@ -2706,10 +2769,10 @@ public partial class SettingsPage : UserControl
                           || (isAcp
                               ? !string.IsNullOrWhiteSpace(acpCommand.Text) || !string.IsNullOrWhiteSpace(acpEnv.Text)
                               : !string.IsNullOrWhiteSpace(baseUrl.Text) || !string.IsNullOrWhiteSpace(customHeaders.Text));
-            if (problem is not null && entered)
-                SetProviderStatus(true, HubStrings.Get(problem));
-            else
-                SetProviderStatus(false, "");
+            // Keep live keystroke validation inline inside the draft card instead of emitting a toast per key.
+            var message = problem is not null && entered ? HubStrings.Get(problem) : "";
+            SetStatusLine(validation, error: true, message);
+            _lastProviderStatusText = message;
         }
 
         name.TextChanged += (_, _) => RefreshDraft();
@@ -2789,10 +2852,10 @@ public partial class SettingsPage : UserControl
         if (!_chat.UpdateProvider(provider.Id, provider.Name, baseUrl, provider.Model, "", out var problem,
                 acpCommandOverride: acpCommand))
         {
-            SetProviderStatus(true, HubStrings.Get(problem ?? "ProviderSaveFailed"));
+            SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get(problem ?? "ProviderSaveFailed"));
             return;
         }
-        SetProviderStatus(false, HubStrings.Get("ProviderEditSaved"));
+        SetProviderStatus(UserFeedbackKind.Success, HubStrings.Get("ProviderEditSaved"));
         CloseDraft();
         if (provider.IsAcp) StartAcpProbes(onlyUnprobed: true);
     }
@@ -3135,17 +3198,17 @@ public partial class SettingsPage : UserControl
         var name = input.Text ?? "";
         if (name.Trim().Length == 0)
         {
-            SetProviderStatus(true, HubStrings.Get("ModelNameRequired"));
+            SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ModelNameRequired"));
             return;
         }
 
         if (_chat.AddModel(provider.Id, name) is null)
         {
-            SetProviderStatus(true, HubStrings.Get("ModelDuplicated"));
+            SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ModelDuplicated"));
             return;
         }
 
-        SetProviderStatus(false, HubStrings.Get("ModelAdded"));
+        SetProviderStatus(UserFeedbackKind.Success, HubStrings.Get("ModelAdded"));
         CloseDraft();
     }
 
@@ -3164,7 +3227,7 @@ public partial class SettingsPage : UserControl
         if (_chat is null) return;
         if (efforts is { Count: 0 })
         {
-            SetProviderStatus(true, HubStrings.Get("ModelReasoningRequired"));
+            SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ModelReasoningRequired"));
             return;
         }
 
@@ -3176,11 +3239,11 @@ public partial class SettingsPage : UserControl
 
         if (!_chat.SetModelReasoningEfforts(provider.Id, name, efforts))
         {
-            SetProviderStatus(true, HubStrings.Get("ModelMissing"));
+            SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ModelMissing"));
             return;
         }
         _chat.SetModelContextTokens(provider.Id, name, parsed);
-        SetProviderStatus(false, HubStrings.Get("ProviderEditSaved"));
+        SetProviderStatus(UserFeedbackKind.Success, HubStrings.Get("ProviderEditSaved"));
         CloseDraft();
     }
 
@@ -3396,23 +3459,27 @@ public partial class SettingsPage : UserControl
     {
         if (_chat is null) return ModelFetchResult.Unreachable("The chat workspace is unavailable.");
 
-        SetProviderStatus(false, HubStrings.Get("ModelsRefreshing"));
+        SetProviderStatus(UserFeedbackKind.Info, HubStrings.Get("ModelsRefreshing"), "provider-models");
 
         try
         {
             var result = await _chat.RefreshModelsAsync(provider.Id);
             if (!result.Reachable)
             {
-                SetProviderStatus(true, HubStrings.Get("ModelsFetchFailed") + " " + result.Problem);
+                SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ModelsFetchFailed") + " " + result.Problem,
+                    "provider-models");
                 return result;
             }
 
-            SetProviderStatus(false, result.Models.Count == 0
-                ? HubStrings.Get("ModelsFetchedEmpty")
-                : string.Format(
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    HubStrings.Get("ModelsFetched"),
-                    result.Models.Count));
+            SetProviderStatus(
+                result.Models.Count == 0 ? UserFeedbackKind.Info : UserFeedbackKind.Success,
+                result.Models.Count == 0
+                    ? HubStrings.Get("ModelsFetchedEmpty")
+                    : string.Format(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        HubStrings.Get("ModelsFetched"),
+                        result.Models.Count),
+                "provider-models");
             return result;
         }
         finally
@@ -3489,7 +3556,7 @@ public partial class SettingsPage : UserControl
 
         if (_chat.RemoveModel(provider.Id, model.Name))
         {
-            SetProviderStatus(false, HubStrings.Get("ModelRemoved"));
+            SetProviderStatus(UserFeedbackKind.Success, HubStrings.Get("ModelRemoved"));
             RebuildProviderGroups();
         }
     }
@@ -3521,7 +3588,7 @@ public partial class SettingsPage : UserControl
         var removed = _chat.RemoveAllModels(provider.Id);
         if (removed > 0)
         {
-            SetProviderStatus(false, string.Format(
+            SetProviderStatus(UserFeedbackKind.Success, string.Format(
                 System.Globalization.CultureInfo.InvariantCulture,
                 HubStrings.Get("ModelsRemovedAll"),
                 removed));
@@ -3533,7 +3600,7 @@ public partial class SettingsPage : UserControl
     {
         if (_chat is null || !provider.SupportsOAuth || OpenAiLoginLayer.IsVisible) return;
 
-        SetProviderStatus(false, HubStrings.Get("AuthOAuthPending"));
+        SetProviderStatus(UserFeedbackKind.Info, HubStrings.Get("AuthOAuthPending"), "provider-auth");
         if (button is not null) button.IsEnabled = false;
 
         // A device-code sign-in needs a surface for the code and a way to be cancelled; the loopback flow needs
@@ -3583,7 +3650,8 @@ public partial class SettingsPage : UserControl
                 // The manual URL has nowhere to live in a group (it would have to be rebuilt into the row that
                 // is about to be rebuilt anyway), so it goes to the status line, which is already the channel
                 // for every other outcome of this flow.
-                SetProviderStatus(false, HubStrings.Get("AuthOAuthNoBrowser") + "\n" + url);
+                SetProviderStatus(UserFeedbackKind.Info, HubStrings.Get("AuthOAuthNoBrowser") + "\n" + url,
+                    "provider-auth");
             }, deviceCancellation?.Token ?? openAiCancellation.Token, deviceProgress, attempt =>
             {
                 OpenAiLoginHost.Content = new OpenAiLoginCard(attempt, () => openAiCancellation.Cancel());
@@ -3595,28 +3663,28 @@ public partial class SettingsPage : UserControl
 
             if (result is null)
             {
-                SetProviderStatus(true, HubStrings.Get("AuthOAuthPlatformUnsupported"));
+                SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("AuthOAuthPlatformUnsupported"), "provider-auth");
                 return;
             }
 
             if (result.Cancelled)
             {
-                SetProviderStatus(false, HubStrings.Get("AuthOAuthCancelled"));
+                SetProviderStatus(UserFeedbackKind.Info, HubStrings.Get("AuthOAuthCancelled"), "provider-auth");
                 return;
             }
 
             if (result.ScopeRejected is { } granted)
             {
-                SetProviderStatus(true, string.Format(
+                SetProviderStatus(UserFeedbackKind.Error, string.Format(
                     System.Globalization.CultureInfo.InvariantCulture,
                     HubStrings.Get("AuthOAuthScopeRejected"),
-                    granted));
+                    granted), "provider-auth");
                 return;
             }
 
             if (result.Error is { Length: > 0 } error)
             {
-                SetProviderStatus(true, HubStrings.Get("AuthOAuthFailed") + error);
+                SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("AuthOAuthFailed") + error, "provider-auth");
                 return;
             }
 
@@ -3624,7 +3692,7 @@ public partial class SettingsPage : UserControl
             {
                 if (!OpenAiTokens.Decode(planSecret).HasPlanUsage)
                 {
-                    SetProviderStatus(true, HubStrings.Get("OpenAiPlanNotGranted"));
+                    SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("OpenAiPlanNotGranted"), "provider-auth");
                     RebuildProviderGroups();
                     return;
                 }
@@ -3636,7 +3704,7 @@ public partial class SettingsPage : UserControl
                     _chat.SaveProviders();
                 }
             }
-            SetProviderStatus(false, HubStrings.Get("AuthOAuthSucceeded"));
+            SetProviderStatus(UserFeedbackKind.Success, HubStrings.Get("AuthOAuthSucceeded"), "provider-auth");
 
             _chat?.SetPreferredAuthMethod(provider.Id, ProviderAuthMethods.OAuth);
 
@@ -3686,16 +3754,16 @@ public partial class SettingsPage : UserControl
         try { provider = picker.SelectedId is { } presetId ? _chat.AddPreset(presetId) : null; }
         catch (Exception ex) when (IsProviderStorageError(ex))
         {
-            SetProviderStatus(true, HubStrings.Get("ProviderSaveFailed") + " " + ex.Message);
+            SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ProviderSaveFailed") + " " + ex.Message);
             return;
         }
         if (provider is null)
         {
-            SetProviderStatus(true, HubStrings.Get("ProviderAlreadyAdded"));
+            SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ProviderAlreadyAdded"));
             return;
         }
 
-        SetProviderStatus(false, "");
+        _lastProviderStatusText = "";
         RebuildProviderGroups();
 
         // Adding and connecting are one job. Authenticated presets fetch after sign-in; keyless and ACP
@@ -3748,19 +3816,20 @@ public partial class SettingsPage : UserControl
         catch (Exception ex) when (IsProviderStorageError(ex))
         {
             RebuildProviderGroups();
-            SetProviderStatus(true, HubStrings.Get("ProviderRemovalFailed") + " " + ex.Message);
+            SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ProviderRemovalFailed") + " " + ex.Message);
             return;
         }
         finally { _removingProviders.Remove(provider.Id); }
         if (result == ProviderRemoval.Cancelled) return;
-        SetProviderStatus(result != ProviderRemoval.Removed, HubStrings.Get(result switch
-        {
-            ProviderRemoval.Removed => "ProviderRemoved",
-            ProviderRemoval.RemovedLocally => "OpenAiPlanRevokeUnconfirmed",
-            ProviderRemoval.RemovedWithStoredCredentials => "ProviderSecretsNotCleared",
-            ProviderRemoval.CredentialsChanged => "ProviderRemovalChanged",
-            _ => "ProviderMissing",
-        }));
+        SetProviderStatus(result == ProviderRemoval.Removed ? UserFeedbackKind.Success : UserFeedbackKind.Error,
+            HubStrings.Get(result switch
+            {
+                ProviderRemoval.Removed => "ProviderRemoved",
+                ProviderRemoval.RemovedLocally => "OpenAiPlanRevokeUnconfirmed",
+                ProviderRemoval.RemovedWithStoredCredentials => "ProviderSecretsNotCleared",
+                ProviderRemoval.CredentialsChanged => "ProviderRemovalChanged",
+                _ => "ProviderMissing",
+            }));
     }
 
     /// <summary>
@@ -3773,7 +3842,7 @@ public partial class SettingsPage : UserControl
         if (_chat is null) return;
         if (!provider.IsOpenAiOAuth && _chat.HasPlanCredentials(provider.Id))
         {
-            SetProviderStatus(true, HubStrings.Get("OpenAiPlanSignOutFirst"));
+            SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("OpenAiPlanSignOutFirst"));
             return;
         }
 
@@ -3792,18 +3861,23 @@ public partial class SettingsPage : UserControl
             try
             {
                 var (removed, revoked) = await _chat.DisconnectOpenAiPlanAsync();
-                SetProviderStatus(removed && !revoked, HubStrings.Get(!removed ? "ProviderNothingToDisconnect"
-                    : revoked ? "ProviderDisconnected" : "OpenAiPlanRevokeUnconfirmed"));
+                SetProviderStatus(
+                    !removed ? UserFeedbackKind.Info : revoked ? UserFeedbackKind.Success : UserFeedbackKind.Error,
+                    HubStrings.Get(!removed ? "ProviderNothingToDisconnect"
+                        : revoked ? "ProviderDisconnected" : "OpenAiPlanRevokeUnconfirmed"));
             }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
             {
-                SetProviderStatus(true, ex.Message);
+                SetProviderStatus(UserFeedbackKind.Error, ex.Message);
             }
         }
         else
-            SetProviderStatus(false, _chat.DisconnectProvider(provider.Id)
-                ? HubStrings.Get("ProviderDisconnected")
-                : HubStrings.Get("ProviderNothingToDisconnect"));
+        {
+            var disconnected = _chat.DisconnectProvider(provider.Id);
+            SetProviderStatus(
+                disconnected ? UserFeedbackKind.Success : UserFeedbackKind.Info,
+                HubStrings.Get(disconnected ? "ProviderDisconnected" : "ProviderNothingToDisconnect"));
+        }
         RebuildProviderGroups();
     }
 
@@ -3821,7 +3895,7 @@ public partial class SettingsPage : UserControl
 
         if (!_chat.CanStoreSecrets)
         {
-            SetProviderStatus(true, HubStrings.Get("AuthSecretsUnsupported"));
+            SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("AuthSecretsUnsupported"));
             return;
         }
 
@@ -3834,7 +3908,7 @@ public partial class SettingsPage : UserControl
         // the dialog says which — so there is no guessing from "was a key returned".
         if (outcome is null)
         {
-            SetProviderStatus(false, HubStrings.Get("AuthDialogCancelled"));
+            SetProviderStatus(UserFeedbackKind.Info, HubStrings.Get("AuthDialogCancelled"));
             return;
         }
 
@@ -3854,14 +3928,14 @@ public partial class SettingsPage : UserControl
             {
                 _chat.LoadProviders();
                 RebuildProviderGroups();
-                SetProviderStatus(true, HubStrings.Get(_chat.Providers.Any(p => p.Id == provider.Id) ? "ProviderSaveFailed" : "ProviderMissing"));
+                SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get(_chat.Providers.Any(p => p.Id == provider.Id) ? "ProviderSaveFailed" : "ProviderMissing"));
                 return;
             }
             _chat.SetPreferredAuthMethod(provider.Id, ProviderAuthMethods.ApiKey);
         }
         catch (Exception ex) when (IsProviderStorageError(ex))
         {
-            SetProviderStatus(true, HubStrings.Get("ProviderSaveFailed") + " " + ex.Message);
+            SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ProviderSaveFailed") + " " + ex.Message);
             return;
         }
 
@@ -3894,7 +3968,7 @@ public partial class SettingsPage : UserControl
 
         // No browser: report rather than throw, and hand over the link itself, which is what the sign-in
         // fallback does too. On a headless box the URL is still actionable — copy it and open it elsewhere.
-        SetProviderStatus(true, HubStrings.Get("AuthNoBrowserLink") + url);
+        SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("AuthNoBrowserLink") + url);
     }
 
     /// <summary>
@@ -3993,16 +4067,17 @@ public partial class SettingsPage : UserControl
         if (_chat is null) return;
         CancelAcpProbes();
         if (trigger is not null) trigger.IsEnabled = false;
-        SetProviderStatus(false, HubStrings.Get("AcpSignInStarting"));
+        SetProviderStatus(UserFeedbackKind.Info, HubStrings.Get("AcpSignInStarting"), "provider-auth");
         try
         {
             var (ok, error) = await _chat.AuthenticateAcpAsync(provider.Id);
             if (!ok)
             {
-                SetProviderStatus(true, HubStrings.Get("AcpSignInFailed") + (error ?? "Unknown error"));
+                SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("AcpSignInFailed") + (error ?? "Unknown error"),
+                    "provider-auth");
                 return;
             }
-            SetProviderStatus(false, HubStrings.Get("AcpSignInSuccess"));
+            SetProviderStatus(UserFeedbackKind.Success, HubStrings.Get("AcpSignInSuccess"), "provider-auth");
             await RefreshModelsAsync(provider);
             TriggerBalanceRefreshAfterAuth(provider);
         }
@@ -4036,16 +4111,17 @@ public partial class SettingsPage : UserControl
 
         CancelAcpProbes();
         if (trigger is not null) trigger.IsEnabled = false;
-        SetProviderStatus(false, HubStrings.Get("AcpSignOutStarting"));
+        SetProviderStatus(UserFeedbackKind.Info, HubStrings.Get("AcpSignOutStarting"), "provider-auth");
         try
         {
             var (ok, error) = await _chat.LogoutAcpAsync(provider.Id);
             if (!ok)
             {
-                SetProviderStatus(true, HubStrings.Get("AcpSignOutFailed") + (error ?? "Unknown error"));
+                SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("AcpSignOutFailed") + (error ?? "Unknown error"),
+                    "provider-auth");
                 return;
             }
-            SetProviderStatus(false, HubStrings.Get("ProviderDisconnected"));
+            SetProviderStatus(UserFeedbackKind.Success, HubStrings.Get("ProviderDisconnected"), "provider-auth");
         }
         finally
         {
@@ -4107,7 +4183,7 @@ public partial class SettingsPage : UserControl
                 {
                     if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
                         await ChatMessageClipboard.SetTextAsync(clipboard, installCmd);
-                    SetProviderStatus(false, HubStrings.Get("AcpInstallCommandCopied") + installCmd);
+                    SetProviderStatus(UserFeedbackKind.Info, HubStrings.Get("AcpInstallCommandCopied") + installCmd);
                 };
                 actions.Children.Add(copy);
             }
@@ -4123,7 +4199,7 @@ public partial class SettingsPage : UserControl
                 docs.Click += (_, _) =>
                 {
                     if (!UrlLauncher.TryOpen(setupUrl))
-                        SetProviderStatus(true, HubStrings.Get("AuthNoBrowserLink") + setupUrl);
+                        SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("AuthNoBrowserLink") + setupUrl);
                 };
                 actions.Children.Add(docs);
             }

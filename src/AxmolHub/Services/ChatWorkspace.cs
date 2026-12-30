@@ -1231,6 +1231,8 @@ public sealed partial class ChatWorkspace : IDisposable
     public bool RemoveCredential(string credentialId) => _providers.RemoveCredential(credentialId);
     /// <summary>Persists the configured providers. No credential is written here (see <see cref = "CredentialStore"/>).</summary>
     public void SaveProviders() => _providers.SaveProviders();
+    /// <summary>Latest known usage timestamp per provider id, combining persisted provider usage and non-empty conversations.</summary>
+    public IReadOnlyDictionary<string, DateTimeOffset> ProviderLastUsedTimes() => _providers.ProviderLastUsedTimes();
     /// <summary>
     /// Adds a key credential for a provider — the "paste a key" path, which remains the universal one.
     /// Returns <c>null</c> on a platform without a secret store, rather than storing a keyless credential that

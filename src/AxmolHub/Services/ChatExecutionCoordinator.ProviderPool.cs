@@ -265,6 +265,7 @@ internal sealed partial class ChatExecutionCoordinator
             var speedProbe = new PoolSpeedProbe();
             try
             {
+                await ApplyOnUiAsync(() => Providers.MarkProviderUsed(request.Provider.Id)).ConfigureAwait(false);
                 await foreach (var chunk in StreamAsync(request, run, parallel?.Sink,
                         fastFailForPool: hasNextCandidate, speedProbe: speedProbe)
                     .ConfigureAwait(false))

@@ -77,6 +77,10 @@ public sealed class ModelProvider
     /// <summary>Selected credential ID. Null allows a legacy account or keyless use; empty means explicitly disconnected.</summary>
     public string? SelectedCredentialId { get; set; }
 
+    /// <summary>When this provider was last used for a chat request, or <c>null</c> if never recorded.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? LastUsedAt { get; set; }
+
     /// <summary>Whether the first-use ChatGPT plan notice was acknowledged.</summary>
     public bool OpenAiPlanWelcomeAcknowledged { get; set; }
 

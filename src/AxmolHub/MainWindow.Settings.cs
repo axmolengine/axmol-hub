@@ -92,6 +92,7 @@ public partial class MainWindow
             OpenArchivedConversation)
         {
             CategorySelected = key => _settingsCategory = key,
+            FeedbackRequested = ShowFeedback,
         };
         return _settings;
     }
