@@ -218,6 +218,35 @@ public sealed class AiProviderKeyValidation
 }
 
 /// <summary>
+/// A declared way of querying remaining balance or quota for a provider.
+///
+/// <para>Only implemented provider shapes are accepted; unknown types or unsafe paths are dropped on load so a
+/// hand-edited manifest cannot point a bearer credential at another host.</para>
+/// </summary>
+public sealed class AiProviderBalance
+{
+    public const string OrcaRouter = "orcarouter";
+    public const string DeepSeek = "deepseek";
+    public const string OpenRouterKey = "openrouterKey";
+    public const string AntigravityCli = "antigravityCli";
+
+    public string Type { get; set; } = "";
+
+    /// <summary>Optional relative path override (must start with <c>/</c>, never <c>//</c> or a scheme).</summary>
+    public string? Path { get; set; }
+
+    [JsonIgnore]
+    public bool IsHttp => Type is OrcaRouter or DeepSeek or OpenRouterKey;
+
+    [JsonIgnore]
+    public bool IsKnown => Type is OrcaRouter or DeepSeek or OpenRouterKey or AntigravityCli
+        && (string.IsNullOrEmpty(Path)
+            || (Path.StartsWith('/')
+                && !Path.StartsWith("//", StringComparison.Ordinal)
+                && !Path.Contains("://", StringComparison.Ordinal)));
+}
+
+/// <summary>
 /// Declarative launch configuration for an external Agent Client Protocol (ACP) CLI subprocess.
 /// Carries only the executable name, arguments, and optional setup hints — never any user credentials.
 /// </summary>
@@ -621,6 +650,9 @@ public sealed class AiProviderEntry
     /// </summary>
     public AiProviderKeyValidation? KeyValidation { get; set; }
 
+    /// <summary>Declared balance or quota query strategy; absent means this preset exposes no supported balance check.</summary>
+    public AiProviderBalance? Balance { get; set; }
+
     /// <summary>
     /// The effective auth methods: what the manifest declared, or <c>["apiKey"]</c> when it declared nothing,
     /// with unknown values dropped and duplicates removed.
@@ -807,6 +839,9 @@ public static class AiProviderManifest
                 // manifest cannot smuggle in an absolute URL and turn the probe into a request to another host.
                 KeyValidation = entry.KeyValidation is { IsKnown: true } validation
                     ? new AiProviderKeyValidation { Type = validation.Type, Path = validation.Path }
+                    : null,
+                Balance = entry.Balance is { IsKnown: true } balance
+                    ? new AiProviderBalance { Type = balance.Type, Path = balance.Path }
                     : null,
                 Acp = entry.Acp is { IsUsable: true } acp ? acp.Clone() : null,
             };

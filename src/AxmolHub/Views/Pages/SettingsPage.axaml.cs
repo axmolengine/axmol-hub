@@ -233,6 +233,8 @@ public partial class SettingsPage : UserControl
             HookUpdateService();
             HookMacSystemPermissions();
             StartAcpProbes();
+            StartBalanceFetches();
+            _chat.ProviderBalanceChanged += OnProviderBalanceChanged;
             _chat.GitHubPushSignInChanged += RefreshGitHubPushSignIn;
             _chat.Changed += RebuildArchivedSessionsIfVisible;
             RefreshGitHubPushSignIn();
@@ -248,6 +250,7 @@ public partial class SettingsPage : UserControl
             CloseSkillUrlPanel();
             _skillsDirty = true;
             _chat.GitHubPushSignInChanged -= RefreshGitHubPushSignIn;
+            _chat.ProviderBalanceChanged -= OnProviderBalanceChanged;
             _chat.Changed -= RebuildArchivedSessionsIfVisible;
             UnhookUpdateService();
             UnhookMacSystemPermissions();
@@ -355,6 +358,7 @@ public partial class SettingsPage : UserControl
         else if (key == "providers")
         {
             StartAcpProbes();
+            StartBalanceFetches();
             RefreshProviderPoolSummaryStrip();
         }
         else if (key == "provider-pool")
@@ -1977,6 +1981,7 @@ public partial class SettingsPage : UserControl
         if (_modelDraftRow is { Parent: Panel list } draft) list.Children.Remove(draft);
         ProviderGroupList.Children.Clear();
         _providerCards.Clear();
+        _balanceHosts.Clear();
         ProviderSearchEmpty.IsVisible = false;
         if (_chat is null) return;
 
@@ -2101,6 +2106,11 @@ public partial class SettingsPage : UserControl
             Tag = SectionTags.ProviderHeaderDivider,
             Margin = new Thickness(0, 2),
         });
+
+        if (!editing && _chat is not null && _chat.CanQueryProviderBalance(provider))
+        {
+            content.Children.Add(BuildProviderBalanceSection(provider));
+        }
 
         // The model section is present in both states; only the edit form is gated on the draft.
         content.Children.Add(BuildModelSection(provider));
@@ -3863,6 +3873,7 @@ public partial class SettingsPage : UserControl
         // than left as the next thing to remember. It is the same call the refresh button makes; doing it
         // automatically is what turns "authenticated" into "ready to use" without a second visit.
         await RefreshModelsAsync(provider);
+        TriggerBalanceRefreshAfterAuth(provider);
     }
 
     /// <summary>The top-level window, used as the dialog owner. <c>null</c> in a design-time host, in which
@@ -3993,6 +4004,7 @@ public partial class SettingsPage : UserControl
             }
             SetProviderStatus(false, HubStrings.Get("AcpSignInSuccess"));
             await RefreshModelsAsync(provider);
+            TriggerBalanceRefreshAfterAuth(provider);
         }
         finally
         {
@@ -4158,6 +4170,7 @@ public partial class SettingsPage : UserControl
         internal const string RemoveAllModels = "provider-remove-all-models";
         internal const string RemoveProvider = "provider-remove";
         internal const string ProviderHeaderDivider = "provider-header-divider";
+        internal const string Balance = "provider-balance";
 
         /// <summary>The control that re-fetches the list from the endpoint.</summary>
         internal const string RefreshModels = "provider-refresh-models";

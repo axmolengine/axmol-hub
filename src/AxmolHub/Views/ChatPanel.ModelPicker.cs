@@ -8,7 +8,11 @@ public partial class ChatPanel
 {
     private void InitializeModelPicker()
     {
-        ModelSettingsPopup.Closed += (_, _) => SetInlineModelPickerOpen(false);
+        ModelSettingsPopup.Closed += (_, _) =>
+        {
+            SetInlineModelPickerOpen(false);
+            ResetPopupBalanceState();
+        };
         ModelPickerPanel.ModelSelected += choice => SelectModelAndClosePicker(choice.Provider.Id, choice.ModelName);
         ModelPickerPanel.EscapePressed += () => SetInlineModelPickerOpen(false);
     }

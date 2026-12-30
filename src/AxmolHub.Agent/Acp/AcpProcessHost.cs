@@ -726,6 +726,74 @@ public sealed class AcpProcessHost : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Runs a short-lived, non-interactive command against the provider's local ACP CLI executable under the
+    /// same per-executable gate used by ACP sessions so overlapping calls never race on local credentials.
+    /// </summary>
+    public static async Task<(bool Success, string Stdout, string Error, bool TimedOut)> RunOneShotCommandAsync(
+        ModelProvider provider,
+        IReadOnlyList<string> args,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        var (acp, _, resolved, prepError) = await TryPrepareAcpAsync(provider, includeInstallHint: false, cancellationToken).ConfigureAwait(false);
+        if (acp is null || resolved is null)
+            return (false, "", prepError ?? "ACP CLI was not found.", false);
+
+        using var gate = await AcquireExecutableGateAsync(resolved, cancellationToken).ConfigureAwait(false);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeout);
+
+        using var process = new Process
+        {
+            StartInfo = CreateProcessStartInfo(resolved, args, Path.GetTempPath(), redirectStandardInput: false, extraEnv: acp.Env),
+        };
+        try
+        {
+            if (!process.Start()) return (false, "", "Failed to start CLI process.", false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        {
+            return (false, "", ex.Message, false);
+        }
+
+        var stdoutTask = WebFetch.ReadBoundedAsync(process.StandardOutput.BaseStream, 256 * 1024, timeoutCts.Token);
+        var stderrTask = WebFetch.ReadBoundedAsync(process.StandardError.BaseStream, 16 * 1024, timeoutCts.Token);
+        var waitTask = process.WaitForExitAsync(timeoutCts.Token);
+        try
+        {
+            await Task.WhenAll(waitTask, stdoutTask, stderrTask).ConfigureAwait(false);
+            var stdout = Encoding.UTF8.GetString(stdoutTask.Result);
+            var stderr = Encoding.UTF8.GetString(stderrTask.Result).Trim();
+            if (process.ExitCode == 0) return (true, stdout, "", false);
+            var newline = stderr.IndexOfAny(['\r', '\n']);
+            var line = newline >= 0 ? stderr[..newline] : stderr;
+            var error = line.Length > 160 ? line[..160] : line.Length > 0 ? line : $"Exited with code {process.ExitCode}";
+            return (false, "", error, false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            KillProcessTree(process);
+            timeoutCts.Cancel();
+            try { await Task.WhenAll(waitTask, stdoutTask, stderrTask).ConfigureAwait(false); } catch { }
+            return (false, "", "timeout", true);
+        }
+        catch (OperationCanceledException)
+        {
+            KillProcessTree(process);
+            timeoutCts.Cancel();
+            try { await Task.WhenAll(waitTask, stdoutTask, stderrTask).ConfigureAwait(false); } catch { }
+            throw;
+        }
+        catch (InvalidDataException ex)
+        {
+            KillProcessTree(process);
+            timeoutCts.Cancel();
+            try { await Task.WhenAll(waitTask, stdoutTask, stderrTask).ConfigureAwait(false); } catch { }
+            return (false, "", ex.Message, false);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;

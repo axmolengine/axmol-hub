@@ -1900,6 +1900,9 @@
               <Button x:Name="ModelPicker" Classes="chip model-picker"
                       HorizontalAlignment="Left" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                  <Ellipse x:Name="SelectedBalanceAlertDot" Width="7" Height="7"
+                           Fill="{DynamicResource Hub.AlertDot}" VerticalAlignment="Center"
+                           IsVisible="False" />
                   <Path x:Name="SelectedPoolIcon" Width="12" Height="12" Stretch="Uniform"
                         Data="{StaticResource Hub.Icon.ProviderPool}"
                         Fill="Transparent" Stroke="{DynamicResource Hub.Link}"
@@ -2055,6 +2058,7 @@
             </Grid>
           </Button>
           <local:InlineModelPicker x:Name="ModelPickerPanel" ListHeight="248" IsVisible="False" />
+          <StackPanel x:Name="ModelBalanceSection" Spacing="6" IsVisible="False" />
           <!-- What the answers here are billed against, in the one place a person already opens to tune the
                model. It replaces a permanent pill beside the send button that read as a usage meter while never
                showing a number: this note claims only what is true, and only while a plan model is selected. -->

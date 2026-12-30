@@ -24,6 +24,7 @@ public partial class ChatPanel
         Avalonia.Controls.Shapes.Path ModeIndicatorIcon,
         TextBlock ModeIndicatorLabel,
         Button ModelPicker,
+        Avalonia.Controls.Shapes.Ellipse SelectedBalanceAlertDot,
         Avalonia.Controls.Shapes.Path SelectedPoolIcon,
         TextBlock SelectedModelLabel,
         TextBlock SelectedReasoningLabel,
@@ -87,6 +88,7 @@ public partial class ChatPanel
             ModeIndicatorIcon,
             ModeIndicatorLabel,
             ModelPicker,
+            SelectedBalanceAlertDot,
             SelectedPoolIcon,
             SelectedModelLabel,
             SelectedReasoningLabel,
@@ -219,7 +221,9 @@ public partial class ChatPanel
         var poolEnabled = selected is not null
             && _chat.ActiveProviderPoolEnabled
             && _chat.IsInProviderPool(selected.Provider.Id);
-        ApplyPoolPillIndicator(strip, poolEnabled, poolEnabled ? _chat.ResolveProviderPoolForModel(selected) : null);
+        var poolResolution = poolEnabled ? _chat.ResolveProviderPoolForModel(selected) : null;
+        ApplyPoolPillIndicator(strip, poolEnabled, poolResolution);
+        UpdateBalanceAlertDot(strip, selected, poolEnabled, poolResolution);
         strip.ModelPicker.IsEnabled = choices.Length > 0;
         ToolTip.SetTip(strip.ModelPicker, selected is null
             ? HubStrings.Get("NoAvailableChatModels")
@@ -804,6 +808,14 @@ public partial class ChatPanel
             IsVisible = false,
             Children = { speedIcon, speedLabel },
         };
+        var alertDot = new Avalonia.Controls.Shapes.Ellipse
+        {
+            Width = 7,
+            Height = 7,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = false,
+        };
+        alertDot.Bind(Avalonia.Controls.Shapes.Ellipse.FillProperty, new DynamicResourceExtension("Hub.AlertDot"));
         var poolIcon = HubActionIcon.Create("Hub.Icon.ProviderPool", size: 12, strokeThickness: 1.2, strokeKey: "Hub.Link");
         poolIcon.VerticalAlignment = VerticalAlignment.Center;
         poolIcon.IsVisible = false;
@@ -817,7 +829,7 @@ public partial class ChatPanel
                 Orientation = Orientation.Horizontal,
                 Spacing = 7,
                 VerticalAlignment = VerticalAlignment.Center,
-                Children = { poolIcon, modelLabel, reasoningLabel, speedBadge, BuildChipCaret() },
+                Children = { alertDot, poolIcon, modelLabel, reasoningLabel, speedBadge, BuildChipCaret() },
             },
         };
         modelPicker.Click += (_, _) => ShowModelSettings(modelPicker);
@@ -847,6 +859,7 @@ public partial class ChatPanel
             modeIcon,
             modeLabel,
             modelPicker,
+            alertDot,
             poolIcon,
             modelLabel,
             reasoningLabel,

@@ -698,6 +698,18 @@ public sealed partial class ChatWorkspace : IDisposable
     /// from somewhere other than the loader.</para>
     /// </summary>
     public bool DisconnectProvider(string providerId) => _providers.DisconnectProvider(providerId);
+    internal bool ShouldAutoFetchProviderBalance => _providers.ShouldAutoFetchBalance;
+    internal bool CanQueryProviderBalance(ModelProvider? provider) => _providers.CanQueryProviderBalance(provider);
+    internal ProviderBalanceSnapshot? PeekProviderBalance(string providerId) => _providers.PeekProviderBalance(providerId);
+    internal bool IsRefreshingProviderBalance(string providerId) => _providers.IsRefreshingProviderBalance(providerId);
+    internal void InvalidateProviderBalance(string? providerId = null) => _providers.InvalidateProviderBalance(providerId);
+    internal Task<ProviderBalanceSnapshot?> FetchProviderBalanceAsync(string providerId, bool force = false)
+        => _providers.FetchProviderBalanceAsync(providerId, force);
+    internal event Action<string>? ProviderBalanceChanged
+    {
+        add => _providers.ProviderBalanceChanged += value;
+        remove => _providers.ProviderBalanceChanged -= value;
+    }
     public bool HasPlanCredentials(string providerId) => _providers.HasPlanCredentials(providerId);
     internal Task<ProviderCredential> SavePlanCredentialForCheckAsync(ModelProvider provider, ProviderCredential? selected,
         OpenAiTokens? previous, string? observedSecret, OpenAiTokens tokens)

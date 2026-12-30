@@ -129,6 +129,12 @@ public sealed class ModelProvider
     public AiProviderKeyValidation? KeyValidation { get; set; }
 
     /// <summary>
+    /// Declared balance or quota query strategy, refreshed from the manifest on every load and never persisted.
+    /// </summary>
+    [JsonIgnore]
+    public AiProviderBalance? Balance { get; set; }
+
+    /// <summary>
     /// Models from the built-in manifest that should be enabled when first discovered in the live catalog.
     /// It is derived from the manifest and is not persisted; later refreshes preserve the user's saved choice.
     /// </summary>

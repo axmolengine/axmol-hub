@@ -11,6 +11,7 @@ internal static class AiProvidersChecks
     {
         await ClaudeMessagesChecks.RunAsync();
         await CheckAnthropicCatalogAsync();
+        await CheckProviderBalanceAsync();
         await CheckCustomModelDefaultsAsync(root);
         await GoogleGeminiNativeChecks.RunAsync();
         await CheckGeminiCatalogAsync();
@@ -1157,6 +1158,85 @@ internal static class AiProvidersChecks
                    && !html.Contains("fixture-code", StringComparison.Ordinal),
                 oauth.EffectiveFlow + (rejectState ? " rejects a mismatched state before exchange" : " returns a key and a safe Hub return page"));
         }
+    }
+
+    private static async Task CheckProviderBalanceAsync()
+    {
+        var orca = AiProviderManifest.CreateBuiltIn("orcarouter")!;
+        var deepSeek = AiProviderManifest.CreateBuiltIn("deepseek")!;
+        var openRouter = AiProviderManifest.CreateBuiltIn("openrouter")!;
+        var agy = AiProviderManifest.CreateBuiltIn("antigravity-cli-acp")!;
+        var anthropic = AiProviderManifest.CreateBuiltIn("anthropic")!;
+        var ollama = AiProviderManifest.CreateBuiltIn("ollama")!;
+
+        Assert(orca.Balance is { IsKnown: true, Type: AiProviderBalance.OrcaRouter }
+               && deepSeek.Balance is { IsKnown: true, Type: AiProviderBalance.DeepSeek }
+               && openRouter.Balance is { IsKnown: true, Type: AiProviderBalance.OpenRouterKey }
+               && agy.Balance is { IsKnown: true, Type: AiProviderBalance.AntigravityCli }
+               && anthropic.Balance is null
+               && ollama.Balance is null,
+            "manifest declares balance only for the four supported presets");
+
+        Assert(!new AiProviderBalance { Type = AiProviderBalance.OrcaRouter, Path = "https://evil.test/balance" }.IsKnown
+               && !new AiProviderBalance { Type = AiProviderBalance.DeepSeek, Path = "//evil.test/balance" }.IsKnown,
+            "balance declaration rejects absolute and scheme-relative paths");
+
+        var now = new DateTimeOffset(2026, 12, 30, 10, 0, 0, TimeSpan.Zero);
+
+        var orcaSnap = ProviderBalanceParser.ParseOrcaRouter("orcarouter",
+            """{"total_balance":"12.48","paid_balance":"10.00","free_balance":"2.48","currency":"USD"}""", now);
+        Assert(orcaSnap.Kind == ProviderBalanceKind.Currency
+               && orcaSnap.Severity == ProviderBalanceSeverity.Normal
+               && orcaSnap.Currencies is [{ Currency: "USD", Total: 12.48m, Granted: 2.48m, ToppedUp: 10.00m }],
+            "OrcaRouter balance parses total, paid, and free credits");
+
+        var deepSeekSnap = ProviderBalanceParser.ParseDeepSeek("deepseek",
+            """{"is_available":false,"balance_infos":[{"currency":"CNY","total_balance":"0.00","granted_balance":"0.00","topped_up_balance":"0.00"}]}""", now);
+        Assert(deepSeekSnap.Severity == ProviderBalanceSeverity.Exhausted
+               && deepSeekSnap.SeverityForModel("deepseek-flash") == ProviderBalanceSeverity.Exhausted,
+            "DeepSeek balance marks unavailable zero balance as exhausted");
+
+        var orLimited = ProviderBalanceParser.ParseOpenRouterKey("openrouter",
+            """{"data":{"usage":9.5,"usage_daily":1.2,"limit":10.0,"limit_remaining":0.5}}""", now);
+        var orUnlimited = ProviderBalanceParser.ParseOpenRouterKey("openrouter",
+            """{"data":{"usage":1.25,"limit":null}}""", now);
+        Assert(orLimited.Severity == ProviderBalanceSeverity.Warning
+               && orLimited.KeyDailyUsed == 1.2m
+               && orUnlimited.Severity == ProviderBalanceSeverity.Normal
+               && orUnlimited.KeyLimit is null,
+            "OpenRouter key usage parses both limited and unlimited keys");
+
+        const string agySample = """
+            {"conversation_id":"","status":"SUCCESS","duration_seconds":0,"num_turns":0,"command":{"name":"usage","data":{"groups":[
+              {"name":"Gemini Models","description":"Gemini","buckets":[
+                {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.3124,"reset_time":"2027-01-03T00:48:53Z"},
+                {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.7571,"reset_time":"2026-12-30T13:47:01Z"}]},
+              {"name":"Claude and GPT models","description":"3P","buckets":[
+                {"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.3234,"reset_time":"2027-01-06T01:24:55Z"},
+                {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0,"reset_time":"2026-12-30T13:01:43Z"}]}]}}}
+            """;
+        var agySnap = ProviderBalanceParser.ParseAntigravityUsage("antigravity-cli-acp", agySample, now);
+        Assert(agySnap.IsAvailable
+               && agySnap.SeverityForModel(null) == ProviderBalanceSeverity.Normal
+               && agySnap.SeverityForModel("gemini-4-neon") == ProviderBalanceSeverity.Normal
+               && agySnap.SeverityForModel("claude-opus-5-5") == ProviderBalanceSeverity.Exhausted,
+            "Antigravity usage resolves severity per model group");
+
+        Assert(ProviderBalanceFetcher.BuildEndpointUri(deepSeek)?.AbsoluteUri == "https://api.deepseek.com/user/balance"
+               && ProviderBalanceFetcher.BuildEndpointUri(orca)?.AbsoluteUri == "https://api.orcarouter.ai/v1/balance"
+               && ProviderBalanceFetcher.BuildEndpointUri(openRouter)?.AbsoluteUri == "https://openrouter.ai/api/v1/key",
+            "balance endpoint URIs match provider contracts (DeepSeek origin-relative)");
+
+        openRouter.Credential = new ProviderCredential { Id = "k1", ProviderId = openRouter.Id, Secret = "sk-or-test" };
+        var recorder = new RequestRecorder(Encoding.UTF8.GetBytes("""{"data":{"usage":1.0,"limit":10.0}}"""));
+        using var http = new HttpClient(recorder);
+        var fetched = await ProviderBalanceFetcher.FetchHttpAsync(http, openRouter);
+        var sent = recorder.Requests.FirstOrDefault();
+        Assert(sent is { Method: "GET", Path: "/api/v1/key" }
+               && sent["authorization"] == "Bearer sk-or-test"
+               && sent["x-openrouter-title"] == "Axmol Hub"
+               && fetched.KeyUsed == 1.0m,
+            "OpenRouter balance fetch sends bearer auth and attribution headers");
     }
 
     private sealed class BrowserKeyHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)

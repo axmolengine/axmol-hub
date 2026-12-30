@@ -218,6 +218,7 @@ internal sealed partial class ChatProviderCoordinator
                 provider.Acp = builtIn.Acp;
                 // Same reasoning as the two lines above: the probe is a manifest fact, refreshed every load.
                 provider.KeyValidation = builtIn.KeyValidation;
+                provider.Balance = builtIn.Balance;
                 provider.CapabilitySource = builtIn.CapabilitySource;
                 provider.ExtraHeaders = builtIn.ExtraHeaders;
                 provider.RequestSemantics = builtIn.RequestSemantics;
@@ -379,6 +380,7 @@ internal sealed partial class ChatProviderCoordinator
         BindOpenAiTokens(provider);
         BindGoogleTokens(provider);
         _providers.Save(_providerList);
+        InvalidateProviderBalance(provider.Id);
         Execution.Changed?.Invoke();
         return credential;
     }
@@ -1069,6 +1071,7 @@ internal sealed partial class ChatProviderCoordinator
             return (false, "No ACP provider matches this id.");
         await Execution.EvictAcpProviderAsync(providerId);
         var result = await AcpProcessHost.AuthenticateAsync(provider, cancellationToken);
+        InvalidateProviderBalance(providerId);
         if (result.Ok) SaveProviders();
         else Execution.Changed?.Invoke();
         return result;
@@ -1083,6 +1086,7 @@ internal sealed partial class ChatProviderCoordinator
             return (false, "No ACP provider matches this id.");
         await Execution.EvictAcpProviderAsync(providerId);
         var result = await AcpProcessHost.LogoutAsync(provider, cancellationToken);
+        InvalidateProviderBalance(providerId);
         if (result.Ok) SaveProviders();
         else Execution.Changed?.Invoke();
         return result;
@@ -1265,6 +1269,7 @@ internal sealed partial class ChatProviderCoordinator
         {
             provider.AcpStatus = null;
             provider.AcpPromptAuthFailed = false;
+            InvalidateProviderBalance(providerId);
         }
         provider.AcpCommandOverride = edited.AcpCommandOverride;
         provider.CustomHeaders = edited.CustomHeaders;
@@ -1377,7 +1382,11 @@ internal sealed partial class ChatProviderCoordinator
             try
             {
                 if (removed || erased) Execution.Changed?.Invoke();
-                if (removed) onRemoved?.Invoke();
+                if (removed)
+                {
+                    InvalidateProviderBalance(providerId);
+                    onRemoved?.Invoke();
+                }
                 if (removed && provider.IsAcp) await Execution.EvictAcpProviderAsync(providerId);
             }
             finally
@@ -1477,6 +1486,7 @@ internal sealed partial class ChatProviderCoordinator
         {
             provider.Credential = null;
             _credentials.Save(_credentialList, writeSecrets: false);
+            InvalidateProviderBalance(providerId);
             Execution.Changed?.Invoke();
         }
 

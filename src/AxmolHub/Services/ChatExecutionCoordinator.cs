@@ -5086,7 +5086,7 @@ internal sealed partial class ChatExecutionCoordinator
 
     internal async Task ApplyOnUiAsync(Action effect) => await Dispatcher.UIThread.InvokeAsync(effect);
     private async Task<T> ReadOnUiAsync<T>(Func<T> value) => await Dispatcher.UIThread.InvokeAsync(value);
-    private void RaiseOnUi(Action effect)
+    internal void RaiseOnUi(Action effect)
     {
         if (Dispatcher.UIThread.CheckAccess()) effect();
         else Dispatcher.UIThread.Post(effect);

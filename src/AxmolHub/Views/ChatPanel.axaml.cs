@@ -391,6 +391,7 @@ public partial class ChatPanel : UserControl
                 RefreshModelPicker();
             }
         };
+        _chat.ProviderBalanceChanged += OnChatProviderBalanceChanged;
         TurnChangesPill.Click += (_, _) => OpenTurnReview(_chat.ActiveConversation);
         InitializeComposerChoices();
         InitializeModelPicker();
@@ -409,8 +410,10 @@ public partial class ChatPanel : UserControl
         {
             if (_updatingReasoningControls) return;
             _chat.SelectProviderPoolEnabled(ProviderPoolSwitch.IsChecked == true);
+            ResetPopupBalanceState();
             RefreshModelPicker();
             UpdateModelSettingsPopup();
+            if (ModelSettingsPopup.IsOpen) EnsurePopupBalancesLoaded(_chat.SelectedChatModel);
             if (ModelPickerPanel.IsVisible) RebuildModelPickerList();
         };
         ProviderPoolManageButton.Click += (_, _) =>
@@ -795,6 +798,7 @@ public partial class ChatPanel : UserControl
         SetInlineModelPickerOpen(false);
         UpdateModelSettingsPopup();
         ModelSettingsPopup.IsOpen = true;
+        EnsurePopupBalancesLoaded(_chat.SelectedChatModel);
     }
 
     internal static string MemberAccessLabel(string? access) => HubStrings.Get(
@@ -1131,6 +1135,7 @@ public partial class ChatPanel : UserControl
 
         UpdateSpeedSettingsSection(hasModel);
         UpdateProviderPoolSettingsSection(selected);
+        UpdateModelBalanceSection(selected);
         OpenModelMenuButton.IsEnabled = hasModel || _chat.AvailableChatModels.Count > 0;
         // Only a plan-backed model has something to say here, and it says exactly one true thing: whose quota pays
         // for the answers. The wording is the sentence the first sign-in dialog already uses, so the two surfaces
