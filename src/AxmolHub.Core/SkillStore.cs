@@ -433,7 +433,8 @@ public static partial class SkillStore
                 tempDir,
                 maxExpandedBytes: MaxImportBytes,
                 maxEntries: MaxImportFiles,
-                skipEntry: IsIgnoredArchiveEntry);
+                skipEntry: IsIgnoredArchiveEntry,
+                skipSymlinks: true);
             return ImportFolderCore(dataRoot, tempDir, expectedOverwriteId, Path.GetFileNameWithoutExtension(zipPath), protectedSourcePath: zipPath);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)

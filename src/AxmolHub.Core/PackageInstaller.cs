@@ -216,7 +216,8 @@ public sealed class PackageInstaller(DownloadManager downloads, string root, Act
         CancellationToken cancellation = default,
         long maxExpandedBytes = 8L * 1024 * 1024 * 1024,
         int maxEntries = int.MaxValue,
-        Func<string, bool>? skipEntry = null)
+        Func<string, bool>? skipEntry = null,
+        bool skipSymlinks = false)
     {
         using var zip = ZipFile.OpenRead(archive);
         long expanded = 0;
@@ -224,7 +225,6 @@ public sealed class PackageInstaller(DownloadManager downloads, string root, Act
         foreach (var entry in zip.Entries)
         {
             cancellation.ThrowIfCancellationRequested();
-            if ((entry.ExternalAttributes >> 16 & 0xF000) == 0xA000) throw new InvalidDataException("Archive symlinks are not supported.");
             // The ZIP specification says '/', but an archive built on Windows may store '\' — the official
             // axmol-2.x release assets do, all 9198 entries of them. On Windows the two happen to be the same
             // separator, so an unnormalized name still lands in a directory there; on Linux '\' is an ordinary
@@ -234,6 +234,13 @@ public sealed class PackageInstaller(DownloadManager downloads, string root, Act
             // traversal check also sees the real components instead of a harmless-looking single file name.
             var name = entry.FullName.Replace('\\', '/');
             if (skipEntry?.Invoke(name) == true) continue;
+            // Symlinks are never materialized. Callers that only need regular files (skills, whose repos often
+            // carry client-compat links such as .claude-plugin -> .plugin) drop them; everyone else refuses the archive.
+            if ((entry.ExternalAttributes >> 16 & 0xF000) == 0xA000)
+            {
+                if (skipSymlinks) continue;
+                throw new InvalidDataException("Archive symlinks are not supported.");
+            }
             if (!name.EndsWith('/') && ++entries > maxEntries) throw new InvalidDataException($"Archive exceeds entry limit ({maxEntries}).");
             expanded = checked(expanded + entry.Length);
             if (expanded > maxExpandedBytes) throw new InvalidDataException($"Archive exceeds extraction limit ({maxExpandedBytes / (1024 * 1024)} MiB).");

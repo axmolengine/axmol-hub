@@ -409,7 +409,9 @@ internal static class AiWorkspaceChecks
             || SkillRemoteInstaller.TryParseTarget("owner/repo/../escape", out _, out _))
             throw new Exception("SkillRemoteInstaller.TryParseTarget failed URL normalization or security rejection.");
 
-        static byte[] BuildZip(params (string Path, string Content)[] entries)
+        static byte[] BuildZip(params (string Path, string Content)[] entries) => BuildZipWithLinks([], entries);
+
+        static byte[] BuildZipWithLinks(string[] symlinks, params (string Path, string Content)[] entries)
         {
             using var ms = new MemoryStream();
             using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
@@ -417,6 +419,8 @@ internal static class AiWorkspaceChecks
                 foreach (var (path, content) in entries)
                 {
                     var e = zip.CreateEntry(path);
+                    // Unix mode S_IFLNK | 0777 in the high word marks the entry as a symlink, as GitHub archives do.
+                    if (symlinks.Contains(path)) e.ExternalAttributes = unchecked((int)0xA1FF0000);
                     using var w = new StreamWriter(e.Open(), new System.Text.UTF8Encoding(false));
                     w.Write(content);
                 }
@@ -424,8 +428,12 @@ internal static class AiWorkspaceChecks
             return ms.ToArray();
         }
 
-        var monorepoZip = BuildZip(
+        // Symlinks outside and inside a skill (client-compat links like OpenHands/extensions) are dropped, not fatal.
+        var monorepoZip = BuildZipWithLinks(
+            ["skills-main/.claude-plugin", "skills-main/skills/.curated/beta-skill/.codex-plugin"],
             ("skills-main/README.md", "# Skills Monorepo"),
+            ("skills-main/.claude-plugin", ".plugin"),
+            ("skills-main/skills/.curated/beta-skill/.codex-plugin", ".plugin"),
             ("skills-main/skills/alpha-skill/SKILL.md", "---\nname: alpha-skill\ndescription: Alpha helper\n---\nAlpha body"),
             ("skills-main/skills/alpha-skill/scripts/run.py", "print('hi')"),
             ("skills-main/skills/alpha-skill/references/guide.md", "Guide text"),
@@ -477,6 +485,8 @@ internal static class AiWorkspaceChecks
             var overwrite = SkillRemoteInstaller.InstallCandidate(dataRoot, preview.Candidates[0], allowOverwrite: true);
             if (!conflict.AlreadyExists || !overwrite.Imported)
                 throw new Exception("SkillRemoteInstaller overwrite guard failed.");
+            if (File.Exists(Path.Combine(SkillStore.GlobalRoot(dataRoot)!, "beta-skill", ".codex-plugin")))
+                throw new Exception("SkillRemoteInstaller installed an archive symlink entry.");
         }
 
         // Direct SKILL.md HTTPS link.

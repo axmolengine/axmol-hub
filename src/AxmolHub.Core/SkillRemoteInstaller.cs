@@ -326,7 +326,8 @@ public static partial class SkillRemoteInstaller
             PackageInstaller.ExtractSafely(
                 zipPath, extractRoot, cancellation: cancellationToken,
                 maxExpandedBytes: MaxArchiveExpandedBytes, maxEntries: MaxArchiveEntries,
-                skipEntry: name => SkillStore.IsIgnoredArchiveEntry(name) || !MatchesPrefix(name, resolvedSubPath, requiredPrefix));
+                skipEntry: name => SkillStore.IsIgnoredArchiveEntry(name) || !MatchesPrefix(name, resolvedSubPath, requiredPrefix),
+                skipSymlinks: true);
         }
         finally
         {
