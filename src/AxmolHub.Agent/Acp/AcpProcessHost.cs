@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -14,6 +15,25 @@ public sealed class AcpProcessHost : IAsyncDisposable
 {
     private const int MaxStderrChars = 8192;
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// Serializes launches and auth control operations per resolved CLI executable so overlapping
+    /// subprocesses never race on shared local credential files or rotating OAuth refresh tokens.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> ExecutableGates = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+    private sealed class GateReleaser(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
+    }
+
+    private static async Task<IDisposable> AcquireExecutableGateAsync(string resolvedExecutable, CancellationToken cancellationToken)
+    {
+        var gate = ExecutableGates.GetOrAdd(resolvedExecutable, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return new GateReleaser(gate);
+    }
 
     private readonly Process _process;
     private readonly StringBuilder _stderr;
@@ -191,17 +211,18 @@ public sealed class AcpProcessHost : IAsyncDisposable
         return startInfo;
     }
 
-    private static async Task<(AiProviderAcp? Acp, string Command, string? Error)> TryPrepareAcpAsync(
+    internal static async Task<(AiProviderAcp? Acp, string Command, string? ResolvedExecutable, string? Error)> TryPrepareAcpAsync(
         ModelProvider provider,
         bool includeInstallHint,
         CancellationToken cancellationToken)
     {
         if (!provider.IsAcp || provider.Acp is not { IsUsable: true } acp)
-            return (null, string.Empty, "This provider is not configured as an ACP CLI agent.");
+            return (null, string.Empty, null, "This provider is not configured as an ACP CLI agent.");
 
         await HostEnvironment.EnsureAsync(cancellationToken).ConfigureAwait(false);
         var command = provider.EffectiveAcpCommand;
-        if (ResolveExecutable(command) is null)
+        var resolved = ResolveExecutable(command);
+        if (resolved is null)
         {
             var hint = includeInstallHint
                 ? (acp.SetupUrl is { Length: > 0 } url
@@ -214,10 +235,10 @@ public sealed class AcpProcessHost : IAsyncDisposable
             {
                 provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.MissingCli, hint);
             }
-            return (null, command, hint);
+            return (null, command, null, hint);
         }
 
-        return (acp, command, null);
+        return (acp, command, resolved, null);
     }
 
     public static async Task<AcpProcessHost> StartAsync(
@@ -236,6 +257,33 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 $"ACP CLI executable '{command}' was not found on PATH or common install locations.",
                 command);
 
+        return await StartResolvedAsync(resolved, args, workingDirectory, enableFsCapabilities, cancellationToken, engineRoot, extraEnv)
+            .ConfigureAwait(false);
+    }
+
+    internal static async Task<AcpProcessHost> StartResolvedAsync(
+        string resolved,
+        IReadOnlyList<string> args,
+        string workingDirectory,
+        bool enableFsCapabilities,
+        CancellationToken cancellationToken = default,
+        string? engineRoot = null,
+        IReadOnlyDictionary<string, string>? extraEnv = null)
+    {
+        using var _ = await AcquireExecutableGateAsync(resolved, cancellationToken).ConfigureAwait(false);
+        return await StartCoreAsync(resolved, args, workingDirectory, enableFsCapabilities, cancellationToken, engineRoot, extraEnv)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<AcpProcessHost> StartCoreAsync(
+        string resolved,
+        IReadOnlyList<string> args,
+        string workingDirectory,
+        bool enableFsCapabilities,
+        CancellationToken cancellationToken,
+        string? engineRoot = null,
+        IReadOnlyDictionary<string, string>? extraEnv = null)
+    {
         var cwd = ResolveWorkingDirectory(workingDirectory);
 
         var startInfo = CreateProcessStartInfo(resolved, args, cwd, redirectStandardInput: true, engineRoot, extraEnv);
@@ -303,124 +351,139 @@ public sealed class AcpProcessHost : IAsyncDisposable
         }
     }
 
-    private static Task<AcpProcessHost> StartControlAsync(
+    private static Task<AcpProcessHost> StartControlCoreAsync(
         AiProviderAcp acp,
-        string command,
+        string resolved,
         CancellationToken cancellationToken,
         string? cwd = null)
-        => StartAsync(
-            command,
+        => StartCoreAsync(
+            resolved,
             acp.Args,
             cwd ?? ResolveWorkingDirectory(),
             enableFsCapabilities: false,
             cancellationToken,
             extraEnv: acp.Env);
 
+    internal static void RecordProbeStatus(
+        ModelProvider provider,
+        string command,
+        AcpProbeStatus status,
+        CancellationToken cancellationToken)
+    {
+        if (!cancellationToken.IsCancellationRequested
+            && string.Equals(provider.EffectiveAcpCommand, command, StringComparison.Ordinal))
+        {
+            provider.AcpStatus = status;
+        }
+    }
+
+    internal static async Task<ModelCapabilityBatch> ProbeOnHostAsync(
+        AcpProcessHost host,
+        ModelProvider provider,
+        string command,
+        string probeCwd,
+        CancellationToken cancellationToken)
+    {
+        var authHint = $"'{command}' is not signed in yet. Use browser sign-in below or run '{command}' in a terminal.";
+        var supportsLogout = host.InitializeResult.AgentCapabilities.SupportsLogout;
+        var models = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        AcpSessionInfo? probedSession = null;
+
+        // Try a lightweight session/new to read advertised model choices; if the CLI requires sign-in,
+        // mark AuthRequired so SettingsPage can offer the standard ACP authenticate trigger.
+        try
+        {
+            using var probeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            probeTimeout.CancelAfter(TimeSpan.FromSeconds(20));
+            var sessionJson = await host.Connection.SendRequestAsync(AcpProtocol.MethodSessionNew, new
+            {
+                cwd = probeCwd,
+                mcpServers = Array.Empty<object>(),
+            }, probeTimeout.Token).ConfigureAwait(false);
+
+            probedSession = AcpParsers.ParseSessionResult(sessionJson);
+            foreach (var modelId in probedSession.AvailableModels)
+                if (seen.Add(modelId)) models.Add(modelId);
+        }
+        catch (AcpRpcException ex) when (LooksLikeAuthRequired(ex))
+        {
+            RecordProbeStatus(provider, command, new AcpProbeStatus(AcpProbeStates.AuthRequired, authHint, supportsLogout), cancellationToken);
+            return ModelCapabilityBatch.Unreachable(authHint);
+        }
+        catch (AcpRpcException)
+        {
+            // Some ACP agents reject session/new outside a project directory; initialize succeeded,
+            // so fall back to the default model entry below.
+        }
+
+        if (provider.AcpStatus is { State: AcpProbeStates.AuthRequired, AuthFailedOnPrompt: true } priorAuth)
+        {
+            // Preserve a confirmed runtime prompt 401: CLIs such as CodeBuddy still succeed on session/new
+            // while holding a dead local session file.
+            var hint = priorAuth.Message ?? authHint;
+            RecordProbeStatus(provider, command, new AcpProbeStatus(AcpProbeStates.AuthRequired, hint, supportsLogout, AuthFailedOnPrompt: true), cancellationToken);
+            return ModelCapabilityBatch.Unreachable(hint);
+        }
+
+        if (models.Count == 0)
+            models.Add(AcpModelsSource.DefaultModelName);
+
+        var reasoning = new Dictionary<string, AiModelReasoning>(StringComparer.OrdinalIgnoreCase);
+        if (probedSession?.AvailableEfforts is { Count: > 0 } observedEfforts)
+        {
+            // Apply observed thought_level options to the current model (or all models if no current id).
+            var targets = probedSession.CurrentModelId is { Length: > 0 } cur
+                ? new[] { cur }
+                : models.ToArray();
+            foreach (var target in targets)
+            {
+                reasoning[target] = new AiModelReasoning
+                {
+                    Efforts = [.. observedEfforts],
+                    DefaultEffort = probedSession.CurrentEffort,
+                };
+            }
+        }
+
+        var capabilities = models.ToDictionary(
+            id => id,
+            _ => new ModelCapabilities
+            {
+                InputModalities = host.InitializeResult.AgentCapabilities.PromptImages ? ["text", "image"] : ["text"],
+                Source = CapabilitySource.EndpointReported,
+                ObservedAt = DateTimeOffset.Now,
+            },
+            StringComparer.OrdinalIgnoreCase);
+
+        RecordProbeStatus(provider, command, new AcpProbeStatus(AcpProbeStates.Ready, SupportsLogout: supportsLogout), cancellationToken);
+        return new ModelCapabilityBatch(
+            models,
+            reasoning,
+            capabilities,
+            Problem: null);
+    }
+
     /// <summary>
-    /// Runs a short-lived ACP probe for <see cref="AcpModelsSource"/> to verify CLI availability,
+    /// Runs a standalone ACP probe for <see cref="AcpModelsSource"/> to verify CLI availability,
     /// report setup/sign-in issues cleanly, and discover advertised models (always keeping <c>default</c>).
+    /// Prefer <see cref="AcpHostPool.ProbeAsync"/> when a pool is available so warm hosts and probe results are reused.
     /// </summary>
     public static async Task<ModelCapabilityBatch> ProbeAsync(
         ModelProvider provider,
         CancellationToken cancellationToken = default)
     {
-        var (acp, command, prepError) = await TryPrepareAcpAsync(
+        var (acp, command, resolved, prepError) = await TryPrepareAcpAsync(
             provider, includeInstallHint: true, cancellationToken).ConfigureAwait(false);
         if (acp is null)
             return ModelCapabilityBatch.Unreachable(prepError!);
 
-        void RecordStatus(AcpProbeStatus status)
-        {
-            if (!cancellationToken.IsCancellationRequested
-                && string.Equals(provider.EffectiveAcpCommand, command, StringComparison.Ordinal))
-            {
-                provider.AcpStatus = status;
-            }
-        }
-
         try
         {
+            using var _ = await AcquireExecutableGateAsync(resolved!, cancellationToken).ConfigureAwait(false);
             var probeCwd = ResolveWorkingDirectory();
-            var authHint = $"'{command}' is not signed in yet. Use browser sign-in below or run '{command}' in a terminal.";
-            await using var host = await StartControlAsync(acp, command, cancellationToken, probeCwd).ConfigureAwait(false);
-
-            var supportsLogout = host.InitializeResult.AgentCapabilities.SupportsLogout;
-            var models = new List<string>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            AcpSessionInfo? probedSession = null;
-
-            // Try a lightweight session/new to read advertised model choices; if the CLI requires sign-in,
-            // mark AuthRequired so SettingsPage can offer the standard ACP authenticate trigger.
-            try
-            {
-                using var probeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                probeTimeout.CancelAfter(TimeSpan.FromSeconds(20));
-                var sessionJson = await host.Connection.SendRequestAsync(AcpProtocol.MethodSessionNew, new
-                {
-                    cwd = probeCwd,
-                    mcpServers = Array.Empty<object>(),
-                }, probeTimeout.Token).ConfigureAwait(false);
-
-                probedSession = AcpParsers.ParseSessionResult(sessionJson);
-                foreach (var modelId in probedSession.AvailableModels)
-                    if (seen.Add(modelId)) models.Add(modelId);
-            }
-            catch (AcpRpcException ex) when (LooksLikeAuthRequired(ex))
-            {
-                RecordStatus(new AcpProbeStatus(AcpProbeStates.AuthRequired, authHint, supportsLogout));
-                return ModelCapabilityBatch.Unreachable(authHint);
-            }
-            catch (AcpRpcException)
-            {
-                // Some ACP agents reject session/new outside a project directory; initialize succeeded,
-                // so fall back to the default model entry below.
-            }
-
-            if (provider.AcpStatus is { State: AcpProbeStates.AuthRequired, AuthFailedOnPrompt: true } priorAuth)
-            {
-                // Preserve a confirmed runtime prompt 401: CLIs such as CodeBuddy still succeed on session/new
-                // while holding a dead local session file.
-                var hint = priorAuth.Message ?? authHint;
-                RecordStatus(new AcpProbeStatus(AcpProbeStates.AuthRequired, hint, supportsLogout, AuthFailedOnPrompt: true));
-                return ModelCapabilityBatch.Unreachable(hint);
-            }
-
-            if (models.Count == 0)
-                models.Add(AcpModelsSource.DefaultModelName);
-
-            var reasoning = new Dictionary<string, AiModelReasoning>(StringComparer.OrdinalIgnoreCase);
-            if (probedSession?.AvailableEfforts is { Count: > 0 } observedEfforts)
-            {
-                // Apply observed thought_level options to the current model (or all models if no current id).
-                var targets = probedSession.CurrentModelId is { Length: > 0 } cur
-                    ? new[] { cur }
-                    : models.ToArray();
-                foreach (var target in targets)
-                {
-                    reasoning[target] = new AiModelReasoning
-                    {
-                        Efforts = [.. observedEfforts],
-                        DefaultEffort = probedSession.CurrentEffort,
-                    };
-                }
-            }
-
-            var capabilities = models.ToDictionary(
-                id => id,
-                _ => new ModelCapabilities
-                {
-                    InputModalities = host.InitializeResult.AgentCapabilities.PromptImages ? ["text", "image"] : ["text"],
-                    Source = CapabilitySource.EndpointReported,
-                    ObservedAt = DateTimeOffset.Now,
-                },
-                StringComparer.OrdinalIgnoreCase);
-
-            RecordStatus(new AcpProbeStatus(AcpProbeStates.Ready, SupportsLogout: supportsLogout));
-            return new ModelCapabilityBatch(
-                models,
-                reasoning,
-                capabilities,
-                Problem: null);
+            await using var host = await StartControlCoreAsync(acp, resolved!, cancellationToken, probeCwd).ConfigureAwait(false);
+            return await ProbeOnHostAsync(host, provider, command, probeCwd, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -429,7 +492,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
         catch (Exception ex)
         {
             var err = $"ACP CLI '{command}' failed to start: {ex.Message}";
-            RecordStatus(new AcpProbeStatus(AcpProbeStates.Error, err));
+            RecordProbeStatus(provider, command, new AcpProbeStatus(AcpProbeStates.Error, err), cancellationToken);
             return ModelCapabilityBatch.Unreachable(err);
         }
     }
@@ -442,43 +505,45 @@ public sealed class AcpProcessHost : IAsyncDisposable
         ModelProvider provider,
         CancellationToken cancellationToken = default)
     {
-        var (acp, command, prepError) = await TryPrepareAcpAsync(
+        var (acp, command, resolved, prepError) = await TryPrepareAcpAsync(
             provider, includeInstallHint: false, cancellationToken).ConfigureAwait(false);
         if (acp is null)
             return (false, prepError);
 
         try
         {
-            await using var host = await StartControlAsync(acp, command, cancellationToken).ConfigureAwait(false);
-            if (host.InitializeResult.AuthMethods.Count > 0 || acp.LoginArgs.Count == 0)
+            using var _ = await AcquireExecutableGateAsync(resolved!, cancellationToken).ConfigureAwait(false);
+            try
             {
-                var methodId = SelectAuthMethodId(host.InitializeResult.AuthMethods, acp.AuthMethodId);
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                deadline.CancelAfter(TimeSpan.FromMinutes(3));
-                await host.Connection.SendRequestAsync(AcpProtocol.MethodAuthenticate, new { methodId }, deadline.Token).ConfigureAwait(false);
-                provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.Ready, SupportsLogout: host.InitializeResult.AgentCapabilities.SupportsLogout);
-                return (true, null);
+                await using var host = await StartControlCoreAsync(acp, resolved!, cancellationToken).ConfigureAwait(false);
+                if (host.InitializeResult.AuthMethods.Count > 0 || acp.LoginArgs.Count == 0)
+                {
+                    var methodId = SelectAuthMethodId(host.InitializeResult.AuthMethods, acp.AuthMethodId);
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    deadline.CancelAfter(TimeSpan.FromMinutes(3));
+                    await host.Connection.SendRequestAsync(AcpProtocol.MethodAuthenticate, new { methodId }, deadline.Token).ConfigureAwait(false);
+                    provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.Ready, SupportsLogout: host.InitializeResult.AgentCapabilities.SupportsLogout);
+                    provider.AcpPromptAuthFailed = false;
+                    return (true, null);
+                }
             }
+            catch (AcpRpcException ex) when (ex.Code is -32601 or -32602 && acp.LoginArgs.Count > 0) { }
+            catch (AcpProcessExitedException) when (acp.LoginArgs.Count > 0) { }
+
+            return await RunLoginSubcommandAsync(provider, command, resolved!, acp.LoginArgs, acp.Env, cancellationToken).ConfigureAwait(false);
         }
-        catch (AcpRpcException ex) when (ex.Code is -32601 or -32602 && acp.LoginArgs.Count > 0) { }
-        catch (AcpProcessExitedException) when (acp.LoginArgs.Count > 0) { }
         catch (OperationCanceledException) { return (false, cancellationToken.IsCancellationRequested ? "Sign-in was cancelled." : "Sign-in timed out."); }
         catch (Exception ex) { return (false, ex.Message); }
-
-        return await RunLoginSubcommandAsync(provider, command, acp.LoginArgs, acp.Env, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<(bool Ok, string? Error)> RunLoginSubcommandAsync(
         ModelProvider provider,
         string command,
+        string resolved,
         IReadOnlyList<string> loginArgs,
         IReadOnlyDictionary<string, string>? extraEnv,
         CancellationToken cancellationToken)
     {
-        await HostEnvironment.EnsureAsync(cancellationToken).ConfigureAwait(false);
-        var resolved = ResolveExecutable(command);
-        if (resolved is null) return (false, $"ACP CLI '{command}' was not found.");
-
         var startInfo = CreateProcessStartInfo(resolved, loginArgs, ResolveWorkingDirectory(), redirectStandardInput: false, extraEnv: extraEnv);
 
         using var process = new Process { StartInfo = startInfo };
@@ -501,6 +566,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 provider.AcpStatus = new AcpProbeStatus(
                     AcpProbeStates.Ready,
                     SupportsLogout: provider.AcpStatus?.SupportsLogout ?? false);
+                provider.AcpPromptAuthFailed = false;
                 return (true, null);
             }
 
@@ -529,14 +595,15 @@ public sealed class AcpProcessHost : IAsyncDisposable
         ModelProvider provider,
         CancellationToken cancellationToken = default)
     {
-        var (acp, command, prepError) = await TryPrepareAcpAsync(
+        var (acp, command, resolved, prepError) = await TryPrepareAcpAsync(
             provider, includeInstallHint: false, cancellationToken).ConfigureAwait(false);
         if (acp is null)
             return (false, prepError);
 
         try
         {
-            await using var host = await StartControlAsync(acp, command, cancellationToken).ConfigureAwait(false);
+            using var _ = await AcquireExecutableGateAsync(resolved!, cancellationToken).ConfigureAwait(false);
+            await using var host = await StartControlCoreAsync(acp, resolved!, cancellationToken).ConfigureAwait(false);
 
             if (!host.InitializeResult.AgentCapabilities.SupportsLogout)
                 return (false, $"ACP CLI '{command}' does not support logout.");
@@ -549,6 +616,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
 
             var authHint = $"'{command}' is not signed in yet. Use browser sign-in below or run '{command}' in a terminal.";
             provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.AuthRequired, authHint, SupportsLogout: true);
+            provider.AcpPromptAuthFailed = false;
             return (true, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

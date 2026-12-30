@@ -3925,6 +3925,9 @@ public partial class SettingsPage : UserControl
             // Do not re-run a session/new-only probe over a confirmed prompt-time auth failure;
             // it would flicker the sign-in action back to "Checking…" without checking the real auth state.
             if (provider.AcpStatus is { State: AcpProbeStates.AuthRequired, AuthFailedOnPrompt: true }) continue;
+            // Skip providers already confirmed Ready; switching tabs or reopening Settings must not
+            // re-probe healthy ACP CLIs on every visit.
+            if (provider.AcpStatus?.State == AcpProbeStates.Ready) continue;
             if (onlyUnprobed && provider.AcpStatus is not null) continue;
             if (provider.AcpStatus is null) needsInitialRepaint = true;
             candidates.Add(provider);

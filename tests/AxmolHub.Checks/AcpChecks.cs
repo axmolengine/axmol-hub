@@ -571,16 +571,27 @@ internal static class AcpChecks
             throw new Exception("Expected mid-turn cancellation to throw OperationCanceledException.");
         Console.WriteLine("PASS: ACP mid-turn cancellation and host pool teardown.");
 
-        // 5. Probe (configId: "model" + category: "thought_level" + auth.logout discovery),
-        //    ACP logout RPC, and standard ACP authenticate RPC.
-        var probed = await AcpProcessHost.ProbeAsync(testProvider);
+        // 5. Pooled warm probe (caching + warm host reuse + forceRefresh), logout RPC, and authenticate RPC.
+        var probed = await pool.ProbeAsync(testProvider);
         if (!probed.Reachable || !probed.Models.Contains("gemini-4-neon", StringComparer.OrdinalIgnoreCase)
             || !probed.Reasoning.TryGetValue("gemini-4-neon", out var probedReasoning)
             || !probedReasoning.Efforts.Contains(ChatReasoningEfforts.XHigh)
             || testProvider.AcpStatus is not { State: AcpProbeStates.Ready, SupportsLogout: true }
             || !testProvider.IsCallReady)
-            throw new Exception($"Expected ACP probe to discover model, xhigh thought_level, and logout capability and mark Ready, got problem='{probed.Problem}' models=[{string.Join(",", probed.Models)}].");
+            throw new Exception($"Expected ACP pooled probe to discover model, xhigh thought_level, and logout capability and mark Ready, got problem='{probed.Problem}' models=[{string.Join(",", probed.Models)}].");
 
+        // Second probe without forceRefresh must return the cached batch without respawning.
+        testProvider.AcpStatus = null;
+        var cachedProbe = await pool.ProbeAsync(testProvider);
+        if (!ReferenceEquals(probed, cachedProbe) || testProvider.AcpStatus is not { State: AcpProbeStates.Ready, SupportsLogout: true })
+            throw new Exception("Expected second pooled ProbeAsync to serve cached result and restore AcpStatus.");
+
+        // Explicit forceRefresh re-probes via the warm pooled host and produces a fresh batch.
+        var refreshedProbe = await pool.ProbeAsync(testProvider, forceRefresh: true);
+        if (!refreshedProbe.Reachable || ReferenceEquals(probed, refreshedProbe))
+            throw new Exception("Expected forceRefresh ProbeAsync to bypass cache and re-probe on the warm host.");
+
+        await pool.EvictProviderAsync(testProvider.Id);
         var (logoutOk, logoutErr) = await AcpProcessHost.LogoutAsync(testProvider);
         if (!logoutOk || testProvider.AcpStatus?.State != AcpProbeStates.AuthRequired || testProvider.IsCallReady)
             throw new Exception($"Expected ACP logout RPC to succeed and mark AuthRequired, got ok={logoutOk} err='{logoutErr}' state='{testProvider.AcpStatus?.State}'.");
@@ -588,15 +599,20 @@ internal static class AcpChecks
         var (authOk, authErr) = await AcpProcessHost.AuthenticateAsync(testProvider);
         if (!authOk || testProvider.AcpStatus is not { State: AcpProbeStates.Ready, SupportsLogout: true } || !testProvider.IsCallReady)
             throw new Exception($"Expected ACP authenticate RPC to succeed and restore Ready, got: {authErr}");
-        Console.WriteLine("PASS: ACP probe (model + thought_level xhigh + auth.logout), logout RPC, and authenticate RPC.");
+        Console.WriteLine("PASS: ACP pooled probe (cache + warm host reuse), logout RPC, and authenticate RPC.");
 
-        // 6. Prompt-time 401 auth failure must recycle the host, classify as auth failure, and survive session/new probe.
+        // 6. Prompt-time 401 auth failure must recycle the host, invalidate probe cache, and survive session/new probe.
         var fallbackCwd = AcpProcessHost.ResolveWorkingDirectory(null);
         if (string.IsNullOrWhiteSpace(fallbackCwd) || !Directory.Exists(fallbackCwd)
             || string.Equals(Path.GetPathRoot(fallbackCwd), fallbackCwd, StringComparison.OrdinalIgnoreCase))
             throw new Exception($"Expected non-root fallback cwd, got '{fallbackCwd}'.");
         if (!AcpProcessHost.LooksLikeAuthRequired(new AcpRpcException(-32000, "Request failed", "{\"statusCode\":401}")))
             throw new Exception("Expected LooksLikeAuthRequired to detect JSON statusCode 401.");
+
+        // Warm the probe cache before triggering prompt-time 401 so we verify cache invalidation.
+        var preAuthFailProbe = await pool.ProbeAsync(testProvider);
+        if (!preAuthFailProbe.Reachable)
+            throw new Exception("Expected pooled probe to succeed before prompt-time 401 check.");
 
         AcpRpcException? promptAuthEx = null;
         try
@@ -606,21 +622,24 @@ internal static class AcpChecks
         }
         catch (AcpRpcException ex) { promptAuthEx = ex; }
         if (promptAuthEx is null || !ProviderFailure.AuthenticationFailed(promptAuthEx)
-            || testProvider.AcpStatus is not { State: AcpProbeStates.AuthRequired, AuthFailedOnPrompt: true } || testProvider.IsCallReady)
+            || testProvider.AcpStatus is not { State: AcpProbeStates.AuthRequired, AuthFailedOnPrompt: true } || testProvider.IsCallReady
+            || !testProvider.AcpPromptAuthFailed)
             throw new Exception($"Prompt 401 did not enter AuthRequired/AuthFailedOnPrompt: ex='{promptAuthEx?.Message}' state='{testProvider.AcpStatus?.State}'.");
 
-        var preservedProbe = await AcpProcessHost.ProbeAsync(testProvider);
+        var preservedProbe = await pool.ProbeAsync(testProvider);
         if (preservedProbe.Reachable || testProvider.AcpStatus is not { State: AcpProbeStates.AuthRequired, AuthFailedOnPrompt: true } || testProvider.IsCallReady)
-            throw new Exception($"session/new probe overwrote prompt 401 state: reachable={preservedProbe.Reachable} state='{testProvider.AcpStatus?.State}'.");
+            throw new Exception($"Pooled session/new probe overwrote prompt 401 state: reachable={preservedProbe.Reachable} state='{testProvider.AcpStatus?.State}'.");
 
+        await pool.EvictProviderAsync(testProvider.Id);
         var (reauthOk, reauthErr) = await AcpProcessHost.AuthenticateAsync(testProvider);
-        if (!reauthOk || testProvider.AcpStatus is not { State: AcpProbeStates.Ready, AuthFailedOnPrompt: false } || !testProvider.IsCallReady)
+        if (!reauthOk || testProvider.AcpStatus is not { State: AcpProbeStates.Ready, AuthFailedOnPrompt: false } || !testProvider.IsCallReady
+            || testProvider.AcpPromptAuthFailed)
             throw new Exception($"AuthenticateAsync did not clear AuthFailedOnPrompt: ok={reauthOk} err='{reauthErr}'.");
 
-        var recoveredProbe = await AcpProcessHost.ProbeAsync(testProvider);
+        var recoveredProbe = await pool.ProbeAsync(testProvider);
         if (!recoveredProbe.Reachable || testProvider.AcpStatus is not { State: AcpProbeStates.Ready })
-            throw new Exception($"ProbeAsync failed after AuthenticateAsync: '{recoveredProbe.Problem}'.");
-        Console.WriteLine("PASS: ACP prompt-time 401 handling, probe preservation, and re-authenticate recovery.");
+            throw new Exception($"Pooled ProbeAsync failed after AuthenticateAsync: '{recoveredProbe.Problem}'.");
+        Console.WriteLine("PASS: ACP prompt-time 401 handling, probe cache invalidation, and re-authenticate recovery.");
 
         // 7. Custom ACP provider helpers, ProviderStore round-trip persistence, and capability source routing.
         var parsedArgs = AiProviderAcp.ParseArguments("--acp --profile \"my profile\" --flag='a b'");

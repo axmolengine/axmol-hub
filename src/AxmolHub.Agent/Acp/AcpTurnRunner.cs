@@ -66,11 +66,13 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
         void MarkAuthRequired(string message, bool onPrompt = false)
         {
             lease.MarkForRecycle();
+            pool.InvalidateProbeCache(provider.Id);
             provider.AcpStatus = new AcpProbeStatus(
                 AcpProbeStates.AuthRequired,
                 message,
                 lease.Host.InitializeResult.AgentCapabilities.SupportsLogout,
                 onPrompt);
+            if (onPrompt) provider.AcpPromptAuthFailed = true;
         }
 
         AcpSessionInfo session;
@@ -185,6 +187,7 @@ public sealed class AcpTurnRunner(AcpHostPool? pool = null)
             provider.AcpStatus = new AcpProbeStatus(
                 AcpProbeStates.Ready,
                 SupportsLogout: lease.Host.InitializeResult.AgentCapabilities.SupportsLogout);
+            provider.AcpPromptAuthFailed = false;
             if (includeMap) lease.HasWorkspaceMap = true;
             if (includeContext) lease.LastContext = contextText;
             callbacks.OnDiagnostic?.Invoke($"ACP workspace MCP after prompt: {mcp?.Status ?? "not configured"}.");

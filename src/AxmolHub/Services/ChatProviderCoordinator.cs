@@ -239,7 +239,12 @@ internal sealed partial class ChatProviderCoordinator
                 builtIn?.ReasoningModels,
                 modelCache?.ReasoningModels);
             provider.ModelCapabilities = ReportedCapabilities(modelCache?.Capabilities);
-            provider.AcpCatalogProbe = provider.IsAcp ? AcpProcessHost.ProbeAsync : null;
+            provider.AcpCatalogProbe = provider.IsAcp ? ProbeAcpCatalogAsync : null;
+            // A prompt the server refused for missing credentials outlives a restart: the probe's session/new
+            // answers from the local session file either way, so it cannot tell and must not paint the provider
+            // as signed in. The remembered refusal stands until a sign-in or a prompt that succeeds clears it.
+            if (provider.IsAcp && provider.AcpPromptAuthFailed)
+                provider.AcpStatus = new AcpProbeStatus(AcpProbeStates.AuthRequired, AuthFailedOnPrompt: true);
         }
 
         LoadCredentials();
@@ -639,7 +644,7 @@ internal sealed partial class ChatProviderCoordinator
         if (_providerList.Any(provider => provider.Id == presetId)) return null;
         if (AiProviderManifest.CreateBuiltIn(presetId) is not { } provider) return null;
 
-        provider.AcpCatalogProbe = provider.IsAcp ? AcpProcessHost.ProbeAsync : null;
+        provider.AcpCatalogProbe = provider.IsAcp ? ProbeAcpCatalogAsync : null;
         PersistNewProvider(provider);
         Execution.Changed?.Invoke();
         return provider;
@@ -1032,6 +1037,9 @@ internal sealed partial class ChatProviderCoordinator
     internal IReadOnlyList<string> CachedModels(string providerId)
         => _modelLists.Load().FirstOrDefault(entry => entry.Id == ModelCacheId(providerId))?.Models ?? [];
 
+    private Task<ModelCapabilityBatch> ProbeAcpCatalogAsync(ModelProvider provider, CancellationToken cancellationToken)
+        => Execution.ProbeAcpAsync(provider, cancellationToken, forceRefresh: true);
+
     internal async Task<AcpProbeStatus?> ProbeAcpAsync(
         string providerId,
         CancellationToken cancellationToken = default)
@@ -1040,7 +1048,7 @@ internal sealed partial class ChatProviderCoordinator
         if (provider is null || !provider.IsAcp) return null;
 
         var commandBefore = provider.EffectiveAcpCommand;
-        await AcpProcessHost.ProbeAsync(provider, cancellationToken);
+        await Execution.ProbeAcpAsync(provider, cancellationToken, forceRefresh: false);
         if (cancellationToken.IsCancellationRequested
             || !_providerList.Contains(provider)
             || !string.Equals(provider.EffectiveAcpCommand, commandBefore, StringComparison.Ordinal))
@@ -1061,7 +1069,8 @@ internal sealed partial class ChatProviderCoordinator
             return (false, "No ACP provider matches this id.");
         await Execution.EvictAcpProviderAsync(providerId);
         var result = await AcpProcessHost.AuthenticateAsync(provider, cancellationToken);
-        Execution.Changed?.Invoke();
+        if (result.Ok) SaveProviders();
+        else Execution.Changed?.Invoke();
         return result;
     }
 
@@ -1074,7 +1083,8 @@ internal sealed partial class ChatProviderCoordinator
             return (false, "No ACP provider matches this id.");
         await Execution.EvictAcpProviderAsync(providerId);
         var result = await AcpProcessHost.LogoutAsync(provider, cancellationToken);
-        Execution.Changed?.Invoke();
+        if (result.Ok) SaveProviders();
+        else Execution.Changed?.Invoke();
         return result;
     }
     internal HttpClient? ModelListHttp
@@ -1128,7 +1138,7 @@ internal sealed partial class ChatProviderCoordinator
             BaseUrl = isAcp ? "" : baseUrl.Trim(),
             Protocol = protocol,
             Acp = isAcp ? AiProviderAcp.Normalize(acp) : null,
-            AcpCatalogProbe = isAcp ? AcpProcessHost.ProbeAsync : null,
+            AcpCatalogProbe = isAcp ? ProbeAcpCatalogAsync : null,
             CustomHeaders = isAcp || customHeaders is null
                 ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 : customHeaders.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
@@ -1248,11 +1258,14 @@ internal sealed partial class ChatProviderCoordinator
         provider.BaseUrlOverride = edited.BaseUrlOverride;
         provider.Protocol = edited.Protocol;
         provider.Acp = edited.Acp;
-        provider.AcpCatalogProbe = edited.IsAcp ? AcpProcessHost.ProbeAsync : null;
+        provider.AcpCatalogProbe = edited.IsAcp ? ProbeAcpCatalogAsync : null;
         if (provider.IsCustom)
             provider.AuthMethods = [edited.IsAcp ? ProviderAuthMethods.None : ProviderAuthMethods.ApiKey];
         if (acpChanged)
+        {
             provider.AcpStatus = null;
+            provider.AcpPromptAuthFailed = false;
+        }
         provider.AcpCommandOverride = edited.AcpCommandOverride;
         provider.CustomHeaders = edited.CustomHeaders;
 

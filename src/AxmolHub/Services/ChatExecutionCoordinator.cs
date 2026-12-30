@@ -3907,7 +3907,14 @@ internal sealed partial class ChatExecutionCoordinator
         {
             Audit(run.ConversationId, $"Provider authentication failed: {ex.Message}");
             if (request.Value.Provider.IsAcp)
-                await ApplyOnUiAsync(() => Changed?.Invoke()).ConfigureAwait(false);
+                await ApplyOnUiAsync(() =>
+                {
+                    // A prompt refused for missing credentials is the only proof an ACP sign-in is dead: the probe
+                    // answers session/new from the local session file either way. Keep the refusal so a restart
+                    // does not show the provider as authenticated again.
+                    if (request.Value.Provider.AcpPromptAuthFailed) Providers.SaveProviders();
+                    else Changed?.Invoke();
+                }).ConfigureAwait(false);
             return (RunResult.Failed, "ChatAuthExpired", true, ex.Message);
         }
         catch (Exception ex) when (!isParallel && mayRecover && ChatPipeline.ShouldFallbackSpeedTier(ex, request.Value.SpeedTier))

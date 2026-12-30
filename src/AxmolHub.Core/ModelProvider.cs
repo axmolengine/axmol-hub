@@ -110,6 +110,14 @@ public sealed class ModelProvider
     public AcpProbeStatus? AcpStatus { get; set; }
 
     /// <summary>
+    /// Remembered when a prompt was refused for missing credentials. A probe only runs <c>session/new</c>,
+    /// which CLIs such as CodeBuddy Code answer from the local session file without asking the server, so a dead
+    /// sign-in looks authenticated until a message is actually sent. Persisted so a restart does not go back to
+    /// claiming the provider is signed in; signing in again or a prompt that succeeds clears it.
+    /// </summary>
+    public bool AcpPromptAuthFailed { get; set; }
+
+    /// <summary>
     /// The declared key probe for this provider, or <c>null</c> when it declares none.
     ///
     /// <b>Not persisted</b>: it is a

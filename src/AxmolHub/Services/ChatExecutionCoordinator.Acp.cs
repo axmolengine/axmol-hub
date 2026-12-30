@@ -67,6 +67,12 @@ internal sealed partial class ChatExecutionCoordinator
 
     internal Task EvictAcpProviderAsync(string providerId) => _acpHostPool.EvictProviderAsync(providerId);
 
+    internal Task<ModelCapabilityBatch> ProbeAcpAsync(
+        ModelProvider provider,
+        CancellationToken cancellationToken = default,
+        bool forceRefresh = false)
+        => _acpHostPool.ProbeAsync(provider, cancellationToken, forceRefresh);
+
     private void CancelAcpPermissionsFor(string conversationId)
     {
         foreach (var key in _acpPermissions.Keys.Where(k => k.ConversationId == conversationId).ToArray())
@@ -542,6 +548,7 @@ internal sealed partial class ChatExecutionCoordinator
                 ? ScopeFor(run.ConversationId).Workspace
                 : Dispatcher.UIThread.InvokeAsync(() => ScopeFor(run.ConversationId).Workspace).GetAwaiter().GetResult();
 
+        var hadPromptAuthFailure = request.Provider.AcpPromptAuthFailed;
         await foreach (var chunk in runner.RunPooledTurnAsync(
                            request.Provider,
                            cwd,
@@ -563,6 +570,8 @@ internal sealed partial class ChatExecutionCoordinator
         {
             yield return chunk;
         }
+        if (hadPromptAuthFailure && !request.Provider.AcpPromptAuthFailed)
+            await ApplyOnUiAsync(() => Providers.SaveProviders()).ConfigureAwait(false);
         if (run.MemberId is { Length: > 0 } syncedMemberId)
         {
             await ApplyOnUiAsync(() => Sessions.Registry.TryUpdate(run.ConversationId, opened =>
