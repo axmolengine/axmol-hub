@@ -61,6 +61,13 @@ public static class Pickers
 
     public static async Task<PickResult> PickFolderAsync(TopLevel owner, string title)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            var (outcome, chosen) = MacOpenPanel.PickFolder(title);
+            if (outcome == MacOpenPanel.Outcome.Picked) return PickResult.Picked(chosen!);
+            if (outcome == MacOpenPanel.Outcome.Cancelled) return PickResult.Cancelled;
+        }
+
         var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
             Title = title,
@@ -101,7 +108,7 @@ public static class Pickers
     /// The two hosts disagree about what one *is*, and on macOS the disagreement is not cosmetic: a bundle is a
     /// **directory**, and Avalonia's file picker filters directories out of its result even though the panel lets
     /// you click one — it comes back empty (AvaloniaUI/Avalonia#18303, still true of the pinned version), which
-    /// reads to the user as "choose an application and nothing happens". So macOS gets <see cref="MacApplicationPicker"/>,
+    /// reads to the user as "choose an application and nothing happens". So macOS gets <see cref="MacOpenPanel"/>,
     /// a file panel driven directly through AppKit, which both looks like "choose an application" and returns the
     /// bundle. The folder panel below stays as the fallback for a host where those native calls fail — it is the
     /// one Avalonia panel that can hand back a bundle, even though it renders it as a folder.
@@ -117,13 +124,13 @@ public static class Pickers
                 OperatingSystem.IsWindows() ? [new FilePickerFileType("Executable") { Patterns = ["*.exe"] }] : null);
         }
 
-        var (outcome, chosen) = MacApplicationPicker.Pick(title);
-        if (outcome == MacApplicationPicker.Outcome.Picked)
+        var (outcome, chosen) = MacOpenPanel.PickApplication(title);
+        if (outcome == MacOpenPanel.Outcome.Picked)
         {
             return PickResult.Picked(CodeEditors.ApplicationBundle(chosen!) ?? chosen!);
         }
 
-        if (outcome == MacApplicationPicker.Outcome.Cancelled)
+        if (outcome == MacOpenPanel.Outcome.Cancelled)
         {
             return PickResult.Cancelled;
         }
