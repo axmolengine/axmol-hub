@@ -254,7 +254,7 @@ public partial class MainWindow
             var recentRoot = inActiveScope ? root : null;
             var alreadyOpen = _workspaceView?.HasOpenDocument(root, read.Full) == true;
 
-            if (!alreadyOpen && TryHandlePreviewableImage(read.Full, recentRoot, out var imageFallbackToSystem))
+            if (!alreadyOpen && TryHandlePreviewableImage(scope, read.Full, recentRoot, out var imageFallbackToSystem))
             {
                 if (imageFallbackToSystem)
                     await OpenUnsupportedFileWithSystemAsync(read.Full, recentRoot);
@@ -323,7 +323,11 @@ public partial class MainWindow
         return WorkspacePaths.ResolveRead(activeScope.Sandbox, fullPath, activeScope.Guards).IsAllowed;
     }
 
-    private bool TryHandlePreviewableImage(string fullPath, string? recentRoot, out bool fallbackToSystem)
+    private bool TryHandlePreviewableImage(
+        WorkspaceToolScope scope,
+        string fullPath,
+        string? recentRoot,
+        out bool fallbackToSystem)
     {
         fallbackToSystem = false;
         if (!IsPreviewableImagePath(fullPath)) return false;
@@ -352,13 +356,40 @@ public partial class MainWindow
         }
 
         if (recentRoot is { Length: > 0 }) RecordWorkspaceRecentFile(recentRoot, fullPath);
-        var picture = new PictureRef(
-            fullPath,
-            Path.GetFileName(fullPath),
-            length,
-            () => File.Exists(fullPath) ? File.ReadAllBytes(fullPath) : null);
-        OpenPictureViewer([picture], 0);
+        var paths = Path.GetDirectoryName(fullPath) is { Length: > 0 } parentDir
+            && WorkspaceDirectoryReader.Read(scope, parentDir) is { Error: null, Entries: var entries }
+            ? entries.Where(e => !e.IsDirectory && IsPreviewableImagePath(e.Path)).Select(e => e.Path).ToList()
+            : [];
+        var index = paths.FindIndex(p => WorkspaceExplorer.WorkspacePathComparer.Equals(p, fullPath));
+        if (index < 0)
+        {
+            paths = [fullPath];
+            index = 0;
+        }
+
+        OpenPictureViewer(
+            paths.Select((p, i) => new PictureRef(
+                p,
+                Path.GetFileName(p),
+                i == index ? length : 0,
+                () => TryReadPreviewImageBytes(p))).ToList(),
+            index);
         return true;
+    }
+
+    private static byte[]? TryReadPreviewImageBytes(string fullPath)
+    {
+        try
+        {
+            var info = new FileInfo(fullPath);
+            return info.Exists && info.Length is > 0 and <= MaxWorkspacePreviewImageBytes
+                ? File.ReadAllBytes(fullPath)
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private async Task OpenUnsupportedFileWithSystemAsync(string fullPath, string? workspaceRoot)
