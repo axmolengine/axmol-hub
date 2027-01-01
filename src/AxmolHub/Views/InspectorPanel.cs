@@ -186,7 +186,7 @@ internal sealed partial class InspectorPanel : UserControl
         {
             Name = "InspectorRepoRefresh",
             Tag = "InspectorRepoRefresh",
-            Content = HubActionIcon.Create("Hub.Icon.Refresh"),
+            Content = HubActionIcon.Refresh(),
             Classes = { "viewer-action", "icon-square" },
             Margin = new Thickness(4, 0, 0, 0),
         };
@@ -478,9 +478,8 @@ internal sealed partial class InspectorPanel : UserControl
 
     internal void RefreshChanges()
     {
-        _historyLoadedSignature = null;
-        if (RepoRefreshRequested is { } refresh) refresh();
-        else if (_scope == GitReviewScope.History) ReloadHistory(force: true);
+        if (_scope == GitReviewScope.History) ReloadHistory();
+        if (!_repositoryRefreshing) RepoRefreshRequested?.Invoke();
     }
 
     internal bool IsChangesTabVisible => _changesHost.IsVisible;
@@ -534,10 +533,14 @@ internal sealed partial class InspectorPanel : UserControl
         var contextChanged = !HasContext(conversationId, workspaceRoot);
         if (contextChanged)
         {
+            if (_workspaceRoot != workspaceRoot)
+            {
+                ResetHistoryState();
+                _repositoryRefreshing = false;
+            }
             _conversationId = conversationId;
             _workspaceRoot = workspaceRoot;
             ++_reviewGeneration;
-            _repositoryRefreshing = false;
             _commitsFor = null;
             _branchesFor = null;
             _pathsFor = null;
@@ -549,7 +552,6 @@ internal sealed partial class InspectorPanel : UserControl
             _selectedRevisions.Clear();
             _expandedFiles.Clear();
             _editStatus.Text = null;
-            ResetHistoryState(resetFilters: true);
         }
         if (string.IsNullOrWhiteSpace(planMarkdown))
         {
@@ -656,7 +658,6 @@ internal sealed partial class InspectorPanel : UserControl
             _commitsFor = null;
             _branchesFor = null;
             _pathsFor = null;
-            _historyLoadedSignature = null;
         }
         _repository = repository;
         _root = repository is { IsReadable: true, Root.Length: > 0 } readable ? readable.Root : null;
@@ -1025,11 +1026,7 @@ internal sealed partial class InspectorPanel : UserControl
     /// </summary>
     private void EnsureReviewRead()
     {
-        if (_scope == GitReviewScope.History)
-        {
-            EnsureHistoryLoaded();
-            return;
-        }
+        if (_scope == GitReviewScope.History) return;
         if (_repository is { IsReadable: false } || _repositoryRefreshing) return;
         if (_scope is GitReviewScope.Uncommitted or GitReviewScope.Staged or GitReviewScope.Unstaged
             && _repository is null) return;
@@ -1164,16 +1161,18 @@ internal sealed partial class InspectorPanel : UserControl
         // scope name came in identical. The earlier version reopened the menu here instead, which made choosing a
         // second commit from the Committed submenu do nothing at all.
         var changed = _scope != scope;
+        if (changed && _scope == GitReviewScope.History) CancelHistoryLoad();
         _scope = scope;
         // A folded file stays folded only while it is the same file in the same comparison; a new comparison starts
         // its rows closed rather than pretending the old folds meant something.
         if (changed) _expandedFiles.Clear();
         // Let the owner invalidate the cached status before this scope can start its totals read.
-        if (changed) ScopeChanged?.Invoke(scope);
+        if (changed && scope != GitReviewScope.History) ScopeChanged?.Invoke(scope);
         RenderCurrentScope();
         ApplyScopeVisibility();
         RenderScopeChrome();
-        EnsureReviewRead();
+        if (scope == GitReviewScope.History) RefreshChanges();
+        else EnsureReviewRead();
         UpdateEditActions();
     }
 
@@ -1220,6 +1219,7 @@ internal sealed partial class InspectorPanel : UserControl
     /// answer is "there is no such set here" rather than "there is nothing in it".</summary>
     private void RenderScopeChrome()
     {
+        if (_scope != GitReviewScope.History) _refreshChanges.Classes.Set("spinning", _repositoryRefreshing);
         var name = HubStrings.Get(ScopeNameKey(_scope));
         if (!string.Equals(_scopeName.Text, name, StringComparison.Ordinal)) _scopeName.Text = name;
         // The same CountLabels the changed-file rows use, so the summary and the rows it summarises are coloured by
@@ -1466,7 +1466,7 @@ internal sealed partial class InspectorPanel : UserControl
         item.Click += (_, _) =>
         {
             menu.Hide();
-            if (_scope == scope && scope != GitReviewScope.LastTurn)
+            if (_scope == scope && scope is not (GitReviewScope.LastTurn or GitReviewScope.History))
                 RefreshChanges();
             SetScope(scope);
         };

@@ -754,18 +754,25 @@ public static partial class GitRepository
         return new(result.ExitCode == 0, result.ExitCode == 0 ? null : "undo-commit-failed", FirstText(result.Error, result.Output));
     }
 
+    private static async Task<ILookup<string, string>?> ReadBranchSettingsAsync(string git, ProcessRunner runner,
+        string root, IReadOnlyList<string>? sensitiveValues, CancellationToken cancellation)
+    {
+        var config = await runner.RunAsync(git,
+            ["config", "--null", "--get-regexp", @"^(branch\..*\.(remote|merge|pushremote)|remote\.pushdefault)$"],
+            root, timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
+        if (config.ExitCode is not (0 or 1)) return null;
+        return config.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(pair => pair.Split('\n', 2))
+            .Where(pair => pair.Length == 2).ToLookup(pair => pair[0], pair => pair[1]);
+    }
+
     private static async Task<GitPushTarget?> ReadPushTargetAsync(string git, ProcessRunner runner, string root,
         string branch, bool hasUpstream, IReadOnlyList<string>? sensitiveValues, CancellationToken cancellation)
     {
-        Task<ProcessResult> Run(params string[] args) => runner.RunAsync(git, args, root, timeout: ReadIdleTimeout,
-            sensitiveValues: sensitiveValues, cancellation: cancellation);
         try
         {
             // Select the remote by name first. A partially configured upstream must not fall back to another remote.
-            var config = await Run("config", "--null", "--get-regexp", @"^(branch\..*\.(remote|merge|pushremote)|remote\.pushdefault)$").ConfigureAwait(false);
-            if (config.ExitCode is not (0 or 1)) return null;
-            var settings = config.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(pair => pair.Split('\n', 2))
-                .Where(pair => pair.Length == 2).ToLookup(pair => pair[0], pair => pair[1]);
+            var settings = await ReadBranchSettingsAsync(git, runner, root, sensitiveValues, cancellation).ConfigureAwait(false);
+            if (settings is null) return null;
             var prefix = "branch." + branch + ".";
             var remote = settings[prefix + "remote"].LastOrDefault();
             var merges = settings[prefix + "merge"].ToArray();
@@ -773,7 +780,8 @@ public static partial class GitRepository
             if ((tracked || hasUpstream) && (merges.Length != 1 || !merges[0].StartsWith("refs/heads/", StringComparison.Ordinal)
                 || !hasUpstream || remote is null)) return null;
             if (tracked && remote == ".") return new(remote, merges[0][11..], false);
-            var list = await Run("remote").ConfigureAwait(false);
+            var list = await runner.RunAsync(git, ["remote"], root, timeout: ReadIdleTimeout,
+                sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
             if (list.ExitCode != 0) return null;
             var names = list.Output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
             if (!tracked) remote = settings[prefix + "pushremote"].LastOrDefault() ?? settings["remote.pushdefault"].LastOrDefault()

@@ -55,6 +55,13 @@ internal sealed partial class InspectorPanel
         if (committed && item.State == TaskQueue.Phase.Failed) _pendingPush.Add(key);
         else if (item.State == TaskQueue.Phase.Done && request.Action is WorkspaceGitAction.Push or WorkspaceGitAction.CommitPush)
             _pendingPush.Remove(key);
+
+        // A failed push can still leave a new local commit. Don't wait for the worktree scan.
+        if (_workspaceRoot == request.Workspace && _historyHost.IsVisible && request.Action is
+            WorkspaceGitAction.Commit or WorkspaceGitAction.CommitPush or WorkspaceGitAction.Push or
+            WorkspaceGitAction.Pull or WorkspaceGitAction.Fetch or WorkspaceGitAction.CreateBranch or
+            WorkspaceGitAction.CheckoutRef or WorkspaceGitAction.UndoLastCommit)
+            ReloadHistory();
     }
 
     private bool TryCurrentState(GitRepositoryState state, out GitRepositoryState current)

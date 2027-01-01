@@ -302,7 +302,7 @@
   <Style Selector="Button.balance-refresh:pointerover Path, Button.balance-refresh.spinning Path">
     <Setter Property="Stroke" Value="{DynamicResource Hub.TextPrimary}" />
   </Style>
-  <Style Selector="Button.balance-refresh.spinning Path">
+  <Style Selector="Button.spinning Path">
     <Style.Animations>
       <Animation Duration="0:0:0.85" IterationCount="Infinite">
         <KeyFrame Cue="0%"><Setter Property="RotateTransform.Angle" Value="0" /></KeyFrame>

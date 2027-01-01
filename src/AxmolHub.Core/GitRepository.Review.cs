@@ -157,30 +157,25 @@ public static partial class GitRepository
 
         try
         {
-            var head = await runner.RunAsync(git, ["rev-parse", "--verify", "--quiet", "HEAD"], workspace,
-                timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
-            if (head.ExitCode != 0)
-                return GitCommitList.Stopped(GitCommitListOutcome.NoCommits, FirstText(head.Error, head.Output));
-            if (await ReadToplevelAsync(git, runner, workspace, sensitiveValues, cancellation).ConfigureAwait(false) is not { } root)
-                return GitCommitList.Stopped(await ClassifyAsync(git, runner, workspace, head, sensitiveValues, cancellation)
+            var (root, head, branchName, probe) = await ReadHeadAsync(git, runner, workspace, sensitiveValues, cancellation).ConfigureAwait(false);
+            if (root is null)
+                return GitCommitList.Stopped(await ClassifyAsync(git, runner, workspace, probe, sensitiveValues, cancellation)
                     .ConfigureAwait(false));
-
-            var branchName = await ReadBranchNameAsync(git, runner, root, sensitiveValues, cancellation)
+            if (head is null) return GitCommitList.Stopped(GitCommitListOutcome.NoCommits);
+            var upstream = await ResolveUpstreamAsync(git, runner, root, branchName, sensitiveValues, cancellation)
                 .ConfigureAwait(false);
-            var upstreamName = await ResolveUpstreamAsync(git, runner, root, branchName, sensitiveValues, cancellation)
-                .ConfigureAwait(false);
-            if (upstreamName is not { Length: > 0 })
+            if (upstream is not { } target)
                 return new GitCommitList(GitCommitListOutcome.NoUpstream, root, branchName, null, [],
                     "no upstream ref could be resolved for " + (branchName ?? "HEAD"));
 
             var log = await runner.RunAsync(git,
                 ["--no-pager", "log", "-n", MaxCommits.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     "--format=%H" + FieldSeparator + "%h" + FieldSeparator + "%ct" + FieldSeparator + "%P" +
-                    FieldSeparator + "%s", "-z", $"{upstreamName}..HEAD", "--"],
+                    FieldSeparator + "%s", "-z", $"{target.Oid}..{head}", "--"],
                 root, timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation)
                 .ConfigureAwait(false);
             if (log.ExitCode != 0)
-                return new GitCommitList(GitCommitListOutcome.Failed, root, null, upstreamName, [],
+                return new GitCommitList(GitCommitListOutcome.Failed, root, null, target.Name, [],
                     FirstText(log.Error, log.Output));
 
             var commits = new List<GitCommitInfo>();
@@ -196,13 +191,8 @@ public static partial class GitRepository
             }
             // git log prints newest first; the list keeps that order because a picker's first row is the one a
             // person expects to be the latest, and because sorting by a parsed time would lose equal timestamps.
-            if (commits.Count == 0)
-                return new GitCommitList(GitCommitListOutcome.NoCommits, root,
-                    await ReadBranchNameAsync(git, runner, root, sensitiveValues, cancellation).ConfigureAwait(false),
-                    upstreamName, [], null);
-            return new GitCommitList(GitCommitListOutcome.Ok, root,
-                await ReadBranchNameAsync(git, runner, root, sensitiveValues, cancellation).ConfigureAwait(false),
-                upstreamName, commits, null);
+            return new GitCommitList(commits.Count == 0 ? GitCommitListOutcome.NoCommits : GitCommitListOutcome.Ok,
+                root, branchName, target.Name, commits, null);
         }
         catch (OperationCanceledException)
         {
@@ -566,65 +556,56 @@ public static partial class GitRepository
     /// upstream", which is what the pane used to say. A resolved name is verified with <c>rev-parse --verify</c> so a
     /// configured-but-never-fetched upstream answers null instead of producing a range git cannot compute.</para>
     /// </summary>
-    private static async Task<string?> ResolveUpstreamAsync(string git, ProcessRunner runner, string root,
+    private static async Task<(string Name, string Oid)?> ResolveUpstreamAsync(string git, ProcessRunner runner, string root,
         string? branch, IReadOnlyList<string>? sensitiveValues, CancellationToken cancellation)
     {
-        if (branch is { Length: > 0 })
+        if (string.IsNullOrEmpty(branch)) return null;
+        var settings = await ReadBranchSettingsAsync(git, runner, root, sensitiveValues, cancellation).ConfigureAwait(false);
+        if (settings is not null)
         {
-            var remote = await ReadConfigAsync(git, runner, root, "branch." + branch + ".remote", sensitiveValues,
-                cancellation).ConfigureAwait(false);
-            var merge = await ReadConfigAsync(git, runner, root, "branch." + branch + ".merge", sensitiveValues,
-                cancellation).ConfigureAwait(false);
-            if (merge is { Length: > 0 })
-            {
-                var name = merge.StartsWith("refs/heads/", StringComparison.Ordinal)
-                    ? merge["refs/heads/".Length..]
-                    : merge;
-                var candidate = remote is { Length: > 0 } && remote != "." ? remote + "/" + name : name;
-                if (await RefExistsAsync(git, runner, root, candidate, sensitiveValues, cancellation)
-                        .ConfigureAwait(false))
-                    return candidate;
-            }
+            var prefix = "branch." + branch + ".";
+            var remote = settings[prefix + "remote"].LastOrDefault()?.Trim();
+            var merge = settings[prefix + "merge"].LastOrDefault()?.Trim();
+            if (string.IsNullOrEmpty(merge)) return null;
+            var name = merge.StartsWith("refs/heads/", StringComparison.Ordinal) ? merge[11..] : merge;
+            var candidate = remote is { Length: > 0 } && remote != "." ? remote + "/" + name : name;
+            if (await ResolveCommitOidAsync(git, runner, root, candidate, sensitiveValues, cancellation).ConfigureAwait(false) is { } oid)
+                return (candidate, oid);
         }
 
         var sugar = await runner.RunAsync(git, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
             root, timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation)
             .ConfigureAwait(false);
         var shorthand = sugar.Output.Trim();
-        return sugar.ExitCode == 0 && shorthand.Length > 0
-               && await RefExistsAsync(git, runner, root, shorthand, sensitiveValues, cancellation).ConfigureAwait(false)
-            ? shorthand
-            : null;
+        if (sugar.ExitCode != 0 || shorthand.Length == 0) return null;
+        var resolved = await ResolveCommitOidAsync(git, runner, root, shorthand, sensitiveValues, cancellation).ConfigureAwait(false);
+        return resolved is null ? null : (shorthand, resolved);
     }
 
-    /// <summary>One configuration value, trimmed, or null when the key is not set.</summary>
-    private static async Task<string?> ReadConfigAsync(string git, ProcessRunner runner, string root, string key,
-        IReadOnlyList<string>? sensitiveValues, CancellationToken cancellation)
+    // --revs-only leaves just the root on an unborn branch. A detached HEAD has no refs/heads/ line.
+    private static async Task<(string? Root, string? Head, string? Branch, ProcessResult Probe)> ReadHeadAsync(
+        string git, ProcessRunner runner, string workspace, IReadOnlyList<string>? sensitiveValues, CancellationToken cancellation)
     {
-        var result = await runner.RunAsync(git, ["config", "--get", key], root, timeout: ReadIdleTimeout,
-            sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
-        var value = result.Output.Trim();
-        return result.ExitCode == 0 && value.Length > 0 ? value : null;
-    }
-
-    /// <summary>Whether a ref names a commit that is actually present in this repository.</summary>
-    private static async Task<bool> RefExistsAsync(string git, ProcessRunner runner, string root, string name,
-        IReadOnlyList<string>? sensitiveValues, CancellationToken cancellation)
-    {
-        var result = await runner.RunAsync(git, ["rev-parse", "--verify", "--quiet", "--end-of-options",
-            name + "^{commit}"], root, timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues,
-            cancellation: cancellation).ConfigureAwait(false);
-        return result.ExitCode == 0 && result.Output.Trim().Length > 0;
-    }
-
-    /// <summary>The current branch name, or null on a detached HEAD where there is no branch to name.</summary>
-    private static async Task<string?> ReadBranchNameAsync(string git, ProcessRunner runner, string root,
-        IReadOnlyList<string>? sensitiveValues, CancellationToken cancellation)
-    {
-        var result = await runner.RunAsync(git, ["symbolic-ref", "--quiet", "--short", "HEAD"], root,
+        var probe = await runner.RunAsync(git,
+            [.. ToplevelArguments(), "--revs-only", "HEAD^{commit}", "--symbolic-full-name", "HEAD"], workspace,
             timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
-        var name = result.Output.Trim();
-        return result.ExitCode == 0 && name.Length > 0 ? name : null;
+        if (probe.ExitCode != 0) return (null, null, null, probe);
+        // The root can contain newlines. Only use the fast split for unambiguous output;
+        // otherwise ask Git for the root alone and strip that exact prefix.
+        var text = probe.Output.TrimEnd('\n');
+        var lines = text.Split('\n');
+        var root = lines[0];
+        if (lines.Length > 1 && (lines.Length != 3 || lines[1].Length is not (40 or 64)
+            || !lines[2].StartsWith("refs/heads/", StringComparison.Ordinal) || workspace.Contains('\n')))
+        {
+            root = await ReadToplevelAsync(git, runner, workspace, sensitiveValues, cancellation).ConfigureAwait(false);
+            if (root is null || !text.StartsWith(root, StringComparison.Ordinal)) return (null, null, null, probe);
+            lines = text[root.Length..].Split('\n');
+        }
+        if (!Directory.Exists(root)) return (null, null, null, probe);
+        var head = lines.Length > 1 && lines[1].Length is 40 or 64 ? lines[1] : null;
+        var branch = lines.Length > 2 && lines[2].StartsWith("refs/heads/", StringComparison.Ordinal) ? lines[2][11..] : null;
+        return (root, head, branch, probe);
     }
 
     /// <summary>A commit's id and its first parent (null for a root commit), or the sentence saying why not.</summary>

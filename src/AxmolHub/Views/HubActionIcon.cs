@@ -65,6 +65,14 @@ internal static class HubActionIcon
         return square;
     }
 
+    internal static Path Refresh(double size = 13, double strokeThickness = 1.1)
+    {
+        var icon = Create("Hub.Icon.Refresh", size, strokeThickness);
+        icon.RenderTransformOrigin = Avalonia.RelativePoint.Center;
+        icon.RenderTransform = new RotateTransform();
+        return icon;
+    }
+
     internal static Path Create(
         string? geometryKey,
         double size = 13,

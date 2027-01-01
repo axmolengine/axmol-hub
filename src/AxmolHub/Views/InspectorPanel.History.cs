@@ -45,12 +45,14 @@ internal sealed partial class InspectorPanel
     private readonly Dictionary<Control, Action> _historyDiffRebuilds = [];
 
     private GitHistoryRefScope _historyRefScope = GitHistoryRefScope.Auto;
-    private string? _historySpecificRef, _historyLoadedSignature, _historyLoadedRoot, _historyFooterError;
-    private bool _historyFirstParent, _historyLoading, _historyHasMore, _historyTreeMode = true;
+    private string? _historySpecificRef, _historyLoadedRoot, _historyFooterError;
+    private GitCommitHistoryQuery? _historyQuery;
+    private bool _historyFirstParent, _historyHasMore, _historyTreeMode = true;
+    private bool _historyLoading => _historyLoadCts is not null;
     private bool _suppressHistorySelection, _suppressHistorySearch;
     private HistorySplitMode _historySplitMode = HistorySplitMode.Closed;
     private CancellationTokenSource? _historyLoadCts;
-    private int _historyGeneration, _historyDetailGeneration, _historySkip;
+    private int _historyDetailGeneration, _historySkip;
     private GitHistoryCommit? _selectedHistoryCommit;
     private GitChangedPaths? _selectedCommitPaths;
 
@@ -77,7 +79,7 @@ internal sealed partial class InspectorPanel
         _historySearchBox.Bind(TextBox.PlaceholderTextProperty, new DynamicResourceExtension("GitHistorySearchPlaceholder"));
 
         _historySearchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        _historySearchTimer.Tick += (_, _) => { _historySearchTimer.Stop(); ReloadHistory(force: true); };
+        _historySearchTimer.Tick += (_, _) => { _historySearchTimer.Stop(); ReloadHistory(); };
         _historySearchBox.TextChanged += (_, _) =>
         {
             if (_suppressHistorySearch) return;
@@ -87,7 +89,7 @@ internal sealed partial class InspectorPanel
         _historySearchBox.Cleared += (_, _) =>
         {
             _historySearchTimer.Stop();
-            ReloadHistory(force: true);
+            ReloadHistory();
         };
 
         filterBar.Children.Add(_historySearchBox);
@@ -210,7 +212,7 @@ internal sealed partial class InspectorPanel
         AddChoice("GitHistoryRefAuto", _historyRefScope == GitHistoryRefScope.Auto, () => ApplyRefFilter(GitHistoryRefScope.Auto, null));
         AddChoice("GitHistoryRefAll", _historyRefScope == GitHistoryRefScope.All, () => ApplyRefFilter(GitHistoryRefScope.All, null));
         menu.Items.Add(new Separator());
-        AddChoice("GitHistoryFirstParent", _historyFirstParent, () => { _historyFirstParent = !_historyFirstParent; ReloadHistory(force: true); });
+        AddChoice("GitHistoryFirstParent", _historyFirstParent, () => { _historyFirstParent = !_historyFirstParent; ReloadHistory(); });
         menu.Items.Add(new Separator());
         var pickRef = new MenuItem { Header = HubStrings.Get("GitHistoryPickRef"), MinHeight = 28, Padding = new Thickness(8, 3) };
         pickRef.Click += (_, _) => { menu.Hide(); OpenHistoryPickRefPalette(); };
@@ -230,7 +232,7 @@ internal sealed partial class InspectorPanel
         };
         _historyRefFilterLabel.Text = text;
         ToolTip.SetTip(_historyRefFilterButton, text);
-        ReloadHistory(force: true);
+        ReloadHistory();
     }
 
     private void OpenHistoryPickRefPalette()
@@ -243,122 +245,83 @@ internal sealed partial class InspectorPanel
                 r => ApplyRefFilter(GitHistoryRefScope.SpecificRef, r.Name))));
     }
 
-    private string HistorySignature(string root)
-        => string.Join("\u001f", root, _repository?.Branch ?? "",
-            _repository?.Ahead.ToString(CultureInfo.InvariantCulture) ?? "",
-            _repository?.Behind.ToString(CultureInfo.InvariantCulture) ?? "",
-            _historyRefScope, _historySpecificRef ?? "", _historyFirstParent ? "1" : "0",
-            (_historySearchBox.Text ?? "").Trim());
-
-    private void ResetHistoryState(bool resetFilters = false)
+    private void ResetHistoryState()
     {
         CancelHistoryLoad();
-        if (resetFilters)
-        {
-            _historySearchTimer.Stop();
-            _suppressHistorySearch = true;
-            _historySearchBox.Text = "";
-            _suppressHistorySearch = false;
-            _historyRefScope = GitHistoryRefScope.Auto;
-            _historySpecificRef = null;
-            _historyFirstParent = false;
-            var auto = HubStrings.Get("GitHistoryRefAuto");
-            _historyRefFilterLabel.Text = auto;
-            ToolTip.SetTip(_historyRefFilterButton, auto);
-        }
-        _historyLoadedSignature = null;
+        _historySearchTimer.Stop();
+        _suppressHistorySearch = true;
+        _historySearchBox.Text = "";
+        _suppressHistorySearch = false;
+        _historyRefScope = GitHistoryRefScope.Auto;
+        _historySpecificRef = null;
+        _historyFirstParent = false;
+        var auto = HubStrings.Get("GitHistoryRefAuto");
+        _historyRefFilterLabel.Text = auto;
+        ToolTip.SetTip(_historyRefFilterButton, auto);
+        _historyQuery = null;
         _historyLoadedRoot = null;
         _historyFooterError = null;
+        ClearHistoryRows();
+        UpdateHistoryFooter();
+    }
+
+    private void ClearHistoryRows()
+    {
         _historySkip = 0;
         _historyHasMore = false;
-        _historyLoading = false;
         _historyGraphLayout.Reset();
         _historySeenIds.Clear();
         _historyItems.Clear();
-        _historyDiffRebuilds.Clear();
-        _openedHistoryFiles.Clear();
+        CloseHistoryDetail();
         _collapsedHistoryDirs.Clear();
-        _selectedHistoryCommit = null;
-        _selectedCommitPaths = null;
         _historyDetailBody.Children.Clear();
-        UpdateHistorySplitLayout();
-        UpdateHistoryFooter();
+        _historyEmptyNotice.IsVisible = false;
     }
 
     private void CancelHistoryLoad()
     {
-        if (_historyLoadCts is null) return;
-        ++_historyGeneration;
-        try { _historyLoadCts.Cancel(); }
-        catch (ObjectDisposedException) { }
-        _historyLoadCts.Dispose();
+        var previous = _historyLoadCts;
         _historyLoadCts = null;
+        previous?.Cancel();
+        _refreshChanges.Classes.Remove("spinning");
     }
 
-    private void EnsureHistoryLoaded()
-    {
-        if (_scope != GitReviewScope.History || !_changesHost.IsVisible || _repositoryRefreshing) return;
-        if (_repository is { IsReadable: false } unavailable)
-        {
-            ResetHistoryState();
-            ShowHistoryNotice(RepositoryWhyKey(unavailable.Outcome));
-            return;
-        }
-        if (_root is { Length: > 0 } root && _historyLoadedSignature == HistorySignature(root)) return;
-        ReloadHistory(force: false);
-    }
-
-    private void ReloadHistory(bool force)
+    private void ReloadHistory()
     {
         if (_scope != GitReviewScope.History) return;
-        if (force) _historyLoadedSignature = null;
+        _historySearchTimer.Stop();
         _ = LoadHistoryPageAsync(reset: true);
     }
 
     private async Task LoadHistoryPageAsync(bool reset)
     {
         if (ReadCommitHistory is not { } read) { ShowHistoryNotice("InspectorCommitsFailed"); return; }
-        if (reset)
-        {
-            _historyLoading = false;
-            _historySkip = 0;
-            _historyHasMore = false;
-            _historyFooterError = null;
-            _historyGraphLayout.Reset();
-            _historySeenIds.Clear();
-            _historyItems.Clear();
-            _historyEmptyNotice.IsVisible = false;
-        }
-        else if (_historyLoading || !_historyHasMore) return;
+        var root = _workspaceRoot ?? _root;
+        if (string.IsNullOrEmpty(root)) { ShowHistoryNotice("InspectorRepoNoWorkspace"); return; }
+        var query = new GitCommitHistoryQuery(0, HistoryPageSize, _historyRefScope, _historySpecificRef,
+            _historyFirstParent, (_historySearchBox.Text ?? "").Trim());
+        if (!reset && (_historyLoading || !_historyHasMore || query != _historyQuery)) return;
 
         CancelHistoryLoad();
-        var generation = ++_historyGeneration;
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         _historyLoadCts = cts;
-        _historyLoading = true;
+        if (query != _historyQuery) ClearHistoryRows();
+        _historyQuery = query;
         _historyFooterError = null;
-        UpdateHistoryFooter();
+        _historyEmptyNotice.IsVisible = false;
+        _refreshChanges.Classes.Set("spinning", reset);
+        if (!reset) UpdateHistoryFooter();
 
         try
         {
-            var root = _root ?? _historyLoadedRoot ?? "";
-            if (root.Length == 0 && ResolveRootRequested is { } resolve)
-            {
-                root = await resolve() ?? "";
-                if (generation != _historyGeneration || cts.IsCancellationRequested) return;
-                if (root.Length > 0) _root = root;
-            }
-            if (root.Length == 0) { ShowHistoryNotice("InspectorRepoNoWorkspace"); return; }
-
-            var query = new GitCommitHistoryQuery(_historySkip, HistoryPageSize, _historyRefScope, _historySpecificRef, _historyFirstParent, _historySearchBox.Text);
-            var page = await read(root, query, cts.Token);
-            if (generation != _historyGeneration || cts.IsCancellationRequested) return;
+            var page = await read(root, reset ? query : query with { Skip = _historySkip }, cts.Token);
+            if (cts.IsCancellationRequested) return;
 
             if (!page.IsReadable)
             {
                 if (reset)
                 {
-                    _historyHasMore = false;
+                    if (page.Outcome != GitCommitListOutcome.Failed) ClearHistoryRows();
                     var key = page.Outcome switch
                     {
                         GitCommitListOutcome.NoCommits => string.IsNullOrWhiteSpace(query.Search) ? "GitHistoryEmpty" : "GitHistorySearchEmpty",
@@ -375,8 +338,22 @@ internal sealed partial class InspectorPanel
                 return;
             }
 
+            // Commit content is immutable, but labels can move without a new commit. Leave the
+            // virtualized list and selection alone only when all displayed rows still match.
+            var sameRoot = _historyLoadedRoot == (page.Root ?? root);
             _historyLoadedRoot = page.Root ?? root;
-            _historyLoadedSignature = HistorySignature(_historyLoadedRoot);
+            if (reset && _historyItems.Count > 0)
+            {
+                if (sameRoot && page.Commits.Count == _historyItems.Count
+                    && page.HasMore == _historyHasMore
+                    && page.Commits.Zip(_historyItems).All(pair => pair.First.Id == pair.Second.Commit.Id
+                        && pair.First.Refs.SequenceEqual(pair.Second.Commit.Refs))) return;
+                if (!sameRoot) CloseHistoryDetail();
+                _historyGraphLayout.Reset();
+                _historySeenIds.Clear();
+                _historyItems.Clear();
+                _historySkip = 0;
+            }
             foreach (var commit in page.Commits)
             {
                 if (_historySeenIds.Add(commit.Id))
@@ -390,26 +367,32 @@ internal sealed partial class InspectorPanel
             else
                 _historyEmptyNotice.IsVisible = false;
 
-            if (_selectedHistoryCommit is { } active && reset
-                && _historyItems.FirstOrDefault(i => string.Equals(i.Commit.Id, active.Id, StringComparison.Ordinal)) is { } matched)
+            if (reset && _selectedHistoryCommit is { } active)
             {
-                _suppressHistorySelection = true;
-                _historyList.SelectedItem = matched;
-                _suppressHistorySelection = false;
+                var matched = _historyItems.FirstOrDefault(i => i.Commit.Id == active.Id);
+                if (matched is null) CloseHistoryDetail();
+                else
+                {
+                    _suppressHistorySelection = true;
+                    _historyList.SelectedItem = matched;
+                    _suppressHistorySelection = false;
+                    if (!active.Refs.SequenceEqual(matched.Commit.Refs)) OpenHistoryDetail(matched.Commit);
+                }
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (generation != _historyGeneration) return;
+            if (cts.IsCancellationRequested) return;
             if (reset) ShowHistoryNotice("InspectorCommitsFailed", ex.Message);
             else _historyFooterError = ex.Message;
         }
         finally
         {
-            if (generation == _historyGeneration)
+            if (_historyLoadCts == cts)
             {
-                _historyLoading = false;
+                _historyLoadCts = null;
+                _refreshChanges.Classes.Remove("spinning");
                 UpdateHistoryFooter();
             }
         }
@@ -419,8 +402,9 @@ internal sealed partial class InspectorPanel
     {
         var text = HubStrings.Get(key);
         if (!string.IsNullOrWhiteSpace(detail)) text += "\n" + detail;
+        if (_historyItems.Count > 0) { _historyFooterError = text; return; }
         _historyEmptyNotice.Text = text;
-        _historyEmptyNotice.IsVisible = _historyItems.Count == 0;
+        _historyEmptyNotice.IsVisible = true;
         _historyFooter.IsVisible = false;
     }
 

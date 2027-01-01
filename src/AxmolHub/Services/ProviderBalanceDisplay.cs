@@ -266,9 +266,7 @@ internal static class ProviderBalanceDisplay
 
     internal static Button BuildRefreshButton(bool refreshing, Action onRefresh, double iconSize = 12)
     {
-        var icon = HubActionIcon.Create("Hub.Icon.Refresh", size: iconSize, strokeThickness: 1.45);
-        icon.RenderTransformOrigin = RelativePoint.Center;
-        icon.RenderTransform = new RotateTransform();
+        var icon = HubActionIcon.Refresh(iconSize, 1.45);
         var button = new Button { Classes = { "balance-refresh" }, IsEnabled = !refreshing, Content = icon };
         button.Classes.Set("spinning", refreshing);
         ToolTip.SetTip(button, HubStrings.Get("ProviderBalanceRefreshTip"));

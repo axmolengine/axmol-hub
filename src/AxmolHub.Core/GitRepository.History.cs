@@ -277,11 +277,9 @@ public static partial class GitRepository
         var skip = Math.Max(0, query.Skip);
         try
         {
-            var root = await ReadToplevelAsync(git, runner, workspace, sensitiveValues, cancellation).ConfigureAwait(false);
+            var (root, headOid, branch, probe) = await ReadHeadAsync(git, runner, workspace, sensitiveValues, cancellation).ConfigureAwait(false);
             if (root is null)
             {
-                var probe = await runner.RunAsync(git, ["rev-parse", "--verify", "--quiet", "HEAD"], workspace,
-                    timeout: ReadIdleTimeout, sensitiveValues: sensitiveValues, cancellation: cancellation).ConfigureAwait(false);
                 return GitCommitHistoryPage.Stopped(
                     await ClassifyAsync(git, runner, workspace, probe, sensitiveValues, cancellation).ConfigureAwait(false),
                     FirstText(probe.Error, probe.Output));
@@ -302,14 +300,11 @@ public static partial class GitRepository
             }
             else
             {
-                var headOid = await ResolveCommitOidAsync(git, runner, root, "HEAD", sensitiveValues, cancellation).ConfigureAwait(false);
                 if (headOid is null) return new(GitCommitListOutcome.NoCommits, root, [], false, null);
                 revisions.Add(headOid);
-                var branch = await ReadBranchNameAsync(git, runner, root, sensitiveValues, cancellation).ConfigureAwait(false);
-                if (await ResolveUpstreamAsync(git, runner, root, branch, sensitiveValues, cancellation).ConfigureAwait(false) is { Length: > 0 } upstream
-                    && await ResolveCommitOidAsync(git, runner, root, upstream, sensitiveValues, cancellation).ConfigureAwait(false) is { } upOid
-                    && upOid != headOid)
-                    revisions.Add(upOid);
+                if (await ResolveUpstreamAsync(git, runner, root, branch, sensitiveValues, cancellation).ConfigureAwait(false) is { } upstream
+                    && upstream.Oid != headOid)
+                    revisions.Add(upstream.Oid);
             }
 
             var search = (query.Search ?? "").Trim();
