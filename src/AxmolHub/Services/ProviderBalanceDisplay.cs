@@ -28,13 +28,13 @@ internal static class ProviderBalanceDisplay
     internal static string FormatUpdated(DateTimeOffset checkedAt)
         => string.Format(CultureInfo.CurrentCulture, HubStrings.Get("ProviderBalanceUpdatedFormat"), checkedAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture));
 
-    internal static string FormatWindowLabel(ProviderBalanceQuotaBucket bucket)
+    internal static string FormatWindowLabel(ProviderBalanceQuotaBucket bucket, bool shortLabel = false)
     {
         var window = bucket.Window.Trim().ToLowerInvariant();
         if (window is "5h" or "five_hour" || bucket.Id.Contains("5h", StringComparison.OrdinalIgnoreCase))
             return HubStrings.Get("ProviderBalanceWindow5h");
         if (window is "weekly" or "week" || bucket.Id.Contains("weekly", StringComparison.OrdinalIgnoreCase))
-            return HubStrings.Get("ProviderBalanceWindowWeekly");
+            return HubStrings.Get(shortLabel ? "ProviderBalanceWindowWeeklyShort" : "ProviderBalanceWindowWeekly");
         return bucket.Window;
     }
 
@@ -48,26 +48,25 @@ internal static class ProviderBalanceDisplay
             : name.Contains("Gemini", StringComparison.OrdinalIgnoreCase) ? "Gemini"
             : name;
 
-    internal static string CompactSummary(ProviderBalanceSnapshot snapshot, string? modelName = null)
+    internal static string CompactSummary(ProviderBalanceSnapshot snapshot, string? modelName = null, bool shortWindows = false)
     {
         if (snapshot.IsError) return FormatError(snapshot);
         return snapshot.Kind switch
         {
-            ProviderBalanceKind.Currency when snapshot.Currencies.Count > 0 => FormatCurrencySummary(snapshot, modelName),
+            ProviderBalanceKind.Currency when snapshot.Currencies.Count > 0 => FormatCurrencySummary(snapshot.Currencies[0], snapshot.SeverityForModel(modelName)),
             ProviderBalanceKind.KeyLimit => FormatKeyLimit(snapshot.KeyCurrency, snapshot.KeyUsed ?? 0m, snapshot.KeyLimit, includePct: true),
             ProviderBalanceKind.QuotaWindows when !string.IsNullOrWhiteSpace(modelName)
-                => snapshot.SelectQuotaGroupForModel(modelName) is { } g ? FormatGroupBuckets(g) : "",
+                => snapshot.SelectQuotaGroupForModel(modelName) is { } g ? FormatGroupBuckets(g, shortWindows) : "",
             ProviderBalanceKind.QuotaWindows
-                => string.Join("   ", snapshot.QuotaGroups.Select(g => $"{ShortGroupLabel(g.Name)} {FormatGroupBuckets(g)}")),
+                => string.Join("   ", snapshot.QuotaGroups.Select(g => $"{ShortGroupLabel(g.Name)} {FormatGroupBuckets(g, shortWindows)}")),
             _ => "",
         };
     }
 
-    private static string FormatCurrencySummary(ProviderBalanceSnapshot snapshot, string? modelName)
+    private static string FormatCurrencySummary(ProviderBalanceCurrencyItem item, ProviderBalanceSeverity severity)
     {
-        var primary = snapshot.Currencies[0];
-        var amount = FormatMoney(primary.Currency, primary.Total);
-        return snapshot.SeverityForModel(modelName) switch
+        var amount = FormatMoney(item.Currency, item.Total);
+        return severity switch
         {
             ProviderBalanceSeverity.Exhausted => $"{HubStrings.Get("ProviderBalanceExhausted")} · {amount}",
             ProviderBalanceSeverity.Warning => $"{HubStrings.Get("ProviderBalanceLow")} · {amount}",
@@ -83,8 +82,8 @@ internal static class ProviderBalanceDisplay
         return includePct ? $"{text} ({(int)Math.Round(Math.Clamp((double)(used / limit.Value), 0, 1) * 100)}%)" : text;
     }
 
-    internal static string FormatGroupBuckets(ProviderBalanceQuotaGroup group)
-        => string.Join(" · ", group.Buckets.Select(b => $"{FormatWindowLabel(b)} {Percent(b.RemainingFraction)}%"));
+    internal static string FormatGroupBuckets(ProviderBalanceQuotaGroup group, bool shortWindows = false)
+        => string.Join(" · ", group.Buckets.Select(b => $"{FormatWindowLabel(b, shortWindows)} {Percent(b.RemainingFraction)}%"));
 
     internal static int Percent(double fraction) => (int)Math.Round(Math.Clamp(fraction, 0.0, 1.0) * 100.0);
 
@@ -184,11 +183,13 @@ internal static class ProviderBalanceDisplay
         else if (snapshot.Kind == ProviderBalanceKind.Currency)
         {
             var paidKey = provider.Balance?.Type == AiProviderBalance.OrcaRouter ? "ProviderBalancePaidFormat" : "ProviderBalanceToppedUpFormat";
+            var severity = snapshot.SeverityForModel(modelName);
             var items = compact ? snapshot.Currencies.Take(1) : snapshot.Currencies;
             foreach (var item in items)
             {
                 var stack = compact ? (Panel)new StackPanel { Spacing = 2 } : new WrapPanel { Orientation = Orientation.Horizontal };
-                var total = Text($"{FormatMoney(item.Currency, item.Total)} {item.Currency}", SeverityTextBrushKey(snapshot.SeverityForModel(modelName)), 12.5, FontWeight.SemiBold);
+                var amount = compact ? FormatCurrencySummary(item, severity) : FormatMoney(item.Currency, item.Total);
+                var total = Text($"{amount} {item.Currency}", SeverityTextBrushKey(severity), 12.5, FontWeight.SemiBold);
                 if (!compact) total.Margin = new Thickness(0, 0, 12, 0);
                 stack.Children.Add(total);
 
@@ -202,7 +203,7 @@ internal static class ProviderBalanceDisplay
         else if (snapshot.Kind == ProviderBalanceKind.KeyLimit)
         {
             var used = snapshot.KeyUsed ?? 0m;
-            panel.Children.Add(Text(FormatKeyLimit(snapshot.KeyCurrency, used, snapshot.KeyLimit, includePct: false), SeverityTextBrushKey(snapshot.SeverityForModel(modelName)), 12, compact ? FontWeight.Normal : FontWeight.Medium));
+            panel.Children.Add(Text(FormatKeyLimit(snapshot.KeyCurrency, used, snapshot.KeyLimit, includePct: compact), SeverityTextBrushKey(snapshot.SeverityForModel(modelName)), 12, compact ? FontWeight.Normal : FontWeight.Medium));
             if (snapshot.KeyLimit is > 0m)
                 panel.Children.Add(BuildProgressBar((double)Math.Clamp(used / snapshot.KeyLimit.Value, 0m, 1m), isUsage: true, height: compact ? 4 : 5));
 

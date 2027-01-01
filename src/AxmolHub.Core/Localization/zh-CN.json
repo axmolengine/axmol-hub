@@ -1836,6 +1836,7 @@
   "ProviderBalanceKeyScopeNote": "仅统计当前 API Key，不含账户总余额",
   "ProviderBalanceWindow5h": "5h",
   "ProviderBalanceWindowWeekly": "周",
+  "ProviderBalanceWindowWeeklyShort": "周",
   "ProviderBalanceResetFormat": "{0} 重置",
   "ProviderBalancePoolPrimaryTag": "优先",
   "ProviderBalancePoolTakeoverTag": "接管",

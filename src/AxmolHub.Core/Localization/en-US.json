@@ -1836,6 +1836,7 @@
   "ProviderBalanceKeyScopeNote": "Scoped to this API key, not total account wallet",
   "ProviderBalanceWindow5h": "5h",
   "ProviderBalanceWindowWeekly": "Weekly",
+  "ProviderBalanceWindowWeeklyShort": "7d",
   "ProviderBalanceResetFormat": "Resets {0}",
   "ProviderBalancePoolPrimaryTag": "Primary",
   "ProviderBalancePoolTakeoverTag": "Active",

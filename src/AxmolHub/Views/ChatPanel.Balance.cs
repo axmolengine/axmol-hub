@@ -175,20 +175,38 @@ public partial class ChatPanel
         rowGrid.Children.Add(rank);
 
         var name = ProviderBalanceDisplay.Text(candidate.Provider.Name, isCooling ? "Hub.TextTertiary" : "Hub.TextPrimary", 12, FontWeight.Medium, trim: true);
-        name.MaxWidth = 132;
-        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center, Children = { name } };
-        if (isCooling) left.Children.Add(BuildTinyPoolBadge(HubStrings.Get("SettingsProviderPoolStatusCooldownShort"), "Hub.DangerBorder", "Hub.DangerText"));
-        else if (isNext && index > 0) left.Children.Add(BuildTinyPoolBadge(HubStrings.Get("ProviderBalancePoolTakeoverTag"), "Hub.AccentBorder", "Hub.Link"));
-        else if (isNext && index == 0) left.Children.Add(BuildTinyPoolBadge(HubStrings.Get("ProviderBalancePoolPrimaryTag"), "Hub.BorderSubtle", "Hub.TextSecondary"));
+        ToolTip.SetTip(name, candidate.Provider.Name);
+        var left = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = 5,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            ClipToBounds = true,
+            Children = { name },
+        };
+        Control? badge = isCooling ? BuildTinyPoolBadge(HubStrings.Get("SettingsProviderPoolStatusCooldownShort"), "Hub.DangerBorder", "Hub.DangerText")
+            : isNext && index > 0 ? BuildTinyPoolBadge(HubStrings.Get("ProviderBalancePoolTakeoverTag"), "Hub.AccentBorder", "Hub.Link")
+            : isNext && index == 0 ? BuildTinyPoolBadge(HubStrings.Get("ProviderBalancePoolPrimaryTag"), "Hub.BorderSubtle", "Hub.TextSecondary")
+            : null;
+        if (badge is not null)
+        {
+            Grid.SetColumn(badge, 1);
+            left.Children.Add(badge);
+        }
         Grid.SetColumn(left, 2);
         rowGrid.Children.Add(left);
 
-        var readingText = !queryable ? "—"
-            : snapshot is null ? "…"
-            : snapshot.IsError ? HubStrings.Get("ProviderBalanceFetchFailed")
-            : ProviderBalanceDisplay.CompactSummary(snapshot, candidate.ModelName);
-        var readingBrush = !queryable || snapshot is null ? "Hub.TextTertiary" : ProviderBalanceDisplay.SeverityTextBrushKey(severity);
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { ProviderBalanceDisplay.Text(readingText, readingBrush, 11.5) } };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        if (!(expanded && snapshot is not null))
+        {
+            var readingText = !queryable ? "—"
+                : snapshot is null ? "…"
+                : snapshot.IsError ? HubStrings.Get("ProviderBalanceFetchFailed")
+                : ProviderBalanceDisplay.CompactSummary(snapshot, candidate.ModelName, shortWindows: true);
+            var readingBrush = !queryable || snapshot is null ? "Hub.TextTertiary" : ProviderBalanceDisplay.SeverityTextBrushKey(severity);
+            right.Children.Add(ProviderBalanceDisplay.Text(readingText, readingBrush, 11.5));
+        }
         if (queryable) right.Children.Add(ProviderBalanceDisplay.BuildChevron(expanded, size: 9));
         Grid.SetColumn(right, 3);
         rowGrid.Children.Add(right);
