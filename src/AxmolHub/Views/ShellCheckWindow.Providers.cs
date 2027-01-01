@@ -433,7 +433,8 @@ internal sealed class ShellProvidersChecks
         {
             bool Offered() => shell.Chat.AvailableChatModels.Any(choice =>
                 choice.Provider.Id == drafted.Id && choice.ModelName == "gpt-6.3-astra");
-            Check(Offered() && shell.Chat.DisconnectProvider(drafted.Id) && !Offered()
+            Check(Offered() && shell.Chat.FindChatModel(drafted.Id, "gpt-6.3-astra")?.DisplayName == "GPT-6.3 Astra"
+                  && shell.Chat.DisconnectProvider(drafted.Id) && !Offered()
                   && shell.Chat.SetApiKey(drafted.Id, "sk-reconnected") is not null && Offered(),
                 "自定义提供商默认启用 gpt-6.3-astra，断开鉴权后从聊天选择器隐藏，重新鉴权后恢复");
             if (await shell.Chat.RemoveProviderAsync(drafted.Id) == ProviderRemoval.Removed) settings.RefreshProviderGroupsForCheck();
@@ -910,10 +911,9 @@ internal sealed class ShellProvidersChecks
         Check(contextRow.Text.Length > 0
               && !contextSources.Any(label => contextRow.Text.Contains(label, StringComparison.Ordinal)),
             "来源不再出现在行文本里，聊天用量行是它唯一的常驻陈述（实际「" + contextRow.Text + "」）");
-        Check(contextRow.Tip.Length > 0
-              && contextSources.Any(label => contextRow.Tip.Contains(label, StringComparison.Ordinal))
-              && contextRow.Tip.Contains("providers.json", StringComparison.Ordinal),
-            "来源与纠正路径一起收进 tooltip（实际「" + contextRow.Tip + "」）");
+        Check(contextSources.Any(label => contextRow.Tip.Contains(label, StringComparison.Ordinal))
+              && contextRow.Tip.Contains(HubStrings.Get("ModelEditTitle"), StringComparison.Ordinal),
+            "模型窗口提示包含来源和编辑模型入口（实际「" + contextRow.Tip + "」）");
         // The enable toggle is gone: presence in the list is what makes a model selectable. These two
         // rows used to flip a ToggleSwitch and watch the chat picker follow; the picker now follows
         // list membership, which AddModel/RemoveModel already cover above and below.
@@ -927,7 +927,7 @@ internal sealed class ShellProvidersChecks
         Check(afterRemoval is { ModelNames.Length: 1 }, "移除后子列表少一行（实际 "
             + (afterRemoval?.ModelNames.Length ?? -1) + " 个）");
         Check(afterRemoval is { ModelNames.Length: 1 }
-              && afterRemoval.ModelNames[0] == secondModel
+              && afterRemoval.ModelNames[0] == "DeepSeek Chat"
               && shell.Chat.AvailableChatModels.All(choice =>
                   choice.Provider.Id != "deepseek" || choice.ModelName != "deepseek-reasoner"),
             "移除的模型不再出现在列表里，也不再出现在聊天选择器里（实际 [" + string.Join(",", afterRemoval?.ModelNames ?? []) + "]）");
@@ -1288,14 +1288,15 @@ internal sealed class ShellProvidersChecks
         if (overrideModel is not null)
         {
             var beforeOverride = ContextBudget.For(presetProvider, overrideModel.Name).Tokens;
-            Check(shell.Chat.SetModelContextTokens("orcarouter", overrideModel.Name, 4096)
+            Check(shell.Chat.UpdateModel("orcarouter", overrideModel.Name, overrideModel.DisplayName, 4096, overrideModel.ReasoningEfforts)
                   && ContextBudget.For(presetProvider, overrideModel.Name).Tokens == 4096
-                  && ContextBudget.For(presetProvider, overrideModel.Name).Source == CapabilitySource.UserOverride,
+                  && ContextBudget.For(presetProvider, overrideModel.Name).Source == CapabilitySource.UserOverride
+                  && ContextBudget.For(presetProvider, overrideModel.Name, ignoreModelOverride: true).Tokens == beforeOverride,
                 "手填的窗口覆盖掉网关与预设的数字（覆盖前 "
                 + beforeOverride.ToString("N0", System.Globalization.CultureInfo.CurrentCulture) + "）");
             // And back out of it: an override nobody can take away is a trap, and leaving one set would change
             // the fixture for every assertion that runs after this one.
-            Check(shell.Chat.SetModelContextTokens("orcarouter", overrideModel.Name, null)
+            Check(shell.Chat.UpdateModel("orcarouter", overrideModel.Name, overrideModel.DisplayName, null, overrideModel.ReasoningEfforts)
                   && ContextBudget.For(presetProvider, overrideModel.Name).Tokens == beforeOverride,
                 "覆盖可以撤销，回到覆盖前那个数字");
         }
@@ -1426,15 +1427,15 @@ internal sealed class ShellProvidersChecks
             Check(credentialAdded is not null
                   && defaultsWorkspace.SetModelEnabled("deepseek", recommendedModel, false),
                 "用户可以关闭 manifest 默认启用的模型");
-            defaultsWorkspace.SetModelReasoningEfforts("deepseek", recommendedModel, ["low", "high"]);
+            defaultsWorkspace.UpdateModel("deepseek", recommendedModel, "  DeepSeek Pro  ", null, ["low", "high"]);
             await defaultsWorkspace.RefreshModelsAsync("deepseek");
             configured = defaultsWorkspace.Providers.First(provider => provider.Id == "deepseek");
             enabledDefault = configured.Models.FirstOrDefault(model => model.Name == recommendedModel);
             Check(enabledDefault is { Enabled: false, ReasoningEfforts: ["low", "high"] }
-                  && new ProviderStore(defaultsRoot).Load().Single(provider => provider.Id == "deepseek").Models
-                      .First(model => model.Name == recommendedModel).ReasoningEfforts is ["low", "high"]
+                  && new ProviderStore(defaultsRoot).Load().Single(provider => provider.Id == "deepseek")
+                      .FindModel(recommendedModel) is { DisplayName: "DeepSeek Pro", ReasoningEfforts: ["low", "high"] }
                   && !configured.Models.Any(model => model.Name == "gpt-6.2-sol"),
-                "后续目录刷新与存储保留模型启用状态和自定义推理档位，且新模型仍默认关闭");
+                "后续目录刷新与存储保留模型启用状态、显示名称和自定义推理档位，且新模型仍默认关闭");
         }
         // ── The key probe carries the provider's declared static headers ──
         //
@@ -1552,7 +1553,7 @@ internal sealed class ShellProvidersChecks
 
         settings.RefreshProviderGroupsForCheck();
         var fetched = settings.ProviderGroupForId(target.Id);
-        Check(fetched is { ShowsModelEmptyState: false, ModelNames: ["llama3.2", "qwen3"] }
+        Check(fetched is { ShowsModelEmptyState: false, ModelNames: ["Llama3.2", "Qwen3"] }
               && shell.Chat.AvailableChatModels.Count(choice => choice.Provider.Id == target.Id) == 2,
             "Ollama 默认启用目录中的全部模型并加入聊天选择器");
         Check(shell.Chat.CachedModels(target.Id).Contains("llama3.2")
@@ -1680,11 +1681,12 @@ internal sealed class ShellProvidersChecks
         await settings.RefreshModelsForCheckAsync(target.Id);
         settings.RefreshProviderGroupsForCheck();
         var merged = settings.ProviderGroupForId(target.Id);
-        Check(merged is not null && merged.ModelNames.Contains(manual),
+        const string manualLabel = "Hand Written Model";
+        Check(merged is not null && merged.ModelNames.Contains(manualLabel),
             "刷新不会删掉手动添加的模型（实际 [" + string.Join(",", merged?.ModelNames ?? []) + "]）");
         // A model the endpoint *did* report and has now retired does go away — otherwise the list only ever
         // grows and a stale name would be offered and then fail on first use.
-        Check(merged is not null && !merged.ModelNames.Contains("qwen3"),
+        Check(merged is not null && !merged.ModelNames.Contains("Qwen3"),
             "接口不再报告的模型会从列表里消失（实际 [" + string.Join(",", merged?.ModelNames ?? []) + "]）");
 
         // ── A failed fetch keeps what was there ──
@@ -1692,20 +1694,19 @@ internal sealed class ShellProvidersChecks
         // This is the assertion with the most weight behind it. Treating "could not ask" as "there are none"
         // is the single easiest way to ship a model list that empties itself every time the network hiccups,
         // and it would pass every check above — those all run against a handler that answers.
-        var beforeFailure = shell.Chat.Providers.First(provider => provider.Id == target.Id).Models
-            .Select(model => model.Name).ToArray();
+        string[] ModelIds() => target.Models.Select(model => model.Name).ToArray();
+        var beforeFailure = ModelIds();
         const string testKey = "model-list-403-fixture-key";
         settings.UseModelListHandlerForCheck(new ModelListProbeHandler(
             $$"""{"error":{"code":"catalog_forbidden","message":"Model catalog access denied; api_key={{testKey}}"},"request_id":"catalog-403-probe","private":"raw-body-not-for-logs"}""",
             status: 403));
         await settings.RefreshModelsForCheckAsync(target.Id);
         settings.RefreshProviderGroupsForCheck();
-        var afterFailure = settings.ProviderGroupForId(target.Id);
-        Check(afterFailure is not null
-              && afterFailure.ModelNames.OrderBy(name => name)
-                  .SequenceEqual(beforeFailure.OrderBy(name => name)),
+        var afterFailure = ModelIds();
+        Check(beforeFailure.Length > 0 && afterFailure.SequenceEqual(beforeFailure)
+              && merged is not null && settings.ProviderGroupForId(target.Id)?.ModelNames.SequenceEqual(merged.ModelNames) == true,
             "拉取失败时原有列表原封不动（[" + string.Join(",", beforeFailure) + "] → ["
-                + string.Join(",", afterFailure?.ModelNames ?? []) + "]）");
+                + string.Join(",", afterFailure) + "]）");
         Check(settings.StatusLineText.Contains(HubStrings.Get("ModelsFetchFailed"))
               && settings.StatusLineText.Contains("HTTP 403", StringComparison.Ordinal)
               && !settings.StatusLineText.Contains("catalog_forbidden", StringComparison.Ordinal),
@@ -1734,7 +1735,7 @@ internal sealed class ShellProvidersChecks
         var emptied = settings.ProviderGroupForId(target.Id);
         Check(emptied is { ShowsModelEmptyState: false }
               && emptied.ModelNames.Length == 1
-              && emptied.ModelNames[0] == manual,
+              && emptied.ModelNames[0] == manualLabel,
             "接口返回空列表时，接口报告过的模型全部消失、手动添加的保留（实际 ["
                 + string.Join(",", emptied?.ModelNames ?? []) + "]）");
         Check(settings.StatusLineText == HubStrings.Get("ModelsFetchedEmpty"),
@@ -1760,7 +1761,7 @@ internal sealed class ShellProvidersChecks
         await settings.RefreshModelsForCheckAsync(target.Id);
         await settings.RefreshModelsForCheckAsync(target.Id);
         Check(reuseProbe.Requests.Count(request => request.RequestUri == catalogUri) == 2
-              && settings.ProviderGroupForId(target.Id) is { ModelNames: ["after-empty"] }
+              && settings.ProviderGroupForId(target.Id) is { ModelNames: ["After Empty"] }
               && shell.Chat.CachedModels(target.Id).Contains("after-empty"),
             "同一个注入的 HttpClient 可连续刷新，Ollama 启用新报告的模型");
 
@@ -1841,6 +1842,11 @@ internal sealed class ShellProvidersChecks
         var editedProvider = shell.Chat.Providers.First(provider => provider.ActiveModel is not null);
         var editedModel = editedProvider.Models.First(model => model.Enabled);
         var originalEfforts = editedModel.ReasoningEfforts?.ToList();
+        var originalName = editedModel.Name;
+        TextBox DisplayNameBox() => settings.GetLogicalDescendants().OfType<TextBox>()
+            .Single(control => control.Name == "ModelDisplayNameBox");
+        var automaticName = DisplayNameBox().PlaceholderText;
+        DisplayNameBox().Text = "Chat label";
         var modePicker = settings.GetLogicalDescendants().OfType<ComboBox>()
             .Single(control => control.Name == "ModelReasoningMode");
         modePicker.SelectedIndex = 1;
@@ -1850,17 +1856,20 @@ internal sealed class ShellProvidersChecks
         var draftSave = settings.GetLogicalDescendants().OfType<Button>()
             .Single(button => button.Content as string == HubStrings.Get("Save"));
         draftSave.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        var savedEfforts = editedModel.ReasoningEfforts is ["low", "max"];
+        var savedDraft = editedModel.ReasoningEfforts is ["low", "max"]
+            && editedModel.Name == originalName && editedModel.DisplayName == "Chat label";
         settings.OpenFirstModelEditForCheck();
+        DisplayNameBox().Text = "";
         var restore = settings.GetLogicalDescendants().OfType<Button>()
             .Single(button => button.Content as string == HubStrings.Get("ModelReasoningRestore"));
         restore.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         settings.GetLogicalDescendants().OfType<Button>()
             .Single(button => button.Content as string == HubStrings.Get("Save"))
             .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        Check(settings.ModelDraftCountForCheck == 0 && savedEfforts && editedModel.ReasoningEfforts is null,
-            "模型草稿保存自定义推理档位、恢复识别并关闭草稿");
-        shell.Chat.SetModelReasoningEfforts(editedProvider.Id, editedModel.Name, originalEfforts);
+        Check(settings.ModelDraftCountForCheck == 0 && savedDraft && editedModel.ReasoningEfforts is null
+              && editedModel.DisplayName is null && editedModel.ToString() == automaticName,
+            "模型草稿保存显示名称和推理档位，清空后恢复自动名称和自动识别");
+        shell.Chat.UpdateModel(editedProvider.Id, editedModel.Name, editedModel.DisplayName, editedModel.MaxContextTokens, originalEfforts);
         shell.Chat.RemoveModel(target.Id, "pencil-probe");
         settings.RefreshProviderGroupsForCheck();
     }

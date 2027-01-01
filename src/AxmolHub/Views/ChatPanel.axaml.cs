@@ -816,9 +816,10 @@ public partial class ChatPanel : UserControl
     private string MemberModelDisplay(ChatMember member)
     {
         var model = _chat?.FindChatModel(member.ProviderId, member.ModelName);
+        var label = model?.DisplayName ?? member.ModelName;
         return ResolveMemberEffortLabel(model, member.ReasoningEffort) is { } effort
-            ? $"{member.ModelName} ({effort})"
-            : member.ModelName;
+            ? $"{label} ({effort})"
+            : label;
     }
 
     private void ShowGroupResponderMenu(Control anchor, Conversation groupConv)

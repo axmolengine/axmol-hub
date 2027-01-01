@@ -75,12 +75,10 @@ public static class ContextBudget
     public static int SummaryOutputTokens(int windowTokens) => Math.Clamp(windowTokens / 16, 1_024, 8_192);
 
     /// <summary>Resolves the window for one (provider, model) pair.</summary>
-    public static ContextWindow For(ModelProvider? provider, string? modelName)
+    public static ContextWindow For(ModelProvider? provider, string? modelName, bool ignoreModelOverride = false)
     {
         var capabilities = CapabilitiesOf(provider, modelName);
-        var declared = provider?.Models
-            .FirstOrDefault(model => string.Equals(model.Name, modelName, StringComparison.OrdinalIgnoreCase))
-            ?.MaxContextTokens;
+        var declared = ignoreModelOverride ? null : provider?.FindModel(modelName)?.MaxContextTokens;
 
         int tokens;
         CapabilitySource source;

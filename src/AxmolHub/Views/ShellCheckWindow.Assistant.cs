@@ -98,7 +98,7 @@ internal sealed class ShellAssistantChecks
         // Models without declared capabilities expose the conservative three-tier try ladder.
         // The fallback picks a concrete session tier without inventing model capability metadata.
         Check(panel.SelectModelForCheck(checkProvider!.Id, checkModel)
-              && panel.SelectedModelText.Contains(checkModel, StringComparison.Ordinal)
+              && panel.SelectedModelText == "Shell Check Model"
               && panel.SelectedModelReasoningEffortsForCheck.SequenceEqual(
                   [ChatReasoningEfforts.Low, ChatReasoningEfforts.Medium, ChatReasoningEfforts.High])
               && ModelCatalog.EffortsFor(checkProvider, checkModel).Count == 0
@@ -908,7 +908,7 @@ internal sealed class ShellAssistantChecks
               && shell.GlobalSearchViewForCheck.ExecuteById(bodyMatch.Id)
               && !shell.GlobalSearchOverlayVisibleForCheck
               && shell.Chat.ActiveConversation?.Id == saved.Id
-              && panel.SelectedModelText.Contains(checkModel, StringComparison.Ordinal)
+              && panel.SelectedModelText == "Shell Check Model"
               && panel.BubbleCount == 2,
             "全局搜索按会话正文命中并高亮摘要，选中后切回历史会话恢复原消息流");
 

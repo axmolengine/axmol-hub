@@ -16,8 +16,30 @@ namespace AxmolHub.Core;
 /// </summary>
 public sealed class ProviderModel
 {
+    private string _name = "";
+    private string? _formattedName;
+
     /// <summary>The model identifier as the endpoint expects it (e.g. <c>gpt-4o-mini</c>, <c>deepseek-chat</c>).</summary>
-    public string Name { get; set; } = "";
+    public string Name
+    {
+        get => _name;
+        set
+        {
+            if (_name == value) return;
+            _name = value;
+            _formattedName = null;
+        }
+    }
+
+    private string? _displayName;
+
+    /// <summary>Optional label for this provider only. Requests and sessions always use Name.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DisplayName
+    {
+        get => _displayName;
+        set => _displayName = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
 
     /// <summary>
     /// Whether this is the provider's default model. One enabled entry is marked when any model is enabled;
@@ -54,6 +76,33 @@ public sealed class ProviderModel
         }
     }
 
-    /// <summary>The picker binds this object directly, so what it shows is this (same rule as ModelProvider).</summary>
-    public override string ToString() => Name;
+    public override string ToString() => DisplayName ?? (_formattedName ??= FormatName(Name));
+
+    public static string FormatName(string id)
+    {
+        // Keep qualified routes, deployment tags and other opaque identifiers intact.
+        if (id.Length == 0 || id.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '.'))) return id;
+        var words = id.Split('-');
+        if (words.Any(word => word.Length == 0 || word[0] == '.' || word[^1] == '.')) return id;
+        static bool IsDigit(string word) => word.Length == 1 && char.IsAsciiDigit(word[0]);
+        var label = new System.Text.StringBuilder(id.Length);
+        for (var i = 0; i < words.Length; i++)
+        {
+            var word = words[i];
+            if (i == 1 && words[0].Equals("gpt", StringComparison.OrdinalIgnoreCase) && char.IsAsciiDigit(word[0]))
+                label.Append('-');
+            else if (i is 2 or 3 && words[0].Equals("claude", StringComparison.OrdinalIgnoreCase)
+                     && IsDigit(words[i - 1]) && IsDigit(word))
+                label.Append('.');
+            else if (i > 0) label.Append(' ');
+            label.Append(word.ToLowerInvariant() switch
+            {
+                "gpt" => "GPT",
+                "deepseek" => "DeepSeek",
+                _ when char.IsAsciiLetterLower(word[0]) => char.ToUpperInvariant(word[0]) + word[1..],
+                _ => word,
+            });
+        }
+        return label.ToString();
+    }
 }

@@ -32,7 +32,7 @@ internal sealed class ShellModelSwitchChecks
         var rows = panel.NoticeTurnRowsForCheck;
         var row = rows.Count > 0 ? rows[^1] : null;
         var expected = string.Format(CultureInfo.CurrentCulture,
-            HubStrings.Get("ModelChangedFormat"), second.Name + " · " + model);
+            HubStrings.Get("ModelChangedFormat"), second.Name + " · Model Switch X");
         var rowText = row?.Children.OfType<TextBlock>().FirstOrDefault()?.Text;
         var stored = shell.Chat.StoredCopyForCheck(session.Id)?.Messages
             .LastOrDefault(turn => turn.Role == ChatRoles.Notice);

@@ -245,8 +245,7 @@ public static class ModelCatalog
 
     /// <summary>The user's ordered wire values for this provider/model, independent of observed refusals.</summary>
     public static IReadOnlyList<string>? CustomReasoningEfforts(ModelProvider? provider, string? modelName)
-        => provider?.Models.FirstOrDefault(model =>
-            string.Equals(model.Name, modelName?.Trim(), StringComparison.OrdinalIgnoreCase))?.ReasoningEfforts;
+        => provider?.FindModel(modelName?.Trim())?.ReasoningEfforts;
 
     /// <summary>Resolves a stored preference to a concrete selectable tier. Legacy default values and obsolete
     /// tiers use the model's declared default, then Medium, then its middle tier. Default remains only as an

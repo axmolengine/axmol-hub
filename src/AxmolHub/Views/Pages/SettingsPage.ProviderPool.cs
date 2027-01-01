@@ -224,7 +224,7 @@ public partial class SettingsPage
 
     private static string FormatProviderModelsPreview(ModelProvider provider)
     {
-        var models = ProviderPoolRouter.UsableModelNames(provider).ToList();
+        var models = ProviderPoolRouter.UsableModels(provider).ToList();
         return models.Count > 0
             ? string.Join(" · ", models)
             : ProviderPoolDisplay.ModelCountLabel(0);

@@ -302,11 +302,13 @@ public sealed class InlineModelPicker : UserControl
             || group.CanonicalId.Contains(token, StringComparison.OrdinalIgnoreCase)
             || group.Candidates.Any(c =>
                 c.Provider.Name.Contains(token, StringComparison.OrdinalIgnoreCase)
-                || c.ModelName.Contains(token, StringComparison.OrdinalIgnoreCase)));
+                || c.ModelName.Contains(token, StringComparison.OrdinalIgnoreCase)
+                || c.Provider.FindModel(c.ModelName)?.ToString().Contains(token, StringComparison.OrdinalIgnoreCase) == true));
 
     private static bool MatchesModelChoiceQuery(ChatModelOption choice, string[] tokens)
         => MatchesAllTokens(tokens, token =>
             choice.ModelName.Contains(token, StringComparison.OrdinalIgnoreCase)
+            || choice.DisplayName.Contains(token, StringComparison.OrdinalIgnoreCase)
             || choice.Provider.Name.Contains(token, StringComparison.OrdinalIgnoreCase));
 
     private static Control BuildPickerGroupHeader(string title, int count, bool isFirst = false)
@@ -379,7 +381,7 @@ public sealed class InlineModelPicker : UserControl
     {
         var nameText = new TextBlock
         {
-            Text = choice.ModelName,
+            Text = choice.DisplayName,
             FontSize = 12.5,
             FontWeight = isSelected ? FontWeight.SemiBold : FontWeight.Normal,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -388,7 +390,7 @@ public sealed class InlineModelPicker : UserControl
         nameText.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Hub.TextPrimary"));
 
         return WrapPickerRowButton(nameText, isSelected, new Thickness(8, 5),
-            tooltip: null,
+            tooltip: choice.DisplayName != choice.ModelName ? choice.ModelName : null,
             () => ModelSelected?.Invoke(choice));
     }
 

@@ -137,32 +137,11 @@ public sealed class ProviderPoolRouter
     public static bool IsRoutable(ModelProvider provider)
         => provider.Enabled && provider.IsCallReady;
 
-    public static IEnumerable<string> UsableModelNames(ModelProvider provider)
-    {
-        var yielded = false;
-        foreach (var model in provider.Models)
-        {
-            if (model.Enabled && !string.IsNullOrWhiteSpace(model.Name))
-            {
-                yielded = true;
-                yield return model.Name;
-            }
-        }
-        if (!yielded && !string.IsNullOrWhiteSpace(provider.Model))
-        {
-            yield return provider.Model;
-        }
-    }
+    public static IEnumerable<ProviderModel> UsableModels(ModelProvider provider)
+        => provider.Models.Where(model => model.Enabled && !string.IsNullOrWhiteSpace(model.Name));
 
     public static int UsableModelCount(ModelProvider provider)
-    {
-        var count = 0;
-        foreach (var _ in UsableModelNames(provider))
-        {
-            count++;
-        }
-        return count;
-    }
+        => UsableModels(provider).Count();
 
     public static List<string> NormalizePoolIds(
         IEnumerable<string>? ids,
@@ -444,8 +423,9 @@ public sealed class ProviderPoolRouter
             }
 
             var seenForProvider = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var rawModel in UsableModelNames(provider))
+            foreach (var model in UsableModels(provider))
             {
+                var rawModel = model.Name;
                 var canonical = ModelIdMatcher.CanonicalId(rawModel);
                 if (canonical.Length == 0 || !seenForProvider.Add(canonical)) continue;
 
@@ -492,8 +472,9 @@ public sealed class ProviderPoolRouter
     private static string? FindMatchingModel(ModelProvider provider, string canonicalTarget)
     {
         string? fallback = null;
-        foreach (var rawName in UsableModelNames(provider))
+        foreach (var model in UsableModels(provider))
         {
+            var rawName = model.Name;
             if (!string.Equals(ModelIdMatcher.CanonicalId(rawName), canonicalTarget, StringComparison.Ordinal))
             {
                 continue;

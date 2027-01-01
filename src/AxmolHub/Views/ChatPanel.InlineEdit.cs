@@ -187,13 +187,8 @@ public partial class ChatPanel
                 : baseTip);
             return;
         }
-        var choices = _chat.AvailableChatModels.ToArray();
-        var selected = _chat.SelectedChatModel is { } active
-            ? choices.FirstOrDefault(choice =>
-                choice.Provider.Id == active.Provider.Id
-                && string.Equals(choice.ModelName, active.ModelName, StringComparison.OrdinalIgnoreCase))
-            : null;
-        strip.SelectedModelLabel.Text = selected?.ModelName ?? HubStrings.Get("NoAvailableChatModels");
+        var selected = _chat.SelectedChatModel;
+        strip.SelectedModelLabel.Text = selected?.DisplayName ?? HubStrings.Get("NoAvailableChatModels");
         var supportsReasoning = selected is not null
             && ModelCatalog.SupportsReasoningEffort(selected.Provider, selected.ModelName);
         var routed = supportsReasoning && _chat.ActiveRouting == ChatRouting.Auto;
@@ -224,7 +219,7 @@ public partial class ChatPanel
         var poolResolution = poolEnabled ? _chat.ResolveProviderPoolForModel(selected) : null;
         ApplyPoolPillIndicator(strip, poolEnabled, poolResolution);
         UpdateBalanceAlertDot(strip, selected, poolEnabled, poolResolution);
-        strip.ModelPicker.IsEnabled = choices.Length > 0;
+        strip.ModelPicker.IsEnabled = selected is not null || _chat.AvailableChatModels.Count > 0;
         ToolTip.SetTip(strip.ModelPicker, selected is null
             ? HubStrings.Get("NoAvailableChatModels")
             : selected.Provider.Name + " · " + selected.ModelName);

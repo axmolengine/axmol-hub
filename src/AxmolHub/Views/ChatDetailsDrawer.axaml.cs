@@ -137,7 +137,7 @@ public partial class ChatDetailsDrawer : UserControl
                 ? (_chat.AvailableChatModels.FirstOrDefault(m =>
                     m.Provider.Id == conv.ProviderId && m.ModelName == conv.ModelName) ?? _chat.SelectedChatModel)
                 : _chat.SelectedChatModel;
-            var label = current is not null ? GroupChatRules.ShortModelLabel(current.ModelName) : Get("Assistant");
+            var label = current?.DisplayName ?? Get("Assistant");
             var tip = current is not null ? $"{current.Provider.Name} · {current.ModelName}" : label;
             MemberGrid.Children.Add(BuildTile(BuildAvatarBadge(label, size: 44, cornerRadius: 10), label, tip));
         }
@@ -193,12 +193,12 @@ public partial class ChatDetailsDrawer : UserControl
         }
 
         var modelChoice = _chat?.FindChatModel(member.ProviderId, member.ModelName);
-        var providerName = modelChoice?.Provider.Name ?? member.ProviderId;
+        var modelLabel = modelChoice?.ToString() ?? $"{member.ProviderId} · {member.ModelName}";
         var effortSuffix = ChatPanel.ResolveMemberEffortLabel(modelChoice, member.ReasoningEffort) is { } effort
             ? $" · {effort}"
             : "";
         var accessLabel = ChatPanel.MemberAccessLabel(member.Access);
-        var tip = $"{member.DisplayName}\n{providerName} · {member.ModelName}{effortSuffix} · {accessLabel}"
+        var tip = $"{member.DisplayName}\n{modelLabel}{effortSuffix} · {accessLabel}"
             + (isDefault ? $" ({Get("ChatMemberDefaultTag")})" : "")
             + (string.IsNullOrWhiteSpace(member.RolePrompt) ? "" : "\n" + member.RolePrompt);
 

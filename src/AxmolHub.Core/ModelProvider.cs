@@ -442,6 +442,9 @@ public sealed class ModelProvider
     /// </summary>
     public List<ProviderModel> Models { get; set; } = [];
 
+    public ProviderModel? FindModel(string? name)
+        => Models.FirstOrDefault(model => string.Equals(model.Name, name, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The provider's default model, marked in use, or the first enabled model when the mark is missing.
     /// A conversation may override it. <c>null</c> when no models are enabled.</summary>
     [JsonIgnore]

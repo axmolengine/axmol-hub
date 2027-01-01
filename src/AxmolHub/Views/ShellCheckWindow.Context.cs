@@ -232,10 +232,9 @@ internal sealed class ShellContextChecks
             };
         };
 
-        var learnedProviderId = provider.Id;
         try
         {
-            var before = chat.ContextWindowFor(learnedProviderId, model);
+            var before = ContextBudget.For(provider, model);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
             chat.OpenConversation(session.Id);
@@ -243,7 +242,7 @@ internal sealed class ShellContextChecks
             await WaitForIdleAsync(chat);
 
             var copy = chat.StoredCopyForCheck(session.Id);
-            var after = chat.ContextWindowFor(learnedProviderId, model);
+            var after = ContextBudget.For(provider, model);
             var answers = copy?.Messages.Count(turn => turn.Role == ChatRoles.Assistant
                                                        && turn.Text == "拒信之后重发的回答") ?? -1;
             Check(refusal is null && requests == 3 && answers == 1,
@@ -277,7 +276,7 @@ internal sealed class ShellContextChecks
             chat.OpenConversation(negativeSession.Id);
             chat.TryEnqueueSend(negativeSession.Id, "钥匙不对的那一次", null, out _);
             await WaitForIdleAsync(chat);
-            var negativeWindow = chat.ContextWindowFor(negativeProvider.Id, model);
+            var negativeWindow = ContextBudget.For(negativeProvider, model);
             Check(negativeRequests == 1 && negativeWindow.Source == CapabilitySource.Fallback
                   && chat.StoredCopyForCheck(negativeSession.Id)
                       ?.Messages.Any(turn => turn.Role == ChatRoles.Assistant) != true,
@@ -291,7 +290,7 @@ internal sealed class ShellContextChecks
             chat.AuditWrite = savedAudit;
             chat.ClientOverride = savedOverride;
             await chat.DeleteConversationAsync(session.Id, useRecycleBin: false);
-            await chat.RemoveProviderAsync(learnedProviderId);
+            await chat.RemoveProviderAsync(provider.Id);
             await WaitForIdleAsync(chat);
             panel.Reload();
             Dispatcher.UIThread.RunJobs();
@@ -459,7 +458,7 @@ internal sealed class ShellContextChecks
             // The reading is stated against the window rather than as a literal: this fixture has to stay the
             // hard case — a report twice the size of the conversation room — for whatever fallback the release
             // happens to ship.
-            var (assumedTokens, assumedReserve, _) = chat.ContextWindowFor(provider.Id, model);
+            var (assumedTokens, assumedReserve, _) = ContextBudget.For(provider, model);
             var overfullReading = 2 * (assumedTokens - assumedReserve);
             // <b>Two</b> reports on one stream. A single report cannot tell the two readings apart — the window
             // takes the largest input and the spend takes their sum, and with one number in the fixture both

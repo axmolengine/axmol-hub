@@ -18,7 +18,7 @@ internal sealed class ShellContextBoundaryChecks
         var workspace = ScratchDirectory.Resolve("context-boundary", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workspace);
         var provider = chat.AddProvider("Boundary fixture", "https://offline.invalid/v1", "boundary-model", null, out _)!;
-        chat.SetModelContextTokens(provider.Id, "boundary-model", 32768);
+        chat.UpdateModel(provider.Id, "boundary-model", null, 32768, null);
         var session = StartAgentSession(chat, provider.Id);
         session.WorkspaceRoot = workspace;
         var burst = new ContextBurstClient();

@@ -68,7 +68,7 @@ public partial class ChatPanel
                 ? string.Format(CultureInfo.CurrentCulture,
                     HubStrings.Get("ModelPickerPoolButtonLabel"), poolResolution.AvailableCount, poolResolution.TotalCount)
                 : selected.Provider.Name;
-            ModelSettingsSelectedModel.Text = selected.ModelName;
+            ModelSettingsSelectedModel.Text = selected.DisplayName;
         }
     }
 

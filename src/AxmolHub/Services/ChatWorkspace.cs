@@ -488,7 +488,8 @@ public sealed partial class ChatWorkspace : IDisposable
     // reconfiguration, so it is a separate operation from editing the provider.
     /// <summary>Adds a model to a provider and returns it, or <c>null</c> when the provider is unknown or the
     /// name is blank/duplicate. The first model added becomes the one in use.</summary>
-    public ProviderModel? AddModel(string providerId, string name) => _providers.AddModel(providerId, name);
+    public ProviderModel? AddModel(string providerId, string name, string? displayName = null)
+        => _providers.AddModel(providerId, name, displayName);
     /// <summary>
     /// Removes a model from the enabled list. A reported model keeps its opt-out across catalog refreshes.
     /// Removing the one in use hands the mark to the first remaining enabled model, if any.
@@ -514,26 +515,10 @@ public sealed partial class ChatWorkspace : IDisposable
     /// binding so the next authenticate offers the choice again. Persisted with the provider list.
     /// </summary>
     public bool SetPreferredAuthMethod(string providerId, string? method) => _providers.SetPreferredAuthMethod(providerId, method);
-    /// <summary>
-    /// Corrects one model's context window by hand, or — with <paramref name = "tokens"/> null — stops correcting
-    /// it. The case it exists for is the one every gateway eventually creates: an id the catalog does not
-    /// describe, or describes wrongly. It lives on the model rather than on the provider because a window is a
-    /// property of the model, and because one provider here fronts two hundred models that do not agree.
-    ///
-    /// <para><b>No view calls this any more.</b> The settings row used to, on <c>TextChanged</c>, and that is how
-    /// it broke: the save raised <c>Changed</c>, the settings page rebuilt every provider group, and the first
-    /// keystroke destroyed the box being typed in. The row now states the number and points at
-    /// <c>ai/providers.json</c>, where <see cref = "ProviderModel.MaxContextTokens"/> is read back through this same
-    /// property. Do not "restore the missing UI" without fixing the rebuild-while-typing first.</para>
-    /// </summary>
-    public bool SetModelContextTokens(string providerId, string name, int? tokens) => _providers.SetModelContextTokens(providerId, name, tokens);
-    /// <summary>Saves this provider/model's ordered reasoning tiers; null restores detection.</summary>
-    public bool SetModelReasoningEfforts(string providerId, string name, IReadOnlyList<string>? efforts)
-        => _providers.SetModelReasoningEfforts(providerId, name, efforts);
+    /// <summary>Commits the model draft in one save. Nulls restore the automatic label and detected capabilities.</summary>
+    public bool UpdateModel(string providerId, string name, string? displayName, int? tokens, IReadOnlyList<string>? efforts)
+        => _providers.UpdateModel(providerId, name, displayName, tokens, efforts);
 
-    /// <summary>What Hub believes one model's window is, and where that came from — read by the settings row so
-    /// it can show the number it is about to let a person override.</summary>
-    public (int Tokens, int OutputReserve, CapabilitySource Source) ContextWindowFor(string providerId, string name) => _providers.ContextWindowFor(providerId, name);
     /// <summary>Enables a model chosen from the provider's cached catalog, adding it if it is not configured yet.</summary>
     public bool EnableCatalogModel(string providerId, string name) => _providers.EnableCatalogModel(providerId, name);
     /// <summary>
@@ -1139,7 +1124,11 @@ public sealed partial class ChatWorkspace : IDisposable
     internal (ContextBurn? Send, ContextBurn? Session) ActiveConversationBurn() => _execution.ActiveConversationBurn();
     public sealed record ChatModelOption(ModelProvider Provider, string ModelName)
     {
-        public override string ToString() => $"{Provider.Name} · {ModelName}";
+        internal ChatModelOption(ModelProvider provider, ProviderModel model) : this(provider, model.Name)
+            => DisplayName = model.ToString();
+
+        public string DisplayName { get; } = ModelName;
+        public override string ToString() => $"{Provider.Name} · {DisplayName}";
     }
 
     public void Dispose() => _execution.Dispose();

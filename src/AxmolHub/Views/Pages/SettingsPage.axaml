@@ -35,6 +35,9 @@
       <Setter Property="Foreground" Value="{DynamicResource Hub.TextTertiary}" />
       <Setter Property="Margin" Value="10,12,0,3" />
     </Style>
+    <Style Selector="StackPanel.model-draft TextBox">
+      <Setter Property="PlaceholderForeground" Value="{DynamicResource Hub.TextTertiary}" />
+    </Style>
     <Style Selector="Border.pool-nav-badge">
       <Setter Property="Background" Value="{DynamicResource Hub.GitBadgeHeadBackground}" />
       <Setter Property="CornerRadius" Value="999" />

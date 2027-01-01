@@ -3034,7 +3034,7 @@ public partial class SettingsPage : UserControl
         {
             if (editingModel && string.Equals(model.Name, _editingModelName, StringComparison.OrdinalIgnoreCase))
             {
-                listContent.Children.Add(_modelDraftRow ??= BuildModelDraftRow(provider));
+                listContent.Children.Add(_modelDraftRow ??= BuildModelDraftRow(provider, model));
                 continue;
             }
 
@@ -3046,50 +3046,30 @@ public partial class SettingsPage : UserControl
     }
 
     /// <summary>The add/edit-model draft row. Adds appear at the start of the list; edits replace the selected
-    /// model row in place. Edits keep context and reasoning changes in a draft until Save.</summary>
-    private Control BuildModelDraftRow(ModelProvider provider)
+    /// model row in place. Changes stay in the draft until Save.</summary>
+    private Control BuildModelDraftRow(ModelProvider provider, ProviderModel? model = null)
     {
-        var stack = new StackPanel { Spacing = 4, Tag = SectionTags.ModelDraft };
-
-        var editing = _editingModelName is not null;
-        var name = editing ? _editingModelName! : "";
-
+        var stack = new StackPanel { Spacing = 4, Tag = SectionTags.ModelDraft, Classes = { "model-draft" } };
+        var editing = model is not null;
         var input = new TextBox
         {
-            Text = name,
+            Text = model?.Name,
             IsReadOnly = editing,
             PlaceholderText = HubStrings.Get("ModelNamePlaceholder"),
         };
         if (editing) input.Classes.Add("muted");
-        // The input joins the tree only through the inline row below — adding it to the stack here as well
-        // gave it a second parent and threw "already has a visual parent" mid-rebuild, which is what froze
-        // the settings card on the first pencil press.
-
-        // The token field is built here but appended after the row, so the stack reads name-row first and
-        // the context-window field second (the docstring's "second field").
-        Control? tokensField = null;
-        Control? reasoningField = null;
-        Func<List<string>?>? reasoningDraft = null;
-        TextBox? tokens = null;
-        if (editing)
+        var displayName = new TextBox
         {
-            var (current, _, _) = _chat!.ContextWindowFor(provider.Id, name);
-            tokens = new TextBox
-            {
-                Text = current.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            };
-            tokensField = BuildField(HubStrings.Get("ModelContextEditHint"), tokens);
-            reasoningField = BuildReasoningDraft(provider, name, out reasoningDraft);
-        }
-
-        // Single-line fields and buttons share the theme's control height. A grid stretches the buttons
-        // to the input's row edge without adding per-control heights or padding overrides.
-        var buttons = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,Auto"),
-            ColumnSpacing = 8,
-            VerticalAlignment = VerticalAlignment.Stretch,
+            Name = "ModelDisplayNameBox",
+            Text = model?.DisplayName,
         };
+        void PreviewName()
+        {
+            var id = input.Text?.Trim();
+            displayName.PlaceholderText = string.IsNullOrEmpty(id) ? HubStrings.Get("ModelDisplayNameHint") : ProviderModel.FormatName(id);
+        }
+        PreviewName();
+        if (!editing) input.TextChanged += (_, _) => PreviewName();
         var cancel = new Button
         {
             Content = HubStrings.Get("Cancel"),
@@ -3108,44 +3088,51 @@ public partial class SettingsPage : UserControl
             Margin = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Stretch,
         };
-        confirm.Click += (_, _) =>
+        var buttons = new StackPanel
         {
-            if (editing) CommitModelEditDraft(provider, name, tokens!, reasoningDraft!());
-            else CommitModelDraft(provider, input);
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Children = { cancel, confirm },
         };
-        // Both buttons land in column 0 unless told otherwise: a Grid stacks overlapping children there, so the
-        // later-added "保存" painted straight over "取消" and the row looked as if the cancel had been deleted.
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(confirm);
-        Grid.SetColumn(cancel, 0);
-        Grid.SetColumn(confirm, 1);
 
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        // The TextBox theme carries a 6px top margin — the gap a field wants under the label above it. This
-        // row has no label above it, so the margin only pushed the input's box 3px below the buttons' centre.
-        input.Margin = new Thickness(0);
-        buttons.Margin = new Thickness(10, 0, 0, 0);
-        Grid.SetColumn(input, 0);
-        Grid.SetColumn(buttons, 1);
-        row.Children.Add(input);
+        var row = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,*,Auto"),
+            ColumnSpacing = 10,
+        };
+        var displayField = BuildField(HubStrings.Get("ModelDisplayName"), displayName);
+        Grid.SetColumn(displayField, 1);
+        Grid.SetColumn(buttons, 2);
+        row.Children.Add(BuildField(HubStrings.Get("ModelId"), input));
+        row.Children.Add(displayField);
         row.Children.Add(buttons);
-
         stack.Children.Add(row);
-        if (tokensField is not null) stack.Children.Add(tokensField);
-        if (reasoningField is not null) stack.Children.Add(reasoningField);
+        if (model is not null)
+        {
+            var automatic = ContextBudget.For(provider, model.Name, ignoreModelOverride: true);
+            var tokens = new TextBox
+            {
+                Text = model.MaxContextTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                PlaceholderText = automatic.Tokens.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            };
+            stack.Children.Add(BuildField(HubStrings.Get("ModelContextEditHint"), tokens));
+            stack.Children.Add(BuildReasoningDraft(provider, model, out var reasoningDraft));
+            confirm.Click += (_, _) => CommitModelEditDraft(provider, model.Name, displayName.Text, tokens, reasoningDraft());
+        }
+        else confirm.Click += (_, _) => CommitModelDraft(provider, input, displayName.Text);
         return stack;
     }
 
-    private Control BuildReasoningDraft(ModelProvider provider, string name, out Func<List<string>?> readDraft)
+    private Control BuildReasoningDraft(ModelProvider provider, ProviderModel model, out Func<List<string>?> readDraft)
     {
-        var model = provider.Models.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
-        var detected = ModelCatalog.DetectedReasoningEfforts(provider, name).ToList();
-        var selected = new List<string>(model?.ReasoningEfforts ?? detected);
+        var detected = ModelCatalog.DetectedReasoningEfforts(provider, model.Name).ToList();
+        var selected = new List<string>(model.ReasoningEfforts ?? detected);
         var mode = new ComboBox
         {
             Name = "ModelReasoningMode",
             ItemsSource = new[] { HubStrings.Get("ModelReasoningDetected"), HubStrings.Get("ModelReasoningCustom") },
-            SelectedIndex = model?.ReasoningEfforts is null ? 0 : 1,
+            SelectedIndex = model.ReasoningEfforts is null ? 0 : 1,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         var choices = new WrapPanel { Name = "ModelReasoningChoices" };
@@ -3191,7 +3178,7 @@ public partial class SettingsPage : UserControl
         return BuildField(HubStrings.Get("ModelReasoningLevels"), fields);
     }
 
-    private void CommitModelDraft(ModelProvider provider, TextBox input)
+    private void CommitModelDraft(ModelProvider provider, TextBox input, string? displayName)
     {
         if (_chat is null) return;
 
@@ -3202,7 +3189,7 @@ public partial class SettingsPage : UserControl
             return;
         }
 
-        if (_chat.AddModel(provider.Id, name) is null)
+        if (_chat.AddModel(provider.Id, name, displayName) is null)
         {
             SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ModelDuplicated"));
             return;
@@ -3222,7 +3209,7 @@ public partial class SettingsPage : UserControl
         RebuildProviderGroups();
     }
 
-    private void CommitModelEditDraft(ModelProvider provider, string name, TextBox tokens, List<string>? efforts)
+    private void CommitModelEditDraft(ModelProvider provider, string name, string? displayName, TextBox tokens, List<string>? efforts)
     {
         if (_chat is null) return;
         if (efforts is { Count: 0 })
@@ -3237,12 +3224,11 @@ public partial class SettingsPage : UserControl
             parsed = value;
         }
 
-        if (!_chat.SetModelReasoningEfforts(provider.Id, name, efforts))
+        if (!_chat.UpdateModel(provider.Id, name, displayName, parsed, efforts))
         {
             SetProviderStatus(UserFeedbackKind.Error, HubStrings.Get("ModelMissing"));
             return;
         }
-        _chat.SetModelContextTokens(provider.Id, name, parsed);
         SetProviderStatus(UserFeedbackKind.Success, HubStrings.Get("ProviderEditSaved"));
         CloseDraft();
     }
@@ -3266,17 +3252,10 @@ public partial class SettingsPage : UserControl
     /// The window this model is treated as having, stated once as a number. Where that number came from lives in
     /// the tooltip, not in a suffix: the same source tag already rides the chat's usage line, so repeating it
     /// here would say one thing twice on a page that is only explaining a capability.
-    ///
-    /// <para>There is deliberately <b>no</b> box on this row. The one it replaces parsed on <c>TextChanged</c>
-    /// and wrote through <see cref="ChatWorkspace.SetModelContextTokens"/>, whose <c>Changed</c> event rebuilds
-    /// every provider group — so the first keystroke tore down the very text box being typed in. A number that
-    /// is wrong is corrected in <c>ai/providers.json</c>, which is what the tooltip now names; the model
-    /// property and its precedence in <see cref="ContextBudget"/> are untouched, so that file remains a real
-    /// path rather than a documented-looking one.</para>
     /// </summary>
     private Control BuildModelContextRow(ModelProvider provider, ProviderModel model)
     {
-        var (tokens, _, source) = _chat!.ContextWindowFor(provider.Id, model.Name);
+        var (tokens, _, source) = ContextBudget.For(provider, model.Name);
         var line = new TextBlock
         {
             Classes = { "muted" },
@@ -3286,7 +3265,7 @@ public partial class SettingsPage : UserControl
             Tag = SectionTags.ModelContext,
         };
         ToolTip.SetTip(line, string.Format(System.Globalization.CultureInfo.CurrentCulture,
-            HubStrings.Get("ModelContextSourceHint"), HubStrings.Get(ContextBudget.SourceLabelKey(source))));
+            HubStrings.Get("ModelContextSourceHint"), HubStrings.Get(ContextBudget.SourceLabelKey(source)), HubStrings.Get("ModelEditTitle")));
         return line;
     }
 
@@ -3297,9 +3276,11 @@ public partial class SettingsPage : UserControl
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock
         {
-            Text = model.Name,
+            Text = model.ToString(),
+            TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
         });
+        ToolTip.SetTip(text, model.Name);
         text.Children.Add(BuildModelContextRow(provider, model));
 
         var actions = new StackPanel
@@ -3522,8 +3503,7 @@ public partial class SettingsPage : UserControl
         => ModelCatalogWindow.Create(
             provider,
             () => _chat.CachedModels(provider.Id),
-            name => provider.Models.Any(model =>
-                string.Equals(model.Name, name, StringComparison.OrdinalIgnoreCase) && model.Enabled),
+            name => provider.FindModel(name)?.Enabled == true,
             name => _chat.EnableCatalogModel(provider.Id, name),
             () => RefreshModelsAsync(provider),
             CanListModels(provider));

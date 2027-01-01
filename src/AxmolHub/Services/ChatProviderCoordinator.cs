@@ -66,7 +66,7 @@ internal sealed partial class ChatProviderCoordinator
             .SelectMany(provider => provider.Models
                 .Where(model => model.Enabled)
                 .OrderByDescending(model => model.InUse)
-                .Select(model => new ChatModelOption(provider, model.Name)))
+                .Select(model => new ChatModelOption(provider, model)))
             .ToList();
     internal ChatModelOption? SelectedChatModel
         => Sessions.Active is { } viewed ? ModelFor(viewed.Id) : FindChatModel(_selectedProviderId, _selectedModelName) ?? AvailableChatModels.FirstOrDefault();
@@ -168,15 +168,8 @@ internal sealed partial class ChatProviderCoordinator
         foreach (var provider in _providerList)
         {
             if (!provider.Enabled || !provider.IsCallReady || provider.Id != providerId) continue;
-            ChatModelOption? fallback = null;
-            foreach (var model in provider.Models)
-            {
-                if (!model.Enabled || !string.Equals(model.Name, modelName, StringComparison.OrdinalIgnoreCase)) continue;
-                var option = new ChatModelOption(provider, model.Name);
-                if (model.InUse) return option;
-                fallback ??= option;
-            }
-            if (fallback is not null) return fallback;
+            if (provider.FindModel(modelName) is { Enabled: true } model)
+                return new ChatModelOption(provider, model);
         }
         return null;
     }
@@ -475,24 +468,13 @@ internal sealed partial class ChatProviderCoordinator
         return true;
     }
 
-    private (ModelProvider? Provider, ProviderModel? Model) FindProviderModel(
-        string providerId,
-        string name,
-        bool enabledOnly = false)
+    private (ModelProvider? Provider, ProviderModel? Model) FindProviderModel(string providerId, string name)
     {
         var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
-        if (provider is null) return (null, null);
-        var trimmed = name.Trim();
-        var model = provider.Models.FirstOrDefault(candidate =>
-            (!enabledOnly || candidate.Enabled)
-            && string.Equals(candidate.Name, trimmed, StringComparison.OrdinalIgnoreCase));
-        return (provider, model);
+        return (provider, provider?.FindModel(name.Trim()));
     }
 
-    internal ProviderModel? AddModel(string providerId, string name)
-        => AddModel(providerId, name, acceptEnabled: false);
-
-    private ProviderModel? AddModel(string providerId, string name, bool acceptEnabled)
+    internal ProviderModel? AddModel(string providerId, string name, string? displayName = null, bool fromCatalog = false)
     {
         var trimmed = name.Trim();
         if (trimmed.Length == 0) return null;
@@ -501,11 +483,12 @@ internal sealed partial class ChatProviderCoordinator
 
         if (model is not null)
         {
-            if (model.Enabled) return acceptEnabled ? model : null;
+            if (model.Enabled) return fromCatalog ? model : null;
+            if (!string.IsNullOrWhiteSpace(displayName)) model.DisplayName = displayName;
             return SetModelEnabled(providerId, model.Name, true) ? model : null;
         }
 
-        model = new ProviderModel { Name = trimmed };
+        model = new ProviderModel { Name = trimmed, DisplayName = displayName };
         provider.Models.Add(model);
         provider.Normalize();
         SaveProviders();
@@ -514,8 +497,8 @@ internal sealed partial class ChatProviderCoordinator
 
     internal bool RemoveModel(string providerId, string name)
     {
-        var (provider, model) = FindProviderModel(providerId, name, enabledOnly: true);
-        if (provider is null || model is null) return false;
+        var (provider, model) = FindProviderModel(providerId, name);
+        if (provider is null || model is not { Enabled: true }) return false;
 
         RemoveModels(provider, [model]);
         return true;
@@ -593,38 +576,21 @@ internal sealed partial class ChatProviderCoordinator
         return true;
     }
 
-    internal bool SetModelContextTokens(string providerId, string name, int? tokens)
-    {
-        var (_, model) = FindProviderModel(providerId, name);
-        if (model is null) return false;
-
-        var corrected = tokens is > 0 ? tokens : null;
-        if (model.MaxContextTokens == corrected) return true;
-
-        model.MaxContextTokens = corrected;
-        SaveProviders();
-        Execution.Changed?.Invoke();
-        return true;
-    }
-
-    internal bool SetModelReasoningEfforts(string providerId, string name, IReadOnlyList<string>? efforts)
+    internal bool UpdateModel(string providerId, string name, string? displayName, int? tokens, IReadOnlyList<string>? efforts)
     {
         var (_, model) = FindProviderModel(providerId, name);
         if (model is null) return false;
         if (efforts is not null && (efforts.Count == 0 || efforts.Any(level => !ChatReasoningEfforts.IsTier(level))))
             return false;
+        var previousEfforts = model.ReasoningEfforts;
+        model.DisplayName = displayName;
+        model.MaxContextTokens = tokens is > 0 ? tokens : null;
         model.ReasoningEfforts = efforts?.ToList();
         _providers.Save(_providerList);
-        Sessions.RefreshReasoningConfiguration(providerId, name);
+        if (!(previousEfforts ?? []).SequenceEqual(model.ReasoningEfforts ?? []))
+            Sessions.RefreshReasoningConfiguration(providerId, name);
         Execution.Changed?.Invoke();
         return true;
-    }
-
-    internal (int Tokens, int OutputReserve, CapabilitySource Source) ContextWindowFor(string providerId, string name)
-    {
-        var provider = _providerList.FirstOrDefault(candidate => candidate.Id == providerId);
-        var window = ContextBudget.For(provider, name);
-        return (window.Tokens, window.OutputReserve, window.Source);
     }
 
     internal bool EnableCatalogModel(string providerId, string name)
@@ -632,7 +598,7 @@ internal sealed partial class ChatProviderCoordinator
         var trimmed = name.Trim();
         var reported = CachedModels(providerId).FirstOrDefault(candidate =>
             string.Equals(candidate, trimmed, StringComparison.OrdinalIgnoreCase));
-        return reported is not null && AddModel(providerId, reported, acceptEnabled: true) is not null;
+        return reported is not null && AddModel(providerId, reported, fromCatalog: true) is not null;
     }
 
     internal IReadOnlyList<ModelProvider> AvailablePresets()
