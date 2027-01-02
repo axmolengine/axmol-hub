@@ -1158,6 +1158,54 @@ internal sealed class ShellLayoutChecks
         shell.CloseTaskPopupForCheck();
         Dispatcher.UIThread.RunJobs();
 
+        // Exercise the final idle check even when a new attempt finishes before the UI can repaint.
+        var acquired = 0;
+        var released = 0;
+        var slept = 0;
+        var lateAssertion = new TaskCompletionSource<Action>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var power = new PowerControl(() =>
+        {
+            acquired++;
+            if (acquired == 3) return new ValueTask<Action>(lateAssertion.Task);
+            return ValueTask.FromResult<Action>(() => released++);
+        }, () => { slept++; return Task.CompletedTask; }, ex => throw ex);
+        var previousPower = shell.PowerForCheck;
+        shell.PowerForCheck = power;
+        try
+        {
+            void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Click(shell.SleepButton);
+            shell.RaiseAttentionForCheck(ChatAttentionKind.UserQuestion);
+            var disarmed = shell.SleepCheck.IsChecked == false && released == 1;
+            Click(shell.SleepCheck);
+            TaskQueue.Instance.FinishTaskForCheck("engine:install:9.9.6", TaskQueue.Phase.Done);
+            FlushLayout(shell);
+            var counting = shell.SleepToast.Parent == shell.ToastStack && acquired == 2 && released == 2;
+            TaskQueue.Instance.Enqueue("instant", "TaskEnginePackage", null, (_, _) => Task.CompletedTask);
+            Click(shell.SleepNow);
+            FlushLayout(shell);
+            Check(disarmed && counting && slept == 0 && !shell.SleepButton.IsVisible,
+                "审批解除睡眠，归零释放保活，瞬时任务也能阻止立即睡眠");
+            TaskQueue.Instance.EnqueueForCheck("sleep-once", "TaskEnginePackage");
+            Click(shell.SleepButton);
+            TaskQueue.Instance.FinishTaskForCheck("sleep-once", TaskQueue.Phase.Failed, "fixture");
+            FlushLayout(shell);
+            Click(shell.SleepNow);
+            var waitingForRelease = slept == 0 && shell.SleepCheck.IsChecked == true;
+            lateAssertion.SetResult(() => released++);
+            await WaitForConditionAsync(() => slept == 1);
+            Click(shell.SleepNow);
+            Check(waitingForRelease && slept == 1 && acquired == 3 && released == 3 && shell.SleepCheck.IsChecked == false,
+                "失败也结束工作，立即睡眠等待迟到的保活锁释放且只触发一次");
+        }
+        finally
+        {
+            shell.PowerForCheck = previousPower;
+            TaskQueue.Instance.ClearForCheck();
+            // The simulated question closes settings and detaches its update subscription.
+            shell.OpenSettings("updates");
+        }
+
         // Three scripted transfers, so two hold the slots and one waits. Cancelling the waiting one has to
         // end it: a cancel that only reaches a running transfer would leave this one queued, and the moment
         // a slot freed it would start downloading something the user already said no to.

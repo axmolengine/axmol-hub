@@ -251,6 +251,8 @@ public sealed class HubPreferences
     /// </summary>
     public bool ShowThinking { get; set; } = true;
 
+    public bool PreventSleepWhileBusy { get; set; }
+
     /// <summary>Whether to hide the main window before launching the composer screenshot picker. Off by default.</summary>
     public bool HideWindowOnScreenshot { get; set; }
 

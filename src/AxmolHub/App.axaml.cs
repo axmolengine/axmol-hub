@@ -371,6 +371,7 @@ public partial class App : Application
         UpdateService.Instance.WriteLog = window.WriteLog;
         UpdateService.Instance.GetFailureLog = () => window.CurrentLog;
         desktop.MainWindow = window;
+        desktop.Exit += (_, _) => window.StopSleep();
         desktop.Exit += (_, _) => window.StopTaskbarProgress();
 
         if (OperatingSystem.IsWindows() && !Options.IsAutomation)

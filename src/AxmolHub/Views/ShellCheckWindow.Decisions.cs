@@ -2156,8 +2156,9 @@ internal sealed partial class ShellDecisionsChecks
             await RunPlanInBackgroundAsync(approvedSession);
             Check(chat.PendingBackgroundApprovalCount(observer.Id) == 1
                   && chat.PendingApprovalConversationCount() == 1
-                  && approvedSession.Messages.Last().ApprovalSeen == false,
-                "后台会话中的待确认计划计入任务栏审批标记");
+                  && approvedSession.Messages.Last().ApprovalSeen == false
+                  && !chat.HasPendingRunDecision,
+                "已结束会话的待确认计划计入任务栏审批标记，但不阻止下一批工作的完成后睡眠");
             Check(attentionCounts.GetValueOrDefault(approvedSession.Id) == 1,
                 "一次计划确认只发出一次待处理关注事件（实际 "
                 + attentionCounts.GetValueOrDefault(approvedSession.Id) + " 次）");

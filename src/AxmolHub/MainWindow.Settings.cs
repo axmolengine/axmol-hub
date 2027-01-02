@@ -92,6 +92,7 @@ public partial class MainWindow
             OpenArchivedConversation)
         {
             CategorySelected = key => _settingsCategory = key,
+            PowerPolicyChanged = SyncSleep,
             FeedbackRequested = ShowFeedback,
         };
         return _settings;

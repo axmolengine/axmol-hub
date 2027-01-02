@@ -143,6 +143,8 @@ internal static class GlobalSearchCatalog
             ["theme", "dark", "light", "system", "appearance", "color", "主题", "深色", "浅色", "外观"]),
         new("setting:thinking", "appearance", "SettingsCatAppearance", "ShowThinking", "ShowThinkingCheck", "Hub.Icon.Assistant",
             ["thinking", "reasoning", "thought", "chat display", "思考", "推理", "过程"]),
+        new("setting:prevent-sleep", "appearance", "SettingsCatAppearance", "PreventSleepWhileBusy", "PreventSleepWhileBusyCheck", "Hub.Icon.Moon",
+            ["sleep", "keep awake", "prevent automatic sleep", "power", "睡眠", "阻止自动睡眠", "唤醒", "休眠", "电源"]),
 
         new("setting:providers", "providers", "ModelProviders", "ModelProviders", "AddProviderButton", "Hub.Icon.Assistant",
             ["provider", "model", "api", "key", "endpoint", "openai", "claude", "anthropic", "gemini", "deepseek", "copilot", "oauth", "模型", "提供商", "密钥", "接口"]),

@@ -620,6 +620,9 @@ internal sealed partial class TaskQueue
     /// <summary>The work the strip counts: active, and visible enough to be worth counting.</summary>
     public int ActiveCount => _items.Count(item => item.Listed && item.IsActive);
 
+    // Even a synchronous attempt can start and settle before a posted Changed handler runs.
+    internal long StartCount { get; private set; }
+
     public int FailedCount => _items.Count(item => item.Listed && item.State == Phase.Failed);
 
     /// <summary>The change currently holding the exclusive gate, listed or not. This is the one place
@@ -843,6 +846,7 @@ internal sealed partial class TaskQueue
         item.CancelAction = () => item.Cancellation?.Cancel();
         item.OnProgress = () => Changed?.Invoke();
         item.BeginRunning();
+        StartCount++;
         item.Running = RunAsync(item, item.Cancellation.Token);
         Changed?.Invoke();
     }

@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using AxmolHub.Agent;
 using AxmolHub.Core;
 
@@ -115,9 +116,12 @@ internal sealed partial class ChatExecutionCoordinator
 
     private void CancelGoalWake(string id)
     {
-        if (_goalWakes.Remove(id, out var timer)) { timer.Cancel(); timer.Dispose(); }
         _goalContinuations.Remove(id);
-        _wakeQueue.Remove(id);
+        var queued = _wakeQueue.Remove(id);
+        if (_goalWakes.Remove(id, out var timer)) { timer.Cancel(); timer.Dispose(); }
+        // ResetGoal may still be mutating the conversation inside a registry update.
+        if (!_disposed && (timer is not null || queued))
+            Dispatcher.UIThread.Post(() => { if (!_disposed) RunsChanged?.Invoke(id); });
     }
 
     private bool AdmitGoalStart(Conversation conversation, bool continuation)
@@ -178,10 +182,11 @@ internal sealed partial class ChatExecutionCoordinator
 
     private void ScheduleGoalWake(string id, DateTimeOffset at)
     {
-        if (_disposed || _goalWakes.ContainsKey(id)) return;
+        if (_disposed || _goalWakes.ContainsKey(id) || Sessions.Registry.Peek(id) is not { Archived: false }) return;
         var timer = new CancellationTokenSource();
         _goalWakes[id] = timer;
         _ = WakeGoalAsync(id, at, timer.Token);
+        RunsChanged?.Invoke(id);
     }
 
     private async Task WakeGoalAsync(string id, DateTimeOffset at, CancellationToken cancellationToken)
@@ -194,12 +199,17 @@ internal sealed partial class ChatExecutionCoordinator
             {
                 if (cancellationToken.IsCancellationRequested) return;
                 if (_goalWakes.Remove(id, out var timer)) timer.Dispose();
-                if (Sessions.Registry.Peek(id) is not { GoalState: ChatGoalStates.Waiting } conversation
-                    || conversation.GoalWakeAt != at) return;
+                if (Sessions.Registry.Peek(id) is not { Archived: false, GoalState: ChatGoalStates.Waiting } conversation
+                    || conversation.GoalWakeAt != at)
+                {
+                    RunsChanged?.Invoke(id);
+                    return;
+                }
                 conversation.GoalState = ChatGoalStates.Active;
                 conversation.GoalWakeAt = null;
                 Sessions.Registry.TryUpdate(id, _ => { });
                 StartRun(id, automatic: true); // A provider failure resumes the same logical run, not a goal continuation.
+                if (RunFor(id) is null) RunsChanged?.Invoke(id);
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }

@@ -226,6 +226,7 @@ public partial class MainWindow : Window
         InitializeNavigationHistory();
         InitializeMacComputerPermissions();
         InitializeChrome();
+        InitializeSleep();
         WireWorkspace();
         WireChrome();
 
@@ -514,6 +515,7 @@ public partial class MainWindow : Window
     private ChatPanel CreateChatPanel()
     {
         var panel = new ChatPanel(_chat);
+        panel.SetAwakeIndicator(_power?.IsKeepingAwake == true);
         // Sending a first message auto-titles the conversation; the workspace does not raise Changed for
         // streamed messages, so the panel tells the shell to refresh its sidebar and top-bar title.
         panel.ConversationStateChanged += () =>
@@ -863,6 +865,8 @@ public partial class MainWindow : Window
     {
         _chat.RunsChanged += _ => UpdateChatRunsStatus();
         _chat.HandoffChanged += (_, _) => UpdateChatRunsStatus();
+        _chat.CompactionChanged += (_, _) => QueueSleepSync();
+        _chat.StallChanged += _ => QueueSleepSync();
         _chat.Changed += SyncApprovalBadge;
         // The top-bar page title is the active conversation's title, and opening another session or renaming the
         // open one raises nothing but Changed - so the refresh belongs here too. Same contract as
@@ -887,6 +891,7 @@ public partial class MainWindow : Window
         CloseGlobalSearch(restoreFocus: false);
         CloseChatDetailsDrawer(animate: false);
 
+        if (_sleepState != SleepState.Off) CancelForDecision();
         if (App.Options.IsAutomation) return;
         if (!SystemAttentionService.ShouldNotifyApproval(
                 conversationId, _chat.ViewedConversationId, AttentionNow))
@@ -946,6 +951,7 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(SyncApprovalBadge);
             return;
         }
+        QueueSleepSync();
         if (_windowIsOpen && !App.Options.IsAutomation)
             _ = _attention.SetApprovalBadgeAsync(this, _attentionDiagnosticBadge == true
                 ? 1
@@ -1035,6 +1041,7 @@ public partial class MainWindow : Window
             return;
         }
         _taskbarProgress?.SetInProgress(_chat.HasActiveWork);
+        QueueSleepSync();
         if (ChatRuns is null) return;
         var running = _chat.ActiveSessionCount;
         ChatRuns.IsVisible = running > 0;
@@ -1071,6 +1078,8 @@ public partial class MainWindow : Window
 
         var items = TaskQueue.Instance.Items;
         var slot = TaskSlotStateFor(items);
+        if (_sleepState == SleepState.CountingDown || _tasksBusy != (slot.ActiveCount > 0 || _workspace.IsBusy))
+            QueueSleepSync();
         TaskSlotHost.IsVisible = slot.Visible;
         Avalonia.Automation.AutomationProperties.SetName(TaskSlot,
             slot.Visible ? slot.Label : HubStrings.Get("TaskListTitle"));
@@ -2825,6 +2834,7 @@ public partial class MainWindow : Window
             _ = ConfirmQuitAsync();
         };
 
+        Closed += (_, _) => StopSleep();
         Closed += (_, _) => StopTaskbarProgress();
         Closed += (_, _) => _workspace.Dispose();
         Closed += (_, _) => _chat.Dispose();

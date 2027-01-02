@@ -126,6 +126,20 @@ internal sealed partial class ChatExecutionCoordinator
     internal int ActiveSessionCount => RunningCount + HandingOffCount;
     internal bool HasActiveWork => HasExecutingRuns || HandingOffCount > 0;
 
+    private bool HasAutomaticWork => _compressingConversations.Count > 0 || _goalWakes.Count > 0;
+    internal bool HasWorkToFinish => ActiveSessionCount > 0 || HasAutomaticWork || QueuedWakeCount > 0;
+    // Historical pending cards belong to the badge, not the current batch of work. New plan
+    // reviews arrive via AttentionRequired even after their run has left the registry.
+    internal bool HasPendingRunDecision => !_stalls.IsEmpty || !_acpPermissions.IsEmpty
+        || _runs.Values.Any(run => run.Phase == RunPhase.AwaitingApproval);
+
+    // A wake queued behind a parked run cannot make progress until someone answers.
+    // ACP permissions and silent-command questions, unlike parked calls, keep a live stream.
+    internal bool HasUnattendedWork => HasAutomaticWork || (_acpPermissions.IsEmpty && _stalls.IsEmpty
+        ? HasActiveWork
+        : HandingOffCount > 0 || _runs.Values.Any(run => run.IsStreaming && !_stalls.ContainsKey(run.ConversationId)
+            && !_acpPermissions.Any(pair => pair.Key.ConversationId == run.ConversationId)));
+
     private bool CancelHandoff(string conversationId)
     {
         if (!_handoffCancellations.TryGetValue(conversationId, out var cts)) return false;
@@ -5013,7 +5027,6 @@ internal sealed partial class ChatExecutionCoordinator
                 RunsChanged?.Invoke(id);
             }
         }
-        _wakeQueue.Remove(id);
     }
 
 

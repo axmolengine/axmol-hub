@@ -251,6 +251,8 @@
        diametrically opposite has its centre forced — chord = 2r leaves exactly one solution — so the box is
        provable from the path rather than judged from a screenshot. -->
 
+  <StreamGeometry x:Key="Hub.Icon.Moon">M20.2 14.4A8.6 8.6 0 1 1 9.6 3.8A8.3 8.3 0 0 0 20.2 14.4Z</StreamGeometry>
+
   <!-- Contrast, for 外观: outer circle with an inner half-disc, square-bounded (4..20) on 24x24. -->
   <StreamGeometry x:Key="Hub.Icon.Contrast">M12 4A8 8 0 1 0 12 20A8 8 0 1 0 12 4Z M12 7.5A4.5 4.5 0 0 1 12 16.5Z</StreamGeometry>
 

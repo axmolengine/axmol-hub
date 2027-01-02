@@ -86,7 +86,8 @@ internal sealed class ShellTaskbarProgressChecks(Action<bool, string> check)
         var parked = await WaitForConditionAsync(() => chat.RunFor(approval.Id)?.Phase == RunPhase.AwaitingApproval);
         // ParkForApproval precedes the pump's RunsChanged hop; wait for both facts, not scheduler timing.
         var parkedNotified = await WaitForConditionAsync(() => activity.Count >= 6 && !activity[^1]);
-        var idleApproval = chat.RunningCount == 1 && !chat.HasExecutingRuns;
+        var idleApproval = chat.RunningCount == 1 && !chat.HasExecutingRuns
+            && chat.HasWorkToFinish && chat.HasPendingRunDecision && !chat.HasUnattendedWork;
         var call = approval.Messages.FirstOrDefault(turn => turn.ApprovalState == ChatApprovalStates.Pending)?.ToolCallId;
         var approved = chat.TryResolveApproval(approval.Id, call ?? "", approved: true, alwaysAllow: false, out _);
         var resumed = await WaitForConditionAsync(() => chat.HasExecutingRuns && activity.Count >= 7 && activity[^1]);

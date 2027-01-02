@@ -375,6 +375,12 @@
             <CheckBox x:Name="ShowThinkingCheck" Content="{DynamicResource ShowThinking}" Margin="0,12,0,0" />
             <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource ShowThinkingHint}" />
           </StackPanel>
+
+          <StackPanel>
+            <Border Height="1" Background="{DynamicResource Hub.BorderSubtle}" Margin="0,0,0,20" />
+            <CheckBox x:Name="PreventSleepWhileBusyCheck" Content="{DynamicResource PreventSleepWhileBusy}" />
+            <TextBlock x:Name="PreventSleepHint" Classes="muted" TextWrapping="Wrap" />
+          </StackPanel>
         </StackPanel>
 
         <!-- ─────────────── Model providers ───────────────

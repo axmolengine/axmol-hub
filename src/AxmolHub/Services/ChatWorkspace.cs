@@ -198,6 +198,9 @@ public sealed partial class ChatWorkspace : IDisposable
     public bool IsSessionActive(string conversationId) => _execution.IsSessionActive(conversationId);
     internal int ActiveSessionCount => _execution.ActiveSessionCount;
     internal bool HasActiveWork => _execution.HasActiveWork;
+    internal bool HasWorkToFinish => _execution.HasWorkToFinish;
+    internal bool HasUnattendedWork => _execution.HasUnattendedWork;
+    internal bool HasPendingRunDecision => _execution.HasPendingRunDecision;
     public readonly record struct SessionHandoffOutcome(Conversation? Conversation, string? NoticeKey = null, bool Danger = false, string? Detail = null);
     /// <summary>Summarizes a conversation via a stateless one-turn request and creates a fresh session carrying
     /// that summary so work can continue from turn 1 without replaying earlier turns.</summary>

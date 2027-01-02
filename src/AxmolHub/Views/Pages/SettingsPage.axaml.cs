@@ -211,6 +211,9 @@ public partial class SettingsPage : UserControl
             e.Handled = true;
         };
         ShowThinkingCheck.IsCheckedChanged += (_, _) => OnShowThinkingChanged();
+        PreventSleepWhileBusyCheck.IsCheckedChanged += (_, _) => ApplyBoolPreference(PreventSleepWhileBusyCheck,
+            () => _preferences.PreventSleepWhileBusy, value => _preferences.PreventSleepWhileBusy = value,
+            _ => PowerPolicyChanged?.Invoke());
         GitHubPushSignOutButton.Click += (_, _) =>
         {
             var result = _chat.SignOutGitHubPush();
@@ -284,6 +287,7 @@ public partial class SettingsPage : UserControl
     /// <summary>Notifies the shell whenever the active category changes so reopening without an explicit
     /// deep link returns to the category the user actually left.</summary>
     internal Action<string>? CategorySelected { get; set; }
+    internal Action? PowerPolicyChanged { get; set; }
 
     /// <summary>Forwards transient operation feedback to the shell's universal toast overlay.</summary>
     internal Action<UserFeedback>? FeedbackRequested { get; set; }
@@ -517,6 +521,8 @@ public partial class SettingsPage : UserControl
             SelectWebSearchProvider(_preferences.WebSearchProvider);
             UpdateWebSearchProviderUi(clearStatus: true);
             ShowThinkingCheck.IsChecked = _preferences.ShowThinking;
+            PreventSleepWhileBusyCheck.IsChecked = _preferences.PreventSleepWhileBusy;
+            PreventSleepHint.Text = HubStrings.Get(OperatingSystem.IsMacOS() ? "PreventSleepWhileBusyMacHint" : "PreventSleepWhileBusyHint");
             // Re-render the update card from the last known check: this re-localizes the status line
             // on a language switch (it is written imperatively) and reflects a check the shell already
             // ran at startup (the update dot and this card share UpdateService.Last).

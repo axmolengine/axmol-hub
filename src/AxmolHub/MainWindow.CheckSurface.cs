@@ -94,6 +94,7 @@ public partial class MainWindow
     /// <paramref name = "quitConfirmed"/> because an answered "quit anyway" must really quit.</para>
     /// </summary>
     internal static bool ShouldHideOnCloseForCheck(bool isWindows, bool isMacOS, bool isAutomation, bool quitConfirmed, bool trayAvailable) => ShouldHideOnClose(isWindows, isMacOS, isAutomation, quitConfirmed, trayAvailable);
+    internal PowerControl? PowerForCheck { get => _power; set => _power = value; }
     internal bool TaskSlotVisibleForCheck => TaskSlotHost.IsVisible;
     internal string TaskSlotTextForCheck => Avalonia.Automation.AutomationProperties.GetName(TaskSlot) ?? "";
     internal bool TaskSlotDotVisibleForCheck => TaskSlotDot.IsVisible;

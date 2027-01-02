@@ -96,6 +96,7 @@ public partial class ChatPanel : UserControl
     /// which is also what lets a session keep streaming while it is hidden.
     /// </summary>
     private LiveBubble? _live;
+    private bool _showAwakeIndicator;
     // How often the speed label is allowed to re-render. The rate is a session average held on the conversation,
     // so it is always on screen once measured; this only stops the digits being rewritten every dispatcher tick.
     private long _speedDrawnAt;
@@ -5612,6 +5613,17 @@ public partial class ChatPanel : UserControl
         _chat.BranchFrom(conversation.Id, index);
     }
 
+    internal void SetAwakeIndicator(bool active)
+    {
+        if (_showAwakeIndicator == active) return;
+        _showAwakeIndicator = active;
+        if (_live is { } live) BindLiveAccent(live.Glyph);
+    }
+
+    private void BindLiveAccent(ActivityGlyph glyph)
+        => glyph.Bind(ActivityGlyph.DotBrushProperty,
+            new DynamicResourceExtension(_showAwakeIndicator ? "Hub.StatusWorking" : "Hub.Accent"));
+
     /// <summary>
     /// The bubble for the reply now arriving in this session, created when the session was not on screen a
     /// moment ago. Everything on it is read off the run — the text that arrived while it was hidden, the calls it
@@ -5670,7 +5682,7 @@ public partial class ChatPanel : UserControl
         // generic wait, and it stops its own clock the moment it is hidden or the phase needs no motion.
         var glyph = new ActivityGlyph();
         glyph.Bind(ActivityGlyph.TrackBrushProperty, new DynamicResourceExtension("Hub.Border"));
-        glyph.Bind(ActivityGlyph.DotBrushProperty, new DynamicResourceExtension("Hub.Accent"));
+        BindLiveAccent(glyph);
         activity.Children.Add(glyph);
         var status = new TextBlock
         {
