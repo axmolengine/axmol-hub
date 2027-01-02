@@ -171,7 +171,7 @@ public sealed partial class ChatWorkspace : IDisposable
     public string RoutingFor(string conversationId) => _sessions.RoutingFor(conversationId);
     public string ActiveRouting { get => _sessions.ActiveRouting; }
 
-    internal ContextUsage EstimateContextUsage(string draft) => _execution.EstimateContextUsage(draft);
+    internal ContextUsage EstimateContextUsage(string draft, string? replyToId) => _execution.EstimateContextUsage(draft, replyToId);
     /// <summary>
     /// Whether the earlier turns can be summarized now. Legal during a run and not only between runs: a session
     /// that fills the window mid-reply has to be able to compact mid-reply, because waiting for the run to end is
@@ -891,11 +891,7 @@ public sealed partial class ChatWorkspace : IDisposable
     /// the turn if there is none. Nothing is cancelled. A person reaching in is saying "this way instead", not
     /// "throw away what you have worked out", and the answer that was thrown away was the part they still needed.
     /// The state lives on the run because the reply being steered may not be on screen.</summary>
-    public bool TrySteer(string conversationId, string text, string? attachedContext) => _execution.TrySteer(conversationId, text, attachedContext);
-    /// <summary>Steers with pictures too: reaching into a reply that is already going is exactly when a person
-    /// adds "and look at this", and a steer that quietly dropped the picture would be worse than one that
-    /// refused.</summary>
-    public bool TrySteer(string conversationId, string text, string? attachedContext, IReadOnlyList<byte[]>? pictures) => _execution.TrySteer(conversationId, text, attachedContext, pictures);
+    internal bool TrySteer(SteerDraft draft) => _execution.TrySteer(draft);
     /// <summary>Cancels one session's reply and leaves every other running. This is why the stop button can no
     /// longer hold a cancellation source of its own.</summary>
     public bool RequestStop(string conversationId) => _execution.RequestStop(conversationId);

@@ -75,10 +75,10 @@ internal sealed partial class ChatExecutionCoordinator
     internal Action<string, bool>? CompactionChanged;
     /// <summary>This session started or finished summarizing into a new handoff session.</summary>
     internal Action<string, bool>? HandoffChanged;
-    internal ContextUsage EstimateContextUsage(string draft)
+    internal ContextUsage EstimateContextUsage(string draft, string? replyToId)
     {
         var choice = Providers.SelectedChatModel;
-        return MeasureContext(Sessions.Active, choice?.Provider, choice?.ModelName, draft);
+        return MeasureContext(Sessions.Active, choice?.Provider, choice?.ModelName, draft, replyToId);
     }
 
     internal bool CanCompressContext(string conversationId) => ContextCompressionRefusalKey(conversationId) is null;
@@ -470,7 +470,8 @@ internal sealed partial class ChatExecutionCoordinator
         var end = ContextCompression.CutPoint(conversation.Messages);
         // The plan's body comes back into its message before the copy is taken — otherwise the summarizer is
         // handed an empty assistant turn and the plan leaves this session's summary for good.
-        var archived = ChatPipeline.ResolveReplies(MaterializePlans(conversation.Messages.Skip(start).Take(end - start)));
+        var archived = ChatPipeline.ResolveReplies(MaterializePlans(conversation.Messages.Skip(start).Take(end - start)),
+            conversation.Messages);
         var window = ContextBudget.For(choice.Provider, choice.ModelName);
         var ceiling = ContextBudget.SummaryCeilingTokens(window.Tokens);
         // A stored summary is kept and added to, not rewritten: Sections from earlier compactions cover turns this
@@ -1224,15 +1225,12 @@ internal sealed partial class ChatExecutionCoordinator
     }
 
     private ContextUsage MeasureContext(Conversation? conversation, ModelProvider? provider, string? modelName,
-        string draft)
+        string draft, string? replyToId = null)
     {
         var window = ContextBudget.For(provider, modelName);
-        // A notice is not a message the model sees, so it is not counted here either: kept, dropped and the meter
-        // all describe the conversation that goes out (see ChatRoles.Notice).
-        var history = conversation is not null
-            ? conversation.Messages.Skip(SummaryMessageCount(conversation))
-                .Where(turn => turn.Role != ChatRoles.Notice).ToList()
-            : [];
+        var hasDraft = conversation is not null && (draft.Length > 0 || !string.IsNullOrEmpty(replyToId));
+        var history = conversation is null ? [] : RetainedHistory(conversation,
+            hasDraft ? ChatTurn.User(draft) with { ReplyToId = replyToId } : null);
         var measuredModel = conversation is not null && MatchesMeasuredModel(conversation, provider, modelName);
         var measurement = measuredModel && conversation is { LastInputTokens: > 0, LastUsageAt: not null }
             ? conversation.LastInputTokens
@@ -1241,7 +1239,7 @@ internal sealed partial class ChatExecutionCoordinator
         // Until the first message is sent, the conversation has consumed no context yet — reporting startup prompt
         // and tool schema overhead on a blank session reads as non-zero usage before anything was sent, including
         // while drafting the first message.
-        if (history.Count == 0 && !hasSummary && measurement == 0)
+        if (conversation is null || (!hasSummary && measurement == 0 && history.Count == (hasDraft ? 1 : 0)))
             return new ContextUsage
             {
                 Window = window.Tokens,
@@ -1259,15 +1257,9 @@ internal sealed partial class ChatExecutionCoordinator
 
         // The declarations are part of what goes on the wire, so they are both subtracted from the room the turns
         // get and added to what the meter reports — the same arithmetic ChatPipeline.SendAsync runs.
-        var schema = conversation is null
-            ? 0
-            : SchemaTokensFor(SchemaTokenKey(EffectiveAccessFor(conversation, null), conversation.HasReadablePaths));
+        var schema = SchemaTokensFor(SchemaTokenKey(EffectiveAccessFor(conversation, null), conversation.HasReadablePaths));
         var room = Math.Max(ChatPipeline.MinimumConversationBudgetTokens, window.ConversationRoom - schema);
         var prompt = BuildContextPrompt(conversation);
-        var hasDraft = !string.IsNullOrEmpty(draft);
-        // The draft is not in the transcript yet, so it arrives as its own turn. A ring that stayed still while a
-        // long message was being written has stopped describing anything.
-        if (hasDraft) history.Add(ChatTurn.User(draft));
         var trimmed = ContextTrimmer.Trim(history, room, prompt.SystemPrompt);
 
         var ledger = new ContextLedger();
@@ -1278,10 +1270,7 @@ internal sealed partial class ChatExecutionCoordinator
             ledger.AddTurn(turn);
 
         var estimated = ledger.TotalTokens;
-        // The measured branch is told about the draft separately: it is not in the transcript the reading covers,
-        // and in the estimated branch it already rode in as one of the turns.
-        var used = SentTokens(measuredModel ? conversation : null, estimated,
-            hasDraft ? ContextTrimmer.EstimateTokens(ChatTurn.User(draft)) : 0);
+        var used = measurement > 0 ? SentTokens(conversation, history, hasDraft) : estimated;
         var kept = trimmed.Count(turn => turn.Role != ChatRoles.System);
         return new ContextUsage
         {
@@ -1390,7 +1379,7 @@ internal sealed partial class ChatExecutionCoordinator
         // Use the routed request's fixed costs. Do not build the workspace prompt, trim history
         // or construct the UI ledger at every tool boundary.
         var retained = live is { } input && conversation is not null
-            ? ContextTrimmer.RetainedTokens(conversation.Messages.Skip(SummaryMessageCount(conversation)), input.FixedTokens)
+            ? ContextTrimmer.RetainedTokens(RetainedHistory(conversation), input.FixedTokens)
             : MeasureContext(conversation, provider, model, "").RetainedEstimate;
         // A smaller wire reading may already reflect trimming. Only add a positive unestimated gap.
         var calibrationGap = conversation is { LastUsageAt: not null, LastEstimatedInputTokens: > 0 }
@@ -1799,19 +1788,17 @@ internal sealed partial class ChatExecutionCoordinator
         return true;
     }
 
-    internal bool TrySteer(string conversationId, string text, string? attachedContext)
-        => TrySteer(conversationId, text, attachedContext, null);
-    internal bool TrySteer(string conversationId, string text, string? attachedContext,
-        IReadOnlyList<byte[]>? pictures)
+    internal bool TrySteer(SteerDraft draft)
     {
-        if (RunFor(conversationId) is not { IsStreaming: true, IsParallelGroup: false } run) return false;
+        if (RunFor(draft.ConversationId) is not { IsStreaming: true, IsParallelGroup: false } run) return false;
+        var pictures = draft.Pictures;
         for (var index = 0; index < pictures?.Count; index++)
         {
             var verdict = ChatImageFormat.Admit(pictures[index], index);
             if (verdict != ChatImageVerdict.Accepted) return false;
         }
 
-        run.QueueSteer(text, attachedContext, pictures);
+        run.QueueSteer(draft);
         return true;
     }
 
@@ -3476,9 +3463,9 @@ internal sealed partial class ChatExecutionCoordinator
                 // Even if an early handoff could not help, later results may now be old enough to reclaim.
                 // Suppression bounds mid-loop retries; it must not suppress the existing end-of-segment pass.
                 compacted |= await CompactIfNeededAsync(run).ConfigureAwait(false);
-                if (run.TryTakeSteer(out var steerText, out var steerContext, out var steerPictures))
+                if (run.TakeSteer() is { } steer)
                 {
-                    if (await AppendSteerTurnAsync(run, steerText, steerContext, steerPictures).ConfigureAwait(false) is null)
+                    if (await AppendSteerTurnAsync(steer).ConfigureAwait(false) is null)
                     {
                         result = RunResult.Cancelled;
                         break;
@@ -3978,6 +3965,17 @@ internal sealed partial class ChatExecutionCoordinator
             + $"the {believed} this session assumed; the request is sized to the server's number from here");
     }
 
+    // Estimates use the stored plan cost; only actual requests need to read plan files.
+    private static IReadOnlyList<ChatTurn> RetainedHistory(Conversation conversation, ChatTurn? draft = null)
+    {
+        var retained = conversation.Messages.Skip(SummaryMessageCount(conversation))
+            .Where(turn => turn.Role != ChatRoles.Notice).ToList();
+        if (draft is not null) retained.Add(draft);
+        return ChatPipeline.ResolveReplies(retained, conversation.Messages);
+    }
+
+    private List<ChatTurn> RequestHistory(Conversation conversation) => MaterializePlans(RetainedHistory(conversation));
+
     private List<ChatTurn> MaterializePlans(IEnumerable<ChatTurn> turns)
     {
         var materialized = new List<ChatTurn>();
@@ -4036,10 +4034,7 @@ internal sealed partial class ChatExecutionCoordinator
         var isMultiTargetGroup = isParallelMember
             || (conversation.IsGroup && _groupQueues.TryGetValue(conversationId, out var activeQueue) && activeQueue.HadMultiTargetWave);
         var emitsPlanCard = !isSpawned && sessionMode == ChatModes.Plan && !isMultiTargetGroup;
-        var history = historyOverride is not null
-            ? historyOverride.ToList()
-            : MaterializePlans(conversation.Messages.Skip(SummaryMessageCount(conversation))
-                .Where(turn => turn.Role != ChatRoles.Notice));
+        var history = historyOverride is null ? RequestHistory(conversation) : historyOverride.ToList();
         if (activeMember is not null)
             history = GroupChatRules.ProjectHistoryForMember(history, activeMember);
         // A failed reasoning-only tail is not a completed assistant answer or a supported assistant prefill.
@@ -4553,9 +4548,9 @@ internal sealed partial class ChatExecutionCoordinator
             onActivity: () => run.Touch(),
             pendingInterjection: isParallel ? null : async () =>
             {
-                if (!run.TryTakeSteer(out var text, out var context, out var pictures)) return null;
-                return await AppendSteerTurnAsync(run, text, context, pictures).ConfigureAwait(false) is { } turn
-                    ? ChatPipeline.ToChatMessages([turn], request.Images).FirstOrDefault()
+                if (run.TakeSteer() is not { } steer) return null;
+                return await AppendSteerTurnAsync(steer).ConfigureAwait(false) is { } turn
+                    ? ChatPipeline.ToChatMessage(turn, request.Images)
                     : null;
             },
             yieldForCompaction: !isParallel,
@@ -4570,16 +4565,20 @@ internal sealed partial class ChatExecutionCoordinator
             cancellationToken: run.Token);
     }
 
-    private async Task<ChatTurn?> AppendSteerTurnAsync(ConversationRun run, string text, string? attachedContext,
-        IReadOnlyList<byte[]>? pictures)
+    private async Task<ChatTurn?> AppendSteerTurnAsync(SteerDraft draft)
     {
         ChatTurn? appended = null;
         await ApplyOnUiAsync(() =>
         {
-            var turn = ChatTurn.User(text, attachedContext, StorePictures(run.ConversationId, pictures));
-            var written = Sessions.Registry.TryUpdate(run.ConversationId, opened => opened.Append(turn));
-            appended = written ? turn : null;
+            var turn = ChatTurn.User(draft.Text, draft.Context, StorePictures(draft.ConversationId, draft.Pictures))
+                with { ReplyToId = draft.ReplyToId };
+            var written = Sessions.Registry.TryUpdate(draft.ConversationId, opened =>
+            {
+                appended = ChatPipeline.ResolveReplies([turn], opened.Messages)[0];
+                opened.Append(turn);
+            });
             if (written) Changed?.Invoke();
+            else appended = null;
         }).ConfigureAwait(false);
         return appended;
     }
@@ -5101,17 +5100,10 @@ internal sealed partial class ChatExecutionCoordinator
            && (conversation.LastUsageProviderId is null || conversation.LastUsageProviderId == provider?.Id)
            && conversation.LastUsageModelId is { Length: > 0 } measuredModel
            && string.Equals(measuredModel, modelName, StringComparison.OrdinalIgnoreCase);
-    private static int SentTokens(Conversation? conversation, int wholeTranscriptEstimate, int beyondTranscript = 0)
-    {
-        if (conversation is null || conversation.LastInputTokens <= 0 || conversation.LastUsageAt is null)
-            return wholeTranscriptEstimate;
-        var written = conversation.LastUsageAt.Value;
-        // The turn still being typed is not in the transcript, so it arrives as its own estimate — a ring that
-        // refuses to move while a long message is being written is a ring that has stopped describing anything.
-        return conversation.LastInputTokens
-               + conversation.Messages.Where(turn => turn.At > written).Sum(ContextTrimmer.EstimateTokens)
-               + Math.Max(0, beyondTranscript);
-    }
+    // The provider already counted older quotes. Add only new resolved turns and the unsent draft.
+    private static int SentTokens(Conversation conversation, IReadOnlyList<ChatTurn> history, bool hasDraft = false)
+        => conversation.LastInputTokens + history.Where((turn, index) => turn.At > conversation.LastUsageAt
+            || (hasDraft && index == history.Count - 1)).Sum(ContextTrimmer.EstimateTokens);
 
     private static string ImageRefusalKey(ChatImageVerdict verdict) => verdict switch
     {
@@ -5285,7 +5277,7 @@ internal sealed partial class ChatExecutionCoordinator
         // The model's own number where the session has one: a router that escalates on a guess is a router that
         // escalates on the shape of Hub's arithmetic rather than on the size of the conversation.
         var used = conversation is { LastUsageAt: not null } && MatchesMeasuredModel(conversation, provider, modelName)
-            ? SentTokens(conversation, 0)
+            ? SentTokens(conversation, history)
             : history.Sum(ContextTrimmer.EstimateTokens);
         return (double)used / room;
     }

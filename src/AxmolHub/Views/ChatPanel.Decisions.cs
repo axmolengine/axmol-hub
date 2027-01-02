@@ -629,8 +629,6 @@ public partial class ChatPanel
 
     /// <summary>A draft waiting for its second tap, with the session it was typed in: switching conversations
     /// must not carry it along, and coming back must not have lost it.</summary>
-    private sealed record SteerDraft(string ConversationId, string Text, string? Context, IReadOnlyList<byte[]>? Pictures);
-
     private SteerDraft? _steerDraft { get => _composerDraft.Steer; set => _composerDraft.Steer = value; }
 
     /// <summary>Set by the shell: how the panel asks for the inspector column, on a tab ("plan" or "changes")
@@ -2155,7 +2153,8 @@ public partial class ChatPanel
     {
         var conversation = _chat.ActiveConversation;
         if (conversation is null) return;
-        _steerDraft = new SteerDraft(conversation.Id, text, context, pictures);
+        _steerDraft = new SteerDraft(conversation.Id, text, context, pictures, _replyToId);
+        ClearReplyTarget();
         InputBox.Text = "";
         _pendingPictures.Clear();
         _contextAttachments.Clear();
@@ -2244,7 +2243,7 @@ public partial class ChatPanel
             SteerConfirmHost.IsVisible = false;
             SteerConfirmHost.Child = null;
             if (!_chat.TryEnqueueSend(draft.ConversationId, draft.Text, draft.Context, draft.Pictures,
-                    out var refusalKey))
+                    false, out var refusalKey, replyToId: draft.ReplyToId))
             {
                 AppendNotice(HubStrings.Get(refusalKey ?? "ChatApprovalGone"), danger: true);
                 // The tap spent nothing, so the sentence goes back on the strip that held it: this is a review, not
@@ -2260,7 +2259,7 @@ public partial class ChatPanel
             return;
         }
 
-        if (!_chat.TrySteer(draft.ConversationId, draft.Text, draft.Context, draft.Pictures))
+        if (!_chat.TrySteer(draft))
         {
             // Lost the race to a finished run: the draft goes back to the box rather than vanishing.
             _steerDraft = draft;
@@ -2283,6 +2282,8 @@ public partial class ChatPanel
         var draft = _steerDraft;
         if (draft is null) return;
         _steerDraft = null;
+        _replyToId = draft.ReplyToId;
+        RenderReplyTarget();
         InputBox.Text = draft.Text;
         InputBox.CaretIndex = draft.Text.Length;
         SteerConfirmHost.IsVisible = false;

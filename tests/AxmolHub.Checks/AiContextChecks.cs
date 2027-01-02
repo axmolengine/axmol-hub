@@ -61,12 +61,16 @@ internal static class AiContextChecks
         if (!FileDiff.Unified(big, big.Replace("row1000\n", "ROW1000\n"), "src/big.cpp").Contains("@@ -997,7 +997,7 @@"))
             throw new Exception("A one-line edit in a 2000-line file lost its hunk.");
         var citedUser = ChatTurn.User("请解释") with { Id = "user-target" };
-        var citedAssistant = ChatTurn.Assistant("这是答案") with { Id = "assistant-target" };
+        var citedAssistant = ChatTurn.Assistant(new string('a', 1300) + "\n这是答案") with { Id = "assistant-target" };
         var reply = ChatTurn.User("继续说明") with { ReplyToId = "assistant-target" };
         var wireReply = ChatPipeline.ToChatMessages([citedUser, citedAssistant, reply]).Last();
         if (!wireReply.Contents.OfType<TextContent>().Any(content => content.Text.Contains("Replying to assistant message")
                 && content.Text.Contains("这是答案") && content.Text.Contains("继续说明")))
             throw new Exception("A reply reference did not resolve to the cited assistant text for the model request.");
+        // An ACP delta or a post-summary request can contain the reply without the cited turn.
+        var delta = ChatPipeline.ResolveReplies([reply], [citedUser, citedAssistant, reply]).Single();
+        if (delta.Text != wireReply.Text || delta.ReplyToId is not null || reply.Text != "继续说明" || reply.ReplyToId != citedAssistant.Id)
+            throw new Exception("A reply outside the retained history lost its quote or changed the stored message.");
         var missingReply = ChatPipeline.ToChatMessages([ChatTurn.User("独立回复") with { ReplyToId = "missing" }]).Last();
         if (missingReply.Contents.OfType<TextContent>().Any(content => content.Text.Contains("Replying to")))
             throw new Exception("A missing reply target added fabricated context.");

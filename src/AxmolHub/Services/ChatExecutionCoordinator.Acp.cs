@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Avalonia.Threading;
+using AxmolHub.Agent;
 using AxmolHub.Agent.Acp;
 using AxmolHub.Core;
 
@@ -201,9 +202,9 @@ internal sealed partial class ChatExecutionCoordinator
                 // Deliver incremental group messages added since this ACP member last ran.
                 var start = Math.Clamp(member.AcpSyncedMessageCount, 0, conv.Messages.Count);
                 var delta = new StringBuilder();
-                for (var i = start; i < conv.Messages.Count; i++)
+                var pending = conv.Messages.GetRange(start, conv.Messages.Count - start);
+                foreach (var turn in ChatPipeline.ResolveReplies(pending, conv.Messages))
                 {
-                    var turn = conv.Messages[i];
                     if (turn.Role == ChatRoles.User && !string.IsNullOrWhiteSpace(turn.Text))
                     {
                         if (delta.Length > 0) delta.AppendLine().AppendLine();

@@ -898,27 +898,36 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
     /// <summary>Handed back to the invoking client when a call parks for approval. Never sent anywhere.</summary>
     private const string PendingPlaceholder = "awaiting user approval";
 
+    // Resolve against the original transcript, before summary cuts or member projection can hide the target.
+    // Only the outgoing copy gets the quote; a reply to a reply quotes the original visible text once.
+    internal static IReadOnlyList<ChatTurn> ResolveReplies(IReadOnlyList<ChatTurn> turns,
+        IReadOnlyList<ChatTurn>? transcript = null)
+    {
+        if (!turns.Any(turn => turn.ReplyToId is { Length: > 0 })) return turns;
+        var byId = new Dictionary<string, ChatTurn>(StringComparer.Ordinal);
+        foreach (var turn in transcript ?? turns)
+            if (turn.Id.Length > 0) byId[turn.Id] = turn;
+        return turns.Select(turn =>
+        {
+            if (turn.Role != ChatRoles.User || turn.ReplyToId is not { Length: > 0 } id
+                || !byId.TryGetValue(id, out var target) || target.Role is not (ChatRoles.User or ChatRoles.Assistant))
+                return turn;
+
+            var author = target.Role == ChatRoles.Assistant && !string.IsNullOrWhiteSpace(target.SpeakerName)
+                ? $" from {target.SpeakerName}" : "";
+            return turn with
+            {
+                Text = $"[Replying to {target.Role} message{author}]\n> {target.Text.Replace("\n", "\n> ", StringComparison.Ordinal)}\n[/Reply]\n\n{turn.Text}",
+                ReplyToId = null,
+            };
+        }).ToArray();
+    }
+
     /// <summary>Converts persisted turns into the wire shape, in order, and never the other way round: what this
     /// writes is what goes out, and the conversation file keeps what came in.
     /// <paramref name="images"/> resolves one stored attachment to the bytes behind it. It is supplied by the
     /// caller that owns the data root, because this layer has no business knowing where the pictures live — the
     /// same reason the tool scope is handed in per request rather than reached for.</summary>
-    internal static IReadOnlyList<ChatTurn> ResolveReplies(IReadOnlyList<ChatTurn> turns)
-    {
-        if (!turns.Any(turn => turn.ReplyToId is { Length: > 0 })) return turns;
-        var byId = turns.Where(turn => turn.Id.Length > 0)
-            .GroupBy(turn => turn.Id, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.Last(), StringComparer.Ordinal);
-        return turns.Select(turn => turn.Role == ChatRoles.User && turn.ReplyToId is { Length: > 0 } id
-                && byId.TryGetValue(id, out var target) && target.Role is ChatRoles.User or ChatRoles.Assistant
-            ? turn with
-            {
-                Text = $"[Replying to {(target.Role == ChatRoles.User ? "user" : "assistant")} message]\n> {target.Text.Replace("\n", "\n> ", StringComparison.Ordinal)}\n[/Reply]\n\n{turn.Text}",
-                ReplyToId = null,
-            }
-            : turn).ToArray();
-    }
-
     public static List<ChatMessage> ToChatMessages(IReadOnlyList<ChatTurn> turns,
         Func<ChatImage, BinaryData?>? images = null)
     {

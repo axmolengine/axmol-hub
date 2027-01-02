@@ -24,6 +24,7 @@ public sealed partial class ChatWorkspace : IDisposable
         set => _execution.ProviderDelayForCheck = value;
     }
 
+    internal string? AcpPromptForCheck(string conversationId) => _execution.AcpPromptForCheck(conversationId);
     internal int PreparedHistoryCountForCheck(string conversationId) => PreparedRequestForCheck(conversationId)?.History.Count ?? -1;
     internal IReadOnlyList<AITool> PreparedToolsForCheck(string conversationId) => PreparedRequestForCheck(conversationId)?.Tools ?? [];
     /// <summary>How many of the attachment names this session's transcript carries resolve back to bytes in the

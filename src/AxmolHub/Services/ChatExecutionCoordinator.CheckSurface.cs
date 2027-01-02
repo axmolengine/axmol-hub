@@ -19,6 +19,9 @@ internal sealed partial class ChatExecutionCoordinator
     // A typed snapshot keeps checks independent of the coordinator's private request representation.
     internal (IReadOnlyList<ChatTurn> History, string SystemPrompt, IReadOnlyList<AITool> Tools)? PreparedRequestForCheck(string conversationId)
         => PrepareRequest(conversationId) is { } request ? (request.History, request.SystemPrompt, request.Tools) : null;
+    internal string? AcpPromptForCheck(string conversationId)
+        => PrepareRequest(conversationId) is { } request ? BuildAcpPrompt(request).Text : null;
+
     internal int PreparedImagePartsForCheck(string conversationId)
     {
         if (PrepareRequest(conversationId)is not { } request)

@@ -8,6 +8,9 @@ using AxmolHub.Core;
 
 namespace AxmolHub;
 
+internal sealed record SteerDraft(string ConversationId, string Text, string? Context,
+    IReadOnlyList<byte[]>? Pictures, string? ReplyToId);
+
 /// <summary>Where a chat run is. <c>Completed</c> runs leave the workspace's registry, so anything reading a
 /// phase is looking at work that is still happening.</summary>
 internal enum RunPhase
@@ -313,9 +316,7 @@ internal sealed class ConversationRun : IDisposable
     private int _retryWaiting;
     private int _retryWaits;
     private long _retryWaitedTicks;
-    private string? _steerText;
-    private string? _steerContext;
-    private IReadOnlyList<byte[]>? _steerPictures;
+    private SteerDraft? _steer;
     private int _completedToolCalls;
     private readonly List<ServerSearchNotice> _searches = [];
     private int _paintQueued;
@@ -470,7 +471,7 @@ internal sealed class ConversationRun : IDisposable
 
     public bool HasQueuedSteer
     {
-        get { lock (_gate) return _steerText is not null; }
+        get { lock (_gate) return _steer is not null; }
     }
 
     internal void AppendText(string chunk)
@@ -1030,13 +1031,11 @@ internal sealed class ConversationRun : IDisposable
         staleIdle.Dispose();
     }
 
-    internal void QueueSteer(string text, string? context, IReadOnlyList<byte[]>? pictures = null)
+    internal void QueueSteer(SteerDraft draft)
     {
         lock (_gate)
         {
-            _steerText = text;
-            _steerContext = context;
-            _steerPictures = pictures;
+            _steer = draft;
             SteerCount++;
         }
     }
@@ -1047,25 +1046,13 @@ internal sealed class ConversationRun : IDisposable
     /// turn looks exactly like an ordinary one.</summary>
     internal int SteerCount { get; private set; }
 
-    internal bool TryTakeSteer(out string text, out string? context, out IReadOnlyList<byte[]>? pictures)
+    internal SteerDraft? TakeSteer()
     {
         lock (_gate)
         {
-            if (_steerText is null)
-            {
-                text = "";
-                context = null;
-                pictures = null;
-                return false;
-            }
-
-            text = _steerText;
-            context = _steerContext;
-            pictures = _steerPictures;
-            _steerText = null;
-            _steerContext = null;
-            _steerPictures = null;
-            return true;
+            var draft = _steer;
+            _steer = null;
+            return draft;
         }
     }
 

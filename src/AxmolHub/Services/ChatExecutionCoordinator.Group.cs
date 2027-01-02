@@ -216,8 +216,7 @@ internal sealed partial class ChatExecutionCoordinator
                 {
                     var conv = Sessions.Registry.Peek(conversationId);
                     if (conv is null) return (IReadOnlyList<ChatTurn>)[];
-                    return MaterializePlans(conv.Messages.Skip(SummaryMessageCount(conv))
-                        .Where(turn => turn.Role != ChatRoles.Notice));
+                    return RequestHistory(conv);
                 }).ConfigureAwait(false);
 
                 var tasks = new Task<bool>[targets.Count];

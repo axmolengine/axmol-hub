@@ -46,6 +46,18 @@ internal sealed class ShellContextBoundaryChecks
                   && results.Select(turn => turn.ToolCallId).Distinct().Count() == 8
                   && session.Messages[^1].Text == "boundary done",
                 $"工具执行内部压缩后自动续跑，八个结果各出现一次并正常结束（摘要 {summaries}，调用 {burst.Executed}，结果 {results.Length}）");
+
+            // The current ACP prompt must carry the full quote, not rely on its bounded history handoff.
+            var cited = session.Messages[0] with { SpeakerName = "Reviewer", Text = new string('x', 1300) + "\nEND" };
+            session.Messages[0] = cited;
+            var reply = ChatTurn.User("quote it") with { ReplyToId = cited.Id };
+            var beforeReply = chat.TranscriptUsageForCheck(session.Id).RetainedEstimate;
+            session.Messages.Add(reply);
+            var prompt = chat.AcpPromptForCheck(session.Id);
+            Check(session.ContextSummaryThroughMessageCount > 0
+                  && prompt == $"[Replying to assistant message from Reviewer]\n> {cited.Text[..1300]}\n> END\n[/Reply]\n\nquote it"
+                  && chat.TranscriptUsageForCheck(session.Id).RetainedEstimate - beforeReply == ContextTrimmer.EstimateTokens(prompt),
+                "已压缩的群成员原文完整进入 ACP 当前消息，引用正文计入保留用量一次");
         }
         finally
         {

@@ -1240,7 +1240,7 @@ public partial class ChatPanel : UserControl
             percent));
     }
 
-    private ContextUsage CurrentContextUsage() => _chat.EstimateContextUsage(InputBox.Text ?? "");
+    private ContextUsage CurrentContextUsage() => _chat.EstimateContextUsage(InputBox.Text ?? "", _replyToId);
 
     private void RefreshComposerStatusDensity()
     {
@@ -3455,6 +3455,7 @@ public partial class ChatPanel : UserControl
         _replyToId = target.Id;
         _composerDraft.Revision++;
         RenderReplyTarget();
+        UpdateContextRing();
         InputBox.Focus();
     }
 
@@ -3476,7 +3477,11 @@ public partial class ChatPanel : UserControl
             MaxLines = 1,
             VerticalAlignment = VerticalAlignment.Center,
         });
-        var cancel = IconActionButton("CancelReply", "Hub.Icon.Close", ClearReplyTarget);
+        var cancel = IconActionButton("CancelReply", "Hub.Icon.Close", () =>
+        {
+            ClearReplyTarget();
+            UpdateContextRing();
+        });
         Grid.SetColumn(cancel, 1);
         preview.Children.Add(cancel);
         ReplyPreview.Child = preview;
