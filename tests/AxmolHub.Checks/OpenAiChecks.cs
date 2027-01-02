@@ -1036,10 +1036,15 @@ internal static class OpenAiChecks
             }));
             var answer = new StringBuilder();
             var toolRuns = 0;
+            long reservation = 0;
             await foreach (var chunk in new ChatPipeline(loopClient).SendAsync(loopProvider, [ChatTurn.User("Read the file")],
+                beforeRequest: estimate => { reservation = estimate; return Task.CompletedTask; },
                 tools: [AIFunctionFactory.Create(() => { toolRuns++; return "file contents"; }, "read_file")]))
                 answer.Append(chunk);
             var valid = answer.ToString() == "done" && toolRuns == 2 && bodies.Count == 3;
+            // Relay history must not reserve tokens for encrypted reasoning removed on the wire.
+            if (!keepsChain && !plan)
+                valid &= reservation - ContextBudget.For(loopProvider, loopProvider.Model).OutputReserve < 1_000;
             var trace = new List<string>();
             for (var round = 1; round <= bodies.Count; round++)
             {
@@ -1131,7 +1136,7 @@ internal static class OpenAiChecks
                 content = new[] { new { type = "output_text", text = "done", annotations = Array.Empty<object>() } } });
         var reasoning = JsonSerializer.SerializeToElement(new { id = $"rs{round}", type = "reasoning",
             summary = round == 1 ? new[] { new { type = "summary_text", text = "Need to read the file." } } : [],
-            encrypted_content = "fixture-encrypted-reasoning" });
+            encrypted_content = new string('A', 6_000) });
         object Response(string status, object[] output) => new { id = $"resp{round}", @object = "response", created_at = 1, model = "fixture-model", status, output };
         var events = new List<object>
         {

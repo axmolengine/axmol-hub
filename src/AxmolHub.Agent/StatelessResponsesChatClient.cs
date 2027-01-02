@@ -7,7 +7,7 @@ namespace AxmolHub.Agent;
 /// Keeps the tool loop stateless before it chooses what to replay. Removing a response id only from the
 /// serialized request is too late: the invoking client has already reduced the history to the latest result.
 /// </summary>
-internal sealed class StatelessResponsesChatClient(IChatClient inner) : DelegatingChatClient(inner)
+internal sealed class StatelessResponsesChatClient(IChatClient inner, bool stripReplayState) : DelegatingChatClient(inner)
 {
     public override async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
@@ -15,6 +15,8 @@ internal sealed class StatelessResponsesChatClient(IChatClient inner) : Delegati
         RejectChain(options);
         var response = await base.GetResponseAsync(messages, options, cancellationToken);
         response.ConversationId = null;
+        if (stripReplayState)
+            foreach (var message in response.Messages) StripEncryptedReasoning(message.Contents);
         return response;
     }
 
@@ -26,8 +28,17 @@ internal sealed class StatelessResponsesChatClient(IChatClient inner) : Delegati
         await foreach (var update in base.GetStreamingResponseAsync(messages, options, cancellationToken))
         {
             update.ConversationId = null;
+            if (stripReplayState) StripEncryptedReasoning(update.Contents);
             yield return update;
         }
+    }
+
+    // StatelessResponsesPolicy discards relay ciphertext but forwards readable summaries. Do not
+    // accumulate and charge for the discarded payload in the invoking client's live history.
+    private static void StripEncryptedReasoning(IList<AIContent> contents)
+    {
+        foreach (var content in contents)
+            if (content is TextReasoningContent thought) thought.ProtectedData = null;
     }
 
     private static void RejectChain(ChatOptions? options)

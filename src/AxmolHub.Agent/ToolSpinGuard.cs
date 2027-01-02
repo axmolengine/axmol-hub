@@ -20,8 +20,8 @@ namespace AxmolHub.Agent;
 /// <list type="bullet">
 /// <item>A confirmed write or a granted path ends the walk. Re-reading a file you just edited is
 /// verification, not spinning.</item>
-/// <item>A result that <see cref="ToolLoopContextGuard.Elide"/> rewrote tells the model in so many words to
-/// call again if it still needs it — so a repeat after an elision is Hub asking for it, not a loop.</item>
+/// <item>One shortened result per signature may be re-read. Repeated elisions must not disable the
+/// repetition limit, and failures keep their own retry budget.</item>
 /// </list>
 ///
 /// <para>Deliberately exact-match only: similarity thresholds and cycle detection would be guesswork with no
@@ -82,6 +82,7 @@ public static class ToolSpinGuard
         var observingWindow = IsWindowObservation(toolName, argumentsJson);
         var results = new Dictionary<string, string>(StringComparer.Ordinal);
         var identical = 0;
+        var allowedReread = false;
         var failed = 0;
         var paired = 0;
         for (var messageIndex = history.Count - 1; messageIndex >= 0 && paired < WindowSize; messageIndex--)
@@ -111,8 +112,6 @@ public static class ToolSpinGuard
                 // The world moved: anything older than this is a different problem, not a repetition of this one.
                 if (!failure && Core.GoalProgress.StateChanged(call.Name, text))
                     return null;
-                if (text.StartsWith(ToolLoopContextGuard.ElidedResultPrefix, StringComparison.Ordinal)
-                    || (elidedCallIds is { Count: > 0 } elided && elided.Contains(call.CallId))) continue;
                 if (!string.Equals(call.Name, toolName, StringComparison.Ordinal)) continue;
                 if (NormalizeArguments(JsonSerializer.Serialize(call.Arguments)) != wantedArguments) continue;
                 // Keep failure retries apart from successful repetitions. A closed capture target is not
@@ -124,9 +123,15 @@ public static class ToolSpinGuard
                            + "Do not retry these unchanged arguments: choose another approach or explain what the user "
                            + "needs to restore. No successful result is available for this call.";
                 }
+                if (!allowedReread && (elidedCallIds?.Contains(call.CallId) == true
+                    || text.StartsWith(ToolLoopContextGuard.ElidedResultPrefix, StringComparison.Ordinal)))
+                {
+                    allowedReread = true;
+                    continue;
+                }
                 if (++identical >= RepeatLimit - 1)
                     return $"This exact call ({toolName} with the same arguments) has already run successfully {identical} times "
-                           + "and the results are in the conversation. Stop repeating it: answer from "
+                           + "in this conversation. Stop repeating it: answer from "
                            + "what you have already found, or do something different.";
             }
         }

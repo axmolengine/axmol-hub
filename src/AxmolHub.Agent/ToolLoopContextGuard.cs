@@ -11,23 +11,11 @@ namespace AxmolHub.Agent;
 /// grows the message list afterwards and nothing else is watching. Elision rewrites the *text* of older tool
 /// results and drops the bytes of older pictures, but never removes a message, which is the whole point: a
 /// provider rejects an assistant message whose call has no result, so shrinking the window by dropping messages
-/// would trade a slow request for a failed one. A result that says "elided, call the tool again if you need it"
-/// is truthful and cheap.
+/// would trade a slow request for a failed one. Replay the same reductions until a new batch is needed.
 /// </summary>
-public sealed class ToolLoopContextGuard(IChatClient innerClient, int budgetTokens, int yieldBudgetTokens = 0,
-    int schemaTokens = 0)
+public sealed class ToolLoopContextGuard(IChatClient innerClient, int budgetTokens, int schemaTokens = 0)
     : DelegatingChatClient(innerClient)
 {
-    /// <summary>The budget the handoff decision measures against.
-    ///
-    /// <para><b>Why it is not the trimming budget.</b> The whole tool loop runs inside one stream segment, so this
-    /// guard is the only thing that ever asks the run owner for a chance to compact: measuring that question
-    /// against the model's window means a 500 000-token model loops happily at 100 000–400 000 tokens a round and
-    /// never hands back, which is how one measured run sent 4 520 397 input tokens in eighteen minutes. The host
-    /// therefore passes its cost ceiling here while trimming keeps the real budget — what fits is a fact about the
-    /// model, how much a round is worth re-sending is a policy.</para></summary>
-    private int YieldBudget => yieldBudgetTokens > 0 ? yieldBudgetTokens : budgetTokens;
-
     /// <summary>Lets a run owner compact and resume at a complete tool boundary instead of repeatedly rewriting
     /// the cached prefix. Standalone callers retain the existing elision fallback unless they opt in.</summary>
     public bool YieldForCompaction { get; init; }
@@ -45,8 +33,7 @@ public sealed class ToolLoopContextGuard(IChatClient innerClient, int budgetToke
     /// buys nothing and loses the answer.</summary>
     private const int SmallestWorthEliding = 512;
 
-    /// <summary>What an elided result starts with. <see cref="ToolSpinGuard"/> reads it too: a repeat after an
-    /// elision is Hub having asked for the re-call, and must not count as a spin.</summary>
+    /// <summary>Older placeholders may still appear in replayed tool histories.</summary>
     public const string ElidedResultPrefix = "[elided:";
 
     /// <summary>
@@ -65,7 +52,6 @@ public sealed class ToolLoopContextGuard(IChatClient innerClient, int budgetToke
     {
         cancellationToken.ThrowIfCancellationRequested();
         var list = await WithInterjectionAsync(messages).ConfigureAwait(false);
-        LastEstimatedInputTokens = EstimateTokens(list) + Math.Max(0, schemaTokens);
         return await base.GetResponseAsync(list, options, cancellationToken).ConfigureAwait(false);
     }
 
@@ -73,7 +59,6 @@ public sealed class ToolLoopContextGuard(IChatClient innerClient, int budgetToke
     {
         cancellationToken.ThrowIfCancellationRequested();
         var list = await WithInterjectionAsync(messages).ConfigureAwait(false);
-        LastEstimatedInputTokens = EstimateTokens(list) + Math.Max(0, schemaTokens);
         await foreach (var update in base.GetStreamingResponseAsync(list, options, cancellationToken)
                            .ConfigureAwait(false))
             yield return update;
@@ -95,7 +80,7 @@ public sealed class ToolLoopContextGuard(IChatClient innerClient, int budgetToke
             {
                 var frames = list[index].Contents.OfType<FunctionResultContent>()
                     .Where(result => !carried.Contains(result.CallId))
-                    .Select(result => frameFor(result.CallId)).OfType<ChatMessage>().ToList();
+                    .Select(result => _elisions.Frame(result.CallId) ?? frameFor(result.CallId)).OfType<ChatMessage>().ToList();
                 list.InsertRange(index + 1, frames);
             }
         }
@@ -114,35 +99,20 @@ public sealed class ToolLoopContextGuard(IChatClient innerClient, int budgetToke
         }
         // Never yield the first request: an owner whose compaction cannot shrink the prompt must still have
         // a finite fallback. Later boundaries contain every result in the preceding batch, so no tool repeats.
+        // The owner measures retained history, including anything already trimmed from this list.
+        var schema = Math.Max(0, schemaTokens);
         if (YieldForCompaction && _requests > 0 && atToolBoundary
-            && ContextCompaction.ShouldCompact(EstimateTokens(list), YieldBudget)
-            && (CanYieldForCompaction is null || await CanYieldForCompaction().ConfigureAwait(false)))
+            && (CanYieldForCompaction is { } decide ? await decide().ConfigureAwait(false)
+                : ContextCompaction.ShouldCompact(EstimateTokens(list) + schema, budgetTokens + schema)))
             throw new ToolLoopContextBoundaryException();
         _requests++;
-        var elided = Elide(list, budgetTokens);
-        NoteElided(elided);
-        return elided;
+        LastEstimatedInputTokens = _elisions.Apply(list, budgetTokens) + schema;
+        return list;
     }
 
-    /// <summary>
-    /// The call ids whose results this run has elided off the wire. The invoking client's own message list
-    /// keeps the original bytes — elision rewrites only what goes out — so <see cref="ToolSpinGuard"/> cannot
-    /// see an elision from that list alone, and without this a re-call Hub literally asked for in the
-    /// placeholder would count as a spin. Grows over one run; call ids are unique per call, so a re-run's fresh
-    /// id is never confused with the elided one it replaced.
-    /// </summary>
-    public IReadOnlySet<string> ElidedCallIds => _elidedCallIds;
-
-    private readonly HashSet<string> _elidedCallIds = new(StringComparer.Ordinal);
-
-    private void NoteElided(List<ChatMessage> elided)
-    {
-        foreach (var message in elided)
-        foreach (var content in message.Contents)
-            if (content is FunctionResultContent result && TextOf(result) is { Length: > 0 } text
-                && text.StartsWith(ElidedResultPrefix, StringComparison.Ordinal))
-                _elidedCallIds.Add(result.CallId);
-    }
+    // Only the outgoing copy is shortened. The spin guard sees the original history.
+    private readonly Elisions _elisions = new();
+    public IReadOnlySet<string> ElidedCallIds => _elisions.CallIds;
 
     /// <summary>Whether this list ends where a person may legitimately be answered: on the results of the calls
     /// the model asked for. Anything else — the first request of a turn, or a list still open on a call with no
@@ -163,52 +133,72 @@ public sealed class ToolLoopContextGuard(IChatClient innerClient, int budgetToke
     public static List<ChatMessage> Elide(IEnumerable<ChatMessage> messages, int budgetTokens)
     {
         var list = messages.ToList();
-        var resultIndices = new List<int>();
-        for (var index = 0; index < list.Count; index++)
-            // A turn carrying a picture is a candidate too: the bytes are the most expensive part of the
-            // request, and the newest image is the one the model is looking at.
-            if (list[index].Contents.Any(content => content is FunctionResultContent or DataContent)) resultIndices.Add(index);
-
-        var oldest = 0;
-        while (EstimateTokens(list) > budgetTokens && oldest < resultIndices.Count - KeepRecentResults)
-        {
-            var messageIndex = resultIndices[oldest++];
-            if (ElideMessage(list[messageIndex]) is { } elided) list[messageIndex] = elided;
-        }
+        new Elisions().Apply(list, budgetTokens);
         return list;
     }
 
-    private static ChatMessage? ElideMessage(ChatMessage message)
+    // The invoker keeps the original messages. Only frame carriers are rebuilt each round;
+    // key those by call ID so we can reuse the reduced copy without reloading the image.
+    private sealed class Elisions
     {
-        var changed = false;
-        var contents = new List<AIContent>();
-        foreach (var content in message.Contents)
+        private readonly Dictionary<object, ChatMessage> _copies = [];
+        public HashSet<string> CallIds { get; } = new(StringComparer.Ordinal);
+        public ChatMessage? Frame(string callId) => _copies.GetValueOrDefault(callId);
+
+        private static object Key(ChatMessage message)
+            => message.AdditionalProperties?.TryGetValue(ToolSpinGuard.CapturedFrameKey, out var id) == true
+                && id is string callId ? callId : message;
+
+        public int Apply(List<ChatMessage> list, int budget)
         {
-            if (content is FunctionResultContent result && TextOf(result) is { Length: > SmallestWorthEliding } text)
+            var candidates = new List<int>();
+            for (var i = 0; i < list.Count; i++)
             {
-                // FunctionResultContent carries the call id but not the tool name in this version of
-                // Microsoft.Extensions.AI, so the placeholder describes the size rather than the tool.
-                contents.Add(new FunctionResultContent(result.CallId,
-                    $"{ElidedResultPrefix} {text.Length} characters of tool output — call the tool again if you need this]"));
-                changed = true;
+                var message = list[i];
+                if (_copies.TryGetValue(Key(message), out var copy)) list[i] = copy;
+                else if (message.Contents.Any(part => part is FunctionResultContent or DataContent)) candidates.Add(i);
             }
-            else if (content is DataContent picture)
+
+            var used = EstimateTokens(list);
+            if (used <= budget) return used;
+            var target = ContextCompaction.TargetTokens(budget);
+            var cap = Math.Clamp(budget / 128, 48, 512);
+            for (var i = 0; i < candidates.Count - KeepRecentResults && used > target; i++)
             {
-                // The picture goes and the message stays. Dropping the turn would orphan an assistant call from
-                // its result, which is the failure this guard exists to avoid, and it would also erase the
-                // question the picture belonged to — a turn that was about a screenshot keeps its text and loses
-                // the screenshot, and the placeholder says so in the same message rather than silently.
-                contents.Add(new TextContent($"[elided: the {picture.MediaType ?? "binary"} attachment is no longer in this "
-                                             + "request — ask the user to attach it again, or capture it again, if you still need it]"));
-                changed = true;
+                var index = candidates[i];
+                var original = list[index];
+                ChatMessage? copy = null;
+                for (var j = 0; j < original.Contents.Count; j++)
+                {
+                    var part = original.Contents[j];
+                    var reduced = Reduce(part, cap);
+                    if (ReferenceEquals(part, reduced)) continue;
+                    if (copy is null)
+                    {
+                        copy = original.Clone();
+                        copy.Contents = [.. original.Contents];
+                    }
+                    copy.Contents[j] = reduced;
+                }
+                if (copy is null) continue;
+                list[index] = _copies[Key(original)] = copy;
+                used -= EstimateTokens([original]) - EstimateTokens([copy]);
             }
-            else
-            {
-                contents.Add(content);
-            }
+            return used;
         }
 
-        return changed ? new ChatMessage(message.Role, contents) { AuthorName = message.AuthorName } : null;
+        private AIContent Reduce(AIContent part, int cap)
+        {
+            if (part is DataContent picture)
+                return new TextContent($"[elided: the {picture.MediaType ?? "binary"} attachment is no longer in this "
+                    + "request — ask the user to attach it again, or capture it again, if you still need it]");
+            if (part is not FunctionResultContent result || TextOf(result) is not { Length: > SmallestWorthEliding } text)
+                return part;
+            var shortened = ToolResultCap.ApplyTokenBudget(text, cap, "elided");
+            if (shortened == text) return part;
+            CallIds.Add(result.CallId);
+            return new FunctionResultContent(result.CallId, shortened) { Exception = result.Exception };
+        }
     }
 
     private static string? TextOf(FunctionResultContent result) => result.Result switch

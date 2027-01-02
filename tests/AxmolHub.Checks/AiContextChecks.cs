@@ -331,10 +331,7 @@ internal static class AiContextChecks
         if (reading.EstimatedInputTokens != 1_000)
             throw new Exception("The estimate kept with the largest input is not the one the reading must be compared to.");
         Console.WriteLine("PASS: the model's own token report is the measurement, merged as largest input and summed spend.");
-        // ── Compaction has two tiers, and the cheap one runs first ──
-        // The rule used to be "half the raw window, then ask the model to summarize". Half of a hosted window is a
-        // lot of transcript, and the one tier that costs nothing was never tried. The thresholds are therefore stated
-        // against the room — the window minus the answer's share — and the tiers are ordered by what they cost.
+        // Context pressure and the lower target use the same conversation room.
         var room = 10_000;
         if (ContextCompaction.ShouldCompact(5_000, room) || ContextCompaction.ShouldCompact(8_499, room) || !ContextCompaction.ShouldCompact(8_500, room))
             throw new Exception("Compaction no longer starts at 85% of the room, or still starts at half the window.");
@@ -345,12 +342,9 @@ internal static class AiContextChecks
         if (ContextCompaction.Ratio(1_000, 0) != 1d || ContextCompaction.Ratio(0, 0) != 1d)
             throw new Exception("A conversation with no room at all read as empty instead of full.");
         // Display and compaction share the actual conversation room; the retired cost cap must not return.
-        if (ContextCompaction.DecisionRoom(500_000) != 500_000
-            || ContextCompaction.DecisionRoom(40_000) != 40_000
-            || ContextCompaction.DecisionRoom(0) != 0)
-            throw new Exception("Compaction decisions no longer use the actual conversation room.");
-        if (!ContextCompaction.ShouldCompact(425_000, ContextCompaction.DecisionRoom(500_000))
-            || ContextCompaction.ShouldCompact(424_999, ContextCompaction.DecisionRoom(500_000)))
+        if (ContextCompaction.TriggerTokens(500_000) != 425_000
+            || !ContextCompaction.ShouldCompact(425_000, 500_000)
+            || ContextCompaction.ShouldCompact(424_999, 500_000))
             throw new Exception("Compaction no longer starts at 85% on a large window.");
         // Over target with nothing to take back is not a failed compaction. Counting it as one is what banned a
         // session for good: three sends of a 100 000-token first message filled the allowance, and the block
@@ -393,7 +387,7 @@ internal static class AiContextChecks
             throw new Exception("The summary ceiling is not an eighth-of-the-window with both a floor and a cap.");
         if (ContextBudget.SummaryOutputTokens(64_000) != 4_000 || ContextBudget.SummaryOutputTokens(512) != 1_024 || ContextBudget.SummaryOutputTokens(10_000_000) != 8_192)
             throw new Exception("The summarizing request's own answer budget left its documented bounds.");
-        Console.WriteLine("PASS: compaction triggers at 85% of the room, stops at 60%, and prices its two tiers in the right order.");
+        Console.WriteLine("PASS: compaction triggers at 85% of the room and targets 60%.");
         // Tier one: the transcript's own tool results, cleared in place. The assertions are the invariants the tier
         // is allowed to have — nothing removed, nothing re-timed, the newest work left alone, and a second pass that
         // does nothing because the first one already did it.
@@ -404,6 +398,11 @@ internal static class AiContextChecks
             ChatTurn.User("接着看"),
             ChatTurn.Assistant("好的")
         };
+        // A summary cannot drop its oldest input or archive a call whose result did not fit.
+        var prefix = new[] { tail[0], tail[1], call, answer };
+        var fit = ContextCompression.FitSummaryPrefix(prefix, prefix.Take(3).Sum(ContextTrimmer.EstimateTokens));
+        if (!fit.SequenceEqual(tail) || ContextCompression.FitSummaryPrefix(prefix, 1).Count != 0)
+            throw new Exception("An oversized summary skipped its oldest turns or split a tool pair.");
         var clearable = new List<ChatTurn>
         {
             call,
@@ -420,7 +419,8 @@ internal static class AiContextChecks
             throw new Exception("A cleared turn lost the timestamp or the name it was written with.");
         if (!clearedList[1].Text.Contains("4000", StringComparison.Ordinal) || !clearedList[1].Text.Contains("call the tool again", StringComparison.OrdinalIgnoreCase))
             throw new Exception($"The placeholder does not say what went or how to get it back ({clearedList[1].Text}).");
-        if (ContextElider.Clear(clearedList, through, int.MaxValue).Messages.SequenceEqual(clearedList) == false || ContextElider.ReclaimableTokens(clearedList, through) != 0)
+        var secondClear = ContextElider.Clear(clearedList, through, int.MaxValue);
+        if (!secondClear.Messages.SequenceEqual(clearedList) || secondClear.Tokens != 0)
             throw new Exception("A second pass over an already cleared transcript changed it again, or still billed it.");
         // Tier one takes only what the target needs. Clearing the whole span buys the same saving and rewrites
         // more of the transcript than it has to — and the middle it rewrites is the prefix every later round
@@ -435,7 +435,11 @@ internal static class AiContextChecks
 
         wide.AddRange(tail);
         var wideThrough = ContextElider.Boundary(wide, keepRecent: 2);
-        var reclaimable = ContextElider.ReclaimableTokens(wide, wideThrough);
+        var allCleared = ContextElider.Clear(wide, wideThrough, int.MaxValue);
+        var reclaimable = wide.Sum(ContextTrimmer.EstimateTokens) - allCleared.Messages.Sum(ContextTrimmer.EstimateTokens);
+        var firstPair = ContextCompression.FitSummaryPrefix(wide, wide.Take(2).Sum(ContextTrimmer.EstimateTokens));
+        if (!firstPair.SequenceEqual(wide.Take(2)))
+            throw new Exception("A fitting summary prefix lost its intact tool result.");
         var partial = ContextElider.Clear(wide, wideThrough, 1_500);
         if (partial.Tokens <= 0 || partial.Tokens >= reclaimable)
             throw new Exception($"A clear given a 1 500-token budget took {partial.Tokens} of {reclaimable} reclaimable tokens instead of stopping short of it.");
@@ -443,7 +447,7 @@ internal static class AiContextChecks
             throw new Exception("A clear that stopped at its budget claimed the whole span, so what it left behind could never be reclaimed.");
         if (partial.Messages.Skip(partial.Through).Any(turn => ContextElider.IsCleared(turn)))
             throw new Exception("A clear past its budget cleared a turn beyond the point it reported reaching.");
-        if (ContextElider.Clear(wide, wideThrough, int.MaxValue).Tokens != reclaimable)
+        if (allCleared.Tokens != reclaimable || allCleared.Messages.Count(ContextElider.IsCleared) != 6)
             throw new Exception("An unbudgeted clear no longer takes everything, so a forced compaction stopped shrinking.");
         // A summarized prefix is not on the wire any more, so the clear budget must not be spent behind it: the
         // transcript would not shrink, the saving would never reach a request, and the paid tier would run anyway.
@@ -453,7 +457,7 @@ internal static class AiContextChecks
             throw new Exception("A clear reached back behind the summary boundary and rewrote results the provider no longer receives.");
         if (behindSummary.Tokens <= 0 || behindSummary.Through > wideThrough)
             throw new Exception("A clear bounded by a summary made no progress, or claimed a span it never reached.");
-        if (ContextElider.ReclaimableTokens(wide, wideThrough, from: wideThrough) != 0)
+        if (ContextElider.Clear(wide, wideThrough, int.MaxValue, from: wideThrough).Tokens != 0)
             throw new Exception("What a clear reports as reclaimable ignored the summary boundary.");
         // The spend of a run that never produced an answer still has to be readable somewhere: the session total
         // counts it, so a transcript where no turn carries it is a screen that says nothing about the run someone
@@ -492,9 +496,9 @@ internal static class AiContextChecks
         var safeThrough = ContextElider.Boundary(splitProne, keepRecent: 2);
         if (ContextCompression.SplitsToolCall(splitProne, safeThrough))
             throw new Exception($"The clear boundary at {safeThrough} split a call from its result.");
-        if (ContextElider.ReclaimableTokens(splitProne, safeThrough) <= 0)
+        if (ContextElider.Clear(splitProne, safeThrough, int.MaxValue).Tokens <= 0)
             throw new Exception("A transcript full of tool output reported nothing to reclaim.");
-        Console.WriteLine("PASS: tier one clears the older tool results in place, keeps every call paired, and never asks the model.");
+        Console.WriteLine("PASS: overflow recovery clears older results without splitting calls or touching summarized history.");
         // ── The rows of the ring added together are exactly the total it reports ──
         // The meter used to be one number nobody could take apart, so a piece that never made it into the total was
         // invisible — which is precisely how the tool declarations went unpriced while riding on every request. These
@@ -934,12 +938,10 @@ internal static class AiContextChecks
 
         if (!yielded || !ReferenceEquals(firstSent, boundaryClient.LastMessages))
             throw new Exception("A full tool boundary sent a prefix-changing request instead of yielding first.");
-        // The handoff is a cost decision, not a fit decision. With a 120 000-token window the same loop never
-        // yields — which is how one measured run kept sending 100 000–400 000 tokens a round and spent a five-hour
-        // allowance in eighteen minutes. The yield budget is the seam the host passes its ceiling through, while
-        // trimming keeps the window, so a small ceiling over a huge window has to yield.
+        // The schema is part of the numerator as well as the room. At this boundary the messages
+        // alone are below 85% of their own budget, but the complete request is above 85%.
         var costClient = new FakeChatClient(["ok"]);
-        var costGuard = new ToolLoopContextGuard(costClient, 200_000, yieldBudgetTokens: 1_200)
+        var costGuard = new ToolLoopContextGuard(costClient, 10_000, schemaTokens: 4_000)
         {
             YieldForCompaction = true
         };
@@ -960,7 +962,7 @@ internal static class AiContextChecks
         }
 
         if (!costYielded)
-            throw new Exception("A loop with a huge window and a small cost ceiling kept the turn instead of handing control back, so only the window ever decides when to compact.");
+            throw new Exception("Handoff ignored the schema cost in the complete request.");
         var youngClient = new FakeChatClient(["ok"]);
         var youngGuard = new ToolLoopContextGuard(youngClient, 1200)
         {
@@ -1018,6 +1020,28 @@ internal static class AiContextChecks
         var resultTexts = elided.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Select(result => result.Result?.ToString() ?? "").ToList();
         if (resultTexts.Take(2).Any(text => !text.Contains("elided")) || resultTexts.Skip(2).Any(text => text.Contains("elided") || text.Length != 4000))
             throw new Exception($"Elision did not spare exactly the newest {ToolLoopContextGuard.KeepRecentResults} results.");
+        // Re-send the original, growing history. The reduction must have headroom without changing
+        // the cached prefix or losing the first and last lines of a shortened result.
+        var growing = loopMessages.ToList();
+        for (var n = 6; n < 12; n++)
+        {
+            growing.Add(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent($"call-{n}", "read_file", new Dictionary<string, object?>())]));
+            growing.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent($"call-{n}", new string('x', 4000))]));
+        }
+        var batchClient = new FakeChatClient(["ok"]);
+        var batchGuard = new ToolLoopContextGuard(batchClient, 15_000);
+        await foreach (var _ in batchGuard.GetStreamingResponseAsync(growing)) { }
+        var reduced = batchClient.LastMessages!.SelectMany(m => m.Contents).OfType<FunctionResultContent>()
+            .Select(r => (string)r.Result!).ToList();
+        if (batchGuard.LastEstimatedInputTokens > ContextCompaction.TargetTokens(15_000)
+            || !reduced[0].StartsWith('x') || !reduced[0].Contains("elided") || !reduced[0].EndsWith('x'))
+            throw new Exception("Emergency elision did not retain both ends and make room for later calls.");
+        growing.Add(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("next", "read_file", new Dictionary<string, object?>())]));
+        growing.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent("next", new string('y', 4000))]));
+        await foreach (var _ in batchGuard.GetStreamingResponseAsync(growing)) { }
+        if (!batchClient.LastMessages!.SelectMany(m => m.Contents).OfType<FunctionResultContent>()
+                .Take(reduced.Count).Select(r => r.Result).SequenceEqual(reduced))
+            throw new Exception("An append-only round changed the emergency elision prefix.");
         // A chain of thought is priced inside the loop too. TextReasoningContent is a *sibling* of TextContent in
         // Microsoft.Extensions.AI — its own docs say neither type derives from the other — so no arm of the guard's
         // estimator would notice it by accident. The same fixture therefore runs twice, with and without the
@@ -1321,6 +1345,10 @@ internal static class AiContextChecks
             throw new Exception("A re-read whose earlier result the guard reported as elided was refused anyway.");
         if (ToolSpinGuard.RefusalFor("read_file", """{"path":"a.cpp"}""", elidedReport, new HashSet<string>())is null)
             throw new Exception("An unreported elision invented the exemption; two live runs are two live runs.");
+        elidedReport.Add(SpinResult("c3", "again"));
+        if (ToolSpinGuard.RefusalFor("read_file", """{"path":"a.cpp"}""", elidedReport,
+                new HashSet<string> { "c1", "c2", "c3" }) is null)
+            throw new Exception("Repeated elisions disabled the retry limit.");
         // Alternating A→B→A→B is caught too: the window counts occurrences of one signature, not consecutive
         // runs, so the fifth call (the third A) is refused. Pinned because a reviewer read this as uncatchable —
         // exact-match over a window is what makes the cycle hit the same wall every rotation does.

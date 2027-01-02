@@ -189,7 +189,13 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
         var wireTools = CombineWireTools(tools, declaredTools);
         var schemaTokens = ToolSchemaTokens(wireTools);
         var budget = Math.Max(MinimumConversationBudgetTokens, window.ConversationRoom - schemaTokens);
-        var trimmed = ContextTrimmer.Trim(ResolveReplies(history), budget, systemPrompt);
+        var resolved = ResolveReplies(history);
+        var trimmed = ContextTrimmer.Trim(resolved, budget, systemPrompt);
+        // A prepared summary covers a specific prefix. Never advance it if a window change or
+        // an orphaned result would cause the trimmer to silently send a different one.
+        if (toolMode == ChatToolMode.None && declaredTools is not null
+            && trimmed.Count != resolved.Count(t => t.Role != ChatRoles.Notice) + (string.IsNullOrEmpty(systemPrompt) ? 0 : 1))
+            throw new InvalidOperationException("The summary prefix no longer fits the input window.");
         var messages = ToChatMessages(trimmed, images);
         // Hub's own reading of the request it is about to send. Kept next to the request rather than recomputed
         // later, because the only comparison that means anything is this transcript against this estimate —
@@ -223,11 +229,7 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
             // ContextTrimmer only ever sees the first iteration. The harvest sits inside the guard for the same
             // reason and one more: it must read the list as it will actually go out, assistant messages the loop
             // added since the last request included, or the reasoning it hands the wire policy is stale by a turn.
-            // The handoff is asked about against the room the request is trimmed to, which is also where a
-            // compaction is decided: the loop is the only place that can give control back while the next round
-            // still has a complete transcript to compact, and measuring it against "does it still fit" let one
-            // measured run send 4 520 397 input tokens in eighteen minutes without ever yielding.
-            guard = new ToolLoopContextGuard(effectiveClient, budget, budget, schemaTokens)
+            guard = new ToolLoopContextGuard(effectiveClient, budget, schemaTokens)
             {
                 PendingInterjection = pendingInterjection,
                 ToolFrame = callId => toolImages?.Invoke(callId) is { Count: > 0 } frames
@@ -901,8 +903,9 @@ public sealed class ChatPipeline(IChatClient client, ReasoningTable? reasoning =
     /// <paramref name="images"/> resolves one stored attachment to the bytes behind it. It is supplied by the
     /// caller that owns the data root, because this layer has no business knowing where the pictures live — the
     /// same reason the tool scope is handed in per request rather than reached for.</summary>
-    private static IReadOnlyList<ChatTurn> ResolveReplies(IReadOnlyList<ChatTurn> turns)
+    internal static IReadOnlyList<ChatTurn> ResolveReplies(IReadOnlyList<ChatTurn> turns)
     {
+        if (!turns.Any(turn => turn.ReplyToId is { Length: > 0 })) return turns;
         var byId = turns.Where(turn => turn.Id.Length > 0)
             .GroupBy(turn => turn.Id, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Last(), StringComparer.Ordinal);

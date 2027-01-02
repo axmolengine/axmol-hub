@@ -75,6 +75,7 @@ internal sealed class ShellContextChecks
         Check(refusal is null && copy is not null
               && copy.ContextSummaryThroughMessageCount > 0
               && copy.ContextSummary.Length > 0
+              && cleared == 0 && copy.ContextElidedThroughMessageCount == 0
               && EveryToolCallAnswered(copy)
               && copy.Messages[^1].Text == ApprovalChatClient.Answer,
             "工具循环把上下文顶过有效窗口 85% 之后自动压缩，且每个调用仍有配对结果（压缩边界 "
@@ -95,9 +96,8 @@ internal sealed class ShellContextChecks
               && !ContextCompression.ExceedsCeiling("短摘要", 128)
               && ContextCompression.ExceedsCeiling(new string('x', 4096), 128),
             "已有摘要时新一轮压缩追加一节，只有超出存储上限时才整篇重写");
-        // Mid-run summarization can archive a prefix before those results are old enough for tier one.
-        // Seed the retained transcript as an uncompressed history for the second run, so persisted elision
-        // is still checked independently, rather than requiring both tiers at the old end-of-run timing.
+        // Replay the complete transcript once to exercise compaction before the first request too.
+        var originalResults = results.Select(turn => turn.Text).ToArray();
         session.ContextSummary = "";
         session.ContextSummaryThroughMessageCount = 0;
         session.ContextCompactionBlocked = false;
@@ -108,18 +108,11 @@ internal sealed class ShellContextChecks
         copy = chat.StoredCopyForCheck(session.Id);
         results = copy?.Messages.Where(turn => turn.Role == ChatRoles.Tool).ToList() ?? [];
         cleared = results.Count(turn => turn.Text.StartsWith(ContextElider.Marker, StringComparison.Ordinal));
-        // Tier one lands on the disk: the older results are rewritten where they are kept, the watermark says
-        // how far the clear reached, and the ones the model is still working with keep their bodies. A tier
-        // that only edited the outgoing copy would leave all three of those at zero.
-        Check(cleared > 0 && copy?.ContextElidedThroughMessageCount > 0
-              && results.Count > cleared
-              && results.All(turn => turn.ToolCallId is { Length: > 0 }),
-            "第一档就地清掉较早的工具结果、最近的留着正文，一条调用也没被拆散（清了 "
-            + cleared + "/" + results.Count + " 条，水印 " + (copy?.ContextElidedThroughMessageCount ?? -1)
-            + "，转录仍剩 " + (copy?.Messages.Count ?? -1) + " 条）");
-        Check(results.Any(turn => turn.Text.StartsWith(ContextElider.Marker, StringComparison.Ordinal)
-                  && turn.Text.Contains("call the tool again", StringComparison.Ordinal)),
-            "清掉的那条写明了怎么把内容取回来，而不是留个空洞让模型以为自己跳过了这一步");
+        Check(cleared == 0 && copy?.ContextElidedThroughMessageCount == 0
+              && copy.ContextSummaryThroughMessageCount > 0 && EveryToolCallAnswered(copy)
+              && results.Select(turn => turn.Text).SequenceEqual(originalResults),
+            "自动压缩优先摘要，磁盘上的工具原文与配对不变（摘要边界 "
+            + (copy?.ContextSummaryThroughMessageCount ?? -1) + "，清理 " + cleared + " 条）");
         Check(copy is not null && copy.Messages.Count(turn => turn.Role == ChatRoles.Tool) == 5
               && copy.Messages.Skip(SummaryBoundary(copy)).All(turn => turn.ApprovalState is null),
             "压缩只归档较早的前缀，磁盘上的转录一条没少（工具结果 "

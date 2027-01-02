@@ -75,6 +75,10 @@ public static class ContextTrimmer
         return ToTokens(units) + MessageOverheadTokens + filed + turn.Images.Count * ImageTokenCost;
     }
 
+    /// <summary>How many input tokens are retained before the sliding window is applied.</summary>
+    public static int RetainedTokens(IEnumerable<ChatTurn> history, int fixedTokens)
+        => history.Sum(EstimateTokens) + fixedTokens;
+
     /// <summary>The cost of one message holding <paramref name="text"/>.</summary>
     public static int EstimateTokens(string text) => ToTokens(TokenWeighing.Units(text)) + MessageOverheadTokens;
 

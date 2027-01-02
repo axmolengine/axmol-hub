@@ -26,16 +26,14 @@ public static class ToolResultCap
     /// compiler puts its errors, and the marker matters because a silently shortened result reads as a
     /// complete one.</summary>
     public static string Apply(string text, int budgetTokens)
-        => ApplyWithLimit(text, (long)TokensFor(budgetTokens) * ContextTrimmer.CharactersPerToken);
+        => ApplyTokenBudget(text, TokensFor(budgetTokens));
 
     /// <summary>The same bound stated as the tokens one block of text may take, rather than as a share of the
     /// window. Used by attachments, where the caller has already decided how much of the window an upload
     /// gets and every file inside it still has to stay in the conversation with its header intact.</summary>
-    public static string ApplyTokenBudget(string text, int maxTokens)
-        => ApplyWithLimit(text, (long)Math.Max(1, maxTokens) * ContextTrimmer.CharactersPerToken);
-
-    private static string ApplyWithLimit(string text, long limitUnits)
+    public static string ApplyTokenBudget(string text, int maxTokens, string action = "truncated")
     {
+        var limitUnits = (long)Math.Max(1, maxTokens) * ContextTrimmer.CharactersPerToken;
         if (string.IsNullOrEmpty(text)) return text ?? "";
 
         // The bound is in tokens, so the cut has to be measured in estimate-units rather than in characters:
@@ -76,7 +74,7 @@ public static class ToolResultCap
         }
 
         var tail = text.Length - start;
-        var marker = $"\n…[{text.Length - head - tail} characters truncated]…\n";
+        var marker = $"\n…[{text.Length - head - tail} characters {action}]…\n";
         return string.Concat(text.AsSpan(0, head), marker.AsSpan(), text.AsSpan(start));
     }
 

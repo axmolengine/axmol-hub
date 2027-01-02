@@ -321,8 +321,10 @@ internal sealed class ConversationRun : IDisposable
     private int _paintQueued;
     private int _compactionRequested;
     private int _wakesUsed;
-    // A compaction that cannot help must not turn a boundary handoff into an endless retry loop.
-    internal bool ContextYieldSuppressed { get; set; }
+    // Only back off failed attempts, never a boundary with no eligible prefix. New results eventually
+    // reopen the gate even inside a single unbounded tool loop.
+    internal int RetryCompactionAtCall { get; set; }
+    internal (ModelProvider Provider, string ModelName, int FixedTokens)? CompactionInput { get; set; }
     private int _spawnsUsed;
     private volatile bool _parked;
     private int _toolRunning;

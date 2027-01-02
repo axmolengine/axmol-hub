@@ -251,7 +251,8 @@ public static class ChatClientFactory
             // Stateless relays reject chaining; the client wrapper below prevents the tool loop from choosing
             // incremental replay. Keep the wire policy as a final safeguard. OpenAI's own API keeps chaining,
             // while the plan transport independently removes the field.
-            if (!IsOpenAiEndpoint(provider))
+            var stripReplayState = !IsOpenAiEndpoint(provider);
+            if (stripReplayState)
                 options.AddPolicy(new StatelessResponsesPolicy(), PipelinePosition.BeforeTransport);
             // Last, so the recorded body is the one that leaves: the replay policy above has already rewritten
             // the messages, and a recording taken before that would document an intention rather than a request.
@@ -276,7 +277,7 @@ public static class ChatClientFactory
                     };
                 }).Build();
             IChatClient client = provider.IsOpenAiPlan ? new OpenAiStreamingChatClient(responses) : responses;
-            return provider.IsOpenAiPlan || !IsOpenAiEndpoint(provider) ? new StatelessResponsesChatClient(client) : client;
+            return provider.IsOpenAiPlan || stripReplayState ? new StatelessResponsesChatClient(client, stripReplayState) : client;
 #pragma warning restore OPENAI001
         }
 

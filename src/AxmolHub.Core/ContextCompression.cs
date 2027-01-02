@@ -37,6 +37,30 @@ public static class ContextCompression
         return cut;
     }
 
+    // Never let the sliding window discard the start of a prefix we are about to archive.
+    // Prefer complete turns. Only shorten a tool result if even the first pair cannot fit.
+    public static IReadOnlyList<ChatTurn> FitSummaryPrefix(IReadOnlyList<ChatTurn> prefix, int budget)
+    {
+        if (budget <= 0 || prefix.Count < ContextCompaction.SummarizablePrefixMinimum) return [];
+        var count = 0;
+        var remaining = budget;
+        foreach (var turn in prefix)
+        {
+            remaining -= ContextTrimmer.EstimateTokens(turn);
+            if (remaining < 0) break;
+            count++;
+        }
+        if (count == prefix.Count) return prefix;
+        count = CutPoint(prefix, prefix.Count - count);
+        if (count >= ContextCompaction.SummarizablePrefixMinimum) return prefix.Take(count).ToList();
+        var first = ContextCompaction.SummarizablePrefixMinimum;
+        while (first < prefix.Count && SplitsToolCall(prefix, first)) first++;
+        var batch = prefix.Take(first).ToList();
+        var excess = batch.Sum(ContextTrimmer.EstimateTokens) - budget;
+        var reduced = ContextElider.Clear(batch, batch.Count, excess);
+        return reduced.Tokens >= excess ? reduced.Messages : [];
+    }
+
     public static bool SplitsToolCall(IReadOnlyList<ChatTurn> messages, int cut)
     {
         if (cut <= 0 || cut >= messages.Count) return false;

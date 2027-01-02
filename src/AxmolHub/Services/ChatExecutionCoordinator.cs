@@ -365,18 +365,18 @@ internal sealed partial class ChatExecutionCoordinator
     internal bool CanCompactByHand(string conversationId)
     {
         if (Sessions.Registry.Peek(conversationId) is null) return false;
-        var (used, room, _) = CompactionReading(conversationId);
+        var (used, room) = CompactionReading(conversationId);
         return ContextCompaction.CanCompactByHand(used, room);
     }
 
-    /// <summary>What a compaction could take back now, and what it could take back when the block was set — the
-    /// pair <see cref="ContextCompaction.ShouldRecover"/> needs to tell "there is more to work with" apart from
-    /// "the same candidates that already failed are still here". Zero for the first is "nothing to do".</summary>
-    private (int Current, int Blocked) CompactionCandidates(string conversationId)
-        => Sessions.Registry.Peek(conversationId) is { } conversation
-            ? (ContextCompaction.CandidateTokens(conversation.Messages, SummaryMessageCount(conversation)),
-                conversation.ContextCompactionBlockedCandidates)
-            : (0, 0);
+    private bool CompactionDue(ConversationRun run, int used, int room)
+    {
+        if (!ContextCompaction.ShouldCompact(used, room)) return false;
+        if (Sessions.Registry.Peek(run.ConversationId) is not { ContextCompactionBlocked: true } conversation) return true;
+        return !ContextCompaction.IsHardStopped(used, room) && ContextCompaction.ShouldRecover(
+            ContextCompaction.CandidateTokens(conversation.Messages, SummaryMessageCount(conversation)),
+            conversation.ContextCompactionBlockedCandidates);
+    }
 
     internal async Task<ContextCompressionOutcome> CompressContextAsync(string conversationId, CancellationToken cancellationToken = default)
     {
@@ -399,33 +399,11 @@ internal sealed partial class ChatExecutionCoordinator
             RaiseOnUi(() => CompactionChanged?.Invoke(conversationId, true));
             var prepared = await ReadOnUiAsync(() =>
             {
-                var request = PrepareCompressionRequest(conversationId, out var key);
+                var request = PrepareCompressionRequest(conversationId, cancellationToken, out var key);
                 return (Request: request, RefusalKey: key);
             }).ConfigureAwait(false);
-            var request = prepared.Request;
-            if (request is null) return new(false, prepared.RefusalKey);
-
-            var summaryRun = RunFor(conversationId);
-            var runOwnsDeadline = summaryRun is not null && cancellationToken == summaryRun.Token;
-            var trackGoal = await ReadOnUiAsync(() => Sessions.Registry.Peek(conversationId) is
-                { Goal: { Length: > 0 }, GoalState: ChatGoalStates.Active or ChatGoalStates.Waiting or ChatGoalStates.BudgetLimited })
-                .ConfigureAwait(false);
-            // Keep schemas for the historical calls, but require prose rather than new calls.
-            // A live run owns the deadline; a manual summary keeps the standalone SDK bound.
-            var text = await RunSummaryRequestAsync(conversationId, new SummaryRequest(
-                request.Value.Provider,
-                request.Value.ModelName,
-                conversationId,
-                request.Value.History,
-                request.Value.SystemPrompt,
-                request.Value.MaxOutputTokens,
-                request.Value.SummaryCeilingTokens,
-                request.Value.SensitiveValues,
-                "Compaction",
-                Tools: request.Value.Tools,
-                NetworkTimeout: runOwnsDeadline ? Timeout.InfiniteTimeSpan : null,
-                TrackGoal: trackGoal,
-                ReportRunRetryWait: true), cancellationToken).ConfigureAwait(false);
+            if (prepared.Request is not { } request) return new(false, prepared.RefusalKey);
+            var text = await RunSummaryRequestAsync(conversationId, request.Summary, cancellationToken).ConfigureAwait(false);
             if (text.Length == 0)
             {
                 // Refused rather than thrown: the manual button would catch either way, but this runs mid-run
@@ -442,22 +420,20 @@ internal sealed partial class ChatExecutionCoordinator
             {
                 Sessions.Registry.TryUpdate(conversationId, conversation =>
                 {
-                    if (conversation.Messages.Count < request.Value.SummarizedThrough
-                        || !conversation.Messages.Take(request.Value.SummarizedThrough)
-                            .SequenceEqual(request.Value.SourcePrefix)
-                        || conversation.ContextSummaryThroughMessageCount != request.Value.SummaryStart
-                        || (conversation.ContextSummary ?? "") != request.Value.PreviousSummary) return;
-                    conversation.ContextSummary = request.Value.Fold
+                    if (!conversation.Messages.Take(request.SourcePrefix.Count).SequenceEqual(request.SourcePrefix)
+                        || conversation.ContextSummaryThroughMessageCount != request.SummaryStart
+                        || (conversation.ContextSummary ?? "") != request.PreviousSummary) return;
+                    conversation.ContextSummary = request.Fold
                         ? text
-                        : ContextCompression.AddSection(request.Value.PreviousSummary, text);
-                    conversation.ContextSummaryThroughMessageCount = request.Value.SummarizedThrough;
+                        : ContextCompression.AddSection(request.PreviousSummary, text);
+                    conversation.ContextSummaryThroughMessageCount = request.SourcePrefix.Count;
                     // The measured request contained the old prefix, not this summary. Retire only its meter
                     // anchor; keep the usage counters and tokenizer calibration until the next request reports.
                     conversation.LastUsageAt = null;
                     // A summary that landed is the transcript moving, which is exactly what the counter was
                     // counting the absence of. The verdict that stopped automatic compaction was measured against
                     // the window before this one, so it goes with it.
-                    conversation.ContextCompactionBlocked = false;
+                    ResetCompactionCounters(conversation);
                     updated = true;
                 });
                 if (updated) Changed?.Invoke();
@@ -484,7 +460,7 @@ internal sealed partial class ChatExecutionCoordinator
         }
     }
 
-    private ContextCompressionRequest? PrepareCompressionRequest(string conversationId, out string? refusalKey)
+    private ContextCompressionRequest? PrepareCompressionRequest(string conversationId, CancellationToken token, out string? refusalKey)
     {
         refusalKey = CompressionPrerequisiteRefusalKey(conversationId);
         if (refusalKey is not null) return null;
@@ -494,7 +470,7 @@ internal sealed partial class ChatExecutionCoordinator
         var end = ContextCompression.CutPoint(conversation.Messages);
         // The plan's body comes back into its message before the copy is taken — otherwise the summarizer is
         // handed an empty assistant turn and the plan leaves this session's summary for good.
-        var archived = MaterializePlans(conversation.Messages.Skip(start).Take(end - start)).ToList();
+        var archived = ChatPipeline.ResolveReplies(MaterializePlans(conversation.Messages.Skip(start).Take(end - start)));
         var window = ContextBudget.For(choice.Provider, choice.ModelName);
         var ceiling = ContextBudget.SummaryCeilingTokens(window.Tokens);
         // A stored summary is kept and added to, not rewritten: Sections from earlier compactions cover turns this
@@ -507,20 +483,33 @@ internal sealed partial class ChatExecutionCoordinator
 
         var scope = ScopeFor(conversationId);
         var compressionAccess = EffectiveAccessFor(conversation, null);
-        return new ContextCompressionRequest(
-            choice.Provider,
-            choice.ModelName,
-            systemPrompt,
-            ChatTools.CreateFor(compressionAccess, scope),
-            archived,
-            end,
-            start,
-            conversation.Messages.Take(end).ToList(),
-            ContextBudget.SummaryOutputTokens(window.Tokens),
-            ceiling,
-            fold,
-            previousSummary,
-            scope.Workspace.SensitiveValues);
+        var tools = ChatTools.CreateFor(compressionAccess, scope);
+        var output = ContextBudget.SummaryOutputTokens(window.Tokens);
+        var room = Math.Min(window.ConversationRoom, window.Tokens - output) - ContextTrimmer.EstimateTokens(systemPrompt);
+        var schema = ChatPipeline.ToolSchemaTokens(tools);
+        // A small learned window can be narrower than the declarations alone. They are needed
+        // for historical tool calls, not for an all-prose transcript.
+        if (!archived.Any(turn => turn.ToolCallId is { Length: > 0 })
+            && room < schema + archived.Sum(ContextTrimmer.EstimateTokens))
+        {
+            tools = [];
+            schema = 0;
+        }
+        archived = ContextCompression.FitSummaryPrefix(archived, room - schema);
+        if (!archived.Any(turn => turn.Role != ChatRoles.Notice))
+        {
+            refusalKey = "ChatContextCompressUnavailable";
+            return null;
+        }
+        // Historical calls require declarations, never executable tools. Only a live run owns the deadline.
+        var summary = new SummaryRequest(choice.Provider, choice.ModelName, conversationId, archived,
+            systemPrompt, output, ceiling, scope.Workspace.SensitiveValues, "Compaction", Tools: tools,
+            NetworkTimeout: RunFor(conversationId)?.Token == token ? Timeout.InfiniteTimeSpan : null,
+            TrackGoal: conversation is { Goal: { Length: > 0 },
+                GoalState: ChatGoalStates.Active or ChatGoalStates.Waiting or ChatGoalStates.BudgetLimited },
+            ReportRunRetryWait: true);
+        return new ContextCompressionRequest(summary, start, conversation.Messages.Take(start + archived.Count).ToList(),
+            fold, previousSummary);
     }
 
     private IReadOnlyList<SkillEntry>? _cachedGlobalSkills;
@@ -1303,8 +1292,7 @@ internal sealed partial class ChatExecutionCoordinator
             OutputReserve = window.OutputReserve,
             Used = used,
             Estimated = estimated,
-            RetainedEstimate = history.Sum(ContextTrimmer.EstimateTokens)
-                + ContextTrimmer.EstimateTokens(prompt.SystemPrompt) + schema,
+            RetainedEstimate = ContextTrimmer.RetainedTokens(history, ContextTrimmer.EstimateTokens(prompt.SystemPrompt) + schema),
             Free = Math.Max(0, window.ConversationRoom - used),
             MeasuredInputTokens = measurement,
             DroppedTurns = Math.Max(0, history.Count(turn => turn.Role != ChatRoles.System) - kept),
@@ -1347,74 +1335,34 @@ internal sealed partial class ChatExecutionCoordinator
         var conversationId = run.ConversationId;
         try
         {
-            var (used, room, windowRoom) = await ReadOnUiAsync(() => CompactionReading(conversationId)).ConfigureAwait(false);
-            if (!forced && !ContextCompaction.ShouldCompact(used, room)) return false;
-            // One measurement per attempt. "Is there anything to take back" and "is there now twice as much as when
-            // this last failed" are the same number, and the cut point behind it walks the transcript building a
-            // set — asking twice per attempt is a scan the thread that paints the window does not need to pay for.
-            var (currentCandidates, blockedCandidates) =
-                await ReadOnUiAsync(() => CompactionCandidates(conversationId)).ConfigureAwait(false);
-            if (forced) await ResetCompactionCountersAsync(conversationId).ConfigureAwait(false);
-            else if (await ReadOnUiAsync(() => Sessions.Registry.Peek(conversationId)?.ContextCompactionBlocked == true)
-                         .ConfigureAwait(false))
+            var (due, used, room, changed, canSummarize) = await ReadOnUiAsync(() =>
             {
-                // A block is a verdict on the transcript it was decided on, not on the session for the rest of its
-                // life. Once a summarizable prefix or an old tool result exists, that verdict no longer describes
-                // what is here, so the attempt is allowed again: three sends of a 100 000-token first message —
-                // which no tier could have shrunk — used to ban the hundred results that arrived afterwards.
-                // ...unless the window itself is the limit: past the hard-stop point the transcript's floor does
-                // not fit, and retrying there would spend the paid tier on every round instead of saying so once.
-                // Nor is "candidates exist" enough to lift a block — a summary the model answered with nothing
-                // leaves its candidates exactly where they were, and retrying those is the same paid request
-                // failing the same way. Recovery waits for twice as much to take back (see ShouldRecover).
-                if (ContextCompaction.IsHardStopped(used, windowRoom)
-                    || !ContextCompaction.ShouldRecover(currentCandidates, blockedCandidates))
-                {
-                    // Silent on the transcript, loud in the audit: pressing on buys nothing until there is
-                    // materially more to take back than there was when compacting last failed.
-                    Audit(conversationId, $"{because} skipped: {ContextCompaction.MaximumIneffectiveCompactions} "
-                                          + "compactions in a row left this session above target, and nothing "
-                                          + "materially new has appeared to compact since");
-                    return false;
-                }
-
-                await ResetCompactionCountersAsync(conversationId).ConfigureAwait(false);
-            }
-
-            // Over target with nothing to take back is not a failed compaction: both tiers are simply out of
-            // candidates, and counting that as ineffective is what filled the allowance in the first place.
-            var nothingToDo = currentCandidates <= 0;
-
-            // Only what the target needs. A clear that takes the whole span rewrites more of the transcript than
-            // the saving requires, and every rewritten result is the middle of the prefix a provider caches — the
-            // one measured session cleared 251 280 tokens to reach 35% of a room whose target is 60%. A forced
-            // compaction is a person asking for as much as they can get, so that one takes everything.
-            var needed = forced ? int.MaxValue : Math.Max(0, used - ContextCompaction.TargetTokens(room));
-            var reclaimed = await ClearOlderToolResultsAsync(conversationId, needed).ConfigureAwait(false);
-            (used, room, windowRoom) = await ReadOnUiAsync(() => CompactionReading(conversationId)).ConfigureAwait(false);
-            if (reclaimed > 0)
-                Audit(conversationId, $"{because} tier one: cleared {reclaimed} tokens of older tool results, "
-                                      + $"now {used}/{room}");
-
-            var summarized = false;
-            if (!ContextCompaction.ReachedTarget(used, room))
+                // Only a provider refusal warrants rewriting stored tool results.
+                var cleared = forced && ClearOlderToolResults(conversationId);
+                var (used, room) = CompactionReading(conversationId, run);
+                var due = forced || CompactionDue(run, used, room);
+                var summarize = due && !ContextCompaction.ReachedTarget(used, room) && CanCompressContext(conversationId);
+                return (due, used, room, cleared, summarize);
+            }).ConfigureAwait(false);
+            if (!due) return false;
+            if (changed) Audit(conversationId, $"{because}: cleared older tool results, now {used}/{room}");
+            if (canSummarize)
             {
+                run.RetryCompactionAtCall = run.CompletedToolCalls + ContextCompaction.RetryAfterCalls;
                 var outcome = await CompressContextAsync(conversationId, run.Token).ConfigureAwait(false);
-                summarized = outcome.Compressed;
-                if (!summarized) Audit(conversationId, $"{because} tier two refused: {outcome.NoticeKey}");
-                (used, room, windowRoom) = await ReadOnUiAsync(() => CompactionReading(conversationId)).ConfigureAwait(false);
-                if (summarized)
-                    Audit(conversationId, $"{because} tier two: summarized the older prefix, now {used}/{room}");
+                if (outcome.Compressed)
+                {
+                    run.RetryCompactionAtCall = 0;
+                    run.CompactionInput = null;
+                    Audit(conversationId, $"{because}: summarized the older prefix");
+                    return true;
+                }
+                else Audit(conversationId, $"{because} refused: {outcome.NoticeKey}");
             }
-
-            var changed = reclaimed > 0 || summarized;
-            await FinishCompactionAsync(conversationId, used, room, windowRoom,
-                reachedTarget: ContextCompaction.ReachedTarget(used, room), changed: changed,
-                nothingToDo: nothingToDo)
-                .ConfigureAwait(false);
-            if (!changed) return false;
-
-            return true;
+            if (!changed && (canSummarize || ContextCompaction.IsHardStopped(used, room)))
+                await ApplyOnUiAsync(() => NoteCompactionFailure(conversationId, used, room, canSummarize, forced))
+                    .ConfigureAwait(false);
+            return changed;
         }
         catch (ProviderCooldownException ex)
         {
@@ -1432,137 +1380,73 @@ internal sealed partial class ChatExecutionCoordinator
         }
     }
 
-    private (int Used, int Room, int WindowRoom) CompactionReading(string conversationId)
+    private (int Used, int Room) CompactionReading(string conversationId, ConversationRun? run = null)
     {
-        // Share the meter's resolved room, but measure the retained context before the trimmer drops anything.
         var conversation = Sessions.Registry.Peek(conversationId);
-        var modelChoice = Providers.ModelFor(conversationId);
-        var usage = MeasureContext(conversation, modelChoice?.Provider, modelChoice?.ModelName, "");
-        // A measured input describes the already-trimmed request, not the history still retained for replay.
-        // Using it directly can keep compaction permanently below its trigger while Trim moves the prefix on
-        // every send, invalidating the provider's prefix cache. The retained estimate also falls immediately
-        // after clearing/summarizing; the last wire measurement cannot observe either local change.
-        //
-        // When a live measurement still matches the unshrunk transcript, fold in any positive unestimated gap
-        // (gateway-injected instructions or denser tokenization) additively so compaction tracks the same scale
-        // as the ring without dividing the model's window.
+        var live = run?.CompactionInput;
+        var choice = live is null ? Providers.ModelFor(conversationId) : null;
+        var provider = live?.Provider ?? choice?.Provider;
+        var model = live?.ModelName ?? choice?.ModelName;
+        // Use the routed request's fixed costs. Do not build the workspace prompt, trim history
+        // or construct the UI ledger at every tool boundary.
+        var retained = live is { } input && conversation is not null
+            ? ContextTrimmer.RetainedTokens(conversation.Messages.Skip(SummaryMessageCount(conversation)), input.FixedTokens)
+            : MeasureContext(conversation, provider, model, "").RetainedEstimate;
+        // A smaller wire reading may already reflect trimming. Only add a positive unestimated gap.
         var calibrationGap = conversation is { LastUsageAt: not null, LastEstimatedInputTokens: > 0 }
-            && MatchesMeasuredModel(conversation, modelChoice?.Provider, modelChoice?.ModelName)
-            && usage.RetainedEstimate >= conversation.LastEstimatedInputTokens
+            && MatchesMeasuredModel(conversation, provider, model) && retained >= conversation.LastEstimatedInputTokens
                 ? Math.Max(0, conversation.LastInputTokens - conversation.LastEstimatedInputTokens)
                 : 0;
-        var used = (int)Math.Min(int.MaxValue, (long)usage.RetainedEstimate + calibrationGap);
-        //
-        // Two rooms, deliberately. The decision room is capped by what one round is worth re-sending; the window
-        // room is the model's own capacity, and it is the only honest measure of "the transcript's floor no longer
-        // fits" — reading that against the cap would block a session that has plenty of room and nothing to clear.
-        return (used, ContextCompaction.DecisionRoom(usage.Room), usage.Room);
+        return ((int)Math.Min(int.MaxValue, (long)retained + calibrationGap), ContextBudget.For(provider, model).ConversationRoom);
     }
 
-    private async Task<int> ClearOlderToolResultsAsync(string conversationId, int neededTokens)
+    private bool ClearOlderToolResults(string conversationId)
     {
-        var reclaimed = 0;
-        await ApplyOnUiAsync(() =>
+        var conversation = Sessions.Registry.Peek(conversationId);
+        if (conversation is null || conversation.Messages.Any(turn => turn.ApprovalState == ChatApprovalStates.Pending))
+            return false;
+        var through = ContextElider.Boundary(conversation.Messages);
+        var from = Math.Max(SummaryMessageCount(conversation), conversation.ContextElidedThroughMessageCount);
+        if (through <= from) return false;
+        var cleared = ContextElider.Clear(conversation.Messages, through, int.MaxValue, from);
+        if (cleared.Tokens == 0) return false;
+        var updated = Sessions.Registry.TryUpdate(conversationId, opened =>
         {
-            if (Sessions.Registry.Peek(conversationId) is not { } conversation) return;
-            // The gate the summarizer already obeys, for the same reason: a call waiting on a decision is the
-            // record of that decision, and rewriting the turns around it while somebody is still reading the card
-            // changes what they are being asked about.
-            if (conversation.Messages.Any(turn => turn.ApprovalState == ChatApprovalStates.Pending)) return;
-            // The summary stands in for everything before it, so those turns are no longer on the wire: clearing
-            // them spends the budget on tokens nobody sends. Measured once, a whole clear went to 430 results the
-            // summary had already replaced, the transcript stayed exactly as large, and the paid tier then ran.
-            var from = SummaryMessageCount(conversation);
-            var through = Math.Max(ContextElider.Boundary(conversation.Messages),
-                conversation.ContextElidedThroughMessageCount);
-            if (through <= conversation.ContextElidedThroughMessageCount) return;
-            var saved = ContextElider.ReclaimableTokens(conversation.Messages, through, from);
-            if (saved <= 0 || neededTokens <= 0) return;
-            var cleared = ContextElider.Clear(conversation.Messages, through, neededTokens, from);
-            if (cleared.Tokens <= 0) return;
-            if (!Sessions.Registry.TryUpdate(conversationId, opened =>
-                {
-                    opened.Messages = cleared.Messages;
-                    // Cleared tool results no longer cost their measured size on the next request either.
-                    opened.LastUsageAt = null;
-                    // Where the pass stopped, not where it was aimed: the results it left behind have to be
-                    // reachable by the next one, and the watermark is what decides that.
-                    opened.ContextElidedThroughMessageCount = cleared.Through;
-                })) return;
-            reclaimed = cleared.Tokens;
-            Changed?.Invoke();
-        }).ConfigureAwait(false);
-        return reclaimed;
+            opened.Messages = cleared.Messages;
+            opened.LastUsageAt = null;
+            opened.ContextElidedThroughMessageCount = cleared.Through;
+            ResetCompactionCounters(opened);
+        });
+        if (updated) Changed?.Invoke();
+        return updated;
     }
 
-    private async Task FinishCompactionAsync(string conversationId, int used, int room, int windowRoom,
-        bool reachedTarget, bool changed, bool nothingToDo)
+    private void NoteCompactionFailure(string id, int used, int room, bool attempted, bool forced)
     {
-        await ApplyOnUiAsync(() =>
+        string? reason = null;
+        Sessions.Registry.TryUpdate(id, conversation =>
         {
-            var blocked = false;
-            var reason = "";
-            Sessions.Registry.TryUpdate(conversationId, opened =>
-            {
-                if (reachedTarget)
-                {
-                    opened.ContextIneffectiveCompactions = 0;
-                    opened.ContextCompactionBlocked = false;
-                    opened.ContextCompactionBlockedCandidates = 0;
-                    return;
-                }
-
-                // A compaction that changed nothing at all is the same attempt twice; one that shrank the
-                // transcript without reaching target is progress that needs another pass, so only the second
-                // spends the allowance. An attempt with no candidates at all is neither: nothing was there to
-                // take back, so it says nothing about whether compacting can help.
-                if (!changed && !nothingToDo) opened.ContextIneffectiveCompactions++;
-                if (opened.ContextCompactionBlocked) return;
-                if (opened.ContextIneffectiveCompactions >= ContextCompaction.MaximumIneffectiveCompactions)
-                {
-                    reason = $"{ContextCompaction.MaximumIneffectiveCompactions} compactions in a row left this "
-                             + "session above target";
-                    opened.ContextCompactionBlocked = true;
-                }
-                // A successful early summary may still leave a large newest batch. Progress is not proof
-                // of an unshrinkable floor: subsequent results can make that batch old enough to reclaim.
-                // Measured against the window, never against the cost ceiling: what has no room left is the
-                // model's capacity, and a ceiling that blocks compaction permanently is worse than a costly round.
-                else if (!changed && ContextCompaction.IsHardStopped(used, windowRoom))
-                {
-                    reason = $"the conversation is past the {ContextCompaction.HardStopRatio:P0} point of the "
-                             + $"{windowRoom}-token window, where no tier can help";
-                    opened.ContextCompactionBlocked = true;
-                }
-
-                // Remember what there was to work with. Recovery has to ask for materially more, not for the same
-                // candidates that just failed: a summary the model answered with nothing leaves them untouched.
-                if (opened.ContextCompactionBlocked)
-                    opened.ContextCompactionBlockedCandidates =
-                        ContextCompaction.CandidateTokens(opened.Messages, SummaryMessageCount(opened));
-
-                blocked = opened.ContextCompactionBlocked;
-            });
-            if (blocked)
-                // Said once, in the log the person can open, rather than in another popup: what is being reported
-                // is that Hub has stopped doing something on its own, and the reason is a number they can check.
-                Audit(conversationId,
-                    $"Auto compaction stopped: {reason} ({used}/{room} of a {windowRoom}-token window)");
-            Changed?.Invoke();
-        }).ConfigureAwait(false);
+            // A blocked session only reaches this point after recovery or an explicit overflow.
+            if (forced || conversation.ContextCompactionBlocked) ResetCompactionCounters(conversation);
+            if (attempted) conversation.ContextIneffectiveCompactions++;
+            if (conversation.ContextIneffectiveCompactions >= ContextCompaction.MaximumIneffectiveCompactions)
+                reason = $"{conversation.ContextIneffectiveCompactions} ineffective compactions in a row";
+            else if (ContextCompaction.IsHardStopped(used, room))
+                reason = $"the conversation is past {ContextCompaction.HardStopRatio:P0} of its input budget";
+            if (reason is null) return;
+            conversation.ContextCompactionBlocked = true;
+            conversation.ContextCompactionBlockedCandidates =
+                ContextCompaction.CandidateTokens(conversation.Messages, SummaryMessageCount(conversation));
+        });
+        if (reason is not null) Audit(id, $"Auto compaction stopped: {reason} ({used}/{room})");
+        Changed?.Invoke();
     }
 
-    private async Task ResetCompactionCountersAsync(string conversationId)
+    private static void ResetCompactionCounters(Conversation conversation)
     {
-        await ApplyOnUiAsync(() =>
-        {
-            Sessions.Registry.TryUpdate(conversationId, opened =>
-            {
-                opened.ContextIneffectiveCompactions = 0;
-                opened.ContextCompactionBlocked = false;
-                opened.ContextCompactionBlockedCandidates = 0;
-            });
-        }).ConfigureAwait(false);
+        conversation.ContextIneffectiveCompactions = 0;
+        conversation.ContextCompactionBlocked = false;
+        conversation.ContextCompactionBlockedCandidates = 0;
     }
 
     internal TimeSpan IdleTimeout = TimeSpan.FromSeconds(300);
@@ -3561,8 +3445,11 @@ internal sealed partial class ChatExecutionCoordinator
             {
                 // Compact before the first request too: a loaded long session must not pay for a sliding
                 // prefix once before the post-segment check gets a chance to run.
-                if (prepareSegment && !run.ContextYieldSuppressed)
+                if (prepareSegment)
+                {
+                    run.CompactionInput = null;
                     compacted |= await CompactTiersAsync(run, "Auto compaction", forced: false).ConfigureAwait(false);
+                }
                 prepareSegment = false;
                 var streamCompletion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 run.StreamCompletion = streamCompletion.Task;
@@ -3573,15 +3460,15 @@ internal sealed partial class ChatExecutionCoordinator
                 // selection change as a compaction request, an ending, or a new user instruction.
                 if (result == RunResult.ModelChanged)
                 {
+                    run.RetryCompactionAtCall = 0;
+                    run.CompactionInput = null;
                     run.RequestRetriesUsed = 0;
                     continue;
                 }
                 if (result == RunResult.ContextBoundary)
                 {
                     run.RequestRetriesUsed = 0;
-                    var changed = await CompactIfNeededAsync(run).ConfigureAwait(false);
-                    compacted |= changed;
-                    run.ContextYieldSuppressed = !changed;
+                    compacted |= await CompactIfNeededAsync(run).ConfigureAwait(false);
                     continue;
                 }
                 // Between segments is the only point in a run with no stream open, so it is where a transcript
@@ -3976,7 +3863,7 @@ internal sealed partial class ChatExecutionCoordinator
             Audit(run.ConversationId, named is { } limit
                 ? $"Context overflow: provider named a {limit} token window; compacting and retrying once"
                 : "Context overflow: the request did not fit and no window was named; compacting and retrying once");
-            await CompactForOverflowAsync(run).ConfigureAwait(false);
+            await CompactTiersAsync(run, "Context overflow", forced: true).ConfigureAwait(false);
             return await RetryWithoutRecoveryAsync().ConfigureAwait(false);
         }
         catch (ModelSelectionChangedException)
@@ -4046,15 +3933,6 @@ internal sealed partial class ChatExecutionCoordinator
             replyRecorded = true;
             return retry;
         }
-    }
-
-    private async Task CompactForOverflowAsync(ConversationRun run)
-    {
-        // The tiers, forced: the request has already failed, so this is not a threshold being crossed but a
-        // refusal being answered. Tier one is tried first here for the same reason as anywhere else — a session
-        // that overflowed on its fourth file read needs its window back, not a summary of a conversation the
-        // provider never looked at.
-        await CompactTiersAsync(run, "Context overflow", forced: true).ConfigureAwait(false);
     }
 
     private async Task ProbeRuntimeWindowAsync(ConversationRun run)
@@ -4234,8 +4112,9 @@ internal sealed partial class ChatExecutionCoordinator
         // cost differently. It is kept that way on purpose: the marker serializes to `{"type":"web_search"}` — a
         // handful of tokens against a function tool's schema — so the number is at most that far off, and off in
         // the direction of the meter reading the declaration as slightly cheaper than the request that carries it.
+        var schemaTokens = ChatPipeline.ToolSchemaTokens(tools);
         if (!isParallelMember)
-            _schemaTokensByKey[SchemaTokenKey(effectiveAccess, hasReadablePaths)] = ChatPipeline.ToolSchemaTokens(tools);
+            _schemaTokensByKey[SchemaTokenKey(effectiveAccess, hasReadablePaths)] = schemaTokens;
 
         // The trailing user turn is part of the history; the pipeline sends it as the last message.
         // The attachment resolver is bound to this conversation because the turn names the file, and which
@@ -4279,7 +4158,7 @@ internal sealed partial class ChatExecutionCoordinator
             (_, true) => AcpTurnMode.Plan,
             _ => AcpTurnMode.ReadOnly,
         };
-        return new ChatRequest(choice.Provider, modelName, reasoning, tools, scope, acpMode,
+        return new ChatRequest(choice.Provider, modelName, reasoning, tools, schemaTokens, scope, acpMode,
             systemPrompt,
             history,
             image => Sessions.Registry.Store.ReadImage(conversationId, image.File) is { } bytes
@@ -4499,6 +4378,13 @@ internal sealed partial class ChatExecutionCoordinator
         var liveFrames = new ConcurrentDictionary<string, IReadOnlyList<ChatImage>>(StringComparer.Ordinal);
         long loggedInput = 0, loggedCached = 0;
         var loggedRequests = 0;
+        if (!isParallel)
+        {
+            if (run.CompactionInput is { } previous && (previous.Provider.Id != request.Provider.Id
+                || previous.ModelName != request.ModelName)) run.RetryCompactionAtCall = 0;
+            run.CompactionInput = (request.Provider, request.ModelName,
+                ContextTrimmer.EstimateTokens(request.SystemPrompt) + request.SchemaTokens);
+        }
         return pipeline.SendAsync(
             request.Provider,
             request.History,
@@ -4672,15 +4558,12 @@ internal sealed partial class ChatExecutionCoordinator
                     ? ChatPipeline.ToChatMessages([turn], request.Images).FirstOrDefault()
                     : null;
             },
-            yieldForCompaction: !isParallel && !run.ContextYieldSuppressed,
+            yieldForCompaction: !isParallel,
             canYieldForCompaction: isParallel ? null : () => ReadOnUiAsync(() =>
             {
-                var conversation = Sessions.Registry.Peek(run.ConversationId);
-                if (conversation is null || conversation.ContextCompactionBlocked
-                    || conversation.Messages.Any(turn => turn.ApprovalState == ChatApprovalStates.Pending)) return false;
-                return CanCompressContext(run.ConversationId)
-                    || ContextElider.ReclaimableTokens(conversation.Messages,
-                        ContextElider.Boundary(conversation.Messages)) > 0;
+                if (run.CompletedToolCalls < run.RetryCompactionAtCall) return false;
+                var (used, room) = CompactionReading(run.ConversationId, run);
+                return CompactionDue(run, used, room) && CanCompressContext(run.ConversationId);
             }),
             beforeRequest: trackGoal ? estimate => BeforeGoalRequestAsync(run.ConversationId, estimate) : null,
             afterRequest: isParallel ? null : (estimate, reported, completed) => AfterGoalRequestAsync(run.ConversationId, estimate, reported, completed),
@@ -5483,24 +5366,13 @@ internal sealed partial class ChatExecutionCoordinator
     // whatever the session says *now* rather than from the request on the wire; the two cannot differ today,
     // since only a person moves the root and no round outlives them, and carrying the value is what keeps the
     // tier and the execution reading one directory if that ever stops being true.
-    ChatToolScope Scope, AcpTurnMode AcpMode, string SystemPrompt, IReadOnlyList<ChatTurn> History, Func<ChatImage, BinaryData?>? Images,
+    int SchemaTokens, ChatToolScope Scope, AcpTurnMode AcpMode, string SystemPrompt, IReadOnlyList<ChatTurn> History, Func<ChatImage, BinaryData?>? Images,
     string? SpeedTier = null,
     string AcpContext = "",
     string AcpTurnGuidance = "",
     bool AcpGoalActive = false);
-    private readonly record struct ContextCompressionRequest(ModelProvider Provider, string ModelName, string SystemPrompt, // The session's own declarations. They ride for their schema and run nothing: a summarizing request
-    // over a transcript saturated with tool calls, declaring nothing at all, is the shape a model answers
-    // in its native call markup instead of prose — a compaction summary came back that way once. Declared,
-    // the request is coherent with the history it shows; never passed as `tools`, nothing here can act.
-    IReadOnlyList<AITool> Tools, IReadOnlyList<ChatTurn> History, int SummarizedThrough, int SummaryStart, IReadOnlyList<ChatTurn> SourcePrefix, // What the summarizing request may spend on its answer, and how long the answer may be stored. Both come
-    // from the window this session is measured against, and both matter for different reasons: a thinking
-    // model with a small output budget can spend all of it thinking and return empty text, while a summary
-    // with no ceiling becomes the floor under the window that no later compaction can remove.
-    int MaxOutputTokens, int SummaryCeilingTokens, // Whether this summary replaces the stored one or becomes a section after it, and what it is replacing.
-    // The text is held here rather than re-read at store time because the turns it describes are gone from the
-    // comparison by then, and a summary appended to a summary that changed underneath it would claim coverage of
-    // turns it never saw.
-    bool Fold, string PreviousSummary, IReadOnlyList<string> SensitiveValues);
+    private readonly record struct ContextCompressionRequest(SummaryRequest Summary, int SummaryStart,
+        IReadOnlyList<ChatTurn> SourcePrefix, bool Fold, string PreviousSummary);
 
     private readonly record struct SummaryRequest(
         ModelProvider Provider,

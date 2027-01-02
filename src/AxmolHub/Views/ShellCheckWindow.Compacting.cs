@@ -68,31 +68,30 @@ internal sealed class ShellCompactingChecks
             "压缩期间源内容改变时丢弃过期摘要、不推进边界，并返回真实原因（实际 " + staleOutcome + "）");
 
         // ── A run in flight: the one line the person is already looking at ──
-        // The first request is the reply, held before its first token; the second is the summary this
-        // compaction sends. Held in that order by the fixture's own call counter rather than by a delay.
+        // A visible run can still be preparing its request. Wait for the reply stream itself
+        // before starting compaction so each request waits on its own gate.
         await using var streamingScope = new ScopedSession(
             chat, session: chat.StartConversation(providerId), saveClientOverride: false);
         var streaming = streamingScope.Session;
         var runGate = streamingScope.Track(PeerGate());
         var summaryGate = streamingScope.Track(PeerGate());
-        var requests = 0;
+        var reply = new ScriptedChatClient(["回答"], gate: runGate.Task);
+        var summary = new ScriptedChatClient(["## 压缩任务的正常摘要"], gate: summaryGate.Task);
         for (var turn = 0; turn < 12; turn++)
             chat.SeedTurnForCheck(streaming.Id, "第 " + turn + " 条普通对话内容");
 
-        chat.ClientOverride = (_, _) => Interlocked.Increment(ref requests) == 1
-            ? new ScriptedChatClient(["回答"], gate: runGate.Task)
-            : new ScriptedChatClient(["## 压缩任务的正常摘要"], gate: summaryGate.Task);
+        chat.ClientOverride = (_, id) => chat.IsCompressingContext(id) ? summary : reply;
         chat.OpenConversation(streaming.Id);
         chat.TryEnqueueSend(streaming.Id, "还在回答的提问", null, out _);
         Relayout(shell, panel);
         Check(await WaitForConditionAsync(
-                  () => chat.IsRunning(streaming.Id) && panel.ChatActivityVisibleForCheck),
+                  () => reply.Requests == 1 && chat.IsRunning(streaming.Id) && panel.ChatActivityVisibleForCheck),
             "运行中的气泡在屏幕上，压缩之前的读数是「" + panel.ChatActivityTextForCheck + "」");
 
         var runCompaction = chat.CompressContextAsync(streaming.Id);
-        await WaitForConditionAsync(() => panel.ChatActivityTextForCheck == compacting);
+        await WaitForConditionAsync(() => summary.Requests == 1 && panel.ChatActivityTextForCheck == compacting);
         var duringRun = panel.ChatActivityTextForCheck;
-        Check(duringRun == compacting,
+        Check(summary.Requests == 1 && duringRun == compacting,
             "运行的会话里压缩时，气泡的状态行走的是压缩而不是生成中（实际「" + duringRun + "」）");
 
         summaryGate.SetResult(true);

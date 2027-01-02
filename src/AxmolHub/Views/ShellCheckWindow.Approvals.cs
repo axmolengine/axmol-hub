@@ -1153,18 +1153,21 @@ internal sealed class ShellApprovalsChecks
                 + string.Join(",", panel.ApprovalCardActionsForCheck) + "）");
             // …and the button keeps its word, which is the only reason it may be drawn at all: this call runs, the
             // name it wrote lands on the settings page's verb list, and the next call of that same verb does not ask.
-            gitWriteClient.CallsRemaining = 2;
+            // Finish the approved turn before arming the next call. A pending result has already
+            // consumed its call; rearming now would make the continuation issue an extra command.
             panel.ClickApprovalActionForCheck("ApprovalAllowAlwaysForVerb");
-            await WaitUntilAsync(() => gitWriteSession.Messages.Count(turn => turn.Role == ChatRoles.Tool) >= 1);
+            await WaitForIdleAsync(chat);
             Check(CommandTrust.Contains(chat.TrustedCommands, "git branch")
                   && chat.TrustedCommands.Count == 1
                   && gitWriteSession.Messages.Count(turn => turn.Role == ChatRoles.Tool) == 1,
                 "「以后都不问 git branch」记下的是那个动词而不是整只工具：这张卡上的调用跑完了，清单上是 git branch（清单 "
                 + string.Join("、", chat.TrustedCommands) + "，工具结果 "
                 + gitWriteSession.Messages.Count(turn => turn.Role == ChatRoles.Tool) + " 条）");
+            gitWriteClient.CallsRemaining = 1;
             chat.TryEnqueueSend(gitWriteSession.Id, "再提交一次", null, out _);
-            await WaitUntilAsync(() => gitWriteSession.Messages.Count(turn => turn.Role == ChatRoles.Tool) >= 2);
-            Check(gitWriteSession.Messages.Count(turn => turn.Role == ChatRoles.Tool) == 2
+            await WaitForIdleAsync(chat);
+            Check(chat.RunFor(gitWriteSession.Id) is null
+                  && gitWriteSession.Messages.Count(turn => turn.Role == ChatRoles.Tool) == 2
                   && panel.PendingApprovalCardsForCheck == 0,
                 "同一个动词的下一次调用不再弹卡：授权记在动词上，不是记在那一条命令文本上（工具结果 "
                 + gitWriteSession.Messages.Count(turn => turn.Role == ChatRoles.Tool) + " 条，卡 "
